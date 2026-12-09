@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.11.0
+// @version      4.12.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -189,7 +189,9 @@
   // NovelAI image API
   // ---------------------------------------------------------------
   function callImageApi(m) {
-    const model = m.m || 'nai-diffusion-4-5-full';
+    const withRef = Array.isArray(m.refImgs) && m.refImgs.length > 0 && refSupported(m.m || 'nai-diffusion-4-5-full');
+    let model = m.m || 'nai-diffusion-4-5-full';
+    if (withRef && /^nai-diffusion-5-full-medium$/.test(model)) model = 'nai-diffusion-5-full'; // references need High effort
     const neg = m.n || '';
     const prompt = m.p || '';
     const seed = Number.isFinite(m.s) && m.s !== null ? m.s : Math.floor(Math.random() * 4294967295);
@@ -231,6 +233,15 @@
           caption: { base_caption: neg, char_captions: chars.map((c) => ({ char_caption: c.u || '', centers: [at(c)] })) },
           legacy_uc: false,
         },
+      });
+    }
+    if (withRef) { // 📷 Precise Reference
+      Object.assign(parameters, {
+        director_reference_images: m.refImgs.map((r) => r.b64),
+        director_reference_descriptions: m.refImgs.map((r) => ({ caption: { base_caption: r.desc, char_captions: [] }, legacy_uc: false })),
+        director_reference_information_extracted: m.refImgs.map(() => 1),
+        director_reference_strength_values: m.refImgs.map((r) => r.st),
+        director_reference_secondary_strength_values: m.refImgs.map(() => 0), // fidelity 1
       });
     }
     return new Promise((resolve, reject) => {
@@ -295,7 +306,9 @@
     jobs.set(id, { state: 'loading' });
     renderAll();
     try {
-      const blob = await firstFileFromZip(await callImageApi(data));
+      let sent = data;
+      try { const refs = refsForScene(data); if (refs) sent = await withRefs({ ...data, refs }); } catch (e) { /* draw without */ }
+      const blob = await firstFileFromZip(await callImageApi(sent));
       await dbPut(id, blob);
       addToHistory(id, data);
       try { attachImage(id, data, sceneId); } catch (e) { /* scenes are optional */ }
@@ -439,6 +452,15 @@
       align-items:center;justify-content:center;font-size:16px}
     .nai-il-scene-row .tx{flex:1;min-width:0;line-height:1.3;opacity:.92;overflow:hidden;display:-webkit-box;
       -webkit-line-clamp:3;-webkit-box-orient:vertical}
+    /* 📷 reference picture */
+    .nai-il-cedit .nai-il-cedit-sec{font:700 12px sans-serif;color:#f5f3c2;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.15)}
+    .nai-il-ref{display:flex;gap:10px;align-items:flex-start}
+    .nai-il-ref-th{flex:0 0 64px;height:90px;border-radius:6px;background:#2a2a40 center/cover no-repeat;border:1px dashed rgba(255,255,255,.35);
+      display:flex;align-items:center;justify-content:center;font-size:22px;opacity:.9}
+    .nai-il-ref-th.has{border-style:solid}
+    .nai-il-ref-side{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+    .nai-il-cedit .nai-il-ref-btns{display:flex;gap:5px;flex-wrap:wrap}
+    .nai-il-cedit .nai-il-ref-btns button{padding:5px 9px;font-size:12px}
     /* the 6 character buttons */
     .nai-il-cast{align-items:center}
     .nai-il-lb-h .nai-il-cast{justify-content:center}
@@ -1271,7 +1293,7 @@
         ? 'Back to the standard view: one full picture per moment'
         : 'Optional: backgrounds + character sprites made automatically, with speaker names and emotions';
       refreshBtn.style.display = layered ? '' : 'none';
-      if (costBtn) costBtn.style.display = layered ? '' : 'none';
+      if (costBtn) costBtn.style.display = ''; // also holds 📷 Precise Reference
       if (fixBtn) fixBtn.style.display = layered ? 'none' : '';
     };
     vnBtn.addEventListener('click', (e) => {
@@ -1302,7 +1324,7 @@
     var costBtn = document.createElement('button');
     costBtn.type = 'button';
     setBtnText(costBtn, '💰 Picture settings');
-    costBtn.title = 'Size, steps, framing and emotions of the automatic backgrounds and sprites – to save Anlas';
+    costBtn.title = 'Sizes, steps and emotions of the layered view, and 📷 Precise Reference – to control Anlas';
     costBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAssetSettings(); });
     tools.appendChild(costBtn);
     // 🔊 voice on/off + 🎙 settings (both views)
@@ -1575,8 +1597,9 @@
     const card = d.createElement('div');
     card.className = 'nai-il-cedit';
     const h = d.createElement('h3');
-    h.textContent = '💰 Picture settings (layered view)';
+    h.textContent = '💰 Picture settings';
     card.appendChild(h);
+    const sec = (t) => { const l = d.createElement('div'); l.className = 'nai-il-cedit-sec'; l.textContent = t; card.appendChild(l); };
     const pick = (label, value, options, hint) => {
       const l = d.createElement('label');
       l.textContent = label;
@@ -1592,6 +1615,7 @@
       return sel;
     };
     const sz = (k) => VN_SIZES[k];
+    sec('🎭 Layered view');
     const fBg = pick('Background size', o.bgSize, [
       ['normal', 'Normal – ' + sz('bg').normal.join('×')],
       ['small', 'Small – ' + sz('bg').small.join('×') + ' (fewer Anlas, a bit softer)'],
@@ -1631,6 +1655,18 @@
     const cBg = check('Make missing backgrounds', vnAutoBg());
     const cSp = check('Make missing character sprites', vnAutoSprites());
     const cPre = check('Prepare the emotions a scene needs in advance', vnPrefetch());
+    sec('📷 Precise Reference (optional)');
+    const ro = refOpt();
+    const nRefs = Object.keys(refMetaAll()).length;
+    const fRefUse = pick('Use the characters\' reference pictures for', ro.use, [
+      ['off', 'Nothing – off (no extra Anlas)'],
+      ['sprites', 'Character sprites (layered view)'],
+      ['all', 'Sprites and one-character scene pictures'],
+    ], 'Costs ' + REF_COST + ' Anlas per reference for every picture that uses it – Opus too. Sprites are made once and reused, so they ' +
+      'cost it once each. Scene pictures with two or more characters never use references (NovelAI would blend them into one person). ' +
+      'Add a picture in a character\'s card (click their circle). Characters with a picture: ' + nRefs + '.');
+    const fRefLevel = pick('How closely to follow the picture', ro.level, Object.entries(REF_LEVELS).map(([k, l]) => [k, l.label]),
+      'Needs NovelAI Diffusion V4.5 or V5 (V5 Medium switches to High effort while a reference is used). Changing this makes new sprites.');
     const info = d.createElement('div');
     info.className = 'nai-il-cedit-hint';
     info.textContent = 'Opus: pictures are free when made one at a time at Normal size or smaller with 28 steps or less ' +
@@ -1655,6 +1691,7 @@
       GM_setValue('vnAutoBg', cBg.checked);
       GM_setValue('vnAutoSprites', cSp.checked);
       GM_setValue('vnPrefetch', cPre.checked);
+      GM_setValue('refOpts', { use: fRefUse.value, level: fRefLevel.value });
       vnQueue.length = 0; // drop what was planned with the old settings
       msg.textContent = 'Saved ✓';
       setTimeout(() => {
@@ -1787,6 +1824,96 @@
   }
 
 
+  // 📷 Reference picture of a character (Precise Reference), saved in this browser by name.
+  function refSection(card, d, c) {
+    const name = c.n;
+    const l = d.createElement('label');
+    l.textContent = '📷 Reference picture – keeps ' + (name || 'this character') + ' looking the same (+' + REF_COST + ' Anlas per picture that uses it)';
+    const box = d.createElement('div');
+    box.className = 'nai-il-ref';
+    const th = d.createElement('span');
+    th.className = 'nai-il-ref-th';
+    const side = d.createElement('div');
+    side.className = 'nai-il-ref-side';
+    const btns = d.createElement('div');
+    btns.className = 'nai-il-ref-btns';
+    const file = d.createElement('input');
+    file.type = 'file';
+    file.accept = 'image/png,image/jpeg,image/webp';
+    file.style.display = 'none';
+    const mk = (t, title, fn) => {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.textContent = t;
+      b.title = title;
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
+      btns.appendChild(b);
+      return b;
+    };
+    const ow = d.createElement('label');
+    ow.className = 'nai-il-cedit-check';
+    const oc = d.createElement('input');
+    oc.type = 'checkbox';
+    const ot = d.createElement('span');
+    ot.textContent = 'Keep the outfit from the picture (V5) – off lets the wardrobe change it';
+    ow.append(oc, ot);
+    const note = d.createElement('div');
+    note.className = 'nai-il-cedit-hint';
+    let thumbUrl = null;
+    const show = async () => {
+      const meta = refMeta(name);
+      oc.checked = !!(meta && meta.outfit);
+      ow.style.display = meta ? '' : 'none';
+      bDel.style.display = meta ? '' : 'none';
+      const blob = meta ? await refBlob(name) : null;
+      if (thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; }
+      if (blob) { thumbUrl = URL.createObjectURL(blob); th.style.backgroundImage = 'url("' + thumbUrl + '")'; th.textContent = ''; th.classList.add('has'); }
+      else { th.style.backgroundImage = ''; th.textContent = '📷'; th.classList.remove('has'); }
+      const use = refOpt().use;
+      note.textContent = !meta ? 'No picture yet. A clear picture of just this character works best (a sprite is ideal).'
+        : use === 'off' ? 'Saved – but Precise Reference is off. Turn it on in 💰 Picture settings.'
+          : use === 'sprites' ? 'Used for this character\'s sprites (they are made again with it the first time they are needed).'
+            : 'Used for this character\'s sprites and for scene pictures where they are the only character.';
+    };
+    const save = async (blob) => {
+      try { await setRef(name, blob, oc.checked); } catch (e) { note.textContent = '⚠️ Could not save the picture: ' + e.message; return; }
+      await show();
+      if (lb) { lb.vnId = null; lb.sig = null; renderLightbox(); }
+    };
+    mk('⬆ Upload…', 'Choose a picture of this character from your computer', () => file.click());
+    mk('🎭 Use sprite', 'Use this character\'s neutral sprite from the layered view', async () => {
+      const vn = readVnData();
+      const ch = vn && (vn.chars || []).find((x) => refName(x.n) === refName(name));
+      let blob = null;
+      if (ch) {
+        for (const job of [spriteJob(vn, ch, 'neutral', true), spriteJob(vn, ch, 'neutral')]) {
+          blob = await assetDo('readonly', (st) => st.get(job.key)).catch(() => null);
+          if (blob) break;
+        }
+      }
+      if (!blob) { note.textContent = 'No sprite of ' + name + ' yet – open the 🎭 layered view with them in the scene first.'; return; }
+      await save(blob);
+    });
+    mk('🖼 Use picture', 'Use the picture on screen (best when it shows only this character)', async () => {
+      const img = lb && lb.frame && (lb.frame.querySelector('.nai-il-vncg.on') || lb.frame.querySelector('img:not(.nai-il-vnbg):not(.nai-il-vncg)'));
+      const src = img && img.getAttribute('src');
+      if (!src) { note.textContent = 'No picture on screen.'; return; }
+      try { await save(await (await fetch(src)).blob()); } catch (e) { note.textContent = '⚠️ ' + e.message; }
+    });
+    const bDel = mk('🗑 Remove', 'Remove the reference picture', async () => { await save(null); });
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0];
+      file.value = '';
+      if (f) await save(f);
+    });
+    oc.addEventListener('change', () => { setRefOutfit(name, oc.checked); refPrepared.clear(); });
+    if (!name) { l.style.display = 'none'; box.style.display = 'none'; }
+    side.append(btns, ow, note);
+    box.append(th, side, file);
+    card.append(l, box);
+    show();
+  }
+
   function openCastEditor(k) {
     if (!lb) return;
     const c = lb.castList[k];
@@ -1833,6 +1960,7 @@
     vTry.textContent = '▶ Try';
     vrow.append(fVoice, vTry);
     card.append(vl, vrow);
+    refSection(card, d, c);
     fOutfit.style.minHeight = '2.8em';
     const row = d.createElement('div');
     row.className = 'nai-il-cedit-row';
@@ -2353,13 +2481,129 @@
     const req = { ...vn.gp, st: vnSteps(vn.gp), p: vn.bg, c: [], n: vn.bgNeg || '', w, h, s: seedFor('bg|' + vn.loc) };
     return { key: 'bg|' + hashStr(JSON.stringify([req.m, req.p, req.n])), kind: 'bg', req, label: 'background: ' + vn.loc };
   }
-  function spriteJob(vn, ch, emotionIn) {
+  function spriteJob(vn, ch, emotionIn, noRef) {
     const emotion = vnEmotion(emotionIn);
     const emo = (vn.emo && vn.emo[emotion]) || '';
     const [w, h] = VN_SIZES.sprite[vnOpt().spSize] || VN_SIZES.sprite.normal;
     const req = { ...vn.gp, st: vnSteps(vn.gp), p: [framedPrompt(ch.p), emo].filter(Boolean).join(', '), c: [], n: vn.spriteNeg || '', w, h,
       s: seedFor('sprite|' + ch.n.toLowerCase() + '|' + ch.p) }; // same seed for every emotion → same person
-    return { key: 'sp|' + hashStr(JSON.stringify([req.m, req.p, req.n])), kind: 'sprite', req, label: ch.n + ' (' + emotion + ')' };
+    const refs = noRef ? null : refsForSprite(ch, req.m);
+    const parts = [req.m, req.p, req.n];
+    if (refs) { req.refs = refs; parts.push(refs.map((r) => r.n + '|' + r.at + '|' + r.outfit + '|' + r.st).join(',')); } // 📷 with a reference = new sprites
+    return { key: 'sp|' + hashStr(JSON.stringify(parts)), kind: 'sprite', req, label: ch.n + ' (' + emotion + ')' + (refs ? ' 📷' : '') };
+  }
+
+  // ---------------------------------------------------------------
+  // 📷 Precise Reference (optional): a reference picture per character keeps them looking the same.
+  // NovelAI charges 5 Anlas per reference for every picture that uses it – on Opus too.
+  // ---------------------------------------------------------------
+  const REF_COST = 5;
+  const REF_LEVELS = { // V4.5 strength runs 0–1, V5 0–5
+    light: { label: 'Light – more freedom for poses and expressions', v4: 0.5, v5: 0.6 },
+    normal: { label: 'Normal', v4: 0.75, v5: 1 },
+    strong: { label: 'Strong – recommended', v4: 0.9, v5: 1.8 },
+    max: { label: 'Very strong – can copy the pose too', v4: 1, v5: 3 },
+  };
+  function refOpt() {
+    const o = GM_getValue('refOpts', null) || {};
+    return { use: o.use === 'sprites' || o.use === 'all' ? o.use : 'off', level: REF_LEVELS[o.level] ? o.level : 'strong' };
+  }
+  const refName = (n) => String(n || '').trim().toLowerCase();
+  const refMetaAll = () => GM_getValue('refMeta', null) || {};
+  const refMeta = (n) => refMetaAll()[refName(n)] || null;
+  const refSupported = (model) => /^nai-diffusion-(4-5|5)/.test(String(model || ''));
+  const refIsV5 = (model) => /^nai-diffusion-5/.test(String(model || ''));
+  const refPrepared = new Map(); // name|time|model kind -> base64
+  const refBlob = (n) => assetDo('readonly', (st) => st.get('ref|' + refName(n))).catch(() => null);
+  async function setRef(n, blob, outfit) {
+    const k = refName(n);
+    if (!k) return;
+    const all = refMetaAll();
+    if (blob) { await assetPut('ref|' + k, blob); all[k] = { at: Date.now(), outfit: !!outfit }; }
+    else { await assetDo('readwrite', (st) => st.delete('ref|' + k)).catch(() => {}); delete all[k]; }
+    GM_setValue('refMeta', all);
+    refPrepared.clear();
+  }
+  function setRefOutfit(n, outfit) {
+    const all = refMetaAll();
+    const k = refName(n);
+    if (!all[k]) return;
+    all[k] = { ...all[k], outfit: !!outfit };
+    GM_setValue('refMeta', all);
+  }
+  function refStrength(model) { const l = REF_LEVELS[refOpt().level]; return refIsV5(model) ? l.v5 : l.v4; }
+  // Sprites: one character per picture – its reference is used when it has one.
+  function refsForSprite(ch, model) {
+    if (refOpt().use === 'off' || !refSupported(model)) return null;
+    const m = refMeta(ch.n);
+    return m ? [{ n: refName(ch.n), at: m.at, outfit: !!m.outfit, st: refStrength(model) }] : null;
+  }
+  // Scene pictures: only with one character in the picture (NovelAI blends several character references into one person).
+  function refsForScene(data) {
+    if (refOpt().use !== 'all' || !data || !refSupported(data.m) || !Array.isArray(data.c) || data.c.length !== 1) return null;
+    const cast = ((readCastData() || {}).c || []).filter((m) => m && m.n);
+    const p = ' ' + squash(data.c[0].p).toLowerCase() + ' ';
+    let hit = cast.find((m) => {
+      const look = squash(m.l || '').toLowerCase().slice(0, 40);
+      return (look.length >= 8 && p.includes(look)) || p.includes(' ' + refName(m.n) + ' ') || p.includes(' ' + refName(m.n) + ',');
+    });
+    if (!hit && cast.length === 1) hit = cast[0];
+    const meta = hit ? refMeta(hit.n) : null;
+    return meta ? [{ n: refName(hit.n), at: meta.at, outfit: !!meta.outfit, st: refStrength(data.m) }] : null;
+  }
+  // V5: covered and centre-cropped to the closest of 97 one-megapixel buckets. V4.5: fitted onto one of 3 canvases over black.
+  function refBucket(w, h) {
+    const portrait = [];
+    for (let hh = 4096; hh >= 1024; hh -= 64) portrait.push([Math.floor(1048576 / (hh * 64)) * 64, hh]);
+    const all = portrait.concat(portrait.slice(0, -1).reverse().map(([a, b]) => [b, a]));
+    const la = Math.log(Math.max(1, w) / Math.max(1, h));
+    return all.reduce((best, b) => (Math.abs(la - Math.log(b[0] / b[1])) < Math.abs(la - Math.log(best[0] / best[1])) ? b : best));
+  }
+  async function prepareRef(blob, model) {
+    const bmp = await createImageBitmap(blob);
+    const cv = document.createElement('canvas');
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    if (refIsV5(model)) {
+      const [W, H] = refBucket(bmp.width, bmp.height);
+      cv.width = W; cv.height = H;
+      const sc = Math.max(W / bmp.width, H / bmp.height);
+      const dw = Math.max(W, Math.round(bmp.width * sc)), dh = Math.max(H, Math.round(bmp.height * sc));
+      ctx.drawImage(bmp, Math.floor((W - dw) / 2), Math.floor((H - dh) / 2), dw, dh);
+      const im = ctx.getImageData(0, 0, W, H); // NovelAI's hidden picture info is cleared, like the website does
+      for (let k = 3; k < im.data.length; k += 4) { if (im.data[k] === 254) im.data[k] = 255; else if (im.data[k] === 1) im.data[k] = 0; }
+      ctx.putImageData(im, 0, 0);
+    } else {
+      const sizes = [[1024, 1536], [1536, 1024], [1472, 1472]];
+      const a = bmp.width / bmp.height;
+      const [W, H] = sizes.reduce((b, s) => (Math.abs(s[0] / s[1] - a) < Math.abs(b[0] / b[1] - a) ? s : b));
+      cv.width = W; cv.height = H;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+      const dw = a > W / H ? W : Math.round(H * a), dh = a > W / H ? Math.round(W / a) : H;
+      ctx.drawImage(bmp, Math.round((W - dw) / 2), Math.round((H - dh) / 2), dw, dh);
+    }
+    if (bmp.close) bmp.close();
+    const png = await new Promise((res) => cv.toBlob(res, 'image/png'));
+    const url = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(png); });
+    return String(url).split(',')[1];
+  }
+  // Loads and prepares the reference pictures right before a request is sent.
+  async function withRefs(req) {
+    if (!req || !Array.isArray(req.refs) || !req.refs.length || !refSupported(req.m)) return req;
+    const imgs = [];
+    for (const r of req.refs) {
+      const key = r.n + '|' + r.at + '|' + (refIsV5(req.m) ? 5 : 4);
+      let b64 = refPrepared.get(key);
+      if (!b64) {
+        const blob = await refBlob(r.n);
+        if (!blob) continue;
+        b64 = await prepareRef(blob, req.m);
+        refPrepared.set(key, b64);
+      }
+      imgs.push({ b64, st: r.st, desc: refIsV5(req.m) && r.outfit ? 'character_mainoutfit' : 'character' });
+    }
+    return imgs.length ? { ...req, refImgs: imgs } : req;
   }
 
   // ---- generation queue: one image at a time; what is on screen goes first ----
@@ -2387,7 +2631,7 @@
     if (!authToken()) { vnRunning = null; vnLastError = 'No NovelAI login found – log in to novelai.net to make backgrounds and sprites.'; vnQueue.length = 0; refreshStage(); return; }
     refreshStage();
     try {
-      let blob = await firstFileFromZip(await callImageApi(job.req));
+      let blob = await firstFileFromZip(await callImageApi(await withRefs(job.req)));
       if (job.kind === 'sprite') blob = await finishSprite(blob);
       await assetPut(job.key, blob);
       if (job.kind === 'sprite') await assetPut('cutv|' + job.key, CUT_VERSION);
