@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.12.0
+// @version      4.13.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -457,7 +457,9 @@
     .nai-il-ref{display:flex;gap:10px;align-items:flex-start}
     .nai-il-ref-th{flex:0 0 64px;height:90px;border-radius:6px;background:#2a2a40 center/cover no-repeat;border:1px dashed rgba(255,255,255,.35);
       display:flex;align-items:center;justify-content:center;font-size:22px;opacity:.9}
-    .nai-il-ref-th.has{border-style:solid}
+    .nai-il-ref-th.has{border-style:solid;cursor:zoom-in}
+    .nai-il-ref-th.big{flex-basis:150px;height:219px;cursor:zoom-out}
+    .nai-il-ref-side .nai-il-wardrobe-row button{white-space:nowrap}
     .nai-il-ref-side{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
     .nai-il-cedit .nai-il-ref-btns{display:flex;gap:5px;flex-wrap:wrap}
     .nai-il-cedit .nai-il-ref-btns button{padding:5px 9px;font-size:12px}
@@ -1825,7 +1827,25 @@
 
 
   // 📷 Reference picture of a character (Precise Reference), saved in this browser by name.
-  function refSection(card, d, c) {
+  // ✨ Draws a reference picture of a character: one person, full body, plain background.
+  async function generateRefPicture(desc, look, outfit) {
+    if (!authToken()) throw new Error('No NovelAI login found – log in to novelai.net first.');
+    const last = latestEntry(getHistory());
+    const g = (last && last.data) || {};
+    const m = g.m || 'nai-diffusion-4-5-full';
+    const who = desc || look;
+    if (!who) throw new Error('Describe the character first (or fill in the appearance).');
+    const req = {
+      m, sc: g.sc, sa: g.sa, q: g.q, cr: g.cr, st: Math.min(28, g.st || 28), w: 832, h: 1216, s: null, c: [],
+      // a typed description is used on its own; otherwise their appearance and outfit
+      p: ['solo', 'full body', 'standing', 'front view', 'looking at viewer', 'neutral expression', 'simple background', 'white background',
+        who, desc ? '' : outfit].filter(Boolean).join(', '),
+      n: ['multiple views, multiple people, 2girls, 2boys, cropped, out of frame, text, watermark, scenery', g.n].filter(Boolean).join(', '),
+    };
+    return firstFileFromZip(await callImageApi(req));
+  }
+
+  function refSection(card, d, c, current, fillLook) {
     const name = c.n;
     const l = d.createElement('label');
     l.textContent = '📷 Reference picture – keeps ' + (name || 'this character') + ' looking the same (+' + REF_COST + ' Anlas per picture that uses it)';
@@ -1859,6 +1879,18 @@
     ow.append(oc, ot);
     const note = d.createElement('div');
     note.className = 'nai-il-cedit-hint';
+    // ✨ make the reference with the AI
+    const genRow = d.createElement('div');
+    genRow.className = 'nai-il-wardrobe-row';
+    const genIn = d.createElement('input');
+    genIn.type = 'text';
+    genIn.placeholder = 'Describe them (optional) – e.g. muscular man, short black hair';
+    genIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); genBtn.click(); } });
+    const genBtn = d.createElement('button');
+    genBtn.type = 'button';
+    genBtn.textContent = '✨ Generate';
+    genBtn.title = 'Draw a full-body picture of this character (from your description, or from their appearance and outfit) and use it as the reference';
+    genRow.append(genIn, genBtn);
     let thumbUrl = null;
     const show = async () => {
       const meta = refMeta(name);
@@ -1880,6 +1912,27 @@
       await show();
       if (lb) { lb.vnId = null; lb.sig = null; renderLightbox(); }
     };
+    genBtn.addEventListener('click', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (genBtn.disabled) return;
+      const cur = current ? current() : { l: c.l, o: c.o };
+      genBtn.disabled = true;
+      genBtn.textContent = '⏳ Drawing…';
+      note.textContent = '✨ Drawing a reference picture of ' + name + '…';
+      try {
+        const blob = await generateRefPicture(genIn.value.trim(), cur.l, cur.o);
+        await save(blob);
+        th.classList.add('big');
+        if (genIn.value.trim() && fillLook) fillLook(genIn.value.trim()); // an empty appearance gets the description (press 💾 Save to keep it)
+        note.textContent = '✨ New reference saved. Not right? Change the description and press ✨ Generate again. ' + note.textContent;
+      } catch (err) {
+        note.textContent = '⚠️ ' + err.message;
+      }
+      genBtn.disabled = false;
+      genBtn.textContent = '✨ Generate';
+    });
+    th.title = 'Click to see it bigger';
+    th.addEventListener('click', (e) => { e.stopPropagation(); if (th.classList.contains('has')) th.classList.toggle('big'); });
     mk('⬆ Upload…', 'Choose a picture of this character from your computer', () => file.click());
     mk('🎭 Use sprite', 'Use this character\'s neutral sprite from the layered view', async () => {
       const vn = readVnData();
@@ -1908,7 +1961,7 @@
     });
     oc.addEventListener('change', () => { setRefOutfit(name, oc.checked); refPrepared.clear(); });
     if (!name) { l.style.display = 'none'; box.style.display = 'none'; }
-    side.append(btns, ow, note);
+    side.append(genRow, btns, ow, note);
     box.append(th, side, file);
     card.append(l, box);
     show();
@@ -1960,7 +2013,7 @@
     vTry.textContent = '▶ Try';
     vrow.append(fVoice, vTry);
     card.append(vl, vrow);
-    refSection(card, d, c);
+    refSection(card, d, c, () => ({ l: fLook.value.trim(), o: fOutfit.value.trim() }), (t) => { if (!fLook.value.trim()) fLook.value = t; });
     fOutfit.style.minHeight = '2.8em';
     const row = d.createElement('div');
     row.className = 'nai-il-cedit-row';
