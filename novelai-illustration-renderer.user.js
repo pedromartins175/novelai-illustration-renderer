@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.15.0
+// @version      4.16.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -105,17 +105,133 @@
     return '';
   }
 
-  const savedToken = () => String(GM_getValue('token', '') || '').trim();
+  // 🔑 Accounts: pictures (and voices) can be made with any saved NovelAI account (a Persistent API Token),
+  // or with the account logged in on novelai.net. Pick one in the 🔑 drop-down menu.
+  const getAccounts = () => { const a = GM_getValue('accounts', null); return Array.isArray(a) ? a.filter((x) => x && x.id && x.token) : []; };
+  (function moveOldToken() { // the single pasted token of older versions becomes a saved account
+    const t = String(GM_getValue('token', '') || '').trim();
+    if (!t) return;
+    const a = getAccounts();
+    let acc = a.find((x) => x.token === t);
+    if (!acc) { acc = { id: 'a' + Date.now().toString(36), name: 'Pasted token', token: t }; a.push(acc); GM_setValue('accounts', a); }
+    GM_setValue('account', acc.id);
+    GM_setValue('token', '');
+  })();
+  const currentAccount = () => { const id = GM_getValue('account', ''); return id ? getAccounts().find((x) => x.id === id) || null : null; };
+  const savedToken = () => { const a = currentAccount(); return a ? a.token : ''; };
   const authToken = () => savedToken() || sessionToken();
+  const accountName = () => { const a = currentAccount(); return a ? a.name : 'the logged-in account'; };
+
+  // Anlas and plan of an account, for the menu (best effort, cached for a minute).
+  const anlasCache = new Map(); // token -> { at, text }
+  function fetchAnlas(token) {
+    return new Promise((resolve) => {
+      if (!token) { resolve(''); return; }
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url: 'https://api.novelai.net/user/subscription',
+        headers: { Authorization: 'Bearer ' + token },
+        timeout: 15000,
+        onload: (r) => {
+          if (r.status === 401 || r.status === 403) { resolve('⚠️ login not accepted'); return; }
+          try {
+            const j = JSON.parse(r.responseText);
+            const t = j.trainingStepsLeft || {};
+            const n = (Number(t.fixedTrainingStepsLeft) || 0) + (Number(t.purchasedTrainingSteps) || 0);
+            const tier = ['Paper', 'Tablet', 'Scroll', 'Opus'][j.tier] || '';
+            resolve(r.status === 200 ? n.toLocaleString('en-US') + ' Anlas' + (tier ? ' · ' + tier : '') : '');
+          } catch (e) { resolve(''); }
+        },
+        onerror: () => resolve(''),
+        ontimeout: () => resolve(''),
+      });
+    });
+  }
+  async function anlasFor(token, fresh) {
+    const c = anlasCache.get(token);
+    if (c && !fresh && Date.now() - c.at < 60000) return c.text;
+    const text = await fetchAnlas(token);
+    anlasCache.set(token, { at: Date.now(), text });
+    return text;
+  }
+
+  const accountSelects = new Set();
+  function fillAccountSelect(sel, fresh) {
+    const accs = getAccounts();
+    const cur = currentAccount();
+    const d = sel.ownerDocument;
+    sel.textContent = '';
+    const add = (v, t, tok) => {
+      const op = d.createElement('option');
+      op.value = v;
+      op.textContent = t;
+      sel.appendChild(op);
+      if (tok) anlasFor(tok, fresh).then((x) => { if (x && op.isConnected) op.textContent = t + ' – ' + x; });
+    };
+    add('', '👤 Logged-in account', sessionToken());
+    for (const a of accs) add(a.id, '🔑 ' + a.name, a.token);
+    add('+add', '➕ Add an account…');
+    if (cur) { add('+rename', '✏️ Rename "' + cur.name + '"…'); add('+remove', '🗑 Remove "' + cur.name + '"'); }
+    sel.value = cur ? cur.id : '';
+    sel.title = 'NovelAI account used to make pictures and voices: ' + (cur ? cur.name : 'the account logged in here');
+  }
+  function refreshAccountSelects() {
+    for (const s of [...accountSelects]) { if (s.isConnected) fillAccountSelect(s); else accountSelects.delete(s); }
+  }
+  function addAccountFlow(win) {
+    const w = win || window;
+    const token = (w.prompt('Paste the Persistent API Token of the other NovelAI account.\n' +
+      '(Log in to that account on novelai.net → User Settings → Account → Get Persistent API Token.)\n' +
+      'It stays in this browser only.', '') || '').trim();
+    if (!token) return null;
+    if (!/^pst-/.test(token) && !looksLikeToken(token)) { w.alert('That does not look like a NovelAI token (it usually starts with "pst-").'); return null; }
+    const accs = getAccounts();
+    const same = accs.find((x) => x.token === token);
+    if (same) { GM_setValue('account', same.id); return same; }
+    const name = (w.prompt('A name for this account (e.g. Main, Second):', 'Account ' + (accs.length + 1)) || '').trim() || 'Account ' + (accs.length + 1);
+    const acc = { id: 'a' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name.slice(0, 40), token };
+    accs.push(acc);
+    GM_setValue('accounts', accs);
+    GM_setValue('account', acc.id);
+    return acc;
+  }
+  // The 🔑 drop-down menu (in the picture bar and the visual novel tools).
+  function accountSelect() {
+    const sel = document.createElement('select');
+    sel.className = 'nai-il-acct';
+    sel.addEventListener('click', (e) => e.stopPropagation());
+    sel.addEventListener('focus', () => { if (!sel._busy) { sel._busy = true; fillAccountSelect(sel, true); setTimeout(() => { sel._busy = false; }, 1500); } });
+    sel.addEventListener('change', () => {
+      const w = sel.ownerDocument.defaultView || window;
+      const cur = currentAccount();
+      const v = sel.value;
+      if (v === '+add') addAccountFlow(w);
+      else if (v === '+rename' && cur) {
+        const n = (w.prompt('New name for "' + cur.name + '":', cur.name) || '').trim();
+        if (n) GM_setValue('accounts', getAccounts().map((x) => (x.id === cur.id ? { ...x, name: n.slice(0, 40) } : x)));
+      } else if (v === '+remove' && cur) {
+        if (w.confirm('Remove the account "' + cur.name + '" from this list? (The account itself is not touched.)')) {
+          GM_setValue('accounts', getAccounts().filter((x) => x.id !== cur.id));
+          GM_setValue('account', '');
+        }
+      } else if (!v.startsWith('+')) GM_setValue('account', v);
+      refreshAccountSelects();
+    });
+    accountSelects.add(sel);
+    fillAccountSelect(sel);
+    return sel;
+  }
 
   GM_registerMenuCommand('Account: check which login is used', () => {
-    if (savedToken()) alert('Using the Persistent API Token you pasted.\n(Use "Account: use my logged-in account" to stop using it.)');
+    const a = currentAccount();
+    if (a) alert('Pictures and voices use the saved account "' + a.name + '".\n(Change it in the 🔑 menu next to the picture.)');
     else if (sessionToken()) alert('Using the NovelAI account you are logged in with in this browser. No token needed.');
-    else alert('No NovelAI login found. Log in to novelai.net in this browser, or paste a Persistent API Token with "Set NovelAI API token (optional)".');
+    else alert('No NovelAI login found. Log in to novelai.net in this browser, or add an account in the 🔑 menu next to the picture.');
   });
-  GM_registerMenuCommand('Account: use my logged-in account (forget pasted token)', () => {
-    GM_setValue('token', '');
-    alert(sessionToken() ? 'OK – your logged-in NovelAI account will be used.' : 'Pasted token removed, but no NovelAI login was found in this browser. Log in to novelai.net first.');
+  GM_registerMenuCommand('Account: use my logged-in account', () => {
+    GM_setValue('account', '');
+    refreshAccountSelects();
+    alert(sessionToken() ? 'OK – your logged-in NovelAI account will be used.' : 'No NovelAI login was found in this browser. Log in to novelai.net first.');
   });
   GM_registerMenuCommand('Visual novel: letter-by-letter text on/off', () => {
     GM_setValue('vnTypewriter', GM_getValue('vnTypewriter', false) !== true);
@@ -141,13 +257,10 @@
   GM_registerMenuCommand('Open the visual novel window', () => {
     try { openVnWindow(null); } catch (e) { alert('Open NovelAI with an illustration first.'); }
   });
-  GM_registerMenuCommand('Set NovelAI API token (optional)', () => {
-    const v = prompt(
-      'Optional: paste a Persistent API Token\n(NovelAI → User Settings → Account → Get Persistent API Token).\n' +
-      'Leave empty to keep using your logged-in account.',
-      ''
-    );
-    if (v && v.trim()) { GM_setValue('token', v.trim()); alert('Token saved – it will be used instead of your logged-in account.'); }
+  GM_registerMenuCommand('Account: add another NovelAI account (API token)', () => {
+    const acc = addAccountFlow(window);
+    refreshAccountSelects();
+    if (acc) alert('Saved – "' + acc.name + '" is now used for pictures. Switch accounts in the 🔑 menu next to the picture.');
   });
 
   // ---------------------------------------------------------------
@@ -247,7 +360,7 @@
           try { msg = new TextDecoder().decode(res.response); } catch (e) { /* ignore */ }
           if (res.status === 401 || res.status === 403) {
             reject(new Error(savedToken()
-              ? 'NovelAI rejected the pasted API token – paste a new one or use "Account: use my logged-in account" in the Violentmonkey menu.'
+              ? 'NovelAI did not accept the account "' + accountName() + '" – its token may be old: remove it in the 🔑 menu and add it again, or pick another account.'
               : 'NovelAI did not accept your login – reload novelai.net (log in again if needed) and press Regenerate.'));
             return;
           }
@@ -288,7 +401,7 @@
   async function generate(id, data, sceneId) {
     if (jobs.get(id) && jobs.get(id).state === 'loading') return;
     if (!authToken()) {
-      jobs.set(id, { state: 'error', msg: 'No NovelAI login found – log in to novelai.net in this browser (or paste an API token in the Violentmonkey menu), then press Regenerate.' });
+      jobs.set(id, { state: 'error', msg: 'No NovelAI login found – log in to novelai.net in this browser (or add an account in the 🔑 menu), then press Regenerate.' });
       renderAll();
       return;
     }
@@ -317,6 +430,9 @@
     .nai-il-viewer img{max-width:100%;max-height:55vh;object-fit:contain;display:block;cursor:zoom-in}
     .nai-il-viewer .nai-il-msg{padding:24px;text-align:center;opacity:.8;white-space:pre-wrap}
     .nai-il-viewer .nai-il-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+    select.nai-il-acct{max-width:260px;padding:5px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.2);
+      background:#24243a;color:#eee;font:12px sans-serif;cursor:pointer}
+    .nai-il-tools select.nai-il-acct{width:100%;max-width:none;padding:7px 8px;font-size:13px}
     .nai-il-viewer .nai-il-bar button{padding:5px 9px;border-radius:6px;border:1px solid rgba(255,255,255,.2);
       background:rgba(255,255,255,.08);color:inherit;cursor:pointer;font:12px sans-serif}
     .nai-il-viewer .nai-il-bar button:disabled{opacity:.35;cursor:default}
@@ -637,6 +753,7 @@
       a.download = 'illustration-' + id + '.png';
       a.click();
     }, !url));
+    bar.appendChild(accountSelect());
     bar.appendChild(button('🔄 Regenerate', 'Make a new version with the same prompt', () => {
       if (!data) return;
       const newId = Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36).padStart(2, '0');
@@ -1221,6 +1338,7 @@
       tools.appendChild(b);
     };
     add('📚 Scenes', 'Every story generation so far, with its text and picture – go back, replay, edit the text or redraw', () => openScenesCard());
+    tools.appendChild(accountSelect());
     if (inWindow) {
       add('⛶ Full screen', 'Fill the whole screen (Esc leaves full screen)', () => {
         const d = win.document;
