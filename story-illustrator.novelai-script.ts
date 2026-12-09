@@ -86,6 +86,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-paragraphs': 3,
   'il-readSince': true,
   'il-fixTurn': true,
+  'il-aiThink': false,
   'il-noExtras': true,
   'il-maxChars': 1500,
   'il-imageModel': 'nai-diffusion-4-5-full',
@@ -441,6 +442,20 @@ const CHARACTER_FORMAT =
   'Character: <tags for ONE character: start with girl / boy / other, then physical appearance ' +
   '(body, hair, eyes, species features, clothing), then pose, action and expression>\n' +
   '(one "Character:" line per character visible in the image, at most MAX characters)';
+
+// Every AI call of this script goes through here. GLM normally "thinks" before answering; that thinking
+// costs the script's AI budget (2048 output tokens per 4 minutes) and can cut answers short, so – like
+// NovelAI's own story generations – /nothink is added to the request unless thinking is switched on.
+async function glmGenerate(messages: any[], params: any, callback?: any, behaviour?: any): Promise<any> {
+  let msgs = messages;
+  if ((await api.v1.storage.getOrDefault('il-aiThink', false)) !== true) {
+    msgs = messages.map((m) => ({ ...m }));
+    let last = -1;
+    for (let k = msgs.length - 1; k >= 0; k--) if (msgs[k].role === 'user') { last = k; break; }
+    if (last >= 0 && !/\/nothink\s*$/.test(String(msgs[last].content))) msgs[last].content = String(msgs[last].content) + '\n/nothink';
+  }
+  return api.v1.generate(msgs as any, params, callback, behaviour);
+}
 
 async function buildPrompt(story: string): Promise<string> {
   await aiFillSceneAndActions(story);
@@ -846,7 +861,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
       (guide ? '\nGuide ' + (k + 1) + ': <extra appearance tags ' + names[k] + ' needs so the image follows the GUIDELINES ' +
         '(e.g. body type), or none>' : '')
     ).join('\n');
-  const response = await api.v1.generate(
+  const response = await glmGenerate(
     [
       { role: 'system', content: PER_CHARACTER_SYSTEM },
       { role: 'user', content: userMsg },
@@ -1091,7 +1106,7 @@ async function appearanceFor(c: LoreEntry): Promise<string> {
   if ((await setting('il-engine')) === 'none') return source.replace(/\s+/g, ' ').slice(0, 300);
   await status('Reading ' + c.name + '’s look from the lorebook…');
   try {
-    const response = await api.v1.generate(
+    const response = await glmGenerate(
       [
         { role: 'system', content:
           'Convert the character description into image-generator tags. Answer in EXACTLY two lines:\n' +
@@ -1383,7 +1398,7 @@ async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Pro
     '(one "Present:" line per known character in the scene)\n' +
     'New: <name or short label> | <appearance tags starting with 1girl / 1boy / 1other, then body, hair, eyes – NO clothing> | <outfit tags>\n' +
     '(one "New:" line per present character who is NOT in the known list; at most ' + max + ' characters in total)';
-  const response = await api.v1.generate(
+  const response = await glmGenerate(
     [
       { role: 'system', content: 'You identify where a story scene takes place and which characters are physically present, and what they wear.' },
       { role: 'user', content: userMsg },
@@ -1442,7 +1457,7 @@ async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Pro
 
 async function detectLocation(story: string): Promise<string> {
   const lq = await locationQuestion();
-  const response = await api.v1.generate(
+  const response = await glmGenerate(
     [
       { role: 'system', content: 'You identify where a story scene takes place.' },
       { role: 'user', content: lq.intro + 'Passage:\n"""\n' + story + '\n"""\n\nAnswer with ONLY this line:\n' + lq.line },
@@ -1896,7 +1911,7 @@ async function generateOutfit(i: number, hintIn?: string) {
     const personality = personalityOf(lore);
     const location = String((await setting('il-location')) || '').trim();
     const guide = await guidelinesFor(recent + '\n' + who + '\n' + location);
-    const response = await api.v1.generate(
+    const response = await glmGenerate(
       [
         { role: 'system', content:
           'You are a costume designer for anime-style illustrations made with NovelAI image models. ' +
@@ -2206,7 +2221,7 @@ async function describeForLorebook(name: string, story: string, look: string, ou
   const fallback = { personality: '', appearance: '' };
   if ((await setting('il-engine')) === 'none') return fallback;
   try {
-    const response = await api.v1.generate(
+    const response = await glmGenerate(
       [
         { role: 'system', content:
           'You write entries for a NovelAI Lorebook. Write concise, concrete prose in third person, present tense. ' +
@@ -2589,7 +2604,7 @@ async function tagVnLines(text: string, names: string[]): Promise<VnLine[]> {
     return names.find((n) => sameName(n, v)) || names.find((n) => v.toLowerCase().includes(n.toLowerCase())) || '';
   };
   try {
-    const response = await api.v1.generate(
+    const response = await glmGenerate(
       [
         { role: 'system', content:
           'You label the lines of a story for a visual novel. Answer in short codes, one row per line, nothing else:\n' +
@@ -2802,7 +2817,7 @@ async function fixTurnText(text: string, mode: string): Promise<string> {
   if (text.length < 2) return text;
   try {
     await status('✏️ Checking spelling and grammar…');
-    const response = await api.v1.generate(
+    const response = await glmGenerate(
       [
         { role: 'system', content:
           'You are a proofreader. Correct ONLY spelling, grammar, punctuation and capitalization in the text. ' +
@@ -3164,6 +3179,7 @@ function buildPanelContent(): any[] {
   heading('Display & automation'),
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
+  ...check('🧠 Let the AI think before answering (better on hard scenes, but uses much more of the script’s AI budget)', 'il-aiThink'),
   ...check('🎭 Layered view (optional) – backgrounds + character sprites made automatically, instead of the standard scene view', 'il-vnLayers'),
   ...num('…only every N generations (1 = every time)', 'il-autoEvery'),
   note('Automatic mode detects the scene, builds the prompt and generates the image by itself. ' +
