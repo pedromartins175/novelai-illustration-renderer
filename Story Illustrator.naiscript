@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796784901245
-version: 2.8.0
+updatedAt: 1796785119594
+version: 2.8.1
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -97,7 +97,6 @@ const DEFAULTS: { [k: string]: any } = {
   'il-paragraphs': 3,
   'il-readSince': true,
   'il-fixTurn': true,
-  'il-multiScene': true,
   'il-noExtras': true,
   'il-maxChars': 1500,
   'il-imageModel': 'nai-diffusion-4-5-full',
@@ -634,7 +633,6 @@ async function composeFinalPrompt(): Promise<string> {
 
   const text = formatPromptText(base, charPrompts);
   await api.v1.storage.set('il-lastPrompt', text);
-  await syncSceneFromFields(text);
   try { await api.v1.ui.updateParts([{ id: 'il-final', text: finalMarkdown(text) } as any]); } catch (_) { /* window closed */ }
   try { await api.v1.ui.updateParts([{ id: 'il-cast-data', text: await castLine() } as any]); } catch (_) { /* window closed */ }
   return text;
@@ -984,7 +982,7 @@ async function fixAndRedraw(noteIn?: string, rememberIn?: boolean) {
     await api.v1.storage.set('il-fixNote', '');
     const prompt = (await composeFinalPrompt()).trim();
     if (!prompt) throw new Error('The prompt is empty.');
-    currentLine = (await pictureRequest(prompt)).line;
+    currentLine = await requestLine(prompt);
     await status('👎 Redrawing with your correction' + (remember ? ' (saved as a world guideline)' : '') + '…');
     await renderReviewWindow(true);
   });
@@ -2336,7 +2334,6 @@ async function reviewContent(): Promise<any[]> {
     live('textInput', 'il-location'),
     ...(await locationPresetParts()),
     ...check('Detect the location automatically', 'il-autoLocation'),
-    ...(await sceneParts()),
     ...(await beatParts()),
     ...(await shotParts()),
     heading('Scene (Base Prompt details)'),
@@ -2391,15 +2388,14 @@ async function reviewContent(): Promise<any[]> {
       { type: 'button', text: '🔍 Re-detect from story', callback: () => { redetect(); } },
     ],
   });
-  const scenesNow = await sceneSet();
   parts.push(
-    heading('Final prompt (updates automatically)' + (scenesNow ? ' – scene ' + (scenesNow.cur + 1) + ' of ' + scenesNow.scenes.length : '')),
+    heading('Final prompt (updates automatically)'),
     { type: 'text', id: 'il-final', text: finalMarkdown(finalText), markdown: true, noTemplate: true },
     {
       type: 'row',
       content: [
         { type: 'button', text: '🤖 Rewrite scene & actions with AI', callback: () => { regeneratePrompt(); } },
-        { type: 'button', text: scenesNow ? '🎨 Generate all ' + scenesNow.scenes.length + ' scenes' : '🎨 Generate image', callback: () => { generateImage(); } },
+        { type: 'button', text: '🎨 Generate image', callback: () => { generateImage(); } },
       ],
     },
     ...fixParts(),
@@ -2463,12 +2459,12 @@ async function negativeForImage(characterCount: number): Promise<string> {
   return mergeTags([neg, extra]);
 }
 
-async function requestPayload(prompt: string, xsIn?: (number | null)[], tIn?: string): Promise<any> {
+async function requestLine(prompt: string): Promise<string> {
   const seedText = String(await setting('il-seed')).trim();
   const size = await imageSize();
   const parsed = parsePromptText(prompt);
-  let xs: (number | null)[] = xsIn || [];
-  if (!xsIn) { try { xs = JSON.parse(String((await setting('il-lastPositions')) || '[]')); } catch (_) { xs = []; } }
+  let xs: (number | null)[] = [];
+  try { xs = JSON.parse(String((await setting('il-lastPositions')) || '[]')); } catch (_) { xs = []; }
   const chars = parsed.chars.map((c, k) => (xs.length === parsed.chars.length && typeof xs[k] === 'number' ? { ...c, x: xs[k], y: 0.5 } : c));
   const payload = {
     p: parsed.base,
@@ -2483,31 +2479,9 @@ async function requestPayload(prompt: string, xsIn?: (number | null)[], tIn?: st
     sa: String(await setting('il-sampler')).trim(),
     q: !!(await setting('il-qualityToggle')),
     s: seedText ? Number(seedText) : null,
-    t: tIn !== undefined ? tIn : lastNewText || lastStoryText || (await readStory()), // story text for the visual-novel text box
+    t: lastNewText || lastStoryText || (await readStory()), // story text for the visual-novel text box
   };
-  return payload;
-}
-
-async function requestLine(prompt: string): Promise<string> {
-  return REQUEST_PREFIX + newId() + ']] ' + JSON.stringify(await requestPayload(prompt));
-}
-
-// 📚 One request with every scene; the Violentmonkey renderer makes the pictures in order.
-async function scenesRequestLine(set: SceneSet): Promise<string> {
-  const scenes = [];
-  for (const sc of set.scenes) scenes.push(await requestPayload(sc.prompt, sc.xs, sc.text));
-  return REQUEST_PREFIX + newId() + ']] ' + JSON.stringify({ scenes });
-}
-
-// The picture request for what is in the panel now: all scenes when the text has several, else one picture.
-async function pictureRequest(prompt: string): Promise<{ line: string; count: number }> {
-  const set = await sceneSet();
-  if (set) {
-    const line = await scenesRequestLine(set);
-    await presetSetValue('il-scenes', { ...set, active: false }); // done – the next picture starts fresh
-    return { line, count: set.scenes.length };
-  }
-  return { line: await requestLine(prompt), count: 1 };
+  return REQUEST_PREFIX + newId() + ']] ' + JSON.stringify(payload);
 }
 
 async function openGallery() {
@@ -2708,24 +2682,7 @@ async function vnUpdate(manual: boolean) {
       });
     }
     await status('🎭 Reading who speaks and how they feel…');
-    const lines: (VnLine & { sc?: number })[] = await tagVnLines(text, chars.map((c) => c.n));
-    // 📚 a background per scene: where each scene starts, and its place (the last one uses the detected location)
-    let scenes: { loc: string; bg: string }[] | undefined;
-    if (!(await sceneLocked())) {
-      const parts = await splitScenes(text);
-      if (parts.length > 1) {
-        scenes = parts.map((pt, k) => {
-          const loc = k === parts.length - 1 ? location : cleanTags(stripEmphasis(pt.place)) || location;
-          return { loc, bg: mergeTags([prefix, loc, 'scenery, no humans, wide shot, detailed background', suffix]) };
-        });
-        let at = 0;
-        parts.forEach((pt, k) => {
-          const count = splitVnLines(pt.text).length;
-          for (let j = 0; j < count && at < lines.length; j++, at++) lines[at].sc = k;
-        });
-        for (; at < lines.length; at++) lines[at].sc = parts.length - 1;
-      }
-    }
+    const lines = await tagVnLines(text, chars.map((c) => c.n));
     const data = {
       id: newId(),
       loc: location,
@@ -2744,7 +2701,6 @@ async function vnUpdate(manual: boolean) {
       },
       chars,
       lines,
-      scenes,
       t: text,
     };
     await presetSetValue('il-vnData', data);
@@ -2781,180 +2737,10 @@ async function vnParts(): Promise<any[]> {
 }
 
 // 🎨 Illustrate: detect location + characters, write the prompt, open it for review.
-// ---------------------------------------------------------------
-// 📚 Scenes: when the new text moves to another place or time, each scene gets its own picture
-// (at most 3). The AI reads the paragraphs and says where new scenes start; then location,
-// characters, actions and camera are worked out per scene and all pictures are made in order.
-// ---------------------------------------------------------------
-const MAX_SCENES = 3;
-const EARLIER_LABEL = '[EARLIER – already illustrated, only for context]';
-const NEW_LABEL = '[NEW SINCE THE LAST IMAGE – illustrate this]';
-type SceneSnap = { [key: string]: any };
-type SceneInfo = { place: string; text: string; prompt: string; xs: (number | null)[]; snap: SceneSnap };
-type SceneSet = { scenes: SceneInfo[]; cur: number; active: boolean; source: string };
-
-async function multiSceneOn(): Promise<boolean> {
-  return (await api.v1.storage.getOrDefault('il-multiScene', true)) !== false;
-}
-
-// Asks the AI where new scenes start. Returns 1 to 3 parts of the new text, with their place.
-async function splitScenes(fresh: string): Promise<{ text: string; place: string }[]> {
-  const one = [{ text: fresh, place: '' }];
-  const paras = String(fresh || '').split(/\n+/).map((p) => p.trim()).filter(Boolean);
-  if (paras.length < 2 || !(await multiSceneOn()) || (await setting('il-engine')) === 'none') return one;
-  try {
-    const numbered = paras.slice(0, 40).map((p, k) => 'P' + (k + 1) + ': ' + (p.length > 280 ? p.slice(0, 280) + '…' : p)).join('\n');
-    const response = await api.v1.generate(
-      [
-        { role: 'system', content:
-          'You split story text into scenes for illustrations. A NEW scene starts only with a clear change: the place ' +
-          'changes, time jumps (the next morning, hours later), or the story cuts to other characters somewhere else. ' +
-          'Most passages are ONE scene – people talking, fighting or moving around inside the same place stay one scene. ' +
-          'At most ' + MAX_SCENES + ' scenes. Answer exactly, nothing else:\n' +
-          'Scene 1: P1 | <place, 2-5 words>\nScene 2: P<first paragraph of scene 2> | <place>\n(one line per scene)' },
-        { role: 'user', content: numbered },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.1, max_tokens: 250 } as any,
-      undefined,
-      'background'
-    );
-    const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const starts: { at: number; place: string }[] = [];
-    for (const line of raw.split(/\r?\n/)) {
-      const m = /^\s*\**scene\s*\d+\**\s*:\s*p?\s*(\d+)\s*(?:\|\s*(.*))?$/i.exec(line);
-      if (!m) continue;
-      const at = Number(m[1]) - 1;
-      if (at < 0 || at >= paras.length || (starts.length && at <= starts[starts.length - 1].at)) continue;
-      starts.push({ at: starts.length ? at : 0, place: String(m[2] || '').trim() });
-      if (starts.length >= MAX_SCENES) break;
-    }
-    if (starts.length < 2) return [{ text: fresh, place: starts[0] ? starts[0].place : '' }];
-    return starts.map((s, k) => ({
-      text: paras.slice(s.at, k + 1 < starts.length ? starts[k + 1].at : paras.length).join('\n'),
-      place: s.place,
-    }));
-  } catch (e) {
-    logError('splitting the text into scenes', e);
-    return one;
-  }
-}
-
-// What one scene's AI steps see: everything before it as context, the scene itself as NEW.
-function sceneStory(story: string, scenes: { text: string }[], k: number): string {
-  let earlier = '';
-  if (story.includes(NEW_LABEL)) earlier = story.slice(0, story.indexOf(NEW_LABEL)).replace(EARLIER_LABEL, '').trim();
-  const before = [earlier, ...scenes.slice(0, k).map((s) => s.text)].filter(Boolean).join('\n');
-  const ctx = before.length > 1200 ? before.slice(before.length - 1200) : before;
-  return (ctx ? EARLIER_LABEL + '\n' + ctx + '\n\n' + NEW_LABEL + '\n' : '') + scenes[k].text;
-}
-
-// The fields of the panel for one scene, so switching scenes needs no AI.
-const SLOT_FIELDS = ['name', 'prompt', 'outfit', 'action', 'interaction', 'target', 'extra', 'append', 'uc', 'auto', 'doing', 'pos', 'inshot'];
-const SCENE_KEYS = ['il-location', 'il-scene', 'il-camera', 'il-composition', 'il-shot', 'il-slotCount'];
-async function snapFields(): Promise<SceneSnap> {
-  const snap: SceneSnap = {};
-  for (const k of SCENE_KEYS) snap[k] = await api.v1.storage.getOrDefault(k, null);
-  const n = await slotCount();
-  for (let i = 0; i < n; i++) for (const f of SLOT_FIELDS) snap[sk(i, f)] = await api.v1.storage.getOrDefault(sk(i, f), null);
-  return snap;
-}
-async function restoreFields(snap: SceneSnap) {
-  for (const [k, v] of Object.entries(snap)) if (v !== null && v !== undefined) await api.v1.storage.set(k, v);
-}
-
-async function sceneSet(): Promise<SceneSet | null> {
-  const s: SceneSet | null = await presetGetValue('il-scenes', null);
-  return s && s.active && Array.isArray(s.scenes) && s.scenes.length > 1 ? s : null;
-}
-
-// Waits for the script's AI budget before a big step (NovelAI gives scripts 2048 output tokens per 4 minutes).
-async function budgetWait(tokens: number, what: string) {
-  try {
-    const script: any = (api.v1 as any).script;
-    if (!script || typeof script.getAllowedOutput !== 'function') return;
-    const left = await script.getAllowedOutput();
-    if (left >= tokens) return;
-    let secs = 0;
-    try { secs = Math.ceil((await script.getTimeUntilAllowedOutput(tokens)) / 1000); } catch (_) { /* unknown */ }
-    await status('⏳ Waiting for the AI budget before ' + what + (secs > 0 ? ' (about ' + Math.ceil(secs / 60) + ' min)' : '') +
-      ' – NovelAI lets scripts write a limited amount every 4 minutes. Clicking anything in this panel helps it refill.');
-    await Promise.race([script.waitForAllowedOutput(tokens), new Promise((r) => setTimeout(r, 6 * 60 * 1000))]);
-  } catch (_) { /* no budget API – just go on */ }
-}
-
-// Works out every scene of the new text. Returns false when it is just one scene (normal flow).
-async function buildScenes(story: string): Promise<boolean> {
-  const fresh = (lastNewText || story).trim();
-  const parts = await splitScenes(fresh);
-  if (parts.length < 2) { await presetSetValue('il-scenes', null); return false; }
-  const scenes: SceneInfo[] = [];
-  for (let k = 0; k < parts.length; k++) {
-    if (k > 0) await budgetWait(1300, 'scene ' + (k + 1) + ' of ' + parts.length);
-    await status('📚 Scene ' + (k + 1) + ' of ' + parts.length + (parts[k].place ? ' – ' + parts[k].place : '') + '…');
-    lastNewText = parts[k].text;
-    await detectAndBuild(sceneStory(story, parts, k));
-    const prompt = await composeFinalPrompt();
-    let xs: (number | null)[] = [];
-    try { xs = JSON.parse(String((await setting('il-lastPositions')) || '[]')); } catch (_) { xs = []; }
-    scenes.push({ place: parts[k].place || String((await setting('il-location')) || ''), text: parts[k].text, prompt, xs, snap: await snapFields() });
-  }
-  lastNewText = fresh;
-  await presetSetValue('il-scenes', { scenes, cur: scenes.length - 1, active: true, source: fresh } as SceneSet);
-  await status('📚 ' + scenes.length + ' scenes found – one picture each. The fields show scene ' + scenes.length + '.');
-  return true;
-}
-
-// Keeps the open scene's prompt up to date while the fields are edited.
-async function syncSceneFromFields(prompt: string) {
-  const set = await sceneSet();
-  if (!set) return;
-  const cur = set.scenes[set.cur];
-  if (!cur) return;
-  cur.prompt = prompt;
-  try { cur.xs = JSON.parse(String((await setting('il-lastPositions')) || '[]')); } catch (_) { /* keep */ }
-  await presetSetValue('il-scenes', set);
-}
-
-async function openScene(k: number) {
-  const set = await sceneSet();
-  if (!set || !set.scenes[k] || k === set.cur) return;
-  set.scenes[set.cur].snap = await snapFields();
-  await restoreFields(set.scenes[k].snap);
-  set.cur = k;
-  await presetSetValue('il-scenes', set);
-  await composeFinalPrompt();
-  await status('📚 Showing scene ' + (k + 1) + (set.scenes[k].place ? ' – ' + set.scenes[k].place : '') + '. Edits here change this scene only.');
-  await refreshReviewWindow();
-}
-
-async function oneSceneOnly() {
-  const set = await sceneSet();
-  if (!set) return;
-  await presetSetValue('il-scenes', { ...set, active: false });
-  await status('📄 Treated as one scene – the picture uses the fields below.');
-  await refreshReviewWindow();
-}
-
-async function sceneParts(): Promise<any[]> {
-  const set = await sceneSet();
-  if (!set) return [];
-  return [
-    heading('📚 Scenes (' + set.scenes.length + ')'),
-    note('This text has ' + set.scenes.length + ' scenes – one picture each, shown in order in the visual novel. ' +
-      'The fields below belong to the ✓ scene; click another scene to see and edit it.'),
-    ...set.scenes.map((sc, k) => ({
-      type: 'button',
-      text: (k === set.cur ? '✓ ' : '') + (k + 1) + ' · ' + (sc.place || 'scene ' + (k + 1)) + ' – “' + sc.text.replace(/\s+/g, ' ').slice(0, 50) + '…”',
-      callback: () => { openScene(k); },
-    })),
-    { type: 'button', text: '📄 Treat it as one scene', callback: () => { oneSceneOnly(); } },
-  ];
-}
-
 async function illustrate() {
   await runBusy(async () => {
     const story = await storyOrThrow();
-    if (!(await buildScenes(story))) await detectAndBuild(story);
+    await detectAndBuild(story);
     if (await setting('il-skipReview')) {
       busy = false;
       await generateImage();
@@ -3185,10 +2971,9 @@ async function generateImage() {
   await runBusy(async () => {
     const prompt = (await composeFinalPrompt()).trim();
     if (!prompt) throw new Error('The prompt is empty – fill in the fields first.');
-    const req = await pictureRequest(prompt);
-    currentLine = req.line;
+    currentLine = await requestLine(prompt);
     await markImageMade();
-    await status(req.count > 1 ? '📚 Generating ' + req.count + ' pictures, one per scene…' : 'Generating the image…');
+    await status('Generating the image…');
     await renderReviewWindow(true);
   });
 }
@@ -3390,7 +3175,6 @@ function buildPanelContent(): any[] {
   heading('Display & automation'),
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
-  ...check('📚 One picture per scene (up to 3) when the new text changes place or time', 'il-multiScene'),
   ...check('🎭 Layered view (optional) – backgrounds + character sprites made automatically, instead of the standard scene view', 'il-vnLayers'),
   ...num('…only every N generations (1 = every time)', 'il-autoEvery'),
   note('Automatic mode detects the scene, builds the prompt and generates the image by itself. ' +
@@ -3493,7 +3277,7 @@ async function autoIllustrate() {
     lastStoryText = story;
     await runBusy(async () => {
       await status('New story text – illustrating automatically…');
-      if (!(await buildScenes(story))) await detectAndBuild(story);
+      await detectAndBuild(story);
     });
     await generateImage();
   } catch (e) {
