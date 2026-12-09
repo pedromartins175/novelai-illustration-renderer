@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.8.0
+// @version      4.9.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -300,6 +300,42 @@
     renderAll();
   }
 
+  // 📚 One picture per scene, in story order. Each keeps its own scene text for the visual novel.
+  async function generateScenes(batch, scenes) {
+    const n = scenes.length;
+    scenes.forEach((_, k) => jobs.set(batch + 's' + (k + 1), { state: 'loading' })); // all show as on the way
+    renderAll();
+    markShownText();
+    for (let k = 0; k < n; k++) {
+      const id = batch + 's' + (k + 1);
+      jobs.delete(id);
+      await generate(id, { ...scenes[k], t: scenes[k].t || '', batch, bi: k, bn: n });
+    }
+  }
+  // The next scene's picture of the same batch (it may still be on its way).
+  function nextSceneId(entry) {
+    const d = entry && entry.data;
+    if (!d || !d.batch || !(d.bi + 1 < d.bn)) return null;
+    return d.batch + 's' + (d.bi + 2);
+  }
+  function goToScene(v, id) {
+    if (!v || !id) return false;
+    v.dataset.current = id;
+    renderViewer(v);
+    if (lb && (!lb.viewer || lb.viewer === v)) renderLightbox();
+    return true;
+  }
+  // End of a scene's text: on to the next scene, else continue the story as usual.
+  function finishFor(v, entry) {
+    const next = nextSceneId(entry);
+    if (next) {
+      const fn = () => goToScene(v, next);
+      fn._next = true;
+      return fn;
+    }
+    return vnContinue() ? continueStory : null;
+  }
+
   // ---------------------------------------------------------------
   // Viewer inside the NovelAI "🎨 Illustration" window
   // ---------------------------------------------------------------
@@ -547,7 +583,8 @@
       const vt = entry ? vnTextFor(entry) : data && data.t;
       if (vt && vnEnabled()) {
         const old = v.querySelector('.nai-il-vn');
-        frame.appendChild(old && old._sig === vnSig(vt) ? old : makeVnBox(vt, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn,
+        const fin = finishFor(v, entry);
+        frame.appendChild(old && old._sig === vnSig(vt) ? old : makeVnBox(vt, VN_PAGE_CHARS, fin, fin && fin._next ? null : turn,
           (newText) => editStoryText(v, id, vt, newText)));
       }
       stage.appendChild(frame);
@@ -736,6 +773,15 @@
   // Text for a picture's visual-novel box: the latest generation if it came after the picture.
   function vnTextFor(entry) {
     const own = entry && entry.data ? entry.data.t || '' : '';
+    if (entry && entry.data && entry.data.batch) { // 📚 a scene picture: its own scene's text…
+      const gen = GM_getValue('vnGen', null);
+      const h = getHistory();
+      const newest = h[h.length - 1];
+      const lastOfBatch = newest && newest.data && newest.data.batch === entry.data.batch;
+      // …unless the story has moved on since the last scene was drawn (then the newest text, on the last scene)
+      if (gen && gen.t && lastOfBatch && entry.data.bi === entry.data.bn - 1 && gen.at > newest.t) return gen.t;
+      return own;
+    }
     if (vnSource() !== 'since') return own;
     const h = getHistory();
     const newest = h[h.length - 1];
@@ -995,6 +1041,7 @@
       const last = page === pages.length - 1;
       tag.innerHTML = !done() ? ''
         : (last && turn ? (page + 1) + ' / ' + pages.length + ' · click for your turn <b>✍️</b>'
+        : last && onFinished && onFinished._next ? (page + 1) + ' / ' + pages.length + ' · click for the next scene <b>▶▶</b>'
         : last && onFinished ? (page + 1) + ' / ' + pages.length + ' · click to continue the story <b>▶</b>'
           : (page + 1) + ' / ' + pages.length + ' <b>▼</b>');
     };
@@ -1018,6 +1065,7 @@
       if (box.classList.contains('nai-il-vn-turn') || box.classList.contains('nai-il-vn-editing')) return;
       if (!done()) { clearInterval(timer); shown = pages[page].length; paint(); return; }
       if (page === pages.length - 1 && turn) { showTurnForm(box, body, tag, turn); return; }
+      if (page === pages.length - 1 && onFinished && onFinished._next) { onFinished(); return; }
       if (page === pages.length - 1 && onFinished) {
         if (onFinished()) {
           body.textContent = '⏳ The story continues…';
@@ -2012,6 +2060,11 @@
     const req = { ...vn.gp, st: vnSteps(vn.gp), p: vn.bg, c: [], n: vn.bgNeg || '', w, h, s: seedFor('bg|' + vn.loc) };
     return { key: 'bg|' + hashStr(JSON.stringify([req.m, req.p, req.n])), kind: 'bg', req, label: 'background: ' + vn.loc };
   }
+  // 📚 the scene a line belongs to (its own background), when the text has several scenes
+  function sceneOf(vn, line) {
+    const sc = vn.scenes && line && typeof line.sc === 'number' ? vn.scenes[line.sc] : null;
+    return sc ? { ...vn, bg: sc.bg, loc: sc.loc } : vn;
+  }
   function spriteJob(vn, ch, emotionIn) {
     const emotion = vnEmotion(emotionIn);
     const emo = (vn.emo && vn.emo[emotion]) || '';
@@ -2224,7 +2277,10 @@
 
   // Make sure everything this scene needs is (being) made.
   function prepareVn(vn) {
-    if (vnAutoBg()) enqueue(bgJob(vn), 0);
+    if (vnAutoBg()) {
+      if (Array.isArray(vn.scenes) && vn.scenes.length) vn.scenes.forEach((sc, k) => enqueue(bgJob({ ...vn, bg: sc.bg, loc: sc.loc }), k === 0 ? 0 : 1));
+      else enqueue(bgJob(vn), 0);
+    }
     if (!vnAutoSprites()) return;
     for (const ch of vn.chars || []) enqueue(spriteJob(vn, ch, 'neutral'), 0);
     if (!vnPrefetch()) return;
@@ -2297,8 +2353,8 @@
       lb.link.download = 'illustration-' + newest.id + '.png';
     }
     st.cg.classList.toggle('on', !!cgOn);
-    // background
-    const bj = bgJob(vn);
+    // background (each scene has its own when the text has several)
+    const bj = bgJob(sceneOf(vn, line));
     const bu = await assetUrl(bj.key);
     if (bu) { if (st.bg.getAttribute('src') !== bu) { st.bg.classList.remove('on'); st.bg.src = bu; } }
     else if (lb.vnLastBg && !st.bg.getAttribute('src')) st.bg.src = lb.vnLastBg; // keep the old place until the new one is ready
@@ -2306,7 +2362,17 @@
     // focus character's emotion follows the line; the others keep theirs
     if (line.f) for (const s of st.sprites) if (s.ch.n === line.f) s.emotion = line.e || 'neutral';
     const someoneSpeaks = !!line.s && st.sprites.some((s) => s.ch.n === line.s);
+    // 📚 who is in this scene: everyone who speaks or is the focus of one of its lines (all, if nobody is named)
+    let here = null;
+    if (vn.scenes && typeof line.sc === 'number') {
+      here = new Set(vn.lines.filter((l) => l.sc === line.sc).flatMap((l) => [l.s, l.f]).filter(Boolean));
+      if (!here.size) here = null;
+    }
+    const shown = st.sprites.filter((s) => !here || here.has(s.ch.n));
+    shown.forEach((s, k) => { s.box.style.left = ((k + 1) / (shown.length + 1) * 100) + '%'; });
     for (const s of st.sprites) {
+      s.box.style.display = shown.includes(s) ? '' : 'none';
+      if (!shown.includes(s)) continue;
       let url = null;
       for (const emo of [s.emotion, 'neutral']) {
         const job = spriteJob(vn, s.ch, emo);
@@ -2565,7 +2631,8 @@
     if (sig) {
       const old = lb.frame && lb.frame.querySelector('.nai-il-vn');
       const turn = vnInputMode() !== 'off' ? { mode: vnInputMode(), viewer: v, send: (t, kind) => sendTurn(v, t, kind) } : null;
-      frame.appendChild(old && old._sig === sig ? old : makeVnBox(text, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn,
+      const fin = finishFor(lb.viewer, entry);
+      frame.appendChild(old && old._sig === sig ? old : makeVnBox(text, VN_PAGE_CHARS, fin, fin && fin._next ? null : turn,
         (newText) => editStoryText(v, id, text, newText)));
     }
     if (lb.frame) lb.frame.replaceWith(frame); else lb.center.insertBefore(frame, lb.center.firstChild);
@@ -2742,6 +2809,15 @@
       let data = null;
       try { data = JSON.parse(match[3]); } catch (e) { /* ignore */ }
       v._requestData = data;
+      // 📚 several scenes in one request: one picture each, made in order; the viewer starts at scene 1
+      if (data && Array.isArray(data.scenes) && data.scenes.length) {
+        const ids = data.scenes.map((_, k) => match[2] + 's' + (k + 1));
+        v.dataset.current = ids[0];
+        const known = getHistory().some((e) => e.id === ids[0]);
+        if (!known && !jobs.has(ids[0])) generateScenes(match[2], data.scenes);
+        else renderViewer(v);
+        return;
+      }
       v.dataset.current = match[2];
       const known = getHistory().some((e) => e.id === match[2]);
       if (!known && data && !jobs.has(match[2])) {
