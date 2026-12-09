@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796775512441
-version: 2.4.0
+updatedAt: 1796775855142
+version: 2.5.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -97,6 +97,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-paragraphs': 3,
   'il-readSince': true,
   'il-suggestBridge': true,
+  'il-fixTurn': true,
   'il-noExtras': true,
   'il-maxChars': 1500,
   'il-imageModel': 'nai-diffusion-4-5-full',
@@ -2685,14 +2686,50 @@ function formatTurn(text: string, mode: string): string {
   return t; // story / write
 }
 
+// ✏️ Fixes spelling, grammar, punctuation and capitals of the player's text – nothing else.
+// Falls back to the original text if the AI is off, fails, or returns something that doesn't look like a correction.
+async function fixTurnText(text: string, mode: string): Promise<string> {
+  if ((await setting('il-fixTurn')) === false || (await setting('il-engine')) === 'none') return text;
+  if (text.length < 2) return text;
+  try {
+    await status('✏️ Checking spelling and grammar…');
+    const response = await api.v1.generate(
+      [
+        { role: 'system', content:
+          'You are a proofreader. Correct ONLY spelling, grammar, punctuation and capitalization in the text. ' +
+          'Keep the same language, meaning, words, person (I / you / he / she), tense, tone, names, slang and swearing. ' +
+          'Do not add, remove, explain or rephrase anything else, and do not make it sound more formal. ' +
+          (mode === 'do' ? 'It is an action the player takes; if it has no subject (e.g. "open the door"), keep it without one. ' : '') +
+          (mode === 'say' ? 'It is something the player says aloud; return only the spoken words, without quotation marks. ' : '') +
+          'If nothing needs fixing, return the text unchanged. Answer with the corrected text only – no quotes, no notes.' },
+        { role: 'user', content: text },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.1, max_tokens: Math.min(2000, 400 + text.length * 2) } as any,
+      undefined,
+      'background'
+    );
+    let fixed = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    fixed = fixed.replace(/^(corrected( text)?|here is[^:]*):\s*/i, '').trim();
+    if (/^["“].*["”]$/s.test(fixed) && !/^["“].*["”]$/s.test(text)) fixed = fixed.slice(1, -1).trim(); // quotes it added
+    const ratio = fixed.length / text.length;
+    if (!fixed || ratio < 0.6 || ratio > 1.6) return text; // doesn't look like a correction – keep the original
+    if (fixed !== text) await status('✏️ Fixed: "' + fixed + '"');
+    return fixed;
+  } catch (e) {
+    logError('checking spelling and grammar', e);
+    return text;
+  }
+}
+
 async function sendTurn(mode: string) {
   try {
-    const text = String((await setting('il-userInput')) || '').trim();
+    let text = String((await setting('il-userInput')) || '').trim();
     if (text) {
       if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds your text to the story.'))) {
         await status('Permission to edit the document was not granted.');
         return;
       }
+      text = await fixTurnText(text, mode);
       await api.v1.document.appendParagraph({ text: formatTurn(text, mode) } as any);
       await api.v1.storage.set('il-userInput', '');
     }
@@ -2853,6 +2890,7 @@ function turnParts(): any[] {
       ],
     },
     note('Do / Say / Story = Text Adventure style · Write = Storyteller (plain text). Empty box = just continue.'),
+    ...check('✏️ Fix spelling and grammar before adding it to the story', 'il-fixTurn'),
   ];
 }
 
