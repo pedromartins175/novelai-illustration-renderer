@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.9.1
+// @version      4.10.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -12,6 +12,7 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @connect      image.novelai.net
+// @connect      api.novelai.net
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -453,6 +454,7 @@
     .nai-il-cedit .nai-il-wardrobe-row input{flex:1;min-width:0}
     .nai-il-cedit .nai-il-wardrobe-row button{padding:5px 10px;font-size:12px;white-space:nowrap}
     .nai-il-cedit .nai-il-cedit-row{flex-wrap:wrap}
+    .nai-il-cedit input.nai-il-range{padding:0;accent-color:#f5f3c2}
     .nai-il-cedit .nai-il-cedit-hint{font:11px sans-serif;opacity:.7;line-height:1.35}
     .nai-il-cedit .nai-il-cedit-row .nai-il-cedit-msg{flex:1 1 100%;order:-1}
     .nai-il-cedit .nai-il-cedit-row .nai-il-cedit-msg:empty{display:none}
@@ -1001,6 +1003,14 @@
     const type = () => {
       clearInterval(timer);
       if (onPage) onPage(page);
+      if (ttsOn()) {
+        const at = page;
+        // wait until the box is on screen (the first page is set up before it is added)
+        setTimeout(() => {
+          if (at !== page || !box.isConnected) return;
+          ttsPage(pages[at], prepared ? prepared.meta[at] : null, box, pages[at + 1], prepared ? prepared.meta[at + 1] : null);
+        }, 0);
+      }
       if (GM_getValue('vnTypewriter', false) !== true) { shown = pages[page].length; paint(); return; } // instant (default)
       shown = 0;
       timer = setInterval(() => {
@@ -1256,6 +1266,30 @@
     costBtn.title = 'Size, steps, framing and emotions of the automatic backgrounds and sprites – to save Anlas';
     costBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAssetSettings(); });
     tools.appendChild(costBtn);
+    // 🔊 voice on/off + 🎙 settings (both views)
+    var ttsBtn = document.createElement('button');
+    ttsBtn.type = 'button';
+    const showTts = () => {
+      setBtnText(ttsBtn, ttsOn() ? '🔊 Voice: ON' : '🔇 Voice: OFF');
+      ttsBtn.title = ttsOn() ? 'Stop reading the text aloud' : 'Read the visual-novel text aloud with NovelAI voices';
+    };
+    ttsBtn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const on = !ttsOn();
+      GM_setValue('ttsOpts', { ...ttsOpt(), on });
+      if (!on) ttsStop();
+      showTts();
+      msg.textContent = on ? '🔊 Voices on – the next page is read aloud.' : '';
+    });
+    showTts();
+    tools.appendChild(ttsBtn);
+    setTimeout(() => { if (lb) lb.showTts = showTts; }, 0);
+    const voicesBtn = document.createElement('button');
+    voicesBtn.type = 'button';
+    setBtnText(voicesBtn, '🎙 Voices');
+    voicesBtn.title = 'Narrator voice, read narration or only dialogue, volume and speed';
+    voicesBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openVoiceSettings(); });
+    tools.appendChild(voicesBtn);
     var fixBtn = document.createElement('button');
     fixBtn.type = 'button';
     setBtnText(fixBtn, '👎 Wrong');
@@ -1364,6 +1398,84 @@
     lb.editor = card;
     lb.editing = editing;
     renderCast(true);
+  }
+
+  // 🎙 Voice settings: on/off, narrator voice, read narration, volume, speed.
+  function openVoiceSettings() {
+    if (!lb) return;
+    if (lb.editing && lb.editing.voices) { closeCastEditor(); return; }
+    const d = lb.doc;
+    const o = ttsOpt();
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    h.textContent = '🎙 Voices';
+    card.appendChild(h);
+    const check = (text, on) => {
+      const w = d.createElement('label');
+      w.className = 'nai-il-cedit-check';
+      const c = d.createElement('input');
+      c.type = 'checkbox'; c.checked = on;
+      const t = d.createElement('span'); t.textContent = text;
+      w.append(c, t);
+      card.appendChild(w);
+      return c;
+    };
+    const cOn = check('Read the visual-novel text aloud', o.on);
+    const cNar = check('Read the narration too (off = only dialogue in quotes)', o.readNarration);
+    const msg = d.createElement('span');
+    msg.className = 'nai-il-cedit-msg';
+    const lab = (t) => { const l = d.createElement('label'); l.textContent = t; card.appendChild(l); };
+    lab('Narrator voice – a word or name (e.g. Aini, Maria, Kayra) or a mix like seedmix:Kayra+Clio');
+    const nrow = d.createElement('div');
+    nrow.className = 'nai-il-wardrobe-row';
+    const fNar = d.createElement('input');
+    fNar.type = 'text';
+    fNar.value = o.narrator;
+    const tryN = d.createElement('button');
+    tryN.type = 'button';
+    tryN.textContent = '▶ Try';
+    tryN.addEventListener('click', (e) => { e.stopPropagation(); ttsTry(fNar.value, msg); });
+    nrow.append(fNar, tryN);
+    card.appendChild(nrow);
+    const slider = (label, value, min, max, step) => {
+      lab(label);
+      const r = d.createElement('input');
+      r.type = 'range'; r.min = min; r.max = max; r.step = step; r.value = value;
+      r.className = 'nai-il-range';
+      card.appendChild(r);
+      return r;
+    };
+    const fVol = slider('Volume', o.volume, 0, 1, 0.05);
+    const fSpeed = slider('Speed', o.speed, 0.5, 2, 0.05);
+    const hint = d.createElement('div');
+    hint.className = 'nai-il-cedit-hint';
+    hint.textContent = 'Characters speak with their own name as voice unless you set one in their 👥 card. ' +
+      'Uses NovelAI’s streamed voices (needs an active subscription); lines are saved in this browser and reused.' +
+      (ttsLastError ? ' Last problem: ' + ttsLastError : '');
+    card.appendChild(hint);
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const cancel = d.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
+    const save = d.createElement('button');
+    save.type = 'button';
+    save.className = 'primary';
+    save.textContent = '💾 Save';
+    save.addEventListener('click', (e) => {
+      e.stopPropagation();
+      GM_setValue('ttsOpts', { on: cOn.checked, narrator: voiceSeed(fNar.value) || 'Narrator', readNarration: cNar.checked,
+        volume: Number(fVol.value), speed: Number(fSpeed.value) });
+      if (!cOn.checked) ttsStop();
+      if (lb.showTts) lb.showTts();
+      msg.textContent = 'Saved ✓';
+      setTimeout(() => { if (lb && lb.editor === card) closeCastEditor(); }, 500);
+    });
+    row.append(msg, cancel, save);
+    card.appendChild(row);
+    showCard(card, { voices: true });
   }
 
   // 👎 The picture is wrong: say what, the NovelAI script rewrites the scene with that correction and redraws.
@@ -1668,6 +1780,20 @@
     const fOutfit = field('Outfit', c.o, true, 'e.g. black leather armor, red cape');
     const fAction = field('Action (pose, expression)', c.a, false, 'e.g. sitting, smiling');
     const fInter = field('Interaction (done to someone – optional)', c.x, false, 'e.g. hug, holding hands');
+    // 🔊 this character's voice (kept in this browser, by name)
+    const vl = d.createElement('label');
+    vl.textContent = 'Voice – a word or name, or seedmix:… (empty = their own name)';
+    const vrow = d.createElement('div');
+    vrow.className = 'nai-il-wardrobe-row';
+    const fVoice = d.createElement('input');
+    fVoice.type = 'text';
+    fVoice.value = ((GM_getValue('ttsVoices', null) || {})[String(c.n || '').trim().toLowerCase()]) || '';
+    fVoice.placeholder = voiceSeed(c.n) || 'e.g. Maria';
+    const vTry = d.createElement('button');
+    vTry.type = 'button';
+    vTry.textContent = '▶ Try';
+    vrow.append(fVoice, vTry);
+    card.append(vl, vrow);
     fOutfit.style.minHeight = '2.8em';
     const row = d.createElement('div');
     row.className = 'nai-il-cedit-row';
@@ -1800,6 +1926,7 @@
       e.stopPropagation();
       const edit = { i: c.i, n: fName.value.trim(), l: fLook.value.trim(), o: fOutfit.value.trim(), a: fAction.value.trim(), x: fInter.value.trim() };
       if (rememberBox.checked) edit.remember = true;
+      setVoice(edit.n || c.n, fVoice.value);
       if (!sendCastRequest(edit)) { msg.textContent = CAST_MISSING; return; }
       Object.assign(c, edit); // show it right away
       msg.textContent = 'Saved ✓';
@@ -1863,6 +1990,7 @@
       }, 1000);
     });
     lrow.appendChild(lore);
+    vTry.addEventListener('click', (e) => { e.stopPropagation(); ttsTry(fVoice.value || fName.value, msg); });
     row.append(del, msg, cancel, save);
     card.append(lrow, row);
     showCard(card, { i: c.i });
@@ -2006,6 +2134,153 @@
     return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
   }
   const seedFor = (s) => parseInt(hashStr('seed|' + s).slice(0, 8), 16) % 4294967295;
+  // ---------------------------------------------------------------
+  // 🔊 Voices: NovelAI's streamed text-to-speech (v2). Each page of the visual-novel text is read as it
+  // appears – dialogue in quotes with the speaker's voice (known in the layered view), the rest with the
+  // narrator's. A voice is a NovelAI seed: a word such as a first name, or a "seedmix:" mix. Characters use
+  // their own name unless a voice is set in their card. Lines are saved in this browser and reused.
+  // ---------------------------------------------------------------
+  const TTS_DEFAULTS = { on: false, narrator: 'Narrator', readNarration: true, volume: 1, speed: 1 };
+  const ttsOpt = () => ({ ...TTS_DEFAULTS, ...(GM_getValue('ttsOpts', null) || {}) });
+  const ttsOn = () => ttsOpt().on === true;
+  const voiceSeed = (s) => String(s || '').trim().replace(/\s+/g, ''); // seeds must not contain spaces
+  function voiceFor(name) {
+    const set = GM_getValue('ttsVoices', null) || {};
+    const own = set[String(name || '').trim().toLowerCase()];
+    return voiceSeed(own) || voiceSeed(name) || voiceSeed(ttsOpt().narrator) || 'Narrator';
+  }
+  function setVoice(name, seed) {
+    const set = GM_getValue('ttsVoices', null) || {};
+    const k = String(name || '').trim().toLowerCase();
+    if (!k) return;
+    if (voiceSeed(seed)) set[k] = voiceSeed(seed); else delete set[k];
+    GM_setValue('ttsVoices', set);
+  }
+  let ttsLastError = '';
+  const ttsAudio = new Audio();
+  let ttsToken = 0;
+  const ttsInflight = new Map();
+
+  function ttsRequest(method, text, seed) {
+    const body = { text, seed, voice: -1, opus: false, version: 'v2' };
+    const url = 'https://api.novelai.net/ai/generate-voice' + (method === 'GET'
+      ? '?' + Object.entries(body).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&') : '');
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method, url,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken() },
+        data: method === 'POST' ? JSON.stringify(body) : undefined,
+        responseType: 'arraybuffer',
+        timeout: 60000,
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300 && res.response && res.response.byteLength > 200) {
+            const type = (/content-type:\s*([^\r\n;]+)/i.exec(res.responseHeaders || '') || [])[1] || 'audio/mpeg';
+            return resolve(new Blob([res.response], { type: /audio|video|octet/.test(type) ? type : 'audio/mpeg' }));
+          }
+          let msg = '';
+          try { msg = new TextDecoder().decode(res.response).slice(0, 200); } catch (e) { /* ignore */ }
+          const err = new Error('voice ' + res.status + (msg ? ': ' + msg : ''));
+          err.status = res.status;
+          reject(err);
+        },
+        onerror: () => reject(new Error('could not reach NovelAI’s voice service')),
+        ontimeout: () => reject(new Error('the voice took too long')),
+      });
+    });
+  }
+  // One voice line, from this browser's cache or from NovelAI.
+  async function ttsLine(text, seed) {
+    const key = 'tts|' + hashStr(seed + '|v2|' + text);
+    const cached = await assetDo('readonly', (s) => s.get(key)).catch(() => null);
+    if (cached) return cached;
+    if (ttsInflight.has(key)) return ttsInflight.get(key);
+    const job = (async () => {
+      if (!authToken()) throw new Error('no NovelAI login found');
+      let blob;
+      try { blob = await ttsRequest('POST', text, seed); } catch (e) {
+        if (e.status === 401 || e.status === 402) throw e;
+        blob = await ttsRequest('GET', text, seed); // older form of the same service
+      }
+      await assetPut(key, blob).catch(() => {});
+      return blob;
+    })();
+    ttsInflight.set(key, job);
+    try { return await job; } finally { ttsInflight.delete(key); }
+  }
+
+  // A page → what to say, with whose voice: quotes = the speaker (or the narrator if unknown), the rest = narrator.
+  function ttsSegments(text, meta) {
+    const o = ttsOpt();
+    const narrator = voiceSeed(o.narrator) || 'Narrator';
+    const speaker = meta && meta.s ? voiceFor(meta.s) : narrator;
+    const out = [];
+    for (const part of String(text || '').split(/(“[^”]*”?|"[^"]*"?|«[^»]*»?)/)) {
+      if (!part || !part.trim()) continue;
+      const quoted = /^[“"«]/.test(part);
+      const said = part.replace(/^[“"«]|[”"»]$/g, '').trim();
+      if (!said || !/[\p{L}\p{N}]/u.test(said)) continue;
+      if (quoted) out.push({ text: said, seed: speaker });
+      else if (o.readNarration) out.push({ text: said.replace(/^>\s*/, ''), seed: narrator });
+    }
+    return out;
+  }
+
+  function ttsStop() {
+    ttsToken++;
+    try { ttsAudio.pause(); } catch (e) { /* ignore */ }
+  }
+
+  // Reads one page of a visual-novel box (and gets the next page ready).
+  async function ttsPage(text, meta, box, nextText, nextMeta) {
+    if (!ttsOn()) return;
+    if (lb && box && !lb.el.contains(box)) return; // only the full-screen box speaks while it is open
+    ttsStop();
+    const token = ttsToken;
+    const segs = ttsSegments(text, meta);
+    const o = ttsOpt();
+    try {
+      for (let k = 0; k < segs.length; k++) {
+        const blob = await ttsLine(segs[k].text, segs[k].seed);
+        if (token !== ttsToken || (box && !box.isConnected)) return;
+        if (k + 1 < segs.length) ttsLine(segs[k + 1].text, segs[k + 1].seed).catch(() => {});
+        else if (nextText) for (const s of ttsSegments(nextText, nextMeta)) ttsLine(s.text, s.seed).catch(() => {});
+        const url = URL.createObjectURL(blob);
+        ttsAudio.src = url;
+        ttsAudio.volume = Math.max(0, Math.min(1, Number(o.volume)));
+        ttsAudio.playbackRate = Math.max(0.5, Math.min(2, Number(o.speed) || 1));
+        await new Promise((res) => {
+          const done = () => { ttsAudio.removeEventListener('ended', done); ttsAudio.removeEventListener('error', done); res(); };
+          ttsAudio.addEventListener('ended', done);
+          ttsAudio.addEventListener('error', done);
+          ttsAudio.play().catch(done); // the browser may block sound until the first click
+        });
+        URL.revokeObjectURL(url);
+        if (token !== ttsToken) return;
+      }
+      ttsLastError = '';
+    } catch (e) {
+      ttsLastError = e.message;
+      if (lb && lb.tools) { const m = lb.tools.querySelector('.nai-il-tool-msg'); if (m) m.textContent = '🔊 ' + e.message; }
+    }
+  }
+  // Plays a short sample with a voice (for the ▶ buttons).
+  async function ttsTry(seed, msgEl) {
+    ttsStop();
+    const token = ttsToken;
+    if (msgEl) msgEl.textContent = '🔊 Making a sample…';
+    try {
+      const blob = await ttsLine('Hello! This is how I sound in your story.', voiceSeed(seed) || 'Narrator');
+      if (token !== ttsToken) return;
+      ttsAudio.src = URL.createObjectURL(blob);
+      ttsAudio.volume = Math.max(0, Math.min(1, Number(ttsOpt().volume)));
+      ttsAudio.playbackRate = Math.max(0.5, Math.min(2, Number(ttsOpt().speed) || 1));
+      await ttsAudio.play();
+      if (msgEl) msgEl.textContent = '';
+    } catch (e) {
+      if (msgEl) msgEl.textContent = '🔊 ' + e.message;
+    }
+  }
+
 
   function bgJob(vn) {
     const [w, h] = VN_SIZES.bg[vnOpt().bgSize] || VN_SIZES.bg.normal;
@@ -2423,6 +2698,7 @@
 
   function closeLightbox() {
     if (!lb) return;
+    ttsStop();
     closeDrawer();
     clearInterval(lb.castTimer);
     lb.el.remove();
