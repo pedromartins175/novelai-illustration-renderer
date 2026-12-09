@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.7.0
+// @version      4.8.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -211,17 +211,19 @@
     if (model.startsWith('nai-diffusion-3')) {
       if (chars.length) input = [prompt, ...chars.map((c) => c.p)].filter(Boolean).join(', ');
     } else {
-      const center = { x: 0.5, y: 0.5 };
+      // 🎬 positions from the director step (left … right); without them NovelAI places the characters itself
+      const coords = chars.length > 0 && chars.every((c) => typeof c.x === 'number');
+      const at = (c) => (coords ? { x: Math.min(0.9, Math.max(0.1, c.x)), y: typeof c.y === 'number' ? c.y : 0.5 } : { x: 0.5, y: 0.5 });
       Object.assign(parameters, {
-        use_coords: false,
-        characterPrompts: chars.map((c) => ({ prompt: c.p, uc: c.u || '', center, enabled: true })),
+        use_coords: coords,
+        characterPrompts: chars.map((c) => ({ prompt: c.p, uc: c.u || '', center: at(c), enabled: true })),
         v4_prompt: {
-          caption: { base_caption: prompt, char_captions: chars.map((c) => ({ char_caption: c.p, centers: [center] })) },
-          use_coords: false,
+          caption: { base_caption: prompt, char_captions: chars.map((c) => ({ char_caption: c.p, centers: [at(c)] })) },
+          use_coords: coords,
           use_order: true,
         },
         v4_negative_prompt: {
-          caption: { base_caption: neg, char_captions: chars.map((c) => ({ char_caption: c.u || '', centers: [center] })) },
+          caption: { base_caption: neg, char_captions: chars.map((c) => ({ char_caption: c.u || '', centers: [at(c)] })) },
           legacy_uc: false,
         },
       });
@@ -1221,6 +1223,7 @@
         : 'Optional: backgrounds + character sprites made automatically, with speaker names and emotions';
       refreshBtn.style.display = layered ? '' : 'none';
       if (costBtn) costBtn.style.display = layered ? '' : 'none';
+      if (fixBtn) fixBtn.style.display = layered ? 'none' : '';
     };
     vnBtn.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
@@ -1253,6 +1256,12 @@
     costBtn.title = 'Size, steps, framing and emotions of the automatic backgrounds and sprites – to save Anlas';
     costBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAssetSettings(); });
     tools.appendChild(costBtn);
+    var fixBtn = document.createElement('button');
+    fixBtn.type = 'button';
+    setBtnText(fixBtn, '👎 Wrong');
+    fixBtn.title = 'The picture missed the scene? Say what is wrong and it is redrawn with your correction';
+    fixBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openFixCard(); });
+    tools.appendChild(fixBtn);
     showVn();
     add('🤖 Rewrite with AI', 'Let the AI rewrite the scene and actions from the story', () => {
       const b = scriptButton(configRoot(liveViewer()), SCRIPT_BUTTONS.rewrite);
@@ -1355,6 +1364,55 @@
     lb.editor = card;
     lb.editing = editing;
     renderCast(true);
+  }
+
+  // 👎 The picture is wrong: say what, the NovelAI script rewrites the scene with that correction and redraws.
+  function openFixCard() {
+    if (!lb) return;
+    if (lb.editing && lb.editing.fix) { closeCastEditor(); return; }
+    const d = lb.doc;
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    h.textContent = '👎 What is wrong with this picture?';
+    card.appendChild(h);
+    const ta = d.createElement('textarea');
+    ta.placeholder = 'e.g. she should be sitting on the bed · it is night · Bram is missing · they are fighting, not hugging';
+    card.appendChild(ta);
+    const rem = d.createElement('label');
+    rem.className = 'nai-il-cedit-check';
+    const rb = d.createElement('input');
+    rb.type = 'checkbox';
+    const rt = d.createElement('span');
+    rt.textContent = 'Remember this for later pictures (adds it to the world guidelines)';
+    rem.append(rb, rt);
+    card.appendChild(rem);
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const msg = d.createElement('span');
+    msg.className = 'nai-il-cedit-msg';
+    const cancel = d.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
+    const go = d.createElement('button');
+    go.type = 'button';
+    go.className = 'primary';
+    go.textContent = '👎 Fix & redraw';
+    const send = () => {
+      const note = ta.value.trim();
+      if (!note) { msg.textContent = 'Write what is wrong first.'; return; }
+      if (!sendCastRequest({ fix: note, remember: rb.checked })) { msg.textContent = CAST_MISSING; return; }
+      msg.textContent = '👎 Fixing and redrawing – the new picture appears here when it is ready.';
+      go.disabled = true;
+      setTimeout(() => { if (lb && lb.editor === card) closeCastEditor(); }, 1800);
+    };
+    go.addEventListener('click', (e) => { e.stopPropagation(); send(); });
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+    row.append(msg, cancel, go);
+    card.appendChild(row);
+    showCard(card, { fix: true });
+    ta.focus();
   }
 
   // 💰 Picture settings for the layered view.

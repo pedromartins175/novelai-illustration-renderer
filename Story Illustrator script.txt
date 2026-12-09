@@ -376,7 +376,7 @@ function characterBlock(chars: LoreCharacter[], maxChars: number): string {
 //
 // Without "Scene:" / "Character:" lines the whole text is one prompt.
 // ---------------------------------------------------------------
-type CharPrompt = { p: string; u: string };
+type CharPrompt = { p: string; u: string; x?: number; y?: number };
 type ParsedPrompt = { base: string; chars: CharPrompt[] };
 
 function parsePromptText(text: string): ParsedPrompt {
@@ -485,6 +485,7 @@ const MAX_SLOTS = 6;
 type CastMember = {
   name: string; prompt: string; outfit: string; action: string; interaction: string; target: string;
   append: boolean; uc: string; auto: boolean; extra: string;
+  doing?: string; pos?: string; inshot?: boolean; // 🎬 from the director step
 };
 const emptySlot = (): CastMember => ({
   name: '', prompt: '', outfit: '', action: '', interaction: '', target: '', append: true, uc: '', auto: false, extra: '',
@@ -508,6 +509,9 @@ async function readSlot(i: number): Promise<CastMember> {
     append: (await g('append', true)) !== false,
     uc: String((await g('uc', '')) || '').trim(),
     auto: (await g('auto', false)) === true,
+    doing: String((await g('doing', '')) || '').trim(),
+    pos: String((await g('pos', '')) || '').trim(),
+    inshot: (await g('inshot', true)) !== false,
   };
 }
 
@@ -522,6 +526,9 @@ async function writeSlot(i: number, m: CastMember) {
   await api.v1.storage.set(sk(i, 'append'), m.append);
   await api.v1.storage.set(sk(i, 'uc'), m.uc);
   await api.v1.storage.set(sk(i, 'auto'), !!m.auto);
+  await api.v1.storage.set(sk(i, 'doing'), m.doing || '');
+  await api.v1.storage.set(sk(i, 'pos'), m.pos || '');
+  await api.v1.storage.set(sk(i, 'inshot'), m.inshot !== false);
 }
 
 async function readCast(): Promise<CastMember[]> {
@@ -559,12 +566,17 @@ function finalMarkdown(text: string): string {
   }).join('\n\n');
 }
 
+// 🎬 Where a character stands in the picture (NovelAI V4+ character positions, 0.1–0.9).
+const POS_X: { [k: string]: number } = { 'far left': 0.1, left: 0.3, center: 0.5, right: 0.7, 'far right': 0.9 };
+
 async function composeFinalPrompt(): Promise<string> {
   const perCharacter = !!(await setting('il-charPrompts'));
+  const v4 = !/^nai-diffusion-3/.test(await imageModelId()); // V4 and newer read sentences and numeric emphasis
   const n = await slotCount();
   const cast: CastMember[] = [];
   for (let i = 0; i < n; i++) {
     const m = await readSlot(i);
+    if (m.inshot === false) continue; // 🎬 not visible in the key moment
     if (m.prompt || m.outfit || m.action) cast.push(m);
   }
   const extra: string[][] = cast.map(() => []);
@@ -578,14 +590,27 @@ async function composeFinalPrompt(): Promise<string> {
     if (t.kind === 'mutual') { extra[i].push('mutual#' + verb); extra[j].push('mutual#' + verb); }
     else { extra[i].push('source#' + verb); extra[j].push('target#' + verb); }
   });
-  const chars: CharPrompt[] = cast.map((c, i) => ({
-    p: mergeTags([c.prompt, c.outfit, cleanTags(stripEmphasis(c.extra)), cleanTags(stripEmphasis(c.action)), ...extra[i]]),
-    u: c.uc,
-  }));
+  // Action first and a little stronger, then the plain-words sentence, then looks – the pose must win over the description.
+  const chars: CharPrompt[] = cast.map((c, i) => {
+    const action = cleanTags(stripEmphasis(c.action));
+    const strong = action ? (v4 ? '1.15::' + action + '::' : '{' + action + '}') : '';
+    const doing = v4 && c.doing ? c.doing : '';
+    const rest = mergeTags([...extra[i], c.prompt, c.outfit, cleanTags(stripEmphasis(c.extra))]);
+    return { p: [strong, doing, rest].filter(Boolean).join(', '), u: c.uc };
+  });
+  // Positions: the director's choice; characters without one go to the free spots, spread across the picture.
+  const xs: (number | null)[] = cast.map((c) => (c.pos && POS_X[c.pos] !== undefined ? POS_X[c.pos] : null));
+  if (xs.some((x) => x !== null) && xs.some((x) => x === null)) {
+    const free = [0.5, 0.3, 0.7, 0.1, 0.9].filter((x) => !xs.includes(x));
+    for (let k = 0; k < xs.length; k++) if (xs[k] === null) xs[k] = free.length ? free.shift()! : 0.5;
+  }
+  await api.v1.storage.set('il-lastPositions', JSON.stringify(xs));
 
   const location = cleanTags(stripEmphasis(String((await setting('il-location')) || '')));
   const scene = baseOnly(cleanTags(stripEmphasis(String((await setting('il-scene')) || ''))), cast.map((c) => c.name));
-  let base = mergeTags([location, scene]);
+  const camera = cleanTags(stripEmphasis(String((await setting('il-camera')) || '')));
+  const composition = v4 && cast.length ? String((await setting('il-composition')) || '').trim() : '';
+  let base = [composition, mergeTags([camera, location, scene])].filter(Boolean).join(', ');
   let charPrompts = chars;
   if (!perCharacter) {
     base = mergeTags([base, ...chars.map((c) => c.p)]);
@@ -638,6 +663,11 @@ async function applyCastEdit() {
       await status('⚙️ Scene updated.');
       await composeFinalPrompt();
       await refreshReviewWindow();
+      return;
+    }
+    // 👎 Fix & redraw from the full-screen view
+    if (typeof req.fix === 'string') {
+      await fixAndRedraw(req.fix, !!req.remember);
       return;
     }
     // 👗 Save an outfit to the wardrobe
@@ -753,7 +783,7 @@ function weighBeats(beats: Beat[]): number {
   return key;
 }
 
-async function aiFillSceneAndActions(story: string, forcedMoment = '') {
+async function aiFillSceneAndActions(story: string, forcedMoment = '', correction = '') {
   if ((await setting('il-engine')) === 'none') return;
   const n = await slotCount();
   const cast: { m: CastMember; i: number }[] = [];
@@ -777,6 +807,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
       ? 'These characters are in the image (fixed, in this order). Their looks and outfits are already decided – do NOT describe them again.\n' + castList + '\n\n'
       : 'There are no characters in this image.\n\n') +
     'Passage:\n"""\n' + story + '\n"""\n\n' +
+    (correction ? 'THE USER SAYS THE LAST PICTURE GOT THIS WRONG – fix it in everything you write:\n"""\n' + correction + '\n"""\n\n' : '') +
     (forcedMoment
       ? 'THE KEY MOMENT TO ILLUSTRATE (chosen by the user):\n"""\n' + forcedMoment + '\n"""\n\n'
       : 'STEP 1 – Find the beats: the 2 to 5 most visual moments of the NEW part of the passage, in story order.\n' +
@@ -788,15 +819,26 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
         '(3 or more points less important) to a bigger beat that is still happening or has just happened, choose the bigger ' +
         'beat. Never choose a beat that the story has clearly ended or undone (if they fought earlier but are calmly ' +
         'talking now, the fight is over).\n\n') +
-    'STEP ' + (forcedMoment ? '1' : '3') + ' – Every Action and Interaction must show what each character is doing IN THE ' +
-    'KEY MOMENT – not something they did before or after it. If a character does nothing special then, describe their ' +
-    'pose and expression at that moment.\n\n' +
+    'STEP ' + (forcedMoment ? '1' : '3') + ' – Be the film director: picture the key moment as one frame and describe the ' +
+    'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n' +
+    'Every Doing, Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
+    'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n\n' +
     'Answer in EXACTLY this format, nothing else:\n' +
     (forcedMoment ? '' :
       'Beat 1: <what happens, max 8 words> | <who> | <importance 1-10>\n(one Beat line per beat, in story order)\n' +
       'Key: <number of the chosen beat> – <why, max 10 words>\n') +
+    'Shot: <2-3 plain sentences like a film director: camera position and framing, where each character is ' +
+    '(left / center / right, near / far), what each one is doing, the light and the mood>\n' +
+    'Camera: <tags: ONE framing (close-up, portrait, upper body, cowboy shot, full body, wide shot) plus angle or effect ' +
+    'tags if they help (from side, from above, from below, from behind, dutch angle, dynamic angle, motion lines, depth of field)>\n' +
+    'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
+    'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
     'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
     cast.map((_, k) =>
+      'In shot ' + (k + 1) + ': <yes, or no if ' + names[k] + ' is not visible in the key moment>\n' +
+      'Position ' + (k + 1) + ': <far left, left, center, right or far right>\n' +
+      'Doing ' + (k + 1) + ': <ONE short sentence without the name and without commas: what ' + names[k] + ' is doing ' +
+      'in the key moment, e.g. she leaps onto the table and slashes with her dagger>\n' +
       'Action ' + (k + 1) + ': <tags for ' + names[k] + "'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n" +
       'Interaction ' + (k + 1) + ': <ONE short action tag ' + names[k] + ' does TO another character, then -> and that ' +
       'character\'s name (e.g. "hug -> ' + (names[(k + 1) % names.length] || 'Name') + '"); use <-> if both do it to each ' +
@@ -812,7 +854,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
     {
       model: String(await setting('il-glmModel')),
       temperature: Math.min(0.5, Number(await setting('il-temperature')) || 0.5), // stick close to the text
-      max_tokens: 900,
+      max_tokens: 1200,
     } as any,
     undefined,
     'background'
@@ -843,12 +885,28 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
     await presetSetValue('il-beats', { ...(prev || { beats: [], key: -1, why: '' }), forced: forcedMoment } as BeatPick);
   }
   let scene: string | null = null;
+  let shot: string | null = null, camera: string | null = null, composition: string | null = null;
+  const doings: string[] = [], positions: string[] = [], inShot: boolean[] = [];
+  const POS = ['far left', 'left', 'center', 'right', 'far right'];
+  const sentence = (v: string) => stripEmphasis(v).replace(/["“”]/g, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' ').replace(/[.!]+$/, '').trim();
   const actions: string[] = [];
   const interactions: { verb: string; target: string }[] = [];
   const guides: string[] = [];
   for (const line of raw.split(/\r?\n/)) {
     const bm = /^\s*(scene|base(\s*prompt)?)\s*:\s*(.*)$/i.exec(line);
     if (bm) { scene = cleanTags(stripEmphasis(bm[3])); continue; }
+    const sh = /^\s*\**shot\**\s*:\s*(.*)$/i.exec(line);
+    if (sh) { shot = sh[1].trim(); continue; }
+    const cm = /^\s*\**camera\**\s*:\s*(.*)$/i.exec(line);
+    if (cm) { camera = cleanTags(stripEmphasis(cm[1])); continue; }
+    const co = /^\s*\**composition\**\s*:\s*(.*)$/i.exec(line);
+    if (co) { composition = sentence(co[1]); continue; }
+    const ins = /^\s*in\s*shot\s*(\d+)\s*:\s*(.*)$/i.exec(line);
+    if (ins) { inShot[Number(ins[1]) - 1] = !/^\s*(no|false|not)\b/i.test(ins[2]); continue; }
+    const ps = /^\s*position\s*(\d+)\s*:\s*(.*)$/i.exec(line);
+    if (ps) { const v = ps[2].toLowerCase().replace(/[^a-z ]/g, '').trim(); positions[Number(ps[1]) - 1] = POS.find((x) => v === x) || POS.find((x) => v.includes(x)) || ''; continue; }
+    const dg = /^\s*doing\s*(\d+)\s*:\s*(.*)$/i.exec(line);
+    if (dg) { const v = dg[2].trim(); doings[Number(dg[1]) - 1] = /^(none|nothing|-|n\/a)\.?$/i.test(v) ? '' : sentence(v); continue; }
     const am = /^\s*action\s*(\d+)\s*:\s*(.*)$/i.exec(line);
     if (am) { actions[Number(am[1]) - 1] = cleanTags(stripEmphasis(am[2])); continue; }
     const gm = /^\s*guide\s*(\d+)\s*:\s*(.*)$/i.exec(line);
@@ -872,11 +930,18 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
     }
   }
   if (scene !== null) await api.v1.storage.set('il-scene', baseOnly(scene, names));
+  // 🎬 the director's shot (shown in the panel) + camera tags + one-sentence composition for the Base Prompt
+  await api.v1.storage.set('il-shot', shot || '');
+  await api.v1.storage.set('il-camera', camera || '');
+  await api.v1.storage.set('il-composition', composition || '');
   for (let k = 0; k < cast.length; k++) {
     const { m, i } = cast[k];
     if (!m.append) continue; // the user fills this character's action by hand
     // Always replace (or clear) – an old action must never carry over into a new picture.
     await api.v1.storage.set(sk(i, 'action'), actions[k] || '');
+    await api.v1.storage.set(sk(i, 'doing'), doings[k] || '');
+    await api.v1.storage.set(sk(i, 'pos'), positions[k] || '');
+    await api.v1.storage.set(sk(i, 'inshot'), inShot[k] !== false);
     if (interactions[k] === undefined) interactions[k] = { verb: '', target: '' };
     await api.v1.storage.set(sk(i, 'extra'), guide ? (guides[k] || '') : '');
     if (interactions[k] !== undefined) {
@@ -884,6 +949,53 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
       await api.v1.storage.set(sk(i, 'target'), interactions[k].target);
     }
   }
+}
+
+// 👎 The picture was wrong: the user says what, the scene is rewritten with that correction and redrawn.
+// "Remember" adds the correction to the world guidelines so later pictures follow it too.
+async function fixAndRedraw(noteIn?: string, rememberIn?: boolean) {
+  const note = String(noteIn !== undefined ? noteIn : (await setting('il-fixNote')) || '').trim();
+  const remember = rememberIn !== undefined ? rememberIn : (await setting('il-fixRemember')) === true;
+  if (!note) { await status('👎 Write what was wrong first (e.g. "she should be sitting", "it is night").'); return; }
+  await runBusy(async () => {
+    const story = lastStoryText || (await readStory());
+    const pick: BeatPick | null = await presetGetValue('il-beats', null);
+    const forced = pick && pick.forced ? pick.forced : pick && pick.beats && pick.beats[pick.key] ? pick.beats[pick.key].d : '';
+    await status('👎 Fixing: ' + note + '…');
+    await aiFillSceneAndActions(story, forced, note);
+    if (remember) {
+      const world = String((await api.v1.storage.getOrDefault('il-ui-world', '')) || '').trim();
+      await api.v1.storage.set('il-ui-world', (world ? world + '\n' : '') + note);
+      await saveGuidelines();
+    }
+    await api.v1.storage.set('il-fixNote', '');
+    const prompt = (await composeFinalPrompt()).trim();
+    if (!prompt) throw new Error('The prompt is empty.');
+    currentLine = await requestLine(prompt);
+    await status('👎 Redrawing with your correction' + (remember ? ' (saved as a world guideline)' : '') + '…');
+    await renderReviewWindow(true);
+  });
+}
+
+function fixParts(): any[] {
+  return [
+    heading('👎 Picture wrong?'),
+    label('What is wrong – e.g. "she should be sitting", "it is night", "Bram is missing"'),
+    { type: 'textInput', storageKey: 'il-fixNote' },
+    ...check('Remember this for later pictures (adds it to the world guidelines)', 'il-fixRemember'),
+    { type: 'button', text: '👎 Fix & redraw', callback: () => { fixAndRedraw(); } },
+  ];
+}
+
+// 🎬 What the AI director planned – edit Camera or Composition to change the picture.
+async function shotParts(): Promise<any[]> {
+  const shot = String((await setting('il-shot')) || '').trim();
+  return [
+    heading('🎬 Shot'),
+    ...(shot ? [note('**Director’s plan:** ' + shot)] : []),
+    ...liveTxt('Camera (framing and angle tags – e.g. cowboy shot, from side, dynamic angle)', 'il-camera'),
+    ...liveTxt('Composition (one sentence, no names – used by V4 and newer)', 'il-composition'),
+  ];
 }
 
 // 🎯 Draw a different beat: the actions are rewritten for it and the prompt rebuilt.
@@ -1257,12 +1369,12 @@ async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Pro
     heroNote +
     'Known characters from the lorebook:\n' + known + (hero && !findLore(lore, hero) ? '\n- ' + hero + ' (the protagonist, "you")' : '') + '\n\n' +
     'Passage:\n"""\n' + story + '\n"""\n\n' +
-    'THE FINAL MOMENT of the passage (the picture shows exactly this):\n"""\n' + finalMoment(story) + '\n"""\n\n' +
-    'Which characters are PHYSICALLY PRESENT and visible in THIS FINAL MOMENT? Be strict – when unsure, leave them out:\n' +
+    'The picture shows the most important moment of the NEW text (the next step picks which one), so list everyone ' +
+    'who is PHYSICALLY PRESENT in the scene during the NEW text. Be strict – when unsure, leave them out:\n' +
     '- Do NOT count characters who are only mentioned, heard, remembered, thought of, talked about, or who already left.\n' +
     '- Do NOT count characters who appear only in the EARLIER part (context) and not in the new text.\n' +
     '- Do NOT add unnamed background people (crowd, guards, passers-by, customers…) unless they actively do something ' +
-    'or are spoken to in the final moment.\n' +
+    'or are spoken to in the new text.\n' +
     'If the story is told in first or second person ("I" / "you"), the narrator counts only if they would be visible in the picture.\n' +
     'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use what they usually wear.\n' +
     'Answer in EXACTLY this format, nothing else:\n' +
@@ -2212,6 +2324,7 @@ async function reviewContent(): Promise<any[]> {
     ...(await locationPresetParts()),
     ...check('Detect the location automatically', 'il-autoLocation'),
     ...(await beatParts()),
+    ...(await shotParts()),
     heading('Scene (Base Prompt details)'),
     live('multilineTextInput', 'il-scene'),
     note('Background, objects, lighting, camera angle – no characters.'),
@@ -2246,7 +2359,10 @@ async function reviewContent(): Promise<any[]> {
       ...liveTxt('Outfit', sk(i, 'outfit')),
       ...(await wardrobeParts(i, m)),
       ...liveTxt('From guidelines (added by the AI – edit or clear it)', sk(i, 'extra')),
+      ...liveCheck('🎬 In the picture (the AI unticks it when this character is not visible in the moment)', sk(i, 'inshot')),
+      ...liveTxt('Position – far left, left, center, right or far right', sk(i, 'pos')),
       ...liveTxt('Action (pose, expression – e.g. sitting, smiling)', sk(i, 'action')),
+      ...liveTxt('Doing – in plain words, no name (V4 and newer read it)', sk(i, 'doing')),
       ...liveTxt('Interaction (an action done to someone – e.g. hug, kiss, punch, holding hands)', sk(i, 'interaction')),
       ...targetParts(i, m, names.filter((_, k) => k !== i)),
       ...liveTxt('UC (optional)', sk(i, 'uc')),
@@ -2271,6 +2387,7 @@ async function reviewContent(): Promise<any[]> {
         { type: 'button', text: '🎨 Generate image', callback: () => { generateImage(); } },
       ],
     },
+    ...fixParts(),
   );
   // The image goes right under the status line, so it is visible without scrolling.
   if (currentLine) parts.splice(1, 0, { type: 'text', text: currentLine, noTemplate: true });
@@ -2335,9 +2452,12 @@ async function requestLine(prompt: string): Promise<string> {
   const seedText = String(await setting('il-seed')).trim();
   const size = await imageSize();
   const parsed = parsePromptText(prompt);
+  let xs: (number | null)[] = [];
+  try { xs = JSON.parse(String((await setting('il-lastPositions')) || '[]')); } catch (_) { xs = []; }
+  const chars = parsed.chars.map((c, k) => (xs.length === parsed.chars.length && typeof xs[k] === 'number' ? { ...c, x: xs[k], y: 0.5 } : c));
   const payload = {
     p: parsed.base,
-    c: parsed.chars,
+    c: chars,
     n: await negativeForImage(parsed.chars.length),
     m: await imageModelId(),
     w: size.w,
