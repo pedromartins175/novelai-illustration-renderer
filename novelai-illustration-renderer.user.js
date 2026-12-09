@@ -1,7 +1,10 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.6.0
+// @version      4.6.1
+// @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
+// @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
+// @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @description  Part 2 of Story Illustrator. Generates the images requested by the NovelAI "Story Illustrator" script and shows them in its "🎨 Illustration" window – never inside the story.
 // @match        https://novelai.net/*
 // @grant        GM_xmlhttpRequest
