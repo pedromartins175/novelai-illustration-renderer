@@ -1,0 +1,2916 @@
+// ==UserScript==
+// @name         NovelAI Illustration Renderer
+// @namespace    https://novelai.net/
+// @version      4.6.0
+// @description  Part 2 of Story Illustrator. Generates the images requested by the NovelAI "Story Illustrator" script and shows them in its "🎨 Illustration" window – never inside the story.
+// @match        https://novelai.net/*
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @connect      image.novelai.net
+// @connect      text.novelai.net
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  // Lines written by the NovelAI script into its window:
+  //   [[illustration-request:ID]] {…settings…}   -> generate and show this image
+  //   [[illustration-viewer]]                    -> just show the image history
+  const LINE_RE = /^\s*\[\[illustration-(request:([a-z0-9]+)|viewer)\]\]\s*(\{[\s\S]*\})?\s*$/;
+  const HISTORY_LIMIT = 200;
+
+  // ---------------------------------------------------------------
+  // Settings (Violentmonkey menu)
+  // ---------------------------------------------------------------
+  GM_registerMenuCommand('Visual novel text on/off', () => {
+    GM_setValue('vnText', !(GM_getValue('vnText', false) === true));
+    alert('Visual novel text is now ' + (GM_getValue('vnText', false) ? 'ON' : 'OFF') + '.');
+    try { renderAll(); } catch (e) { /* not ready yet */ }
+  });
+  GM_registerMenuCommand('Visual novel: paragraphs to show', () => {
+    const v = prompt('How many of the last story paragraphs should the visual novel text show? (1–30)',
+      String(GM_getValue('vnParagraphs', 3)));
+    if (v === null) return;
+    const n = parseInt(v, 10);
+    if (!n || n < 1) { alert('Please type a number from 1 to 30.'); return; }
+    try { setVnParagraphs(n); } catch (e) { GM_setValue('vnParagraphs', Math.min(30, n)); }
+  });
+  GM_registerMenuCommand('Visual novel: your turn (off / text adventure / storyteller)', () => {
+    const order = ['off', 'adventure', 'storyteller'];
+    const cur = GM_getValue('vnInput', 'off');
+    const next = order[(Math.max(0, order.indexOf(cur)) + 1) % order.length];
+    GM_setValue('vnInput', next);
+    alert('Your turn is now: ' + { off: 'off', adventure: 'Text adventure', storyteller: 'Storyteller' }[next]);
+    try { renderAll(); } catch (e) { /* not ready yet */ }
+  });
+  GM_registerMenuCommand('Visual novel: keys to advance the text', () => {
+    const v = prompt(
+      'Keys that advance the visual-novel text, separated by commas.\n' +
+      'Examples: Enter, ArrowRight, Space, ArrowDown, z\n(Leave empty to restore: ' + DEFAULT_VN_KEYS + ')',
+      String(GM_getValue('vnKeys', DEFAULT_VN_KEYS))
+    );
+    if (v === null) return;
+    GM_setValue('vnKeys', v.trim() || DEFAULT_VN_KEYS);
+    alert('Keys to advance the text: ' + (v.trim() || DEFAULT_VN_KEYS));
+  });
+  // ---------------------------------------------------------------
+  // Which NovelAI account to use
+  // ---------------------------------------------------------------
+  // Normally the account you are logged in with on novelai.net is used automatically.
+  // A pasted Persistent API Token (optional) takes priority.
+  const looksLikeToken = (v) => typeof v === 'string' &&
+    (/^pst-[A-Za-z0-9_-]{20,}$/.test(v) || /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v));
+
+  function findTokenIn(value, depth) {
+    if (depth > 4 || value == null) return null;
+    if (typeof value === 'string') {
+      if (looksLikeToken(value)) return value;
+      if (value.length < 200000 && /^[\[{]/.test(value.trim())) {
+        try { return findTokenIn(JSON.parse(value), depth + 1); } catch (e) { return null; }
+      }
+      return null;
+    }
+    if (typeof value === 'object') {
+      // the usual field names first
+      for (const k of ['auth_token', 'authToken', 'accessToken', 'access_token', 'token']) {
+        if (looksLikeToken(value[k])) return value[k];
+      }
+      for (const k of Object.keys(value)) {
+        const found = findTokenIn(value[k], depth + 1);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  // Looks for the login NovelAI keeps in this browser (the "session" entry first).
+  function sessionToken() {
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      try {
+        const keys = Object.keys(store).sort((a, b) => (/session/i.test(b) ? 1 : 0) - (/session/i.test(a) ? 1 : 0));
+        for (const k of keys) {
+          const found = findTokenIn(store.getItem(k), 0);
+          if (found) return found;
+        }
+      } catch (e) { /* storage not readable */ }
+    }
+    return '';
+  }
+
+  const savedToken = () => String(GM_getValue('token', '') || '').trim();
+  const authToken = () => savedToken() || sessionToken();
+
+  GM_registerMenuCommand('Account: check which login is used', () => {
+    if (savedToken()) alert('Using the Persistent API Token you pasted.\n(Use "Account: use my logged-in account" to stop using it.)');
+    else if (sessionToken()) alert('Using the NovelAI account you are logged in with in this browser. No token needed.');
+    else alert('No NovelAI login found. Log in to novelai.net in this browser, or paste a Persistent API Token with "Set NovelAI API token (optional)".');
+  });
+  GM_registerMenuCommand('Account: use my logged-in account (forget pasted token)', () => {
+    GM_setValue('token', '');
+    alert(sessionToken() ? 'OK – your logged-in NovelAI account will be used.' : 'Pasted token removed, but no NovelAI login was found in this browser. Log in to novelai.net first.');
+  });
+  GM_registerMenuCommand('Visual novel: letter-by-letter text on/off', () => {
+    GM_setValue('vnTypewriter', GM_getValue('vnTypewriter', false) !== true);
+    alert('Letter-by-letter text is now ' + (GM_getValue('vnTypewriter', false) ? 'ON' : 'OFF (text appears instantly)') + '.');
+  });
+  GM_registerMenuCommand('Your turn: AI suggestions on/off', () => {
+    GM_setValue('vnSuggest', GM_getValue('vnSuggest', true) === false);
+    alert('AI suggestions in "Your turn" are now ' + (GM_getValue('vnSuggest', true) !== false ? 'ON' : 'OFF') + '.');
+  });
+  GM_registerMenuCommand('🎭 Layered VN: automatic backgrounds on/off', () => {
+    GM_setValue('vnAutoBg', !vnAutoBg());
+    alert('Automatic backgrounds: ' + (vnAutoBg() ? 'on' : 'off'));
+  });
+  GM_registerMenuCommand('🎭 Layered VN: automatic character sprites on/off', () => {
+    GM_setValue('vnAutoSprites', !vnAutoSprites());
+    alert('Automatic character sprites: ' + (vnAutoSprites() ? 'on' : 'off'));
+  });
+  GM_registerMenuCommand('🎭 Layered VN: prepare emotions in advance on/off', () => {
+    GM_setValue('vnPrefetch', !vnPrefetch());
+    alert('Prepare the emotions a scene needs before they appear: ' + (vnPrefetch() ? 'on' : 'off') +
+      '\n(Off = an emotion is only made when it is on screen – fewer Anlas, more waiting.)');
+  });
+  GM_registerMenuCommand('🎭 Layered VN: delete all saved backgrounds and sprites', () => {
+    if (!confirm('Delete every saved background and character sprite in this browser? They will be made again when needed (this costs Anlas). Your full pictures are not touched.')) return;
+    clearAssets().then(() => alert('Deleted. New ones will be made as the story needs them.'));
+  });
+  GM_registerMenuCommand('Open the visual novel window', () => {
+    try { openVnWindow(null); } catch (e) { alert('Open NovelAI with an illustration first.'); }
+  });
+  GM_registerMenuCommand('Set NovelAI API token (optional)', () => {
+    const v = prompt(
+      'Optional: paste a Persistent API Token\n(NovelAI → User Settings → Account → Get Persistent API Token).\n' +
+      'Leave empty to keep using your logged-in account.',
+      ''
+    );
+    if (v && v.trim()) { GM_setValue('token', v.trim()); alert('Token saved – it will be used instead of your logged-in account.'); }
+  });
+
+  // ---------------------------------------------------------------
+  // Image storage (IndexedDB on novelai.net, this browser only)
+  // ---------------------------------------------------------------
+  const dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open('story-illustrator-images', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('images');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  function dbDo(mode, fn) {
+    return dbPromise.then((db) => new Promise((res, rej) => {
+      const tx = db.transaction('images', mode);
+      const r = fn(tx.objectStore('images'));
+      tx.oncomplete = () => res(r && r.result);
+      tx.onerror = () => rej(tx.error);
+    }));
+  }
+  const dbGet = (id) => dbDo('readonly', (s) => s.get(id)).then((v) => v || null);
+  const dbPut = (id, blob) => dbDo('readwrite', (s) => s.put(blob, id));
+  const dbDel = (id) => dbDo('readwrite', (s) => s.delete(id));
+
+  // History: [{ id, data, t }] oldest first
+  const getHistory = () => GM_getValue('history', []);
+  function setHistory(h) {
+    while (h.length > HISTORY_LIMIT) dbDel(h.shift().id).catch(() => {});
+    GM_setValue('history', h);
+  }
+  function addToHistory(id, data) {
+    const h = getHistory().filter((e) => e.id !== id);
+    h.push({ id, data, t: Date.now() });
+    setHistory(h);
+  }
+
+  // ---------------------------------------------------------------
+  // NovelAI image API
+  // ---------------------------------------------------------------
+  function callImageApi(m) {
+    const model = m.m || 'nai-diffusion-4-5-full';
+    const neg = m.n || '';
+    const prompt = m.p || '';
+    const seed = Number.isFinite(m.s) && m.s !== null ? m.s : Math.floor(Math.random() * 4294967295);
+    const parameters = {
+      params_version: 3,
+      width: m.w || 832,
+      height: m.h || 1216,
+      scale: m.sc ?? 5,
+      sampler: m.sa || 'k_euler_ancestral',
+      steps: m.st || 28,
+      n_samples: 1,
+      seed,
+      ucPreset: 0,
+      qualityToggle: m.q !== false,
+      cfg_rescale: m.cr || 0,
+      noise_schedule: 'karras',
+      sm: false, sm_dyn: false, dynamic_thresholding: false,
+      legacy: false, legacy_v3_extend: false, add_original_image: true,
+      controlnet_strength: 1,
+      negative_prompt: neg,
+    };
+    const chars = Array.isArray(m.c) ? m.c.filter((c) => c && c.p) : [];
+    let input = prompt;
+    if (model.startsWith('nai-diffusion-3')) {
+      if (chars.length) input = [prompt, ...chars.map((c) => c.p)].filter(Boolean).join(', ');
+    } else {
+      const center = { x: 0.5, y: 0.5 };
+      Object.assign(parameters, {
+        use_coords: false,
+        characterPrompts: chars.map((c) => ({ prompt: c.p, uc: c.u || '', center, enabled: true })),
+        v4_prompt: {
+          caption: { base_caption: prompt, char_captions: chars.map((c) => ({ char_caption: c.p, centers: [center] })) },
+          use_coords: false,
+          use_order: true,
+        },
+        v4_negative_prompt: {
+          caption: { base_caption: neg, char_captions: chars.map((c) => ({ char_caption: c.u || '', centers: [center] })) },
+          legacy_uc: false,
+        },
+      });
+    }
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: 'https://image.novelai.net/ai/generate-image',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken() },
+        data: JSON.stringify({ input, model, action: 'generate', parameters }),
+        responseType: 'arraybuffer',
+        timeout: 180000,
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300) return resolve(res.response);
+          let msg = '';
+          try { msg = new TextDecoder().decode(res.response); } catch (e) { /* ignore */ }
+          if (res.status === 401 || res.status === 403) {
+            reject(new Error(savedToken()
+              ? 'NovelAI rejected the pasted API token – paste a new one or use "Account: use my logged-in account" in the Violentmonkey menu.'
+              : 'NovelAI did not accept your login – reload novelai.net (log in again if needed) and press Regenerate.'));
+            return;
+          }
+          reject(new Error('HTTP ' + res.status + ' ' + msg.slice(0, 200)));
+        },
+        onerror: () => reject(new Error('Network error')),
+        ontimeout: () => reject(new Error('Timed out')),
+      });
+    });
+  }
+
+  async function firstFileFromZip(buffer) {
+    const view = new DataView(buffer);
+    if (view.getUint32(0, true) !== 0x04034b50) return new Blob([buffer], { type: 'image/png' });
+    const method = view.getUint16(8, true);
+    let compSize = view.getUint32(18, true);
+    const start = 30 + view.getUint16(26, true) + view.getUint16(28, true);
+    if (compSize === 0) {
+      for (let i = buffer.byteLength - 22; i >= 0; i--) {
+        if (view.getUint32(i, true) === 0x06054b50) {
+          compSize = view.getUint32(view.getUint32(i + 16, true) + 20, true);
+          break;
+        }
+      }
+    }
+    const data = new Uint8Array(buffer, start, compSize);
+    if (method === 0) return new Blob([data], { type: 'image/png' });
+    if (method === 8) {
+      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return new Blob([await new Response(stream).arrayBuffer()], { type: 'image/png' });
+    }
+    throw new Error('Unsupported zip compression ' + method);
+  }
+
+  // id -> { state: 'loading' | 'error', msg }
+  const jobs = new Map();
+
+  async function generate(id, data) {
+    if (jobs.get(id) && jobs.get(id).state === 'loading') return;
+    if (!authToken()) {
+      jobs.set(id, { state: 'error', msg: 'No NovelAI login found – log in to novelai.net in this browser (or paste an API token in the Violentmonkey menu), then press Regenerate.' });
+      renderAll();
+      return;
+    }
+    jobs.set(id, { state: 'loading' });
+    renderAll();
+    try {
+      const blob = await firstFileFromZip(await callImageApi(data));
+      await dbPut(id, blob);
+      addToHistory(id, data);
+      jobs.delete(id);
+    } catch (e) {
+      jobs.set(id, { state: 'error', msg: e.message });
+    }
+    renderAll();
+  }
+
+  // ---------------------------------------------------------------
+  // Viewer inside the NovelAI "🎨 Illustration" window
+  // ---------------------------------------------------------------
+  const css = document.createElement('style');
+  css.textContent = `
+    .nai-il-viewer{display:flex;flex-direction:column;gap:8px;font:13px sans-serif;color:inherit;width:100%}
+    .nai-il-viewer .nai-il-stage{display:flex;align-items:center;justify-content:center;min-height:200px;
+      border-radius:8px;background:rgba(0,0,0,.25);overflow:hidden}
+    .nai-il-viewer img{max-width:100%;max-height:55vh;object-fit:contain;display:block;cursor:zoom-in}
+    .nai-il-viewer .nai-il-msg{padding:24px;text-align:center;opacity:.8;white-space:pre-wrap}
+    .nai-il-viewer .nai-il-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+    .nai-il-viewer .nai-il-bar button{padding:5px 9px;border-radius:6px;border:1px solid rgba(255,255,255,.2);
+      background:rgba(255,255,255,.08);color:inherit;cursor:pointer;font:12px sans-serif}
+    .nai-il-viewer .nai-il-bar button:disabled{opacity:.35;cursor:default}
+    .nai-il-viewer .nai-il-count{opacity:.7;margin:0 4px}
+    .nai-il-viewer details{opacity:.75;font-size:11px}
+    .nai-il-viewer details p{margin:4px 0;word-break:break-word}
+    .nai-il-frame{position:relative;display:inline-block;max-width:100%;line-height:0}
+    .nai-il-vn{position:absolute;left:3%;right:3%;bottom:3%;max-height:42%;box-sizing:border-box;
+      padding:.7em 1em 1.3em;border-radius:.6em;background:rgba(10,10,25,.78);border:1px solid rgba(255,255,255,.25);
+      box-shadow:0 2px 12px rgba(0,0,0,.5);color:#f4f4f8;font-family:Georgia,'Times New Roman',serif;line-height:1.45;
+      font-size:12px;overflow:hidden;cursor:pointer;user-select:none;text-shadow:0 1px 2px #000;white-space:pre-wrap}
+    .nai-il-vn .nai-il-vn-tag{position:absolute;right:.8em;bottom:.3em;font:10px sans-serif;opacity:.7;text-shadow:none}
+    .nai-il-vn .nai-il-vn-tag b{display:inline-block;animation:nai-il-blink 1s infinite}
+    @keyframes nai-il-blink{50%{opacity:0}}
+    .nai-il-lightbox .nai-il-frame{line-height:0}
+    .nai-il-lightbox{position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.85);display:flex;
+      align-items:center;justify-content:center;cursor:zoom-out}
+    .nai-il-lightbox .nai-il-vn{font-size:18px}
+    .nai-il-vn.nai-il-vn-turn{max-height:78%;cursor:default;overflow:auto}
+    .nai-il-vn .nai-il-vn-editbtn{position:absolute;top:.35em;right:.5em;font:12px sans-serif;line-height:1;padding:.25em .45em;
+      border-radius:.4em;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;cursor:pointer;
+      opacity:.55;text-shadow:none}
+    .nai-il-vn .nai-il-vn-editbtn:hover{opacity:1}
+    .nai-il-vn.nai-il-vn-editing{max-height:85%;cursor:default;overflow:auto}
+    .nai-il-vn-editing .nai-il-vn-editbtn,.nai-il-vn-turn .nai-il-vn-editbtn{display:none}
+    .nai-il-vn-editor{display:flex;flex-direction:column;gap:.45em;user-select:text;white-space:normal}
+    .nai-il-vn-editor textarea{width:100%;box-sizing:border-box;font:inherit;line-height:1.4;background:rgba(0,0,0,.45);color:#fff;
+      border:1px solid rgba(255,255,255,.35);border-radius:.4em;padding:.45em .55em;resize:vertical;min-height:7em}
+    .nai-il-vn-editor .nai-il-turn-row{display:flex;gap:.4em;flex-wrap:wrap;align-items:center}
+    .nai-il-vn-editor button{font:600 .85em sans-serif;padding:.35em .8em;border-radius:.4em;border:1px solid rgba(255,255,255,.35);
+      background:rgba(255,255,255,.14);color:#fff;cursor:pointer}
+    .nai-il-vn-editor button.primary{background:rgba(245,243,194,.9);color:#1a1a2e;border-color:transparent}
+    .nai-il-vn-editor .nai-il-vn-edit-hint{font:.8em sans-serif;opacity:.7}
+    .nai-il-turn{display:flex;flex-direction:column;gap:.45em;user-select:text;white-space:normal}
+    .nai-il-turn .nai-il-turn-title{font:600 .95em sans-serif;opacity:.85}
+    .nai-il-turn textarea{width:100%;box-sizing:border-box;font:inherit;line-height:1.35;background:rgba(0,0,0,.45);color:#fff;
+      border:1px solid rgba(255,255,255,.3);border-radius:.4em;padding:.4em .5em;resize:vertical;min-height:3.2em}
+    .nai-il-turn .nai-il-turn-row{display:flex;gap:.4em;flex-wrap:wrap}
+    .nai-il-turn button{font:600 .85em sans-serif;padding:.35em .8em;border-radius:.4em;border:1px solid rgba(255,255,255,.35);
+      background:rgba(255,255,255,.14);color:#fff;cursor:pointer}
+    .nai-il-turn button.primary{background:rgba(245,243,194,.9);color:#1a1a2e;border-color:transparent}
+    .nai-il-turn .nai-il-turn-err{font:.85em sans-serif;color:#ffb0b0}
+    .nai-il-ideas{display:flex;flex-direction:column;gap:.3em}
+    .nai-il-ideas .nai-il-idea{text-align:left;font:.9em sans-serif;line-height:1.3;padding:.4em .65em;border-radius:.45em;
+      border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;cursor:pointer;white-space:normal}
+    .nai-il-ideas .nai-il-idea:hover{background:rgba(245,243,194,.2);border-color:rgba(245,243,194,.6)}
+    .nai-il-ideas .nai-il-idea-more{align-self:flex-start;font-size:.8em;opacity:.8;display:inline-block}
+    .nai-il-ideas .nai-il-ideas-note{font:.85em sans-serif;opacity:.75}
+    /* Full screen: configuration | image | characters (side by side when the image leaves room, else stacked) */
+    .nai-il-lightbox{padding:12px;gap:12px;box-sizing:border-box}
+    .nai-il-lightbox.nai-il-lb-h{flex-direction:row}
+    .nai-il-lightbox.nai-il-lb-v{flex-direction:column}
+    .nai-il-lightbox img{display:block;object-fit:contain;box-shadow:0 0 30px #000}
+    .nai-il-lb-center{flex:1 1 0;min-width:0;min-height:0;align-self:stretch;display:flex;align-items:center;
+      justify-content:center;position:relative;overflow:hidden}
+    .nai-il-lb-side{flex:0 0 auto;display:flex;gap:8px;box-sizing:border-box;padding:10px;border-radius:12px;
+      background:rgba(20,20,40,.6);border:1px solid rgba(255,255,255,.15);cursor:default;overflow:auto;
+      scrollbar-width:thin}
+    .nai-il-lb-h .nai-il-lb-side{flex-direction:column;width:var(--nai-il-side,180px);max-height:100%;align-self:center}
+    .nai-il-lb-v .nai-il-lb-side{flex-direction:row;flex-wrap:wrap;justify-content:center;align-items:center;max-height:34%}
+    .nai-il-lightbox .nai-il-tools button,.nai-il-lightbox .nai-il-tools a{font:600 13px sans-serif;padding:7px 10px;
+      border-radius:8px;cursor:pointer;border:1px solid rgba(255,255,255,.3);background:rgba(20,20,40,.85);color:#fff;
+      line-height:1.2;text-decoration:none;display:flex;align-items:center;gap:6px;text-align:left;box-sizing:border-box}
+    .nai-il-lightbox .nai-il-lb-tools{display:flex;gap:8px}
+    .nai-il-lb-h .nai-il-lb-tools{flex-direction:column;align-items:stretch}
+    .nai-il-lb-v .nai-il-lb-tools{flex-direction:row;flex-wrap:wrap;justify-content:center;align-items:center}
+    .nai-il-lb-h .nai-il-tools button,.nai-il-lb-h .nai-il-tools a{width:100%}
+    .nai-il-lightbox .nai-il-tools button:hover,.nai-il-lightbox .nai-il-tools a:hover{background:rgba(60,60,100,.95)}
+    .nai-il-lightbox .nai-il-tools .nai-il-tool-msg{font:12px sans-serif;color:#ffd38a;line-height:1.25}
+    .nai-il-lightbox .nai-il-tools .nai-il-tool-msg:empty{display:none}
+    .nai-il-lb-h .nai-il-tools .nai-il-tool-msg{width:100%}
+    .nai-il-lightbox.nai-il-compact .nai-il-tools button,.nai-il-lightbox.nai-il-compact .nai-il-tools a{justify-content:center;
+      padding:8px 4px;font-size:18px}
+    .nai-il-lightbox.nai-il-compact .nai-il-btn-label{display:none}
+    .nai-il-lightbox.nai-il-compact .nai-il-tools .nai-il-tool-msg{font-size:10px}
+    /* 🎭 layered visual novel */
+    .nai-il-vnframe,.nai-il-lightbox .nai-il-vnframe{display:block;line-height:normal}
+    .nai-il-vnstage{position:relative;isolation:isolate;overflow:hidden;border-radius:8px;background:linear-gradient(#1b1b33,#0b0b16);
+      box-shadow:0 0 30px #000;cursor:default}
+    .nai-il-vnstage img{box-shadow:none}
+    .nai-il-vnbg,.nai-il-vncg{position:absolute;inset:0;width:100%!important;height:100%!important;max-width:none!important;
+      max-height:none!important;object-fit:cover;opacity:0;transition:opacity .6s}
+    .nai-il-vnbg.on{opacity:1}
+    .nai-il-vncg{object-fit:contain;background:#000;z-index:30;pointer-events:none}
+    .nai-il-vncg.on{opacity:1}
+    .nai-il-vnactors{position:absolute;inset:0;pointer-events:none}
+    .nai-il-vnactor{position:absolute;bottom:0;height:92%;aspect-ratio:832/1216;transform:translateX(-50%);
+      transition:filter .3s,transform .3s}
+    .nai-il-vnactor img{position:absolute;inset:0;width:100%!important;height:100%!important;max-width:none!important;
+      max-height:none!important;object-fit:contain;object-position:bottom;opacity:0;transition:opacity .35s}
+    .nai-il-vnactor img.on{opacity:1}
+    .nai-il-vnactor.dim{filter:brightness(.6) saturate(.85)}
+    .nai-il-vnactor.speaking{transform:translateX(-50%) scale(1.03);z-index:25!important}
+    .nai-il-vnph{position:absolute;left:50%;bottom:30%;transform:translateX(-50%);width:3.2em;height:3.2em;border-radius:50%;
+      display:flex;align-items:center;justify-content:center;font:700 1.4em sans-serif;color:#fff;opacity:.55;
+      border:2px dashed rgba(255,255,255,.7);animation:nai-il-pulse 1.4s infinite}
+    @keyframes nai-il-pulse{50%{opacity:.25}}
+    .nai-il-vnchip{position:absolute;top:.6em;left:.6em;z-index:40;font:12px sans-serif;color:#fff;background:rgba(0,0,0,.6);
+      padding:.35em .7em;border-radius:.5em;display:none;max-width:70%;line-height:1.3}
+    .nai-il-vnchip.err{color:#ffb4a8}
+    .nai-il-vnname{position:absolute;left:5%;z-index:41;font:700 1em sans-serif;color:#fff;padding:.25em .9em;border-radius:.45em .45em 0 0;
+      text-shadow:0 1px 2px rgba(0,0,0,.6);display:none;line-height:1.3}
+    .nai-il-vnstage .nai-il-vn{z-index:40;font-size:1em}
+    /* the 6 character buttons */
+    .nai-il-cast{align-items:center}
+    .nai-il-lb-h .nai-il-cast{justify-content:center}
+    .nai-il-cast-title{font:600 12px sans-serif;color:#f5f3c2;opacity:.85;text-align:center}
+    .nai-il-lb-v .nai-il-cast-title{width:100%}
+    .nai-il-cast button{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:2px;
+      color:#fff;cursor:pointer;font:11px sans-serif;max-width:100%;min-width:56px}
+    .nai-il-cast .nai-il-chip{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+      font:700 20px sans-serif;color:#fff;border:2px solid rgba(255,255,255,.75);box-shadow:0 2px 8px rgba(0,0,0,.5);
+      text-shadow:0 1px 2px rgba(0,0,0,.6)}
+    .nai-il-cast button:hover .nai-il-chip{transform:scale(1.08);border-color:#fff}
+    .nai-il-cast button.nai-il-on .nai-il-chip{outline:3px solid #f5f3c2;outline-offset:2px}
+    .nai-il-cast .nai-il-chip-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.9}
+    .nai-il-cast button:disabled{cursor:default;opacity:.35}
+    .nai-il-cast button:disabled .nai-il-chip{background:#555!important;border-color:#777;box-shadow:none;transform:none}
+    .nai-il-lightbox.nai-il-compact .nai-il-cast .nai-il-chip-name{display:none}
+    .nai-il-lightbox.nai-il-compact .nai-il-cast button{min-width:0}
+    .nai-il-lightbox.nai-il-compact .nai-il-cast .nai-il-chip{width:38px;height:38px;font-size:17px}
+    .nai-il-cast-note{font:11px sans-serif;color:#ffd38a;text-align:center}
+    /* character editor card (over the image) */
+    .nai-il-cedit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(400px,94%);max-height:92%;
+      overflow:auto;box-sizing:border-box;padding:14px 16px;border-radius:12px;background:rgba(18,18,36,.97);
+      border:1px solid rgba(255,255,255,.25);box-shadow:0 8px 32px rgba(0,0,0,.7);color:#eee;font:13px sans-serif;
+      cursor:default;display:flex;flex-direction:column;gap:6px;z-index:200}
+    .nai-il-cedit h3{margin:0 0 4px;font:700 15px sans-serif;color:#f5f3c2;display:flex;align-items:center;gap:8px}
+    .nai-il-cedit h3 .nai-il-chip{width:28px;height:28px;font-size:14px;border-radius:50%;display:inline-flex;
+      align-items:center;justify-content:center;color:#fff;border:2px solid rgba(255,255,255,.7)}
+    .nai-il-cedit label{font:600 11px sans-serif;opacity:.75;margin-top:4px}
+    .nai-il-cedit input,.nai-il-cedit textarea{width:100%;box-sizing:border-box;font:13px sans-serif;line-height:1.35;
+      background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:6px 8px}
+    .nai-il-cedit textarea{resize:vertical;min-height:4.2em}
+    .nai-il-cedit .nai-il-cedit-row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;align-items:center}
+    .nai-il-cedit .nai-il-cedit-msg{flex:1;font-size:12px;color:#ffd38a}
+    .nai-il-cedit button{font:600 13px sans-serif;padding:7px 14px;border-radius:8px;border:1px solid rgba(255,255,255,.3);
+      background:rgba(255,255,255,.1);color:#fff;cursor:pointer}
+    .nai-il-cedit .nai-il-cedit-check{display:flex;align-items:center;gap:6px;font:12px sans-serif;opacity:.9;margin:2px 0 0;cursor:pointer}
+    .nai-il-cedit .nai-il-cedit-check input{width:auto;margin:0}
+    .nai-il-cedit .nai-il-wardrobe{display:flex;flex-direction:column;gap:5px;margin-top:4px}
+    .nai-il-cedit select{width:100%;box-sizing:border-box;font:13px sans-serif;background:rgba(0,0,0,.45);color:#fff;
+      border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:6px 8px}
+    .nai-il-cedit select option,.nai-il-cedit select optgroup{background:#1a1a2e;color:#fff}
+    .nai-il-cedit .nai-il-wardrobe-row{display:flex;gap:6px}
+    .nai-il-cedit .nai-il-wardrobe-row input{flex:1;min-width:0}
+    .nai-il-cedit .nai-il-wardrobe-row button{padding:5px 10px;font-size:12px;white-space:nowrap}
+    .nai-il-cedit .nai-il-cedit-row{flex-wrap:wrap}
+    .nai-il-cedit .nai-il-cedit-hint{font:11px sans-serif;opacity:.7;line-height:1.35}
+    .nai-il-cedit .nai-il-cedit-row .nai-il-cedit-msg{flex:1 1 100%;order:-1}
+    .nai-il-cedit .nai-il-cedit-row .nai-il-cedit-msg:empty{display:none}
+    .nai-il-cedit .nai-il-lore-row{justify-content:stretch;margin-top:6px}
+    .nai-il-cedit .nai-il-lore-row button{flex:1;background:rgba(120,170,255,.18);border-color:rgba(150,190,255,.45)}
+    .nai-il-cedit .nai-il-lore-row button:disabled{opacity:.75;cursor:default;background:rgba(120,200,140,.18);border-color:rgba(140,220,160,.45)}
+    .nai-il-cedit button.danger{background:rgba(190,60,60,.25);border-color:rgba(255,120,120,.5);margin-right:auto}
+    .nai-il-cedit button.primary{background:rgba(245,243,194,.92);color:#1a1a2e;border-color:transparent}
+    /* NovelAI's own Illustration controls, shown as a side panel over full screen */
+    .nai-il-drawer{position:fixed!important;top:0!important;right:0!important;bottom:0!important;left:auto!important;
+      width:min(480px,94vw)!important;height:100vh!important;max-height:none!important;min-height:0!important;
+      overflow-y:auto!important;overflow-x:hidden!important;z-index:2147483647!important;margin:0!important;
+      padding:56px 16px 28px!important;box-sizing:border-box!important;background:#15152b!important;color:#eee!important;
+      box-shadow:-8px 0 28px rgba(0,0,0,.65)!important;transform:none!important;display:block!important;
+      visibility:visible!important;opacity:1!important}
+    .nai-il-drawer .nai-il-viewer{display:none!important}
+    .nai-il-lightbox.nai-il-has-drawer{padding-right:calc(min(480px,94vw) + 12px)}
+    /* the boxes around NovelAI's controls: lifted above full screen but invisible, so only the controls show */
+    .nai-il-drawer-host{transform:none!important;filter:none!important;perspective:none!important;contain:none!important;
+      will-change:auto!important;backdrop-filter:none!important;z-index:2147483647!important;visibility:hidden!important;
+      opacity:1!important;clip-path:none!important;mask:none!important}
+    .nai-il-drawer-bar{position:fixed;top:0;right:0;width:min(480px,94vw);z-index:2147483647;box-sizing:border-box;
+      display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:#1d1d3a;
+      border-bottom:1px solid rgba(255,255,255,.12);font:600 14px sans-serif;color:#f5f3c2}
+    .nai-il-drawer-bar button{font:600 13px sans-serif;padding:6px 12px;border-radius:8px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#fff}
+  `;
+  document.head.appendChild(css);
+
+  const viewers = new Set(); // viewer elements currently on the page
+  const blobUrls = new Map(); // id -> object URL
+
+  async function urlFor(id) {
+    if (blobUrls.has(id)) return blobUrls.get(id);
+    const blob = await dbGet(id).catch(() => null);
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    blobUrls.set(id, url);
+    return url;
+  }
+
+  // 🎭 Open the layered view straight away: choose it, switch the NovelAI script's layered mode on, open full screen.
+  function openLayered(v, id) {
+    GM_setValue('vnView', 'layered');
+    const toggle = [...document.querySelectorAll('button')]
+      .find((b) => !isOurs(b) && /^🎭 Layered VN: (ON|OFF)$/.test(b.textContent.trim()));
+    if (toggle && /: OFF$/.test(toggle.textContent.trim())) toggle.click();
+    openLightbox(null, id, null, v);
+    if (!toggle && lb) lb.tools.querySelector('.nai-il-tool-msg').textContent =
+      'Open the 🎨 Illustration panel of the NovelAI script (and update it) to use the layered view.';
+  }
+
+  function button(text, title, onClick, disabled) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.title = title;
+    b.disabled = !!disabled;
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onClick(); });
+    return b;
+  }
+
+  async function renderViewer(v) {
+    const history = getHistory();
+    const id = v.dataset.current;
+    const job = jobs.get(id);
+    const index = history.findIndex((e) => e.id === id);
+    const entry = index >= 0 ? history[index] : null;
+    const data = entry ? entry.data : (v._requestData || null);
+
+    const stage = document.createElement('div');
+    stage.className = 'nai-il-stage';
+    const url = job ? null : await urlFor(id);
+    if (job && job.state === 'loading') {
+      stage.innerHTML = '<div class="nai-il-msg">🎨 Generating illustration…</div>';
+    } else if (job && job.state === 'error') {
+      const m = document.createElement('div');
+      m.className = 'nai-il-msg';
+      m.textContent = '⚠️ ' + job.msg;
+      stage.appendChild(m);
+    } else if (url) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.title = 'Click to open full size';
+      img.title = 'Click to view large';
+      img.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openLightbox(url, id, vnTextFor(entry), v); });
+      img.addEventListener('load', () => fitImage(v));
+      const frame = document.createElement('div');
+      frame.className = 'nai-il-frame';
+      frame.appendChild(img);
+      const turn = vnInputMode() !== 'off' ? { mode: vnInputMode(), viewer: v, send: (t, kind) => sendTurn(v, t, kind) } : null;
+      const vt = entry ? vnTextFor(entry) : data && data.t;
+      if (vt && vnEnabled()) {
+        const old = v.querySelector('.nai-il-vn');
+        frame.appendChild(old && old._sig === vnSig(vt) ? old : makeVnBox(vt, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn,
+          (newText) => editStoryText(v, id, vt, newText)));
+      }
+      stage.appendChild(frame);
+    } else {
+      stage.innerHTML = '<div class="nai-il-msg">No illustrations yet – click 🎨 Illustrate.</div>';
+    }
+
+    const bar = document.createElement('div');
+    bar.className = 'nai-il-bar';
+    const show = (newId) => { v.dataset.current = newId || ''; renderViewer(v); };
+    bar.appendChild(button('◀', 'Older image', () => show(history[index - 1].id), !(index > 0)));
+    const count = document.createElement('span');
+    count.className = 'nai-il-count';
+    count.textContent = index >= 0 ? (index + 1) + ' / ' + history.length : (history.length ? '– / ' + history.length : '');
+    bar.appendChild(count);
+    bar.appendChild(button('▶', 'Newer image', () => show(history[index + 1].id), !(index >= 0 && index < history.length - 1)));
+    bar.appendChild(button(vnEnabled() ? '💬 Visual novel: on' : '💬 Visual novel: off', 'Optional: show the story text over the image like a visual novel', () => {
+      GM_setValue('vnText', !vnEnabled());
+      renderAll();
+    }));
+    if (vnEnabled()) {
+      bar.appendChild(button(vnSource() === 'since' ? '📖 Text: latest generation' : '📖 Text: last paragraphs',
+        'Which story text the visual novel shows: the text of the latest story generation, or the last few paragraphs', () => {
+          GM_setValue('vnSource', vnSource() === 'since' ? 'last' : 'since');
+          renderAll();
+        }));
+    }
+    if (vnEnabled() && vnSource() === 'last') {
+      const n = vnParagraphs();
+      bar.appendChild(button('−', 'Show fewer paragraphs', () => setVnParagraphs(n - 1), n <= 1));
+      const lbl = document.createElement('span');
+      lbl.className = 'nai-il-count';
+      lbl.textContent = n + (n === 1 ? ' paragraph' : ' paragraphs');
+      lbl.title = 'How many of the last story paragraphs the visual novel text shows';
+      bar.appendChild(lbl);
+      bar.appendChild(button('+', 'Show more paragraphs', () => setVnParagraphs(n + 1), n >= 30));
+    }
+    if (vnEnabled()) {
+      bar.appendChild(button(vnContinue() ? '▶ Continue at end: on' : '▶ Continue at end: off',
+        'When the text is finished, clicking it generates the next part of the story', () => {
+          GM_setValue('vnContinue', !vnContinue());
+          renderAll();
+        }));
+      bar.appendChild(button('✍️ Your turn: ' + INPUT_MODE_NAMES[vnInputMode()],
+        'When the text is finished, type what happens next (Text adventure: Do / Say / Story · Storyteller: plain text)',
+        () => cycleInputMode()));
+    }
+    bar.appendChild(button('🎭 Layered view', 'Open the layered visual novel (backgrounds + character sprites) – no picture needed',
+      () => openLayered(v, id)));
+    bar.appendChild(button('🪟 Visual novel window', 'Open the images and story text in their own window – full screen or on a second monitor',
+      () => openVnWindow(v)));
+    bar.appendChild(button('⬇ Download', 'Save as PNG', () => {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'illustration-' + id + '.png';
+      a.click();
+    }, !url));
+    bar.appendChild(button('🔄 Regenerate', 'Make a new version with the same prompt', () => {
+      if (!data) return;
+      const newId = Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36).padStart(2, '0');
+      v.dataset.current = newId;
+      v._requestData = data;
+      generate(newId, data);
+    }, !data || (job && job.state === 'loading')));
+    bar.appendChild(button('🗑 Delete', 'Delete this image', async () => {
+      if (!confirm('Delete this image? This cannot be undone.')) return;
+      await dbDel(id).catch(() => {});
+      if (blobUrls.has(id)) { URL.revokeObjectURL(blobUrls.get(id)); blobUrls.delete(id); }
+      const h = getHistory().filter((e) => e.id !== id);
+      setHistory(h);
+      const next = h[Math.min(index, h.length - 1)];
+      show(next ? next.id : '');
+    }, !url));
+
+    const details = document.createElement('details');
+    if (data) {
+      const sum = document.createElement('summary');
+      sum.textContent = 'Prompt';
+      details.appendChild(sum);
+      const add = (label, text) => {
+        if (!text) return;
+        const p = document.createElement('p');
+        p.textContent = label + ': ' + text;
+        details.appendChild(p);
+      };
+      add('Base Prompt', data.p);
+      (data.c || []).forEach((c, i) => { add('Character ' + (i + 1), c.p); add('Character ' + (i + 1) + ' UC', c.u); });
+      add('Model', data.m + ' · ' + data.w + '×' + data.h);
+    }
+
+    const extra = [];
+    if (vnEnabled() && url && !(data && data.t)) {
+      const hint = document.createElement('div');
+      hint.style.cssText = 'font-size:11px;opacity:.7';
+      hint.textContent = 'Visual novel is on, but this image was made without story text – new images will show it.';
+      extra.push(hint);
+    }
+    v.replaceChildren(stage, bar, ...extra, ...(data ? [details] : []));
+    fitImage(v);
+  }
+
+  // ---------------------------------------------------------------
+  // Visual-novel text box (story text over the bottom of the image)
+  // ---------------------------------------------------------------
+  const vnEnabled = () => GM_getValue('vnText', false) === true; // optional extra, off by default
+  const VN_PAGE_CHARS = 100; // characters per text page
+  const vnParagraphs = () => Math.max(1, Math.min(30, Math.floor(Number(GM_getValue('vnParagraphs', 3)) || 3)));
+
+  // Changes how many paragraphs are shown; the newest image is updated right away.
+  function setVnParagraphs(n) {
+    GM_setValue('vnParagraphs', Math.max(1, Math.min(30, Math.floor(n) || 1)));
+    const h = getHistory();
+    const newest = h[h.length - 1];
+    if (newest) {
+      const text = readEditorText();
+      if (text) { newest.data = { ...newest.data, t: text }; setHistory(h); }
+    }
+    markShownText();
+    renderAll();
+  }
+
+  function vnPages(text, maxLen) {
+    const pages = [];
+    let page = '';
+    for (const para of String(text || '').split(/\n+/).map((p) => p.trim()).filter(Boolean)) {
+      const sentences = para.match(/[^.!?…]+[.!?…]+["'”’»)\]]*\s*|[^.!?…]+$/g) || [para];
+      for (const sentence of sentences) {
+        // a sentence longer than one page is cut at word boundaries
+        // into even parts (so no page is left with a single word)
+        const pieces = [];
+        const parts = Math.ceil(sentence.trim().length / maxLen);
+        const target = Math.ceil(sentence.trim().length / parts);
+        let piece = '';
+        for (const word of sentence.split(/(\s+)/)) {
+          if (piece.trim() && ((piece + word).trim().length > maxLen ||
+              (pieces.length < parts - 1 && piece.trim().length >= target))) { pieces.push(piece); piece = ''; }
+          piece += word;
+        }
+        if (piece) pieces.push(piece);
+        for (const part of pieces) {
+          if (page.trim() && (page + part).trim().length > maxLen) { pages.push(page.trim()); page = ''; }
+          page += part;
+        }
+      }
+      if (page.length > maxLen * 0.45) { pages.push(page.trim()); page = ''; } else page += ' ';
+    }
+    if (page.trim()) pages.push(page.trim());
+    return pages.length ? pages : [''];
+  }
+
+  // ---- Continue the story when the visual-novel text is finished ----
+  const vnContinue = () => GM_getValue('vnContinue', true) !== false;
+  const CONTINUE_LABEL = '▶ Continue story';
+  let watchTimer = null;
+
+  function findContinueButton() {
+    return [...document.querySelectorAll('button')]
+      .find((b) => b.textContent.trim() === CONTINUE_LABEL && !b.closest('.nai-il-viewer, .nai-il-lightbox') && !b.disabled) || null;
+  }
+
+  // Waits for the new story text to stop changing, then shows it in the text box
+  // (if "illustrate automatically" is on, a new image with that text follows anyway).
+  // ---- 📖 Text per story generation ----
+  // Watches the story: when it grows and then stays still for a moment, the new part is one generation.
+  // The visual novel shows that text (not everything since the last picture).
+  let genMark = null;
+  let genLastText = null;
+  let genChangedAt = 0;
+  function startGenWatcher() {
+    setInterval(() => {
+      const now = storyText();
+      if (!now) return;
+      if (genLastText === null) { genLastText = now; genMark = makeMark(); return; }
+      if (now !== genLastText) { genLastText = now; genChangedAt = Date.now(); return; }
+      if (!genChangedAt || Date.now() - genChangedAt < 1800) return;
+      genChangedAt = 0; // settled
+      const fresh = textSince(genMark);
+      genMark = makeMark();
+      if (!fresh) return; // nothing new at the end (an edit, undo, or the mark was lost)
+      GM_setValue('vnGen', { t: fresh, at: Date.now() });
+      markShownText();
+      renderAll();
+      if (lb) renderLightbox();
+    }, 700);
+  }
+  // Text for a picture's visual-novel box: the latest generation if it came after the picture.
+  function vnTextFor(entry) {
+    const own = entry && entry.data ? entry.data.t || '' : '';
+    if (vnSource() !== 'since') return own;
+    const h = getHistory();
+    const newest = h[h.length - 1];
+    if (entry && newest && entry.id !== newest.id) return own; // older picture: its own text
+    const gen = GM_getValue('vnGen', null);
+    return gen && gen.t && (!entry || gen.at > entry.t) ? gen.t : own;
+  }
+  function watchForNewStory() { /* the generation watcher picks the new text up by itself */ }
+
+  // Returns true when the story generation was started.
+  function continueStory() {
+    const btn = findContinueButton();
+    if (!btn) return false;
+    watchForNewStory();
+    btn.click();
+    return true;
+  }
+
+  // ---- ✍️ Your turn: type what happens next (Text Adventure or Storyteller) ----
+  const vnInputMode = () => { const m = GM_getValue('vnInput', 'off'); return m === 'adventure' || m === 'storyteller' ? m : 'off'; };
+  const INPUT_MODE_NAMES = { off: 'off', adventure: 'Text adventure', storyteller: 'Storyteller' };
+  const TURN_LABEL = '✍️ Your turn';
+  const TURN_BUTTONS = { do: '▶ Do', say: '▶ Say', story: '▶ Story', write: '▶ Write' };
+
+  function cycleInputMode() {
+    const order = ['off', 'adventure', 'storyteller'];
+    GM_setValue('vnInput', order[(order.indexOf(vnInputMode()) + 1) % order.length]);
+    renderAll();
+  }
+
+  // Finds the NovelAI script's "✍️ Your turn" box and buttons closest to the given element.
+  function findTurnControls(fromEl) {
+    const isLabel = (e) => e.children.length === 0 && e.textContent.trim() === TURN_LABEL && !e.closest('.nai-il-viewer, .nai-il-lightbox');
+    const findLabel = (scope) => [...scope.querySelectorAll('*')].find(isLabel) || null;
+    let scope = fromEl ? fromEl.parentElement : null;
+    while (scope && scope !== document.documentElement && !findLabel(scope)) scope = scope.parentElement;
+    if (!scope || scope === document.documentElement) scope = document.body;
+    const label = findLabel(scope);
+    if (!label) return null;
+    const input = [...scope.querySelectorAll('textarea, input:not([type]), input[type="text"]')]
+      .find((el) => !el.closest('.nai-il-viewer, .nai-il-lightbox') && (label.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const buttons = {};
+    const all = [...scope.querySelectorAll('button')].filter((b) => !b.closest('.nai-il-viewer, .nai-il-lightbox'));
+    for (const [kind, text] of Object.entries(TURN_BUTTONS)) buttons[kind] = all.find((b) => b.textContent.trim() === text) || null;
+    const cont = all.find((b) => b.textContent.trim() === CONTINUE_LABEL) || null;
+    return input ? { input, buttons, cont } : null;
+  }
+
+  // Sets a value on a React-controlled input so the page notices the change.
+  function setNativeValue(el, value) {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  // Returns true when the text was handed to the NovelAI script.
+  function sendTurn(fromEl, text, kind) {
+    const ctl = findTurnControls(fromEl);
+    if (!ctl) return false;
+    if (!text.trim()) {
+      if (!ctl.cont) return false;
+      watchForNewStory();
+      ctl.cont.click();
+      return true;
+    }
+    const btn = ctl.buttons[kind];
+    if (!btn) return false;
+    setNativeValue(ctl.input, text);
+    setTimeout(() => { watchForNewStory(); btn.click(); }, 450); // let NovelAI save the text first
+    return true;
+  }
+
+  // ---- ✏️ Edit the visual-novel text → the NovelAI script changes the story to match ----
+  const EDIT_LABEL = '✏️ Text edit';
+  const EDIT_BUTTON = '✏️ Apply text edit';
+
+  function findEditControls(fromEl) {
+    const isLabel = (e) => e.children.length === 0 && e.textContent.trim() === EDIT_LABEL && !e.closest('.nai-il-viewer, .nai-il-lightbox');
+    const findLabel = (scope) => [...scope.querySelectorAll('*')].find(isLabel) || null;
+    let scope = fromEl ? fromEl.parentElement : null;
+    while (scope && scope !== document.documentElement && !findLabel(scope)) scope = scope.parentElement;
+    if (!scope || scope === document.documentElement) scope = document.body;
+    const label = findLabel(scope);
+    if (!label) return null;
+    const input = [...scope.querySelectorAll('textarea, input:not([type]), input[type="text"]')]
+      .find((el) => !el.closest('.nai-il-viewer, .nai-il-lightbox') && (label.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const button = [...scope.querySelectorAll('button')].find((b) => !b.closest('.nai-il-viewer, .nai-il-lightbox') && b.textContent.trim() === EDIT_BUTTON);
+    return input && button ? { input, button } : null;
+  }
+
+  const squash = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+
+  // Sends the edit to the NovelAI script; returns false if its controls can't be found.
+  function editStoryText(fromEl, id, oldText, newText) {
+    const ctl = findEditControls(fromEl);
+    if (!ctl) return false;
+    setNativeValue(ctl.input, JSON.stringify({ old: oldText, new: newText }));
+    setTimeout(() => ctl.button.click(), 450); // let NovelAI save the request first
+    // Show the edited text right away.
+    const h = getHistory();
+    const entry = h.find((e) => e.id === id);
+    if (entry) { entry.data = { ...entry.data, t: newText }; setHistory(h); }
+    renderAll();
+    // Check the story afterwards; keep the "where the text ended" mark in step with the edit.
+    setTimeout(() => {
+      const ok = squash(storyText()).includes(squash(newText).slice(-2000));
+      if (!ok) {
+        const h2 = getHistory();
+        const e2 = h2.find((e) => e.id === id);
+        if (e2) { e2.data = { ...e2.data, t: oldText }; setHistory(h2); }
+        renderAll();
+        alert('The story could not be updated with your edit (the text may have changed in the story meanwhile). The text box shows the story text again.');
+        return;
+      }
+      const hist = getHistory();
+      if (hist.length && hist[hist.length - 1].id === id) markShownText();
+    }, 2500);
+    return true;
+  }
+
+  function showEditForm(box, body, tag, text, onEdit) {
+    box.classList.add('nai-il-vn-editing');
+    tag.innerHTML = '';
+    body.textContent = '';
+    const form = document.createElement('div');
+    form.className = 'nai-il-vn-editor';
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    const row = document.createElement('div');
+    row.className = 'nai-il-turn-row';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'primary';
+    save.textContent = '💾 Save to story';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    const hint = document.createElement('span');
+    hint.className = 'nai-il-vn-edit-hint';
+    hint.textContent = 'Ctrl+Enter saves · Esc cancels';
+    const err = document.createElement('div');
+    err.className = 'nai-il-vn-edit-hint';
+    err.style.color = '#ffb0b0';
+    const close = () => { form.remove(); box.classList.remove('nai-il-vn-editing'); box._restart(); };
+    const doSave = () => {
+      const newText = ta.value.trim();
+      if (!newText || newText === text.trim()) { close(); return; }
+      if (onEdit(newText)) { form.remove(); box.classList.remove('nai-il-vn-editing'); body.textContent = '💾 Saving your edit to the story…'; }
+      else err.textContent = 'Could not reach the NovelAI script – update it and keep the 🎨 Illustration panel open.';
+    };
+    save.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); doSave(); });
+    cancel.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); close(); });
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // keep NovelAI shortcuts and the full-screen Esc out of the box
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSave(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+    ['click', 'mousedown', 'keyup', 'keypress'].forEach((ev) => form.addEventListener(ev, (e) => e.stopPropagation()));
+    row.append(save, cancel, hint);
+    form.append(ta, row, err);
+    box.appendChild(form);
+    setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
+  }
+
+  // ---- 💡 Suggestions for "Your turn" (NovelAI's GLM text model, same login as the images) ----
+  const vnSuggest = () => GM_getValue('vnSuggest', true) !== false;
+
+  function askGlm(messages, maxTokens) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: 'https://text.novelai.net/oa/v1/chat/completions',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken() },
+        data: JSON.stringify({ model: GM_getValue('suggestModel', 'glm-4-6'), messages, max_tokens: maxTokens, temperature: 0.9 }),
+        timeout: 90000,
+        onload: (res) => {
+          if (res.status < 200 || res.status >= 300) {
+            let why = '';
+            try { const j = JSON.parse(res.responseText); why = j.message || (j.error && (j.error.message || j.error)) || ''; } catch (e) { why = String(res.responseText || '').slice(0, 120); }
+            reject(new Error('NovelAI answered ' + res.status + (why ? ' – ' + why : '')));
+            return;
+          }
+          try {
+            const j = JSON.parse(res.responseText);
+            const c = j.choices && j.choices[0];
+            resolve(String((c && (c.message ? c.message.content : c.text)) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim());
+          } catch (e) { reject(new Error('Unreadable answer')); }
+        },
+        onerror: () => reject(new Error('Network error')),
+        ontimeout: () => reject(new Error('Timed out')),
+      });
+    });
+  }
+
+  // Finds the NovelAI script's "💡 Suggestion bridge": request box, button, answer box.
+  function findSuggestControls(fromEl) {
+    const LABEL = '💡 Suggestion bridge';
+    const isLabel = (e) => e.children.length === 0 && e.textContent.trim() === LABEL && !e.closest('.nai-il-viewer, .nai-il-lightbox');
+    const findLabel = (scope) => [...scope.querySelectorAll('*')].find(isLabel) || null;
+    let scope = fromEl ? fromEl.parentElement : null;
+    while (scope && scope !== document.documentElement && !findLabel(scope)) scope = scope.parentElement;
+    if (!scope || scope === document.documentElement) scope = document.body;
+    const label = findLabel(scope);
+    if (!label) return null;
+    const after = (el) => label.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const fields = [...scope.querySelectorAll('textarea, input:not([type]), input[type="text"]')]
+      .filter((el) => !el.closest('.nai-il-viewer, .nai-il-lightbox') && after(el));
+    const button = [...scope.querySelectorAll('button')]
+      .find((b) => !b.closest('.nai-il-viewer, .nai-il-lightbox') && b.textContent.trim() === '💡 Get suggestions');
+    if (!button || fields.length < 2) return null;
+    return { input: fields[0], button, output: fields[1] };
+  }
+
+  // Asks the NovelAI script (which can always use GLM) for the suggestions.
+  function suggestViaScript(ctl, mode) {
+    return new Promise((resolve, reject) => {
+      const id = 's' + Date.now().toString(36) + Math.floor(Math.random() * 1000);
+      setNativeValue(ctl.input, JSON.stringify({ id, mode }));
+      setTimeout(() => ctl.button.click(), 450);
+      const started = Date.now();
+      const poll = setInterval(() => {
+        let ans = null;
+        try { ans = JSON.parse(ctl.output.value || 'null'); } catch (e) { /* not ready */ }
+        if (ans && ans.id === id) {
+          clearInterval(poll);
+          if (ans.error) reject(new Error('NovelAI script: ' + ans.error));
+          else resolve(String(ans.text || ''));
+        } else if (Date.now() - started > 90000 || !ctl.output.isConnected) {
+          clearInterval(poll);
+          reject(new Error('the NovelAI script did not answer'));
+        }
+      }, 500);
+    });
+  }
+
+  function parseSuggestions(answer, mode) {
+    const out = [];
+    for (const line of String(answer).split(/\r?\n/)) {
+      const m = /^\s*(?:\d+[.)]|[-•*])\s*(?:\**\s*(do|say|story)\s*\**\s*[:\-–]\s*)?(.+)$/i.exec(line);
+      if (!m) continue;
+      const text = m[2].trim().replace(/^["“]|["”]$/g, '').trim();
+      if (!text) continue;
+      out.push({ kind: mode === 'adventure' ? (m[1] ? m[1].toLowerCase() : 'do') : 'write', text });
+    }
+    return out.slice(0, 6);
+  }
+
+  // Returns [{ kind: 'do'|'say'|'story'|'write', text }]
+  async function suggestTurns(mode, fromEl) {
+    // 1) through the NovelAI script (preferred – uses NovelAI's own GLM access)
+    const ctl = findSuggestControls(fromEl);
+    let firstError = null;
+    if (ctl) {
+      try { return parseSuggestions(await suggestViaScript(ctl, mode), mode); }
+      catch (e) { firstError = e; }
+    }
+    // 2) backup: ask NovelAI's text service directly
+    let story = storyText();
+    if (story.length > 3500) story = story.slice(story.length - 3500);
+    if (!story) throw new Error('No story text found');
+    const ask = mode === 'adventure'
+      ? 'Give 4 short, varied options for what the protagonist ("you") could do or say next. Mix actions and lines of dialogue, ' +
+        'and make them fit the scene. Write them in the same language as the story. Format, one per line, nothing else:\n' +
+        '1. Do: <the action, without "You", e.g. open the door>\n2. Say: <what they say, without quotes>\n…'
+      : 'Give 4 short, varied ideas for what could happen next, each ONE sentence of story prose that could continue the text ' +
+        '(different directions: action, dialogue, a surprise, a quiet moment). Same language as the story. ' +
+        'Format, one per line, nothing else:\n1. <sentence>\n2. <sentence>\n…';
+    try {
+      const answer = await askGlm([
+        { role: 'system', content: 'You suggest what could happen next in an interactive story. Answer only with the numbered list.' },
+        { role: 'user', content: 'Story so far (latest part):\n"""\n' + story + '\n"""\n\n' + ask },
+      ], 400);
+      return parseSuggestions(answer, mode);
+    } catch (e) {
+      throw new Error((firstError ? firstError.message + '; direct: ' : (ctl ? '' : 'update the NovelAI script for suggestions; direct: ')) + e.message);
+    }
+  }
+
+  function showTurnForm(box, body, tag, turn) {
+    box.classList.add('nai-il-vn-turn');
+    tag.innerHTML = '';
+    const form = document.createElement('div');
+    form.className = 'nai-il-turn';
+    const title = document.createElement('div');
+    title.className = 'nai-il-turn-title';
+    title.textContent = turn.mode === 'adventure' ? '✍️ Your turn – what do you do?' : '✍️ Your turn – write what happens next';
+    const ta = document.createElement('textarea');
+    ta.placeholder = turn.mode === 'adventure' ? 'e.g. open the door  /  Hello, who are you?' : 'e.g. Selka smiled and took his hand.';
+    const row = document.createElement('div');
+    row.className = 'nai-il-turn-row';
+    const err = document.createElement('div');
+    err.className = 'nai-il-turn-err';
+    const go = (kind) => {
+      if (turn.send(ta.value, kind)) {
+        form.remove();
+        box.classList.remove('nai-il-vn-turn');
+        body.textContent = '⏳ The story continues…';
+      } else {
+        err.textContent = 'Could not reach the NovelAI script – update it and keep the 🎨 Illustration panel open.';
+      }
+    };
+    const kinds = turn.mode === 'adventure'
+      ? [['do', 'Do', true], ['say', 'Say', false], ['story', 'Story', false]]
+      : [['write', 'Write', true]];
+    let chosenKind = kinds[0][0]; // Enter sends with this one (a suggestion can change it)
+    const kindButtons = {};
+    const markKind = (kind) => {
+      chosenKind = kind;
+      for (const [k, b] of Object.entries(kindButtons)) b.className = k === kind ? 'primary' : '';
+    };
+    for (const [kind, label, primary] of kinds) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      if (primary) b.className = 'primary';
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); go(kind); });
+      kindButtons[kind] = b;
+      row.appendChild(b);
+    }
+    const skip = document.createElement('button');
+    skip.type = 'button';
+    skip.textContent = '▶ Just continue';
+    skip.title = 'Continue the story without adding text';
+    skip.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); ta.value = ''; go(kinds[0][0]); });
+    row.appendChild(skip);
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // keep NovelAI shortcuts out of the box
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(chosenKind); }
+    });
+    ['click', 'mousedown', 'keyup', 'keypress'].forEach((ev) => form.addEventListener(ev, (e) => e.stopPropagation()));
+
+    // 💡 The AI reads the latest story and offers options; clicking one puts it in the box.
+    const ideas = document.createElement('div');
+    ideas.className = 'nai-il-ideas';
+    // ✕ Turn suggestions off (back on: Violentmonkey menu → "Your turn: AI suggestions on/off").
+    const offButton = () => {
+      const off = document.createElement('button');
+      off.type = 'button';
+      off.className = 'nai-il-idea nai-il-idea-more';
+      off.textContent = '✕ Turn off suggestions';
+      off.title = 'Turn them back on in the Violentmonkey menu: "Your turn: AI suggestions on/off"';
+      off.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        GM_setValue('vnSuggest', false);
+        ideas.remove();
+        ta.focus();
+      });
+      return off;
+    };
+    const loadIdeas = async () => {
+      ideas.replaceChildren();
+      const wait = document.createElement('div');
+      wait.className = 'nai-il-ideas-note';
+      wait.textContent = '💡 Reading the story for ideas…';
+      ideas.appendChild(wait);
+      try {
+        const list = await suggestTurns(turn.mode, turn.viewer || liveViewer());
+        ideas.replaceChildren();
+        if (!list.length) throw new Error('no options in the answer');
+        for (const it of list) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'nai-il-idea';
+          const label = turn.mode === 'adventure' ? (it.kind === 'say' ? '💬 ' : it.kind === 'story' ? '📖 ' : '👉 ') : '💡 ';
+          b.textContent = label + it.text;
+          b.title = 'Put this in the box – edit it if you like, then press Enter';
+          b.addEventListener('click', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            ta.value = it.text;
+            if (kindButtons[it.kind]) markKind(it.kind);
+            ta.focus();
+          });
+          ideas.appendChild(b);
+        }
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'nai-il-idea nai-il-idea-more';
+        more.textContent = '🔄 Other options';
+        more.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); loadIdeas(); });
+        ideas.appendChild(more);
+        ideas.appendChild(offButton());
+      } catch (e) {
+        ideas.replaceChildren();
+        const note = document.createElement('div');
+        note.className = 'nai-il-ideas-note';
+        note.textContent = '💡 No suggestions right now (' + e.message + ') – type your own.';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'nai-il-idea nai-il-idea-more';
+        retry.textContent = '🔄 Try again';
+        retry.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); loadIdeas(); });
+        ideas.append(note, retry, offButton());
+      }
+    };
+
+    body.textContent = '';
+    form.append(title, ...(vnSuggest() ? [ideas] : []), ta, row, err);
+    box.appendChild(form);
+    if (vnSuggest()) loadIdeas();
+    setTimeout(() => ta.focus(), 0);
+  }
+
+  // Same text + same options = keep the running text box instead of restarting it.
+  const vnSig = (text) => String(text) + '|' + vnInputMode() + '|' + vnContinue();
+
+  function makeVnBox(text, maxLen, onFinished, turn, onEdit, onPage) {
+    const prepared = text && typeof text === 'object' && Array.isArray(text.pages) ? text : null; // 🎭 layered: pages + speakers
+    const box = document.createElement('div');
+    box.className = 'nai-il-vn';
+    box._sig = vnSig(prepared ? prepared.sig : text);
+    if (prepared) text = prepared.full;
+    box.title = 'Click or press ' + vnKeys().join(' / ') + ' to continue';
+    const body = document.createElement('span');
+    const tag = document.createElement('span');
+    tag.className = 'nai-il-vn-tag';
+    box.append(body, tag);
+    if (onEdit) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'nai-il-vn-editbtn';
+      editBtn.textContent = '✏️';
+      editBtn.title = 'Edit this text – the story is changed to match';
+      editBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        clearInterval(timer);
+        showEditForm(box, body, tag, text, onEdit);
+      });
+      box.appendChild(editBtn);
+    }
+    const pages = prepared ? (prepared.pages.length ? prepared.pages : ['']) : vnPages(text, maxLen);
+    let page = 0;
+    let shown = 0;
+    let timer = null;
+    const done = () => shown >= pages[page].length;
+    const paint = () => {
+      body.textContent = pages[page].slice(0, shown);
+      const last = page === pages.length - 1;
+      tag.innerHTML = !done() ? ''
+        : (last && turn ? (page + 1) + ' / ' + pages.length + ' · click for your turn <b>✍️</b>'
+        : last && onFinished ? (page + 1) + ' / ' + pages.length + ' · click to continue the story <b>▶</b>'
+          : (page + 1) + ' / ' + pages.length + ' <b>▼</b>');
+    };
+    const type = () => {
+      clearInterval(timer);
+      if (onPage) onPage(page);
+      if (GM_getValue('vnTypewriter', false) !== true) { shown = pages[page].length; paint(); return; } // instant (default)
+      shown = 0;
+      timer = setInterval(() => {
+        if (!box.isConnected) { clearInterval(timer); return; }
+        shown = Math.min(pages[page].length, shown + 2);
+        paint();
+        if (done()) clearInterval(timer);
+      }, 22);
+    };
+    box._restart = () => { page = 0; type(); };
+    box.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('.nai-il-turn, .nai-il-vn-editor')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (box.classList.contains('nai-il-vn-turn') || box.classList.contains('nai-il-vn-editing')) return;
+      if (!done()) { clearInterval(timer); shown = pages[page].length; paint(); return; }
+      if (page === pages.length - 1 && turn) { showTurnForm(box, body, tag, turn); return; }
+      if (page === pages.length - 1 && onFinished) {
+        if (onFinished()) {
+          body.textContent = '⏳ The story continues…';
+          tag.innerHTML = '';
+        } else {
+          tag.innerHTML = 'Update the NovelAI script to continue the story from here';
+        }
+        return;
+      }
+      page = (page + 1) % pages.length;
+      type();
+    });
+    type();
+    return box;
+  }
+
+  // ---------------------------------------------------------------
+  // Fit the image inside whatever box NovelAI gives the panel/window
+  // ---------------------------------------------------------------
+  function clippingBox(el) {
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const st = getComputedStyle(a);
+      if (/(auto|scroll|hidden|clip)/.test(st.overflowY) && a.clientHeight > 0 && a.clientHeight < window.innerHeight - 4) return a;
+    }
+    return null;
+  }
+
+  function fitImage(v) {
+    const img = v.querySelector('.nai-il-stage img');
+    if (!img) return;
+    const box = clippingBox(v);
+    const bar = v.querySelector('.nai-il-bar');
+    const reserve = (bar ? bar.offsetHeight : 34) + 28; // buttons + spacing stay visible
+    let available = window.innerHeight * 0.55;
+    if (box) {
+      // Space from the top of the image area to the bottom of the panel (content above it included).
+      const stageEl = v.querySelector('.nai-il-stage') || v;
+      const offset = stageEl.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      const below = box.clientHeight - offset - reserve;
+      // If a lot of content sits above the image, fit it to the whole panel instead (it can be scrolled to).
+      available = Math.min(available, below >= 140 ? below : box.clientHeight - reserve);
+    }
+    available = Math.max(140, Math.floor(available));
+    img.style.maxHeight = available + 'px';
+    img.style.maxWidth = '100%';
+    img.style.width = 'auto';
+    img.style.height = 'auto';
+    const stage = v.querySelector('.nai-il-stage');
+    if (stage) stage.style.minHeight = '0';
+    const vn = v.querySelector('.nai-il-vn');
+    if (vn) {
+      const w = img.getBoundingClientRect().width || 300;
+      vn.style.fontSize = Math.max(10, Math.min(15, w / 30)).toFixed(1) + 'px';
+    }
+    if (box && !v._observed) {
+      v._observed = true;
+      try { new ResizeObserver(() => fitImage(v)).observe(box); } catch (e) { /* older browsers */ }
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    for (const v of viewers) if (v.isConnected) fitImage(v);
+    if (lb && !lb.win) layoutLightbox();
+  });
+
+  // ---------------------------------------------------------------
+  // Settings in full screen: NovelAI's own Illustration controls slide in as a side panel
+  // ---------------------------------------------------------------
+  const SCRIPT_BUTTONS = { generate: '🎨 Generate image', rewrite: '🤖 Rewrite scene & actions with AI' };
+  let drawer = null; // { root, hosts, bar }
+
+  const isOurs = (el) => !!el.closest('.nai-il-viewer, .nai-il-lightbox, .nai-il-drawer-bar');
+  function scriptButton(scope, text) {
+    return [...(scope || document).querySelectorAll('button')].find((b) => !isOurs(b) && b.textContent.trim() === text) || null;
+  }
+
+  // The NovelAI script's review controls around a viewer (the smallest box that also holds "🎨 Generate image").
+  function configRoot(v) {
+    for (let a = v && v.parentElement; a && a !== document.body; a = a.parentElement) {
+      if (scriptButton(a, SCRIPT_BUTTONS.generate)) return a;
+    }
+    return null;
+  }
+
+  function liveViewer() {
+    if (lb && lb.viewer && lb.viewer.isConnected) return lb.viewer;
+    for (const v of viewers) if (v.isConnected) return v;
+    return null;
+  }
+
+  function applyDrawer() {
+    if (!drawer) return true;
+    const root = configRoot(liveViewer());
+    if (!root) return false;
+    if (drawer.root !== root) {
+      if (drawer.root) drawer.root.classList.remove('nai-il-drawer');
+      drawer.hosts.forEach((h) => h.classList.remove('nai-il-drawer-host'));
+      drawer.root = root;
+      // Every box around the controls (up to the page body) is lifted above full screen and made
+      // invisible while the side panel is open, so nothing traps or covers the controls.
+      drawer.hosts = [];
+      for (let a = root.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+        a.classList.add('nai-il-drawer-host');
+        drawer.hosts.push(a);
+      }
+    }
+    if (!root.classList.contains('nai-il-drawer')) root.classList.add('nai-il-drawer');
+    return true;
+  }
+
+  function openDrawer() {
+    if (drawer) return true;
+    drawer = { root: null, hosts: [], bar: null };
+    if (!applyDrawer()) { drawer = null; return false; }
+    const bar = document.createElement('div');
+    bar.className = 'nai-il-drawer-bar';
+    const title = document.createElement('span');
+    title.textContent = '⚙️ Scene & characters';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '✕ Close';
+    close.addEventListener('click', (e) => { e.stopPropagation(); closeDrawer(); });
+    bar.append(title, close);
+    document.body.appendChild(bar);
+    drawer.bar = bar;
+    drawer.root.scrollTop = 0;
+    if (lb) { lb.el.classList.add('nai-il-has-drawer'); layoutLightbox(); }
+    return true;
+  }
+
+  function closeDrawer() {
+    if (!drawer) return;
+    if (drawer.root) drawer.root.classList.remove('nai-il-drawer');
+    drawer.hosts.forEach((h) => h.classList.remove('nai-il-drawer-host'));
+    if (drawer.bar) drawer.bar.remove();
+    drawer = null;
+    if (lb) { lb.el.classList.remove('nai-il-has-drawer'); layoutLightbox(); }
+    if (lb) lb.tools.querySelector('.nai-il-tool-msg').textContent = '';
+  }
+
+  function lightboxTools(inWindow, win) {
+    const tools = document.createElement('div');
+    tools.className = 'nai-il-tools';
+    const msg = document.createElement('span');
+    msg.className = 'nai-il-tool-msg';
+    const notFound = () => { msg.textContent = 'Can\'t find the 🎨 Illustration controls – update the NovelAI script and keep its panel open.'; };
+    const add = (text, title, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      setBtnText(b, text);
+      b.title = title;
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); msg.textContent = ''; fn(); });
+      tools.appendChild(b);
+    };
+    if (inWindow) {
+      add('⛶ Full screen', 'Fill the whole screen (Esc leaves full screen)', () => {
+        const d = win.document;
+        if (d.fullscreenElement) d.exitFullscreen().catch(() => {});
+        else d.documentElement.requestFullscreen().catch(() => { msg.textContent = 'Full screen was blocked – try F11.'; });
+      });
+      add('⚙️ Scene', 'Location and scene details', () => { openSceneEditor(); });
+    } else {
+      add('⚙️ Scene & characters', 'Location, characters, outfits, actions and the final prompt', () => {
+        if (drawer) closeDrawer(); else if (!openDrawer()) notFound();
+      });
+      add('🪟 New window', 'Open the visual novel in its own window (e.g. on a second screen)', () => {
+        openVnWindow(lb && lb.viewer);
+      });
+    }
+    // 🔒 Lock / unlock the scene (clicks the NovelAI script's button and shows its new state).
+    const lockBtn = document.createElement('button');
+    lockBtn.type = 'button';
+    const findLock = () => [...document.querySelectorAll('button')]
+      .find((b) => !isOurs(b) && /^(🔒 Lock scene|🔓 Unlock scene)$/.test(b.textContent.trim())) || null;
+    const showLock = () => {
+      const b = findLock();
+      setBtnText(lockBtn, b ? b.textContent.trim() : '🔒 Lock scene');
+      lockBtn.title = b && b.textContent.includes('Unlock')
+        ? 'The location and characters are locked – click to detect them from the story again'
+        : 'Keep the same location and characters for the next pictures';
+    };
+    lockBtn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const b = findLock();
+      if (!b) { notFound(); return; }
+      b.click();
+      setTimeout(showLock, 700);
+      setTimeout(showLock, 1600);
+    });
+    showLock();
+    tools.appendChild(lockBtn);
+    // View switch: 🖼 scene view (full pictures – the standard) ⇄ 🎭 layered view (optional).
+    // Switching also turns the NovelAI script's layered mode on/off, so the scene view works exactly as before.
+    const vnBtn = document.createElement('button');
+    vnBtn.type = 'button';
+    const findVnToggle = () => [...document.querySelectorAll('button')]
+      .find((b) => !isOurs(b) && /^🎭 Layered VN: (ON|OFF)$/.test(b.textContent.trim())) || null;
+    const showVn = () => {
+      const layered = layeredView();
+      setBtnText(vnBtn, layered ? '🖼 Scene view' : '🎭 Layered view');
+      vnBtn.title = layered
+        ? 'Back to the standard view: one full picture per moment'
+        : 'Optional: backgrounds + character sprites made automatically, with speaker names and emotions';
+      refreshBtn.style.display = layered ? '' : 'none';
+      if (costBtn) costBtn.style.display = layered ? '' : 'none';
+    };
+    vnBtn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      msg.textContent = '';
+      const want = !layeredView();
+      const b = findVnToggle();
+      if (want && !b) { notFound(); return; }
+      GM_setValue('vnView', want ? 'layered' : 'scene');
+      if (b && /: ON$/.test(b.textContent.trim()) !== want) b.click(); // script follows the view
+      if (want) msg.textContent = 'Reading the story for the layered view…';
+      showVn();
+      renderLightbox();
+      setTimeout(() => { if (msg.textContent.startsWith('Reading the story')) msg.textContent = ''; }, 10000);
+    });
+    tools.appendChild(vnBtn);
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    setBtnText(refreshBtn, '🎭 Refresh scene');
+    refreshBtn.title = 'Read the newest story text again: location, characters, speakers and emotions';
+    refreshBtn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const b = [...document.querySelectorAll('button')].find((x) => !isOurs(x) && x.textContent.trim() === '🎭 Update VN scene');
+      if (b) { b.click(); msg.textContent = 'Reading the story…'; setTimeout(() => { if (msg.textContent === 'Reading the story…') msg.textContent = ''; }, 8000); }
+      else notFound();
+    });
+    tools.appendChild(refreshBtn);
+    var costBtn = document.createElement('button');
+    costBtn.type = 'button';
+    setBtnText(costBtn, '💰 Picture settings');
+    costBtn.title = 'Size, steps, framing and emotions of the automatic backgrounds and sprites – to save Anlas';
+    costBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAssetSettings(); });
+    tools.appendChild(costBtn);
+    showVn();
+    add('🤖 Rewrite with AI', 'Let the AI rewrite the scene and actions from the story', () => {
+      const b = scriptButton(configRoot(liveViewer()), SCRIPT_BUTTONS.rewrite);
+      if (b) { b.click(); msg.textContent = 'Rewriting…'; setTimeout(() => { if (msg.textContent === 'Rewriting…') msg.textContent = ''; }, 8000); } else notFound();
+    });
+    add('🎨 Generate image', 'Make a new image from the current settings', () => {
+      const b = scriptButton(configRoot(liveViewer()), SCRIPT_BUTTONS.generate);
+      if (b) b.click(); else notFound();
+    });
+    tools.appendChild(msg);
+    return tools;
+  }
+
+  // "🎨 Generate image" → icon + label, so narrow columns can show just the icon.
+  function setBtnText(b, text) {
+    const sp = String(text).indexOf(' ');
+    const icon = sp > 0 ? text.slice(0, sp) : text;
+    const rest = sp > 0 ? text.slice(sp + 1) : '';
+    b.textContent = '';
+    const i = document.createElement('span');
+    i.className = 'nai-il-btn-icon';
+    i.textContent = icon;
+    b.appendChild(i);
+    if (rest) {
+      const l = document.createElement('span');
+      l.className = 'nai-il-btn-label';
+      l.textContent = rest;
+      b.appendChild(l);
+    }
+    if (!b.title) b.title = text;
+  }
+
+  // ---------------------------------------------------------------
+  // 👥 Characters in full screen: read from the NovelAI script's [[illustration-cast]] line,
+  // edited through its "🧩 Cast edit" box.
+  // ---------------------------------------------------------------
+  const CAST_MARK = '[[illustration-cast]]';
+  const CAST_LABEL = '🧩 Cast edit';
+  const CAST_BUTTON = '🧩 Apply cast edit';
+  const CAST_SLOTS = 6;
+  const CAST_COLORS = ['#c0504d', '#3f7fbf', '#4f9a52', '#d08a2e', '#8a5bb0', '#2f9ea8'];
+  let castEl = null;
+
+  function readCastData() {
+    if (!castEl || !castEl.isConnected || !castEl.textContent.trim().startsWith(CAST_MARK)) {
+      castEl = null;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(CAST_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+      });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const el = n.parentElement;
+        if (!el || el.closest('.ProseMirror, [contenteditable="true"], textarea, input, .nai-il-lightbox')) continue;
+        if (el.textContent.trim().startsWith(CAST_MARK)) { castEl = el; break; }
+      }
+    }
+    if (!castEl) return null;
+    castEl.style.display = 'none';
+    try {
+      const data = JSON.parse(castEl.textContent.trim().slice(CAST_MARK.length));
+      if (Array.isArray(data)) return { c: data };
+      return data && Array.isArray(data.c) ? data : null;
+    } catch (e) { return null; }
+  }
+
+  function findCastControls() {
+    const isLabel = (e) => e.children.length === 0 && e.textContent.trim() === CAST_LABEL && !isOurs(e);
+    const label = [...document.querySelectorAll('*')].find(isLabel);
+    if (!label) return null;
+    let scope = label.parentElement;
+    const btnIn = (sc) => [...sc.querySelectorAll('button')].find((b) => !isOurs(b) && b.textContent.trim() === CAST_BUTTON);
+    while (scope && scope !== document.body && !btnIn(scope)) scope = scope.parentElement;
+    if (!scope) return null;
+    const input = [...scope.querySelectorAll('textarea, input:not([type]), input[type="text"]')]
+      .find((el) => !isOurs(el) && (label.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const button = btnIn(scope);
+    return input && button ? { input, button } : null;
+  }
+
+  // Hands a request to the NovelAI script's "🧩 Cast edit" box; false if it can't be found.
+  function sendCastRequest(req) {
+    const ctl = findCastControls();
+    if (!ctl) return false;
+    setNativeValue(ctl.input, JSON.stringify(req));
+    setTimeout(() => ctl.button.click(), 450); // let NovelAI save the request first
+    setTimeout(() => renderCast(true), 1500);
+    setTimeout(() => renderCast(true), 3000);
+    return true;
+  }
+  const CAST_MISSING = 'Can\'t find the 🧩 Cast edit box – update the NovelAI script and keep its 🎨 Illustration panel open.';
+
+  // A card over the image (character editor or ⚙️ Scene); only one at a time.
+  function showCard(card, editing) {
+    if (lb.editor) lb.editor.remove();
+    card.addEventListener('click', (e) => e.stopPropagation());
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); closeCastEditor(); }
+      e.stopPropagation(); // typing never advances the visual novel
+    });
+    lb.center.appendChild(card);
+    lb.editor = card;
+    lb.editing = editing;
+    renderCast(true);
+  }
+
+  // 💰 Picture settings for the layered view.
+  function openAssetSettings() {
+    if (!lb) return;
+    if (lb.editing && lb.editing.assets) { closeCastEditor(); return; }
+    const d = lb.doc;
+    const o = vnOpt();
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    h.textContent = '💰 Picture settings (layered view)';
+    card.appendChild(h);
+    const pick = (label, value, options, hint) => {
+      const l = d.createElement('label');
+      l.textContent = label;
+      const sel = d.createElement('select');
+      for (const [v, t] of options) {
+        const op = d.createElement('option');
+        op.value = v; op.textContent = t;
+        sel.appendChild(op);
+      }
+      sel.value = value;
+      card.append(l, sel);
+      if (hint) { const n = d.createElement('div'); n.className = 'nai-il-cedit-hint'; n.textContent = hint; card.appendChild(n); }
+      return sel;
+    };
+    const sz = (k) => VN_SIZES[k];
+    const fBg = pick('Background size', o.bgSize, [
+      ['normal', 'Normal – ' + sz('bg').normal.join('×')],
+      ['small', 'Small – ' + sz('bg').small.join('×') + ' (fewer Anlas, a bit softer)'],
+      ['tiny', 'Tiny – ' + sz('bg').tiny.join('×') + ' (cheapest, blurry when big)'],
+    ]);
+    const fSp = pick('Character sprite size', o.spSize, [
+      ['normal', 'Normal – ' + sz('sprite').normal.join('×')],
+      ['small', 'Small – ' + sz('sprite').small.join('×') + ' (fewer Anlas)'],
+      ['tiny', 'Tiny – ' + sz('sprite').tiny.join('×') + ' (cheapest, less detail)'],
+    ]);
+    const fFrame = pick('Sprite framing', o.frame, Object.entries(VN_FRAMES).map(([k, f]) => [k, f.label]),
+      'Changing the framing makes new sprites (the old ones stay saved).');
+    const fSteps = pick('Steps', String(o.steps), [
+      ['same', 'Same as the NovelAI script settings'],
+      ['28', '28 – best quality that is still free on Opus'],
+      ['23', '23'],
+      ['18', '18 – cheaper, a little rougher'],
+      ['12', '12 – cheapest, rough'],
+    ]);
+    const fEmo = pick('Emotions to make per character', o.emotions, [
+      ['all', 'All six – neutral, happy, sad, angry, surprised, embarrassed'],
+      ['basic', 'Four – neutral, happy, sad, angry'],
+      ['neutral', 'Neutral only – one sprite per character and outfit'],
+    ], 'Emotions that are not made use the closest one that is.');
+    const lab = (t) => { const l = d.createElement('label'); l.textContent = t; card.appendChild(l); };
+    lab('Automatic');
+    const check = (text, on) => {
+      const w = d.createElement('label');
+      w.className = 'nai-il-cedit-check';
+      const c = d.createElement('input');
+      c.type = 'checkbox'; c.checked = on;
+      const t = d.createElement('span'); t.textContent = text;
+      w.append(c, t);
+      card.appendChild(w);
+      return c;
+    };
+    const cBg = check('Make missing backgrounds', vnAutoBg());
+    const cSp = check('Make missing character sprites', vnAutoSprites());
+    const cPre = check('Prepare the emotions a scene needs in advance', vnPrefetch());
+    const info = d.createElement('div');
+    info.className = 'nai-il-cedit-hint';
+    info.textContent = 'Opus: pictures are free when made one at a time at Normal size or smaller with 28 steps or less ' +
+      '(models newer than V4.5 can cost Anlas after the usage limit). Other plans: smaller pictures and fewer steps cost less. ' +
+      'Saved pictures are always reused for free. Made so far in this browser: ' + (GM_getValue('vnMade', 0) || 0) + '.';
+    card.appendChild(info);
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const msg = d.createElement('span');
+    msg.className = 'nai-il-cedit-msg';
+    const cancel = d.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
+    const save = d.createElement('button');
+    save.type = 'button';
+    save.className = 'primary';
+    save.textContent = '💾 Save';
+    save.addEventListener('click', (e) => {
+      e.stopPropagation();
+      GM_setValue('vnOpts', { bgSize: fBg.value, spSize: fSp.value, frame: fFrame.value, steps: fSteps.value, emotions: fEmo.value });
+      GM_setValue('vnAutoBg', cBg.checked);
+      GM_setValue('vnAutoSprites', cSp.checked);
+      GM_setValue('vnPrefetch', cPre.checked);
+      vnQueue.length = 0; // drop what was planned with the old settings
+      msg.textContent = 'Saved ✓';
+      setTimeout(() => {
+        if (!lb) return;
+        if (lb.editor === card) closeCastEditor();
+        lb.vnId = null; lb.sig = null; // redraw the stage with the new settings
+        renderLightbox();
+      }, 400);
+    });
+    row.append(msg, cancel, save);
+    card.appendChild(row);
+    showCard(card, { assets: true });
+  }
+
+  // ⚙️ Scene card: location + scene details (works in the separate window too).
+  function openSceneEditor() {
+    if (!lb) return;
+    if (lb.editing && lb.editing.scene) { closeCastEditor(); return; }
+    const data = readCastData();
+    const d = lb.doc;
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    h.textContent = '⚙️ Scene';
+    card.appendChild(h);
+    if (!data) {
+      const m = d.createElement('div');
+      m.className = 'nai-il-cedit-msg';
+      m.textContent = CAST_MISSING;
+      card.appendChild(m);
+    }
+    const lab = (t) => { const l = d.createElement('label'); l.textContent = t; card.appendChild(l); };
+    lab('Location');
+    const fLoc = d.createElement('input');
+    fLoc.type = 'text';
+    fLoc.value = data && data.loc ? data.loc : '';
+    fLoc.placeholder = 'e.g. white modern convenience store';
+    card.appendChild(fLoc);
+    lab('Scene details (background, objects, lighting, camera – no characters)');
+    const fScene = d.createElement('textarea');
+    fScene.value = data && data.scene ? data.scene : '';
+    card.appendChild(fScene);
+    if (data && data.locked) {
+      const n = d.createElement('div');
+      n.className = 'nai-il-cedit-msg';
+      n.textContent = '🔒 The scene is locked – the location stays as you set it.';
+      card.appendChild(n);
+    }
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const msg = d.createElement('span');
+    msg.className = 'nai-il-cedit-msg';
+    const cancel = d.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
+    const save = d.createElement('button');
+    save.type = 'button';
+    save.className = 'primary';
+    save.textContent = '💾 Save';
+    save.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!sendCastRequest({ loc: fLoc.value.trim(), scene: fScene.value.trim() })) { msg.textContent = CAST_MISSING; return; }
+      msg.textContent = 'Saved ✓';
+      setTimeout(() => { if (lb && lb.editor === card) closeCastEditor(); }, 600);
+    });
+    row.append(msg, cancel, save);
+    card.appendChild(row);
+    showCard(card, { scene: true });
+    fLoc.focus();
+  }
+
+  const firstLetter = (name) => (Array.from(String(name || '').trim())[0] || '?').toUpperCase();
+
+  function renderCast(force) {
+    if (!lb || !lb.cast) return;
+    const data = readCastData();
+    const list = data ? data.c : null;
+    const sig = JSON.stringify(data);
+    if (!force && lb.castSig === sig) return;
+    lb.castSig = sig;
+    lb.castData = data;
+    lb.castList = list || [];
+    const d = lb.doc;
+    const box = lb.cast;
+    box.textContent = '';
+    const title = d.createElement('div');
+    title.className = 'nai-il-cast-title';
+    title.textContent = '👥 Characters';
+    box.appendChild(title);
+    for (let k = 0; k < CAST_SLOTS; k++) {
+      const c = lb.castList[k];
+      const b = d.createElement('button');
+      b.type = 'button';
+      const chip = d.createElement('span');
+      chip.className = 'nai-il-chip';
+      const name = d.createElement('span');
+      name.className = 'nai-il-chip-name';
+      if (c) {
+        chip.textContent = firstLetter(c.n);
+        chip.style.background = CAST_COLORS[k % CAST_COLORS.length];
+        name.textContent = c.n || 'Character ' + (k + 1);
+        b.title = (c.n || 'Character ' + (k + 1)) + (c.o ? '\nOutfit: ' + c.o : '') + (c.a ? '\nAction: ' + c.a : '') +
+          '\n(click to edit)';
+        if (lb.editing && lb.editing.i === c.i) b.classList.add('nai-il-on');
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openCastEditor(k); });
+      } else {
+        chip.textContent = '';
+        name.textContent = '—';
+        b.disabled = true;
+        b.title = 'Empty slot';
+      }
+      b.append(chip, name);
+      box.appendChild(b);
+    }
+    if (!list) {
+      const n = d.createElement('div');
+      n.className = 'nai-il-cast-note';
+      n.textContent = 'Update the NovelAI script and keep its 🎨 Illustration panel open to edit characters here.';
+      box.appendChild(n);
+    }
+  }
+
+  function closeCastEditor() {
+    if (!lb || !lb.editor) return;
+    lb.editor.remove();
+    lb.editor = null;
+    lb.editing = null;
+    renderCast(true);
+  }
+
+
+  function openCastEditor(k) {
+    if (!lb) return;
+    const c = lb.castList[k];
+    if (!c) return;
+    if (lb.editing && lb.editing.i === c.i) { closeCastEditor(); return; } // click again closes
+    const d = lb.doc;
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    const chip = d.createElement('span');
+    chip.className = 'nai-il-chip';
+    chip.textContent = firstLetter(c.n);
+    chip.style.background = CAST_COLORS[k % CAST_COLORS.length];
+    const ht = d.createElement('span');
+    ht.textContent = c.n || 'Character ' + (k + 1);
+    h.append(chip, ht);
+    card.appendChild(h);
+    const field = (label, value, multi, hint) => {
+      const l = d.createElement('label');
+      l.textContent = label;
+      const f = d.createElement(multi ? 'textarea' : 'input');
+      if (!multi) f.type = 'text';
+      f.value = value || '';
+      if (hint) f.placeholder = hint;
+      card.append(l, f);
+      return f;
+    };
+    const fName = field('Name', c.n, false);
+    const fLook = field('Appearance (body, hair, eyes…)', c.l, true, 'e.g. tall woman, long blue hair, cat ears, green eyes');
+    const fOutfit = field('Outfit', c.o, true, 'e.g. black leather armor, red cape');
+    const fAction = field('Action (pose, expression)', c.a, false, 'e.g. sitting, smiling');
+    const fInter = field('Interaction (done to someone – optional)', c.x, false, 'e.g. hug, holding hands');
+    fOutfit.style.minHeight = '2.8em';
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const msg = d.createElement('span');
+    msg.className = 'nai-il-cedit-msg';
+
+    // 💾 remember the appearance (Look + UC) – saved apart from the outfit
+    const remember = d.createElement('label');
+    remember.className = 'nai-il-cedit-check';
+    const rememberBox = d.createElement('input');
+    rememberBox.type = 'checkbox';
+    const rememberText = d.createElement('span');
+    const savedNames = (lb.castData && lb.castData.saved) || [];
+    const isSaved = () => savedNames.some((n) => String(n).trim().toLowerCase() === fName.value.trim().toLowerCase());
+    const updRemember = () => {
+      rememberText.textContent = isSaved() ? 'Update the saved appearance of ' + (fName.value.trim() || 'this character')
+        : 'Remember this appearance (saved without the outfit)';
+    };
+    updRemember();
+    fName.addEventListener('input', updRemember);
+    remember.append(rememberBox, rememberText);
+    fLook.after(remember);
+
+    // 👗 wardrobe: pick a saved outfit, or save the one typed above
+    const wardrobe = (lb.castData && lb.castData.w) || [];
+    const wbox = d.createElement('div');
+    wbox.className = 'nai-il-wardrobe';
+    const pick = d.createElement('select');
+    const fillPick = () => {
+      pick.textContent = '';
+      const first = d.createElement('option');
+      first.value = '';
+      first.textContent = wardrobe.length ? '👗 Wardrobe – choose an outfit… (' + wardrobe.length + ')' : '👗 Wardrobe is empty';
+      pick.appendChild(first);
+      const who = fName.value.trim().toLowerCase();
+      const own = wardrobe.map((w, k) => ({ w, k })).filter((x) => who && String(x.w.who || '').trim().toLowerCase() === who);
+      const other = wardrobe.map((w, k) => ({ w, k })).filter((x) => !(who && String(x.w.who || '').trim().toLowerCase() === who));
+      const group = (title, items) => {
+        if (!items.length) return;
+        const g = d.createElement('optgroup');
+        g.label = title;
+        for (const { w, k } of items) {
+          const o = d.createElement('option');
+          o.value = String(k);
+          o.textContent = (w.def ? '⭐ ' : '') + w.n + (title === 'Other outfits' && w.who ? ' (' + w.who + ')' : '') + ' – ' + w.o;
+          g.appendChild(o);
+        }
+        pick.appendChild(g);
+      };
+      group((fName.value.trim() || 'This character') + '’s outfits', own);
+      group(own.length ? 'Other outfits' : 'All outfits', other);
+    };
+    fillPick();
+    fName.addEventListener('change', fillPick);
+    pick.addEventListener('change', () => {
+      const w = wardrobe[Number(pick.value)];
+      if (w) { fOutfit.value = w.o; msg.textContent = '👗 ' + w.n + ' – press 💾 Save to wear it.'; }
+      pick.value = '';
+    });
+    const wrow = d.createElement('div');
+    wrow.className = 'nai-il-wardrobe-row';
+    const wname = d.createElement('input');
+    wname.type = 'text';
+    wname.placeholder = 'Outfit name (e.g. Summer dress)';
+    const wsave = d.createElement('button');
+    wsave.type = 'button';
+    wsave.textContent = '💾 Save to wardrobe';
+    wsave.title = 'Save the outfit above to the wardrobe of this character';
+    wsave.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const o = fOutfit.value.trim();
+      if (!o) { msg.textContent = 'Type an outfit first.'; return; }
+      const item = { n: wname.value.trim() || (o.length > 40 ? o.slice(0, 37) + '…' : o), o, who: fName.value.trim(), def: false };
+      if (!sendCastRequest({ wsave: item })) { msg.textContent = CAST_MISSING; return; }
+      wardrobe.push(item);
+      fillPick();
+      wname.value = '';
+      msg.textContent = '👗 Saved to the wardrobe ✓';
+    });
+    wrow.append(wname, wsave);
+
+    // ✨ Generate outfit: the AI makes one from the newest story text, personality (lorebook) and body
+    const grow = d.createElement('div');
+    grow.className = 'nai-il-wardrobe-row';
+    const ghint = d.createElement('input');
+    ghint.type = 'text';
+    ghint.placeholder = 'Outfit idea (optional – e.g. winter ball, casual)';
+    const gen = d.createElement('button');
+    gen.type = 'button';
+    gen.textContent = '✨ Generate outfit';
+    gen.title = 'Let the AI design an outfit from the latest story text, the character’s personality and body';
+    gen.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const before = fOutfit.value.trim();
+      const req = { gen: c.i, hint: ghint.value.trim(), n: fName.value.trim(), l: fLook.value.trim() };
+      if (!sendCastRequest(req)) { msg.textContent = CAST_MISSING; return; }
+      gen.disabled = true;
+      gen.textContent = '✨ Designing…';
+      msg.textContent = '';
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (!lb || lb.editor !== card) { clearInterval(poll); return; }
+        const data = readCastData();
+        const now = data && data.c.find((x) => x.i === c.i);
+        const done = now && now.o && now.o !== before;
+        if (done || Date.now() - started > 60000) {
+          clearInterval(poll);
+          gen.disabled = false;
+          gen.textContent = '✨ Generate outfit';
+          if (done) {
+            fOutfit.value = now.o;
+            c.o = now.o;
+            msg.textContent = '✨ New outfit on – 💾 Save to wardrobe to keep it.';
+          } else msg.textContent = 'No outfit came back – check the status line in the NovelAI panel.';
+        }
+      }, 800);
+    });
+    grow.append(ghint, gen);
+    wbox.append(pick, wrow, grow);
+    fOutfit.after(wbox);
+    const cancel = d.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
+    const save = d.createElement('button');
+    save.type = 'button';
+    save.className = 'primary';
+    save.textContent = '💾 Save';
+    save.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const edit = { i: c.i, n: fName.value.trim(), l: fLook.value.trim(), o: fOutfit.value.trim(), a: fAction.value.trim(), x: fInter.value.trim() };
+      if (rememberBox.checked) edit.remember = true;
+      if (!sendCastRequest(edit)) { msg.textContent = CAST_MISSING; return; }
+      Object.assign(c, edit); // show it right away
+      msg.textContent = 'Saved ✓';
+      setTimeout(() => { if (lb && lb.editor === card) closeCastEditor(); }, 600);
+    });
+    // 🗑 Delete: first click asks, second click removes the character from the scene.
+    const del = d.createElement('button');
+    del.type = 'button';
+    del.className = 'danger';
+    del.textContent = '🗑 Delete';
+    del.title = 'Remove this character from the scene';
+    let armed = false;
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!armed) {
+        armed = true;
+        del.textContent = '🗑 Click again to delete';
+        setTimeout(() => { if (armed) { armed = false; del.textContent = '🗑 Delete'; } }, 4000);
+        return;
+      }
+      armed = false;
+      if (!sendCastRequest({ del: c.i })) { msg.textContent = CAST_MISSING; return; }
+      closeCastEditor();
+    });
+    // 📖 Add to the lorebook (Lorebook Builder format, through the NovelAI script)
+    const lrow = d.createElement('div');
+    lrow.className = 'nai-il-cedit-row nai-il-lore-row';
+    const lore = d.createElement('button');
+    lore.type = 'button';
+    const showLore = (inBook) => {
+      lore.textContent = inBook ? '📖 In the lorebook ✓' : '📖 Add to lorebook';
+      lore.disabled = !!inBook;
+      lore.title = inBook ? (c.n || 'This character') + ' already has a lorebook entry'
+        : 'Create a lorebook entry (Character, Personality, Physical appearance, Image tags, Outfit) in the Characters category';
+    };
+    showLore(c.lb);
+    lore.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const name = fName.value.trim();
+      if (!name) { msg.textContent = 'Give the character a name first.'; return; }
+      if (!fLook.value.trim()) { msg.textContent = 'Give the character an appearance first.'; return; }
+      if (!sendCastRequest({ lore: c.i, n: name, l: fLook.value.trim(), o: fOutfit.value.trim() })) { msg.textContent = CAST_MISSING; return; }
+      lore.disabled = true;
+      lore.textContent = '📖 Writing the entry…';
+      msg.textContent = 'The AI writes the personality and appearance – this takes a few seconds.';
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (!lb || lb.editor !== card) { clearInterval(poll); return; }
+        const data = readCastData();
+        const now = data && data.c.find((x) => x.i === c.i);
+        if (now && now.lb) {
+          clearInterval(poll);
+          c.lb = true;
+          showLore(true);
+          msg.textContent = '📖 ' + name + ' was added to the lorebook.';
+        } else if (Date.now() - started > 90000) {
+          clearInterval(poll);
+          showLore(false);
+          msg.textContent = 'No lorebook entry yet – check the status line in the NovelAI panel (it may ask for permission).';
+        }
+      }, 1000);
+    });
+    lrow.appendChild(lore);
+    row.append(del, msg, cancel, save);
+    card.append(lrow, row);
+    showCard(card, { i: c.i });
+    fLook.focus();
+  }
+
+  // ---------------------------------------------------------------
+  // 🎭 Layered visual novel: background per location + sprite per character/outfit/emotion.
+  // The NovelAI script sends the scene as an [[illustration-vn]] line; anything missing is
+  // generated automatically (one at a time), cut out, cached in this browser and reused.
+  // ---------------------------------------------------------------
+  const VN_MARK = '[[illustration-vn]]';
+  const VN_BG = { w: 1216, h: 832 }; // shape of the stage
+  // 💰 Picture settings for backgrounds and sprites (smaller / fewer steps / fewer emotions = fewer Anlas)
+  const VN_SIZES = {
+    bg: { normal: [1216, 832], small: [1024, 640], tiny: [768, 512] },
+    sprite: { normal: [832, 1216], small: [640, 960], tiny: [512, 768] },
+  };
+  const VN_FRAMES = {
+    cowboy: { tag: 'cowboy shot', h: 92, label: 'Cowboy shot (thighs up)' },
+    full: { tag: 'full body', h: 97, label: 'Full body' },
+    upper: { tag: 'upper body', h: 78, label: 'Upper body (waist up)' },
+    portrait: { tag: 'portrait', h: 62, label: 'Portrait (head and shoulders)' },
+  };
+  const VN_EMO_SETS = {
+    all: ['neutral', 'happy', 'sad', 'angry', 'surprised', 'embarrassed'],
+    basic: ['neutral', 'happy', 'sad', 'angry'],
+    neutral: ['neutral'],
+  };
+  const VN_OPT_DEFAULTS = { bgSize: 'normal', spSize: 'normal', frame: 'cowboy', steps: 'same', emotions: 'all' };
+  const vnOpt = () => ({ ...VN_OPT_DEFAULTS, ...(GM_getValue('vnOpts', null) || {}) });
+  function vnSteps(gp) {
+    const o = vnOpt().steps;
+    return o === 'same' ? gp.st : Number(o) || gp.st;
+  }
+  // An emotion outside the chosen set falls back to the closest one that is made.
+  function vnEmotion(e) {
+    const set = VN_EMO_SETS[vnOpt().emotions] || VN_EMO_SETS.all;
+    if (set.includes(e)) return e;
+    const near = { surprised: 'happy', embarrassed: 'happy', angry: 'sad', sad: 'neutral', happy: 'neutral' };
+    let x = e;
+    for (let k = 0; k < 4 && x && !set.includes(x); k++) x = near[x];
+    return x && set.includes(x) ? x : 'neutral';
+  }
+  function framedPrompt(p) {
+    const f = VN_FRAMES[vnOpt().frame] || VN_FRAMES.cowboy;
+    return /\bcowboy shot\b/i.test(p) ? p.replace(/\bcowboy shot\b/i, f.tag) : p + ', ' + f.tag;
+  }
+  const vnAutoBg = () => GM_getValue('vnAutoBg', true) !== false;
+  const vnAutoSprites = () => GM_getValue('vnAutoSprites', true) !== false;
+  const vnPrefetch = () => GM_getValue('vnPrefetch', true) !== false;
+  let vnEl = null;
+  let vnLastOn = null;
+
+  function readVnData() {
+    if (!vnEl || !vnEl.isConnected || !vnEl.textContent.trim().startsWith(VN_MARK)) {
+      vnEl = null;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(VN_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+      });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const el = n.parentElement;
+        if (!el || el.closest('.ProseMirror, [contenteditable="true"], textarea, input, .nai-il-lightbox')) continue;
+        if (el.textContent.trim().startsWith(VN_MARK)) { vnEl = el; break; }
+      }
+    }
+    if (!vnEl) return null;
+    vnEl.style.display = 'none';
+    let d = null;
+    try { d = JSON.parse(vnEl.textContent.trim().slice(VN_MARK.length)); } catch (e) { return null; }
+    // switched on/off in the NovelAI panel → the view follows (the scene view stays the standard)
+    if (d && typeof d.on === 'boolean') {
+      if (vnLastOn !== null && d.on !== vnLastOn) GM_setValue('vnView', d.on ? 'layered' : 'scene');
+      vnLastOn = d.on;
+    }
+    return d;
+  }
+  // The scene to show: layered mode on and a scene with lines received.
+  // The scene view (full pictures) is the standard; the layered view is shown only when chosen.
+  const layeredView = () => GM_getValue('vnView', 'scene') === 'layered';
+  function activeVn() {
+    if (!layeredView()) return null;
+    const d = readVnData();
+    return d && d.on && d.id && Array.isArray(d.lines) && d.lines.length ? d : null;
+  }
+
+  // ---- asset cache (separate database from the full pictures) ----
+  const assetDb = new Promise((resolve, reject) => {
+    const req = indexedDB.open('story-illustrator-assets', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('assets');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  function assetDo(mode, fn) {
+    return assetDb.then((db) => new Promise((res, rej) => {
+      const tx = db.transaction('assets', mode);
+      const r = fn(tx.objectStore('assets'));
+      tx.oncomplete = () => res(r && r.result);
+      tx.onerror = () => rej(tx.error);
+    }));
+  }
+  const assetUrls = new Map(); // key -> object URL (null = known missing)
+  const CUT_VERSION = 2; // sprites saved by an older cut-out are cut again (free – no new generation)
+  const recutting = new Map();
+  async function assetUrl(key) {
+    if (assetUrls.has(key) && assetUrls.get(key)) return assetUrls.get(key);
+    let blob = await assetDo('readonly', (s) => s.get(key)).catch(() => null);
+    if (!blob) return null;
+    if (key.startsWith('sp|')) {
+      const ver = await assetDo('readonly', (s) => s.get('cutv|' + key)).catch(() => null);
+      if (ver !== CUT_VERSION) {
+        if (!recutting.has(key)) {
+          recutting.set(key, (async () => {
+            const cut = await finishSprite(blob);
+            await assetPut(key, cut);
+            await assetPut('cutv|' + key, CUT_VERSION);
+            return cut;
+          })().catch(() => blob));
+        }
+        blob = await recutting.get(key);
+        recutting.delete(key);
+        if (assetUrls.get(key)) return assetUrls.get(key);
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    assetUrls.set(key, url);
+    return url;
+  }
+  const assetPut = (key, blob) => assetDo('readwrite', (s) => s.put(blob, key));
+  function clearAssets() {
+    return assetDo('readwrite', (s) => s.clear()).then(() => { assetUrls.clear(); });
+  }
+
+  function hashStr(s) {
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  }
+  const seedFor = (s) => parseInt(hashStr('seed|' + s).slice(0, 8), 16) % 4294967295;
+
+  function bgJob(vn) {
+    const [w, h] = VN_SIZES.bg[vnOpt().bgSize] || VN_SIZES.bg.normal;
+    const req = { ...vn.gp, st: vnSteps(vn.gp), p: vn.bg, c: [], n: vn.bgNeg || '', w, h, s: seedFor('bg|' + vn.loc) };
+    return { key: 'bg|' + hashStr(JSON.stringify([req.m, req.p, req.n])), kind: 'bg', req, label: 'background: ' + vn.loc };
+  }
+  function spriteJob(vn, ch, emotionIn) {
+    const emotion = vnEmotion(emotionIn);
+    const emo = (vn.emo && vn.emo[emotion]) || '';
+    const [w, h] = VN_SIZES.sprite[vnOpt().spSize] || VN_SIZES.sprite.normal;
+    const req = { ...vn.gp, st: vnSteps(vn.gp), p: [framedPrompt(ch.p), emo].filter(Boolean).join(', '), c: [], n: vn.spriteNeg || '', w, h,
+      s: seedFor('sprite|' + ch.n.toLowerCase() + '|' + ch.p) }; // same seed for every emotion → same person
+    return { key: 'sp|' + hashStr(JSON.stringify([req.m, req.p, req.n])), kind: 'sprite', req, label: ch.n + ' (' + emotion + ')' };
+  }
+
+  // ---- generation queue: one image at a time; what is on screen goes first ----
+  const vnQueue = [];
+  const vnFailed = new Map(); // key -> time of the failure (not retried for 5 minutes)
+  let vnRunning = null;
+  let vnLastError = '';
+  function enqueue(job, priority) {
+    if (!job) return;
+    if (vnRunning && vnRunning.key === job.key) return;
+    if (assetUrls.get(job.key)) return;
+    const f = vnFailed.get(job.key);
+    if (f && Date.now() - f < 300000) return;
+    const have = vnQueue.find((j) => j.key === job.key);
+    if (have) { have.priority = Math.min(have.priority, priority); return; }
+    vnQueue.push({ ...job, priority, added: Date.now() });
+    runVnQueue();
+  }
+  async function runVnQueue() {
+    if (vnRunning || !vnQueue.length) return;
+    vnQueue.sort((a, b) => a.priority - b.priority || a.added - b.added);
+    const job = vnQueue.shift();
+    vnRunning = job; // claim the queue before anything async – only one image at a time
+    if (await assetUrl(job.key)) { vnRunning = null; setTimeout(runVnQueue, 0); return; } // made earlier
+    if (!authToken()) { vnRunning = null; vnLastError = 'No NovelAI login found – log in to novelai.net to make backgrounds and sprites.'; vnQueue.length = 0; refreshStage(); return; }
+    refreshStage();
+    try {
+      let blob = await firstFileFromZip(await callImageApi(job.req));
+      if (job.kind === 'sprite') blob = await finishSprite(blob);
+      await assetPut(job.key, blob);
+      if (job.kind === 'sprite') await assetPut('cutv|' + job.key, CUT_VERSION);
+      GM_setValue('vnMade', (GM_getValue('vnMade', 0) || 0) + 1);
+      assetUrls.delete(job.key);
+      vnLastError = '';
+    } catch (e) {
+      vnFailed.set(job.key, Date.now());
+      vnLastError = 'Could not make ' + job.label + ': ' + e.message;
+    }
+    vnRunning = null;
+    refreshStage();
+    setTimeout(runVnQueue, 150);
+  }
+
+  // ---- sprites: V5 draws real transparency; anything else gets its plain background cut out ----
+  async function hasTransparency(blob) {
+    const bmp = await createImageBitmap(blob);
+    const w = 104, h = Math.max(1, Math.round(104 * bmp.height / bmp.width));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, w, h);
+    if (bmp.close) bmp.close();
+    const d = ctx.getImageData(0, 0, w, h).data;
+    let clear = 0;
+    for (let k = 3; k < d.length; k += 4) if (d[k] < 20) clear++;
+    return clear / (w * h) > 0.08; // a real cut-out has lots of see-through pixels
+  }
+  async function finishSprite(blob) {
+    try { if (await hasTransparency(blob)) return blob; } catch (e) { /* not decodable here – try the cut-out */ }
+    return cutOut(blob);
+  }
+
+  // ---- sprite cut-out: remove the plain background around the character ----
+  async function cutOut(blob) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const w = img.naturalWidth, h = img.naturalHeight;
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      const im = ctx.getImageData(0, 0, w, h);
+      const d = im.data;
+      const N = w * h;
+      // 1) A smoothed copy (5×5 box blur) so grain and noise don't count as edges.
+      const sm = new Float32Array(N * 3);
+      const tmp = new Float32Array(N * 3);
+      const RAD = 2;
+      for (let y = 0; y < h; y++) for (let c = 0; c < 3; c++) {
+        let acc = 0, n = 0;
+        for (let x = -RAD; x <= RAD; x++) if (x >= 0 && x < w) { acc += d[(y * w + x) * 4 + c]; n++; }
+        for (let x = 0; x < w; x++) {
+          tmp[(y * w + x) * 3 + c] = acc / n;
+          const out = x - RAD, inn = x + RAD + 1;
+          if (out >= 0) { acc -= d[(y * w + out) * 4 + c]; n--; }
+          if (inn < w) { acc += d[(y * w + inn) * 4 + c]; n++; }
+        }
+      }
+      for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) {
+        let acc = 0, n = 0;
+        for (let y = -RAD; y <= RAD; y++) if (y >= 0 && y < h) { acc += tmp[(y * w + x) * 3 + c]; n++; }
+        for (let y = 0; y < h; y++) {
+          sm[(y * w + x) * 3 + c] = acc / n;
+          const out = y - RAD, inn = y + RAD + 1;
+          if (out >= 0) { acc -= tmp[(out * w + x) * 3 + c]; n--; }
+          if (inn < h) { acc += tmp[(inn * w + x) * 3 + c]; n++; }
+        }
+      }
+      // 2) Edge strength: how fast the colour changes at each pixel. Shading and vignettes change slowly,
+      //    outlines, hard edges and even blurry edges change fast.
+      const edge = new Float32Array(N);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const l = (y * w + Math.max(0, x - 1)) * 3, r = (y * w + Math.min(w - 1, x + 1)) * 3;
+        const u = (Math.max(0, y - 1) * w + x) * 3, dn = (Math.min(h - 1, y + 1) * w + x) * 3;
+        let e = 0;
+        for (let c = 0; c < 3; c++) e += Math.abs(sm[r + c] - sm[l + c]) + Math.abs(sm[dn + c] - sm[u + c]);
+        edge[p] = e;
+      }
+      // 3) Background colour = median of the top edge and the upper sides (the bottom is mostly character).
+      const rs = [], gs = [], bs = [];
+      const take = (x, y) => { const k = (y * w + x) * 4; if (d[k + 3] < 20) return; rs.push(d[k]); gs.push(d[k + 1]); bs.push(d[k + 2]); };
+      for (let x = 0; x < w; x += 2) { take(x, 0); take(x, 1); }
+      for (let y = 0; y < h * 0.45; y += 2) { take(0, y); take(1, y); take(w - 1, y); take(w - 2, y); }
+      const med = (a) => { a.sort((p, q) => p - q); return a.length ? a[a.length >> 1] : 255; };
+      const R = med(rs), G = med(gs), B = med(bs);
+      // 4) Flood the background from the top and the sides, never across an edge.
+      const SEED = 80, EDGE = 10, FAR = 230;
+      const bg = new Uint8Array(N);
+      const stack = new Int32Array(N);
+      let sp = 0;
+      const farFromBg = (p) => Math.abs(sm[p * 3] - R) + Math.abs(sm[p * 3 + 1] - G) + Math.abs(sm[p * 3 + 2] - B);
+      const seed = (p) => {
+        if (bg[p]) return;
+        if (d[p * 4 + 3] >= 20 && (farFromBg(p) >= SEED || edge[p] >= EDGE)) return;
+        bg[p] = 1; stack[sp++] = p;
+      };
+      for (let x = 0; x < w; x++) seed(x); // top
+      for (let y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); } // sides (not the bottom: the body is cut off there)
+      while (sp) {
+        const p = stack[--sp];
+        const x = p % w, y = (p / w) | 0;
+        const tryN = (q) => {
+          if (bg[q]) return;
+          if (d[q * 4 + 3] >= 20 && (edge[q] >= EDGE || farFromBg(q) >= FAR)) return;
+          bg[q] = 1; stack[sp++] = q;
+        };
+        if (x > 0) tryN(p - 1);
+        if (x < w - 1) tryN(p + 1);
+        if (y > 0) tryN(p - w);
+        if (y < h - 1) tryN(p + w);
+      }
+      // 5) The fringe (up to 3 px in from the background): fade out what is still close to the background
+      //    colour next to it and take that colour out of it (no white halo).
+      let cleared = 0;
+      for (let p = 0; p < N; p++) if (bg[p]) { d[p * 4 + 3] = 0; cleared++; }
+      const near = new Int32Array(N).fill(-1); // nearest background pixel
+      let ring = [];
+      for (let p = 0; p < N; p++) if (bg[p]) near[p] = p;
+      for (let p = 0; p < N; p++) {
+        if (bg[p]) continue;
+        const x = p % w, y = (p / w) | 0;
+        const nb = x > 0 && bg[p - 1] ? p - 1 : x < w - 1 && bg[p + 1] ? p + 1 : y > 0 && bg[p - w] ? p - w : y < h - 1 && bg[p + w] ? p + w : -1;
+        if (nb >= 0) { near[p] = nb; ring.push(p); }
+      }
+      for (let depth = 0; depth < 3 && ring.length; depth++) {
+        const next = [];
+        for (const p of ring) {
+          const k = p * 4, nb = near[p];
+          const r0 = sm[nb * 3], g0 = sm[nb * 3 + 1], b0 = sm[nb * 3 + 2];
+          const t = Math.abs(d[k] - r0) + Math.abs(d[k + 1] - g0) + Math.abs(d[k + 2] - b0);
+          if (t >= 160) continue; // real character colour – the fringe ends here
+          const a = Math.max(0.12, Math.min(1, (t - 15) / 145));
+          d[k] = Math.max(0, Math.min(255, Math.round((d[k] - r0 * (1 - a)) / a)));
+          d[k + 1] = Math.max(0, Math.min(255, Math.round((d[k + 1] - g0 * (1 - a)) / a)));
+          d[k + 2] = Math.max(0, Math.min(255, Math.round((d[k + 2] - b0 * (1 - a)) / a)));
+          d[k + 3] = Math.min(d[k + 3], Math.round(a * 255));
+          if (a > 0.85) continue; // nearly solid: stop going deeper here
+          const x = p % w, y = (p / w) | 0;
+          for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+            if (q >= 0 && near[q] < 0) { near[q] = nb; next.push(q); }
+          }
+        }
+        ring = next;
+      }
+      ctx.putImageData(im, 0, 0);
+      cutOut.last = { cleared: cleared / N };
+      return await new Promise((res) => cv.toBlob((bl) => res(bl || blob), 'image/png'));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // ---- what each page of text means for the stage ----
+  const squashLine = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  function vnScript(vn, override) {
+    const pages = [], meta = [];
+    if (override) {
+      // edited text: find which tagged line each page came from
+      let last = { s: '', f: '', e: 'neutral' };
+      for (const p of vnPages(override, VN_PAGE_CHARS)) {
+        const q = squashLine(p).slice(0, 25);
+        const hit = vn.lines.find((l) => q && squashLine(l.t).includes(q));
+        if (hit) last = hit;
+        pages.push(p); meta.push(last);
+      }
+    } else {
+      for (const l of vn.lines) for (const p of vnPages(l.t, VN_PAGE_CHARS)) { pages.push(p); meta.push(l); }
+    }
+    return { pages, meta, full: override || vn.lines.map((l) => l.t).join('\n'), sig: vn.id + '|' + (override || '') };
+  }
+
+  // Make sure everything this scene needs is (being) made.
+  function prepareVn(vn) {
+    if (vnAutoBg()) enqueue(bgJob(vn), 0);
+    if (!vnAutoSprites()) return;
+    for (const ch of vn.chars || []) enqueue(spriteJob(vn, ch, 'neutral'), 0);
+    if (!vnPrefetch()) return;
+    for (const l of vn.lines) {
+      const ch = (vn.chars || []).find((c) => c.n === l.f);
+      if (ch && l.e && l.e !== 'neutral') enqueue(spriteJob(vn, ch, l.e), 1);
+    }
+  }
+
+  // ---- the stage ----
+  function buildStage(vn) {
+    const d = lb.doc;
+    const stage = d.createElement('div');
+    stage.className = 'nai-il-vnstage';
+    const bg = d.createElement('img');
+    bg.className = 'nai-il-vnbg';
+    bg.alt = '';
+    const cg = d.createElement('img');
+    cg.className = 'nai-il-vncg';
+    cg.alt = '';
+    const actors = d.createElement('div');
+    actors.className = 'nai-il-vnactors';
+    const chip = d.createElement('div');
+    chip.className = 'nai-il-vnchip';
+    const name = d.createElement('div');
+    name.className = 'nai-il-vnname';
+    stage.append(bg, actors, cg, chip, name);
+    bg.addEventListener('load', () => bg.classList.add('on'));
+    // clicking the picture advances the text, like any visual novel
+    stage.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (e.target.closest && e.target.closest('.nai-il-vn')) return;
+      const vb = stage.querySelector('.nai-il-vn');
+      if (vb) vb.click();
+    });
+    const list = (vn.chars || []).slice(0, 6);
+    const sprites = list.map((ch, k) => {
+      const box = d.createElement('div');
+      box.className = 'nai-il-vnactor';
+      box.style.height = (VN_FRAMES[vnOpt().frame] || VN_FRAMES.cowboy).h + '%';
+      box.style.left = ((k + 1) / (list.length + 1) * 100) + '%';
+      box.style.zIndex = String(10 + k);
+      const im = d.createElement('img');
+      im.alt = ch.n;
+      im.addEventListener('load', () => im.classList.add('on'));
+      const ph = d.createElement('div');
+      ph.className = 'nai-il-vnph';
+      ph.textContent = firstLetter(ch.n);
+      ph.style.background = CAST_COLORS[k % CAST_COLORS.length];
+      box.append(ph, im);
+      actors.appendChild(box);
+      return { ch, box, im, ph, k, emotion: 'neutral', shownKey: null };
+    });
+    return { vn, stage, bg, cg, chip, name, sprites, cur: null };
+  }
+
+  async function paintStage() {
+    const st = lb && lb.vnStage;
+    if (!st || !st.stage.isConnected) return;
+    const vn = st.vn;
+    const line = st.cur || { s: '', f: '', e: 'neutral' };
+    // CG: a full picture made after this scene was received covers the stage until the next scene
+    const h = getHistory();
+    const newest = h[h.length - 1];
+    const cgOn = newest && st.since && newest.t > st.since && !jobs.size;
+    if (cgOn) {
+      const u = await urlFor(newest.id);
+      if (u && st.cg.getAttribute('src') !== u) st.cg.src = u;
+      lb.link.href = u || lb.link.href;
+      lb.link.download = 'illustration-' + newest.id + '.png';
+    }
+    st.cg.classList.toggle('on', !!cgOn);
+    // background
+    const bj = bgJob(vn);
+    const bu = await assetUrl(bj.key);
+    if (bu) { if (st.bg.getAttribute('src') !== bu) { st.bg.classList.remove('on'); st.bg.src = bu; } }
+    else if (lb.vnLastBg && !st.bg.getAttribute('src')) st.bg.src = lb.vnLastBg; // keep the old place until the new one is ready
+    if (bu) lb.vnLastBg = bu;
+    // focus character's emotion follows the line; the others keep theirs
+    if (line.f) for (const s of st.sprites) if (s.ch.n === line.f) s.emotion = line.e || 'neutral';
+    const someoneSpeaks = !!line.s && st.sprites.some((s) => s.ch.n === line.s);
+    for (const s of st.sprites) {
+      let url = null;
+      for (const emo of [s.emotion, 'neutral']) {
+        const job = spriteJob(vn, s.ch, emo);
+        url = await assetUrl(job.key);
+        if (url) break;
+        if (vnAutoSprites()) enqueue(job, 0); // needed right now
+      }
+      if (!url) url = lb.vnSpriteFallback && lb.vnSpriteFallback[s.ch.n]; // their last face from an earlier scene
+      if (url) {
+        if (s.im.getAttribute('src') !== url) { s.im.classList.remove('on'); s.im.src = url; }
+        lb.vnSpriteFallback = lb.vnSpriteFallback || {};
+        lb.vnSpriteFallback[s.ch.n] = url;
+      }
+      s.ph.style.display = url ? 'none' : 'flex';
+      s.box.classList.toggle('speaking', s.ch.n === line.s);
+      s.box.classList.toggle('dim', someoneSpeaks && s.ch.n !== line.s);
+    }
+    // speaker name tag
+    const k = st.sprites.findIndex((s) => s.ch.n === line.s);
+    const vb = st.stage.querySelector('.nai-il-vn');
+    if (vb) st.name.style.bottom = (st.stage.clientHeight - vb.offsetTop) + 'px';
+    st.name.textContent = line.s || '';
+    st.name.style.display = line.s && !cgOn ? 'block' : 'none';
+    st.name.style.background = k >= 0 ? CAST_COLORS[k % CAST_COLORS.length] : '#555';
+    // what is being made
+    const waiting = vnQueue.length + (vnRunning ? 1 : 0);
+    const making = vnRunning || vnQueue[0];
+    st.chip.textContent = making ? '🎨 Making ' + making.label + (waiting > 1 ? ' (+' + (waiting - 1) + ' more)' : '') + '…'
+      : (vnLastError || '');
+    st.chip.classList.toggle('err', !making && !!vnLastError);
+    st.chip.style.display = st.chip.textContent ? 'block' : 'none';
+  }
+  let paintTimer = null;
+  function refreshStage() {
+    clearTimeout(paintTimer);
+    paintTimer = setTimeout(() => { paintStage().catch(() => {}); }, 30);
+  }
+
+  // Called from renderLightbox when layered mode is on. Returns true when it drew the scene.
+  function renderVnLightbox(vn) {
+    const v = lb.viewer;
+    const gen = GM_getValue('vnGen', null);
+    const edited = lb.vnEdit && lb.vnEdit.id === vn.id && (!gen || gen.at <= lb.vnEdit.at) ? lb.vnEdit.text : null;
+    const latest = gen && gen.t && squashLine(vn.t || '') !== squashLine(gen.t) ? gen.t : null;
+    const override = edited || latest; // the newest generation, even before the script has tagged it
+    const script = vnScript(vn, override);
+    if (lb.vnId === vn.id && lb.sig === script.sig && lb.frame && lb.frame.isConnected) { refreshStage(); return true; }
+    const newScene = lb.vnId !== vn.id;
+    const frame = document.createElement('div');
+    frame.className = 'nai-il-frame nai-il-vnframe';
+    const st = buildStage(vn);
+    st.since = newScene ? Date.now() : (lb.vnStage && lb.vnStage.since) || Date.now();
+    if (!newScene && lb.vnStage) st.sprites.forEach((s, i) => { const o = lb.vnStage.sprites[i]; if (o && o.ch.n === s.ch.n) s.emotion = o.emotion; });
+    frame.appendChild(st.stage);
+    const turn = vnInputMode() !== 'off' ? { mode: vnInputMode(), viewer: v, send: (t, kind) => sendTurn(v, t, kind) } : null;
+    const box = makeVnBox(script, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn, (newText) => {
+      lb.vnEdit = { id: vn.id, text: newText, at: Date.now() };
+      return editStoryText(v, null, script.full, newText);
+    }, (page) => { st.cur = script.meta[page] || null; refreshStage(); });
+    st.stage.appendChild(box);
+    if (lb.frame) lb.frame.replaceWith(frame); else lb.center.insertBefore(frame, lb.center.firstChild);
+    lb.frame = frame;
+    lb.vnStage = st;
+    lb.vnId = vn.id;
+    lb.id = null;
+    lb.sig = script.sig;
+    if (newScene) prepareVn(vn);
+    layoutLightbox();
+    refreshStage();
+    return true;
+  }
+
+  // Side by side when the image leaves room on its left and right, otherwise stacked.
+  function layoutLightbox() {
+    if (!lb || !lb.el.isConnected) return;
+    const el = lb.el;
+    const view = lb.win || window;
+    const cs = view.getComputedStyle(el);
+    const W = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const H = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const stageEl = lb.frame && lb.frame.querySelector('.nai-il-vnstage');
+    const img = stageEl ? null : lb.frame && lb.frame.querySelector('img');
+    const aspect = stageEl ? VN_BG.w / VN_BG.h : img && img.naturalWidth ? img.naturalWidth / img.naturalHeight : 832 / 1216;
+    const GAP = 12;
+    const imgW = Math.min(aspect * H, W);
+    const side = Math.floor((W - imgW - 2 * GAP) / 2);
+    const horizontal = side >= 64;
+    el.classList.toggle('nai-il-lb-h', horizontal);
+    el.classList.toggle('nai-il-lb-v', !horizontal);
+    if (horizontal) {
+      const sw = Math.min(210, side);
+      el.style.setProperty('--nai-il-side', sw + 'px');
+      el.classList.toggle('nai-il-compact', sw < 150);
+    } else el.classList.remove('nai-il-compact');
+    if (stageEl) {
+      const cw = Math.max(80, lb.center.clientWidth), chh = Math.max(80, lb.center.clientHeight);
+      const sw = Math.min(cw, chh * aspect);
+      stageEl.style.width = Math.floor(sw) + 'px';
+      stageEl.style.height = Math.floor(sw / aspect) + 'px';
+      stageEl.style.fontSize = Math.max(11, Math.min(20, sw / 55)) + 'px';
+      refreshStage();
+    }
+    if (img) {
+      img.style.maxWidth = Math.max(80, lb.center.clientWidth) + 'px';
+      img.style.maxHeight = Math.max(80, lb.center.clientHeight) + 'px';
+      img.style.width = 'auto';
+      img.style.height = 'auto';
+    }
+  }
+
+  // Full-screen view. It stays open while the story continues and follows the
+  // viewer: new text and new images appear in it without closing.
+  let lb = null; // { el, viewer, id, sig, frame, link, badge }
+
+  function closeLightbox() {
+    if (!lb) return;
+    closeDrawer();
+    clearInterval(lb.castTimer);
+    lb.el.remove();
+    lb.doc.removeEventListener('keydown', lb.onKey, true);
+    if (lb.win) { clearInterval(lb.watch); try { if (!lb.win.closed) lb.win.close(); } catch (e) { /* already gone */ } }
+    lb = null;
+  }
+
+  function openLightbox(url, id, text, viewer, win) {
+    closeLightbox();
+    const doc = win ? win.document : document;
+    const el = document.createElement('div');
+    el.className = 'nai-il-lightbox';
+    const link = document.createElement('a');
+    setBtnText(link, '⬇ Download');
+    link.title = 'Download this image';
+    link.addEventListener('click', (e) => e.stopPropagation());
+    const badge = document.createElement('div');
+    badge.style.cssText = 'position:fixed;top:14px;left:18px;color:#fff;font:13px sans-serif;background:rgba(0,0,0,.55);' +
+      'padding:6px 10px;border-radius:6px;display:none';
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (lb && lb.editor) { closeCastEditor(); return; }
+      if (win) return; // in its own window Esc only leaves full screen
+      if (drawer) closeDrawer(); else closeLightbox();
+    };
+    if (!win) el.addEventListener('click', closeLightbox); // a separate window is closed like any window
+    doc.addEventListener('keydown', onKey, true);
+    if (win) doc.addEventListener('keydown', onHotkey, true); // Enter / → work in the window too
+    const tools = lightboxTools(!!win, win);
+    tools.insertBefore(link, tools.querySelector('.nai-il-tool-msg'));
+    // configuration | image | characters
+    const config = document.createElement('div');
+    config.className = 'nai-il-lb-side nai-il-tools-side';
+    config.appendChild(tools);
+    tools.classList.add('nai-il-lb-tools');
+    const center = document.createElement('div');
+    center.className = 'nai-il-lb-center';
+    const cast = document.createElement('div');
+    cast.className = 'nai-il-lb-side nai-il-cast';
+    for (const side of [config, cast]) side.addEventListener('click', (e) => e.stopPropagation());
+    center.appendChild(badge);
+    el.classList.add('nai-il-lb-h');
+    el.append(config, center, cast);
+    doc.body.appendChild(el);
+    lb = { el, viewer, id: null, sig: null, frame: null, link, badge, onKey, tools, doc, win: win || null, watch: null,
+      center, cast, castSig: null, castList: [], editor: null, editing: null, castTimer: null };
+    lb.castTimer = setInterval(() => {
+      renderCast(false);
+      const vn = activeVn();
+      if ((vn ? vn.id : null) !== (lb && lb.vnId)) renderLightbox();
+      else if (vn) refreshStage();
+    }, 1500);
+    renderCast(true);
+    if (win) {
+      win.addEventListener('resize', layoutLightbox);
+      // When the window is closed, forget it.
+      lb.watch = setInterval(() => {
+        if (!lb || lb.win !== win) return;
+        if (win.closed) { clearInterval(lb.watch); clearInterval(lb.castTimer); lb = null; }
+      }, 1000);
+    }
+    layoutLightbox();
+    renderLightbox();
+  }
+
+  // ---------------------------------------------------------------
+  // 🪟 The visual novel in its own browser window
+  // ---------------------------------------------------------------
+  function openVnWindow(viewer) {
+    const v = viewer && viewer.isConnected ? viewer : liveViewer();
+    if (!v) { alert('Make an image first – the visual novel window shows the 🎨 Illustration images.'); return; }
+    const id = v.dataset.current;
+    if (lb && lb.win && !lb.win.closed) { try { lb.win.focus(); } catch (e) { /* ignore */ } return; }
+    GM_setValue('vnText', true); // the window is a visual novel – show the story text
+    const win = window.open('', 'nai-il-visual-novel', 'popup=yes,width=1280,height=800');
+    if (!win) { alert('The browser blocked the new window. Allow pop-ups for novelai.net and try again.'); return; }
+    const d = win.document;
+    d.open();
+    d.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Visual novel – NovelAI</title></head>' +
+      '<body style="margin:0;background:#000;overflow:hidden"></body></html>');
+    d.close();
+    const st = d.createElement('style');
+    st.textContent = css.textContent + `
+      .nai-il-lightbox{background:#000;cursor:default}`;
+    d.head.appendChild(st);
+    entryCloseOverlay();
+    openLightbox(null, id, null, v, win);
+    try { win.focus(); } catch (e) { /* ignore */ }
+  }
+
+  // The in-page full screen is replaced by the window.
+  function entryCloseOverlay() {
+    if (lb && !lb.win) closeLightbox();
+  }
+
+  // Close the visual novel window together with NovelAI.
+  window.addEventListener('beforeunload', () => { if (lb && lb.win) { try { lb.win.close(); } catch (e) { /* ignore */ } } });
+
+  async function renderLightbox() {
+    if (!lb || !lb.el.isConnected) { lb = null; return; }
+    if (!lb.viewer || !lb.viewer.isConnected) lb.viewer = liveViewer() || lb.viewer; // the panel was redrawn
+    const v = lb.viewer;
+    const id = v && v.dataset.current;
+    const job = id ? jobs.get(id) : null;
+    lb.badge.style.display = job && job.state === 'loading' ? 'block' : 'none';
+    lb.badge.textContent = '🎨 Generating the new image…';
+    const vn = activeVn();
+    if (vn) { renderVnLightbox(vn); return; } // 🎭 layered visual novel (optional)
+    if (lb.vnId) { lb.vnId = null; lb.vnStage = null; lb.id = null; } // layered mode was turned off
+    if (job) return; // keep showing the current picture until the new one is ready
+    const url = id ? await urlFor(id) : null;
+    if (!lb) return;
+    if (!url) {
+      const wantLayered = layeredView();
+      if (!lb.frame || lb.frame.dataset.empty !== (wantLayered ? 'layered' : 'scene')) { // no full picture yet
+        const m = document.createElement('div');
+        m.className = 'nai-il-frame';
+        m.style.cssText = 'color:#ddd;font:15px sans-serif;line-height:1.5;padding:24px;text-align:center';
+        m.textContent = wantLayered
+          ? '🎭 Reading the story for the layered view… (the NovelAI script needs a moment – keep its 🎨 Illustration panel open)'
+          : '🖼 Scene view – no picture yet. Make one with 🎨 Generate image, or switch to 🎭 Layered view.';
+        m.dataset.empty = wantLayered ? 'layered' : 'scene';
+        if (!lb.frame) { lb.center.insertBefore(m, lb.center.firstChild); lb.frame = m; return; }
+        lb.frame.replaceWith(m);
+        lb.frame = m;
+      }
+      return;
+    }
+    const entry = getHistory().find((e) => e.id === id);
+    const text = vnTextFor(entry);
+    const sig = vnEnabled() && text ? vnSig(text) : '';
+    if (lb.id === id && lb.sig === sig) return; // nothing changed
+    const frame = document.createElement('div');
+    frame.className = 'nai-il-frame';
+    const img = document.createElement('img');
+    img.src = url;
+    frame.appendChild(img);
+    if (sig) {
+      const old = lb.frame && lb.frame.querySelector('.nai-il-vn');
+      const turn = vnInputMode() !== 'off' ? { mode: vnInputMode(), viewer: v, send: (t, kind) => sendTurn(v, t, kind) } : null;
+      frame.appendChild(old && old._sig === sig ? old : makeVnBox(text, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn,
+        (newText) => editStoryText(v, id, text, newText)));
+    }
+    if (lb.frame) lb.frame.replaceWith(frame); else lb.center.insertBefore(frame, lb.center.firstChild);
+    lb.frame = frame;
+    img.addEventListener('load', layoutLightbox);
+    layoutLightbox();
+    lb.id = id;
+    lb.sig = sig;
+    lb.link.href = url;
+    lb.link.download = 'illustration-' + id + '.png';
+  }
+
+  // ---------------------------------------------------------------
+  // Hotkeys: advance the visual-novel text (default Enter or →)
+  // ---------------------------------------------------------------
+  const DEFAULT_VN_KEYS = 'Enter, ArrowRight';
+  function vnKeys() {
+    return String(GM_getValue('vnKeys', DEFAULT_VN_KEYS)).split(',').map((k) => k.trim()).filter(Boolean);
+  }
+  const keyName = (e) => (e.key === ' ' ? 'Space' : e.key);
+
+  // The text box to advance: the full-screen one if open, otherwise the most visible one on screen.
+  function activeVnBox() {
+    const big = lb && lb.el ? lb.el.querySelector('.nai-il-vn') : null;
+    if (big) return big;
+    let best = null;
+    let bestArea = 0;
+    for (const box of document.querySelectorAll('.nai-il-viewer .nai-il-vn')) {
+      const r = box.getBoundingClientRect();
+      const w = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+      const h = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+      const area = w > 0 && h > 0 ? w * h : 0;
+      if (area > bestArea) { best = box; bestArea = area; }
+    }
+    return best;
+  }
+
+  function onHotkey(e) {
+    if (!vnEnabled() || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (!vnKeys().some((k) => k.toLowerCase() === keyName(e).toLowerCase())) return;
+    // Never steal keys while typing (story editor, NovelAI fields, the "Your turn" box…)
+    const t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .nai-il-drawer, .nai-il-drawer-bar')) return;
+    const box = activeVnBox();
+    if (!box) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (box.classList.contains('nai-il-vn-editing')) return;
+    const ta = box.querySelector('.nai-il-turn textarea');
+    if (ta) { ta.focus(); return; } // "Your turn" is open – start typing
+    box.click();
+  }
+  document.addEventListener('keydown', onHotkey, true);
+
+  function renderAll() {
+    for (const v of [...viewers]) {
+      if (!v.isConnected) { viewers.delete(v); continue; }
+      renderViewer(v);
+    }
+    renderLightbox();
+  }
+
+  // ---------------------------------------------------------------
+  // Find request lines in NovelAI windows (never inside the story editor)
+  // ---------------------------------------------------------------
+  // Latest story paragraphs straight from the editor (used when a request has no story text).
+  // Whole story text from the editor (illustration markers left out).
+  function storyText() {
+    let editor = null;
+    document.querySelectorAll('.ProseMirror').forEach((el) => {
+      if (!editor || el.childElementCount > editor.childElementCount) editor = el;
+    });
+    if (!editor) return '';
+    return (editor.innerText || '').split(/\n+/).map((t) => t.trim())
+      .filter((t) => t && !t.startsWith('[[illustration')).join('\n');
+  }
+
+  // A "mark" remembers where the story was at some moment (its last 300 characters).
+  // Whitespace-insensitive copy of the text plus a map back to the original positions,
+  // so small spacing differences in the editor don't break the matching.
+  function normalizeWithMap(t) {
+    let out = '';
+    const map = [];
+    let space = false;
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (/\s/.test(ch)) { space = true; continue; }
+      if (space && out) { out += ' '; map.push(i); }
+      space = false;
+      out += ch;
+      map.push(i);
+    }
+    return { out, map };
+  }
+
+  // A "mark" remembers where the visual-novel text ended (the story's last 300 characters at that moment).
+  function makeMark() {
+    const t = storyText();
+    return t ? { tail: normalizeWithMap(t).out.slice(-300) } : null;
+  }
+
+  // Story text written after a mark ('' if nothing new, null if the mark can't be found).
+  function textSince(mark) {
+    if (!mark || !mark.tail) return null;
+    const t = storyText();
+    const { out, map } = normalizeWithMap(t);
+    // try the whole remembered ending first, then shorter pieces of it
+    for (const len of [300, 150, 70, 35]) {
+      const tail = mark.tail.slice(-len);
+      if (tail.length < Math.min(len, 20)) continue;
+      const at = out.lastIndexOf(tail);
+      if (at < 0) continue;
+      const endNorm = at + tail.length;
+      const endOrig = endNorm >= map.length ? t.length : map[endNorm];
+      let rest = t.slice(endOrig).trim();
+      if (rest.length > 6000) rest = rest.slice(rest.length - 6000);
+      return rest;
+    }
+    return null;
+  }
+
+  // Remember: the visual-novel text shown so far ends here.
+  const markShownText = () => GM_setValue('vnImageMark', makeMark());
+
+  // 'since' = text written after the last text shown (default) · 'last' = last N paragraphs
+  const vnSource = () => (GM_getValue('vnSource', 'since') === 'last' ? 'last' : 'since');
+
+  // Text for a NEW image: the latest story generation (or what was written after the text you saw last).
+  function textForNewImage() {
+    let text = '';
+    if (vnSource() === 'since') {
+      const gen = GM_getValue('vnGen', null);
+      if (gen && gen.t) { markShownText(); return gen.t; }
+      const since = textSince(GM_getValue('vnImageMark', null));
+      if (since) text = since;
+      else if (since === '') {
+        // nothing new was written – show the same text as the previous image
+        const h = getHistory();
+        text = (h.length && h[h.length - 1].data && h[h.length - 1].data.t) || '';
+      }
+    }
+    if (!text) text = readEditorText(); // first image, or the story was changed → last N paragraphs
+    markShownText();
+    return text;
+  }
+
+  function readEditorText() {
+    let editor = null;
+    document.querySelectorAll('.ProseMirror').forEach((el) => {
+      if (!editor || el.childElementCount > editor.childElementCount) editor = el;
+    });
+    if (!editor) return '';
+    const paras = (editor.innerText || '').split(/\n+/).map((t) => t.trim())
+      .filter((t) => t && !t.startsWith('[[illustration'));
+    let text = paras.slice(-vnParagraphs()).join('\n');
+    if (text.length > 6000) text = text.slice(text.length - 6000);
+    return text;
+  }
+
+  function attach(el, match) {
+    const key = match[2] || 'viewer';
+    el.style.display = 'none';
+    let v = el.nextElementSibling;
+    if (!v || !v.classList.contains('nai-il-viewer')) {
+      v = document.createElement('div');
+      v.className = 'nai-il-viewer';
+      el.after(v);
+    }
+    viewers.add(v);
+    if (v.dataset.key === key) return; // already handled
+    v.dataset.key = key;
+
+    if (match[2]) {
+      let data = null;
+      try { data = JSON.parse(match[3]); } catch (e) { /* ignore */ }
+      v._requestData = data;
+      v.dataset.current = match[2];
+      const known = getHistory().some((e) => e.id === match[2]);
+      if (!known && data && !jobs.has(match[2])) {
+        data.t = textForNewImage() || data.t || '';
+        generate(match[2], data);
+      }
+      else renderViewer(v);
+    } else {
+      const h = getHistory();
+      v.dataset.current = h.length ? h[h.length - 1].id : '';
+      renderViewer(v);
+    }
+  }
+
+  function scan() {
+    if (drawer && !applyDrawer() && !liveViewer()) closeDrawer();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.nodeValue && n.nodeValue.includes('[[illustration-')
+        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    });
+    const found = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) found.push(n);
+    for (const n of found) {
+      const el = n.parentElement;
+      if (!el || el.closest('.ProseMirror, [contenteditable="true"], .nai-il-viewer, textarea, input')) continue;
+      if (el.textContent.trim().startsWith(CAST_MARK)) { el.style.display = 'none'; castEl = el; continue; }
+      if (el.textContent.trim().startsWith(VN_MARK)) { el.style.display = 'none'; vnEl = el; continue; }
+      const match = LINE_RE.exec(el.textContent || '');
+      if (match) attach(el, match);
+    }
+  }
+
+  let timer = null;
+  new MutationObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(scan, 100);
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  scan();
+  startGenWatcher();
+})();
