@@ -741,7 +741,19 @@ function finalMoment(story: string, maxChars = 450): string {
   return out.trim();
 }
 
-async function aiFillSceneAndActions(story: string) {
+// 🎯 The beats of the new text, how much each matters, and which one is drawn.
+type Beat = { d: string; who: string; imp: number };
+type BeatPick = { beats: Beat[]; key: number; why: string; forced: string };
+
+// Normally the latest beat; a clearly bigger beat just before it wins over a small follow-up.
+function weighBeats(beats: Beat[]): number {
+  if (!beats.length) return -1;
+  let key = beats.length - 1;
+  for (let k = beats.length - 2; k >= 0; k--) if (beats[k].imp >= beats[key].imp + 3) key = k;
+  return key;
+}
+
+async function aiFillSceneAndActions(story: string, forcedMoment = '') {
   if ((await setting('il-engine')) === 'none') return;
   const n = await slotCount();
   const cast: { m: CastMember; i: number }[] = [];
@@ -765,15 +777,28 @@ async function aiFillSceneAndActions(story: string) {
       ? 'These characters are in the image (fixed, in this order). Their looks and outfits are already decided – do NOT describe them again.\n' + castList + '\n\n'
       : 'There are no characters in this image.\n\n') +
     'Passage:\n"""\n' + story + '\n"""\n\n' +
-    'THE MOMENT TO ILLUSTRATE is the very END of the passage:\n"""\n' + finalMoment(story) + '\n"""\n' +
-    'Every Action and Interaction must show what the character is doing in THIS final moment – NOT something they did ' +
-    'earlier in the passage (if they ran earlier but are standing still now, write standing). If a character does nothing ' +
-    'special in the final moment, describe their pose and expression right then.\n\n' +
+    (forcedMoment
+      ? 'THE KEY MOMENT TO ILLUSTRATE (chosen by the user):\n"""\n' + forcedMoment + '\n"""\n\n'
+      : 'STEP 1 – Find the beats: the 2 to 5 most visual moments of the NEW part of the passage, in story order.\n' +
+        'Give each an importance from 1 to 10 = how much it matters for the scene AND how strong it is as a picture. ' +
+        'The main event, a turning point, a dramatic or emotional peak, or a big physical action (a fight, a kiss, a fall, ' +
+        'an entrance, a transformation) scores high. Small gestures, glances, sighs, filler, and lines of dialogue that ' +
+        'change nothing score low.\n' +
+        'STEP 2 – Choose the KEY moment to draw. Normally the LATEST beat. But if the latest beat is only a minor follow-up ' +
+        '(3 or more points less important) to a bigger beat that is still happening or has just happened, choose the bigger ' +
+        'beat. Never choose a beat that the story has clearly ended or undone (if they fought earlier but are calmly ' +
+        'talking now, the fight is over).\n\n') +
+    'STEP ' + (forcedMoment ? '1' : '3') + ' – Every Action and Interaction must show what each character is doing IN THE ' +
+    'KEY MOMENT – not something they did before or after it. If a character does nothing special then, describe their ' +
+    'pose and expression at that moment.\n\n' +
     'Answer in EXACTLY this format, nothing else:\n' +
-    'Base: <' + BASE_RULE + ' – as it looks in the final moment>\n' +
+    (forcedMoment ? '' :
+      'Beat 1: <what happens, a few words> | <who> | importance <1-10>\n(one Beat line per beat, in story order)\n' +
+      'Key: <number of the chosen beat> – <why, one short sentence>\n') +
+    'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
     cast.map((_, k) =>
-      'Moment ' + (k + 1) + ': <copy the LAST sentence of the passage that shows what ' + names[k] + ' is doing (or none)>\n' +
-      'Action ' + (k + 1) + ': <tags for ' + names[k] + "'s pose and expression IN THAT LAST SENTENCE, e.g. sitting, smiling, looking at viewer>\n" +
+      'Moment ' + (k + 1) + ': <copy the sentence of the passage that shows what ' + names[k] + ' is doing in the key moment (or none)>\n' +
+      'Action ' + (k + 1) + ': <tags for ' + names[k] + "'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n" +
       'Interaction ' + (k + 1) + ': <ONE short action tag ' + names[k] + ' does TO another character, then -> and that ' +
       'character\'s name (e.g. "hug -> ' + (names[(k + 1) % names.length] || 'Name') + '"); use <-> if both do it to each ' +
       'other; write none if ' + names[k] + ' is not doing anything to anyone>' +
@@ -788,12 +813,36 @@ async function aiFillSceneAndActions(story: string) {
     {
       model: String(await setting('il-glmModel')),
       temperature: Math.min(0.5, Number(await setting('il-temperature')) || 0.5), // stick close to the text
-      max_tokens: 1000,
+      max_tokens: 1400,
     } as any,
     undefined,
     'background'
   );
   const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  // 🎯 beats and the chosen key moment
+  const beats: Beat[] = [];
+  let key = -1;
+  let why = '';
+  for (const line of raw.split(/\r?\n/)) {
+    const bt = /^\s*\**beat\s*(\d+)\**\s*:\s*(.*)$/i.exec(line);
+    if (bt) {
+      const cells = bt[2].split('|').map((c) => c.trim());
+      const imp = Number((/(\d+(?:\.\d+)?)/.exec(cells[2] || cells[cells.length - 1] || '') || [])[1]) || 5;
+      beats[Number(bt[1]) - 1] = { d: cells[0] || bt[2].trim(), who: cells.length > 2 ? cells[1] : '', imp: Math.max(1, Math.min(10, imp)) };
+      continue;
+    }
+    const kt = /^\s*\**key(?:\s*moment)?\**\s*:\s*(\d+)\s*[–—:.-]?\s*(.*)$/i.exec(line);
+    if (kt) { key = Number(kt[1]) - 1; why = kt[2].trim(); }
+  }
+  const list = beats.filter(Boolean);
+  if (!forcedMoment) {
+    if (!(key >= 0 && key < list.length)) { key = weighBeats(list); why = why || 'weighed from the importance scores'; }
+    await presetSetValue('il-beats', { beats: list, key, why, forced: '' } as BeatPick);
+    if (list[key]) await status('🎯 Key moment: ' + list[key].d + (why ? ' – ' + why : ''));
+  } else {
+    const prev: BeatPick | null = await presetGetValue('il-beats', null);
+    await presetSetValue('il-beats', { ...(prev || { beats: [], key: -1, why: '' }), forced: forcedMoment } as BeatPick);
+  }
   let scene: string | null = null;
   const actions: string[] = [];
   const interactions: { verb: string; target: string }[] = [];
@@ -836,6 +885,36 @@ async function aiFillSceneAndActions(story: string) {
       await api.v1.storage.set(sk(i, 'target'), interactions[k].target);
     }
   }
+}
+
+// 🎯 Draw a different beat: the actions are rewritten for it and the prompt rebuilt.
+async function useBeat(k: number) {
+  const pick: BeatPick | null = await presetGetValue('il-beats', null);
+  if (!pick || !pick.beats[k]) return;
+  await runBusy(async () => {
+    const story = lastStoryText || (await readStory());
+    await status('🎯 Rewriting the actions for: ' + pick.beats[k].d + '…');
+    await aiFillSceneAndActions(story, pick.beats[k].d + (pick.beats[k].who ? ' (' + pick.beats[k].who + ')' : ''));
+    await presetSetValue('il-beats', { ...pick, key: k, forced: pick.beats[k].d });
+    await composeFinalPrompt();
+    await status('🎯 Now drawing: ' + pick.beats[k].d);
+    await refreshReviewWindow();
+  });
+}
+
+async function beatParts(): Promise<any[]> {
+  const pick: BeatPick | null = await presetGetValue('il-beats', null);
+  if (!pick || !pick.beats || !pick.beats.length) return [];
+  return [
+    heading('🎯 Moment to draw'),
+    note('The AI scored the moments of the new text (importance 1–10) and picked the ✓ one' + (pick.why ? ' – ' + pick.why : '') +
+      '. Click another moment to redraw from it.'),
+    ...pick.beats.map((b, k) => ({
+      type: 'button',
+      text: (k === pick.key ? '✓ ' : '') + b.d + (b.who ? ' (' + b.who + ')' : '') + ' – ' + b.imp + '/10',
+      callback: () => { useBeat(k); },
+    })),
+  ];
 }
 
 // ---- "Who is in it" UI logic ----
@@ -2134,6 +2213,7 @@ async function reviewContent(): Promise<any[]> {
     live('textInput', 'il-location'),
     ...(await locationPresetParts()),
     ...check('Detect the location automatically', 'il-autoLocation'),
+    ...(await beatParts()),
     heading('Scene (Base Prompt details)'),
     live('multilineTextInput', 'il-scene'),
     note('Background, objects, lighting, camera angle – no characters.'),
