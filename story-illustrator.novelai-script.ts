@@ -85,7 +85,6 @@ const DEFAULTS: { [k: string]: any } = {
   'il-instruction': DEFAULT_INSTRUCTION,
   'il-paragraphs': 3,
   'il-readSince': true,
-  'il-suggestBridge': true,
   'il-fixTurn': true,
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -794,11 +793,10 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
     'pose and expression at that moment.\n\n' +
     'Answer in EXACTLY this format, nothing else:\n' +
     (forcedMoment ? '' :
-      'Beat 1: <what happens, a few words> | <who> | importance <1-10>\n(one Beat line per beat, in story order)\n' +
-      'Key: <number of the chosen beat> – <why, one short sentence>\n') +
+      'Beat 1: <what happens, max 8 words> | <who> | <importance 1-10>\n(one Beat line per beat, in story order)\n' +
+      'Key: <number of the chosen beat> – <why, max 10 words>\n') +
     'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
     cast.map((_, k) =>
-      'Moment ' + (k + 1) + ': <copy the sentence of the passage that shows what ' + names[k] + ' is doing in the key moment (or none)>\n' +
       'Action ' + (k + 1) + ': <tags for ' + names[k] + "'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n" +
       'Interaction ' + (k + 1) + ': <ONE short action tag ' + names[k] + ' does TO another character, then -> and that ' +
       'character\'s name (e.g. "hug -> ' + (names[(k + 1) % names.length] || 'Name') + '"); use <-> if both do it to each ' +
@@ -814,7 +812,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '') {
     {
       model: String(await setting('il-glmModel')),
       temperature: Math.min(0.5, Number(await setting('il-temperature')) || 0.5), // stick close to the text
-      max_tokens: 1400,
+      max_tokens: 900,
     } as any,
     undefined,
     'background'
@@ -989,7 +987,7 @@ async function appearanceFor(c: LoreEntry): Promise<string> {
           'Outfit: <the clothing and accessories they wear, as tags, or none>' },
         { role: 'user', content: (await guidelinesFor(c.name + '\n' + c.text)) + c.name + ':\n' + source.slice(0, 3000) },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 350 } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 250 } as any,
       undefined,
       'background'
     );
@@ -1278,7 +1276,7 @@ async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Pro
       { role: 'system', content: 'You identify where a story scene takes place and which characters are physically present, and what they wear.' },
       { role: 'user', content: userMsg },
     ] as any,
-    { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 600 } as any,
+    { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 450 } as any,
     undefined,
     'background'
   );
@@ -1803,7 +1801,7 @@ async function generateOutfit(i: number, hintIn?: string) {
           (m.outfit ? '\nCurrently wearing: ' + m.outfit + ' (make something different unless the story says they still wear it)' : '') +
           (hint ? '\nThe user wants: ' + hint : '') },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 400 } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 250 } as any,
       undefined,
       'background'
     );
@@ -2108,7 +2106,7 @@ async function describeForLorebook(name: string, story: string, look: string, ou
           'Personality: 1 to 3 sentences – temperament and how they act, as far as the passage shows\n' +
           'Physical appearance: 2 to 3 sentences describing their body, face, hair, eyes and clothing (from the tags)' },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 350 } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 300 } as any,
       undefined,
       'background'
     );
@@ -2208,7 +2206,6 @@ async function reviewContent(): Promise<any[]> {
     ...turnParts(),
     ...editParts(),
     ...(await castBridgeParts()),
-    ...((await setting('il-suggestBridge')) !== false ? suggestParts() : []),
     ...(await guidelineParts()),
     heading('Location'),
     live('textInput', 'il-location'),
@@ -2462,10 +2459,12 @@ async function tagVnLines(text: string, names: string[]): Promise<VnLine[]> {
   const plain = lines.map((t) => ({ t, s: '', f: '', e: 'neutral' }));
   if (!lines.length || (await setting('il-engine')) === 'none') return plain;
   const hero = await protagonist();
-  const todo = lines.slice(0, 60);
+  const todo = lines.slice(0, 40);
+  const EMO_CODE: { [k: string]: string } = { n: 'neutral', h: 'happy', s: 'sad', a: 'angry', u: 'surprised', e: 'embarrassed' };
   const findName = (raw: string): string => {
     const v = String(raw || '').trim().replace(/^["'*]+|["'*.]+$/g, '');
-    if (!v || v === '-' || /^(none|narrat|nobody|n\/a)/i.test(v)) return '';
+    if (!v || v === '-' || v === '0' || /^(none|narrat|nobody|n\/a)/i.test(v)) return '';
+    if (/^\d+$/.test(v)) return names[Number(v) - 1] || ''; // character number
     if (isYou(v)) return hero && names.some((n) => sameName(n, hero)) ? names.find((n) => sameName(n, hero))! : '';
     return names.find((n) => sameName(n, v)) || names.find((n) => v.toLowerCase().includes(n.toLowerCase())) || '';
   };
@@ -2473,29 +2472,30 @@ async function tagVnLines(text: string, names: string[]): Promise<VnLine[]> {
     const response = await api.v1.generate(
       [
         { role: 'system', content:
-          'You label the lines of a story for a visual novel. For EVERY numbered line answer with one line:\n' +
-          'N | speaker | focus | emotion\n' +
-          'speaker = the character who speaks aloud in that line (words in quotes), or - for pure narration.\n' +
-          'focus = the character the line is mostly about (often the speaker), or - if nobody.\n' +
-          'emotion = how the focus character feels in that line, exactly one of: ' + Object.keys(VN_EMOTIONS).join(', ') + '.\n' +
-          'Use only these character names: ' + (names.length ? names.join(', ') : '(none – answer - for speaker and focus)') + '.' +
-          (hero ? ' "You" / "I" in the story is ' + hero + '.' : '') +
-          ' No other text.' },
+          'You label the lines of a story for a visual novel. Answer in short codes, one row per line, nothing else:\n' +
+          'LINE SPEAKER FOCUS EMOTION – e.g. "3 1 1 A"\n' +
+          'SPEAKER = number of the character who speaks aloud in that line (words in quotes), 0 for narration.\n' +
+          'FOCUS = number of the character the line is mostly about (often the speaker), 0 if nobody.\n' +
+          'EMOTION of the focus character: N neutral, H happy, S sad, A angry, U surprised, E embarrassed.\n' +
+          'Characters: ' + (names.length ? names.map((n, k) => (k + 1) + ' ' + n).join(', ') : '(none – use 0)') + '.' +
+          (hero && names.some((n) => sameName(n, hero)) ? ' "You" / "I" is ' + (names.findIndex((n) => sameName(n, hero)) + 1) + '.' : '') +
+          ' Skip lines with SPEAKER 0, FOCUS 0 – they are plain narration.' },
         { role: 'user', content: todo.map((t, k) => (k + 1) + '. ' + t).join('\n') },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: Math.min(2500, 300 + todo.length * 30) } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: Math.min(1000, 150 + todo.length * 14) } as any,
       undefined,
       'background'
     );
     const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     for (const row of raw.split('\n')) {
-      const m = /^\s*(\d+)\s*[.):|-]?\s*\|?\s*(.*)$/.exec(row);
+      const m = /^\s*(\d+)\s*[.):|-]?\s*(.*)$/.exec(row);
       if (!m) continue;
       const k = Number(m[1]) - 1;
       if (!(k >= 0 && k < todo.length)) continue;
-      const cells = m[2].split('|').map((c) => c.trim());
+      const cells = (m[2].includes('|') ? m[2].split('|') : m[2].split(/\s+/)).map((c) => c.trim()).filter(Boolean);
       if (cells.length < 3) continue;
-      const e = cells[2].toLowerCase().replace(/[^a-z]/g, '');
+      const code = cells[2].toLowerCase().replace(/[^a-z]/g, '');
+      const e = EMO_CODE[code] || (VN_EMOTIONS[code] ? code : EMO_CODE[code.charAt(0)] || 'neutral');
       plain[k].s = findName(cells[0]);
       plain[k].f = findName(cells[1]) || plain[k].s;
       plain[k].e = VN_EMOTIONS[e] ? e : 'neutral';
@@ -2693,7 +2693,7 @@ async function fixTurnText(text: string, mode: string): Promise<string> {
           'If nothing needs fixing, return the text unchanged. Answer with the corrected text only – no quotes, no notes.' },
         { role: 'user', content: text },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.1, max_tokens: Math.min(2000, 400 + text.length * 2) } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.1, max_tokens: Math.min(700, 120 + Math.ceil(text.length / 2)) } as any,
       undefined,
       'background'
     );
@@ -2808,54 +2808,6 @@ async function applyTextEdit() {
 }
 
 // Used by the visual novel's ✏️ button (Violentmonkey renderer) – keep the labels as they are.
-// 💡 Suggestion bridge: the Violentmonkey renderer asks for "Your turn" options here,
-// because this script can always use NovelAI's GLM model. Request: { id, mode }.
-// Answer (written to il-suggestOut): { id, text } or { id, error }.
-async function suggestForVn() {
-  let id = '';
-  try {
-    const raw = String((await setting('il-suggestIn')) || '').trim();
-    if (!raw) return;
-    const req = JSON.parse(raw);
-    id = String(req.id || '');
-    const mode = req.mode === 'storyteller' ? 'storyteller' : 'adventure';
-    let story = (await storyLines()).join('\n');
-    if (story.length > 3500) story = story.slice(story.length - 3500);
-    if (!story) throw new Error('no story text');
-    const ask = mode === 'adventure'
-      ? 'Give 4 short, varied options for what the protagonist ("you") could do or say next. Mix actions and lines of dialogue, ' +
-        'and make them fit the scene. Write them in the same language as the story. Format, one per line, nothing else:\n' +
-        '1. Do: <the action, without "You", e.g. open the door>\n2. Say: <what they say, without quotes>\n…'
-      : 'Give 4 short, varied ideas for what could happen next, each ONE sentence of story prose that could continue the text ' +
-        '(different directions: action, dialogue, a surprise, a quiet moment). Same language as the story. ' +
-        'Format, one per line, nothing else:\n1. <sentence>\n2. <sentence>\n…';
-    const response = await api.v1.generate(
-      [
-        { role: 'system', content: 'You suggest what could happen next in an interactive story. Answer only with the numbered list.' },
-        { role: 'user', content: 'Story so far (latest part):\n"""\n' + story + '\n"""\n\n' + ask },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 400 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-    await api.v1.storage.set('il-suggestOut', JSON.stringify({ id, text }));
-  } catch (e: any) {
-    await api.v1.storage.set('il-suggestOut', JSON.stringify({ id, error: e && e.message ? e.message : String(e) }));
-  }
-}
-
-// Used by the visual novel's 💡 suggestions – keep the labels as they are.
-function suggestParts(): any[] {
-  return [
-    { type: 'text', text: '💡 Suggestion bridge', noTemplate: true },
-    { type: 'multilineTextInput', storageKey: 'il-suggestIn' },
-    { type: 'button', text: '💡 Get suggestions', callback: () => { suggestForVn(); } },
-    { type: 'multilineTextInput', storageKey: 'il-suggestOut' },
-    note('Used by the 💡 suggestions in the visual novel’s “Your turn” – you don’t need to type here.'),
-  ];
-}
-
 function editParts(): any[] {
   return [
     { type: 'text', text: '✏️ Text edit', noTemplate: true },
@@ -3088,17 +3040,6 @@ function buildPanelContent(): any[] {
   note('A character counts as present when one of its lorebook **keys** or its name appears in the paragraphs being read. ' +
        'Tip: add a line like `Appearance: blue hair, cat ears, yellow eyes` to a character entry – it is used directly, ' +
        'and it is the only part used when the prompt engine is set to none.'),
-
-  heading('Visual novel'),
-  label('Show the 💡 Suggestion bridge in the Illustration panel'),
-  {
-    type: 'checkboxInput',
-    storageKey: 'il-suggestBridge',
-    onChange: (v: any) => { (async () => { await api.v1.storage.set('il-suggestBridge', v); await refreshReviewWindow(); })(); },
-  } as any,
-  note('The bridge lets the visual novel’s “Your turn” ask this script for 💡 AI suggestions. ' +
-       'Turn it off to hide it – suggestions then only work if the Violentmonkey script can reach NovelAI directly ' +
-       '(or turn suggestions off in its menu).'),
 
   heading('Display & automation'),
   ...dropdownParts('display'),

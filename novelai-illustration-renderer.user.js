@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.6.1
+// @version      4.7.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -12,7 +12,6 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @connect      image.novelai.net
-// @connect      text.novelai.net
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -118,10 +117,6 @@
   GM_registerMenuCommand('Visual novel: letter-by-letter text on/off', () => {
     GM_setValue('vnTypewriter', GM_getValue('vnTypewriter', false) !== true);
     alert('Letter-by-letter text is now ' + (GM_getValue('vnTypewriter', false) ? 'ON' : 'OFF (text appears instantly)') + '.');
-  });
-  GM_registerMenuCommand('Your turn: AI suggestions on/off', () => {
-    GM_setValue('vnSuggest', GM_getValue('vnSuggest', true) === false);
-    alert('AI suggestions in "Your turn" are now ' + (GM_getValue('vnSuggest', true) !== false ? 'ON' : 'OFF') + '.');
   });
   GM_registerMenuCommand('🎭 Layered VN: automatic backgrounds on/off', () => {
     GM_setValue('vnAutoBg', !vnAutoBg());
@@ -356,12 +351,6 @@
       background:rgba(255,255,255,.14);color:#fff;cursor:pointer}
     .nai-il-turn button.primary{background:rgba(245,243,194,.9);color:#1a1a2e;border-color:transparent}
     .nai-il-turn .nai-il-turn-err{font:.85em sans-serif;color:#ffb0b0}
-    .nai-il-ideas{display:flex;flex-direction:column;gap:.3em}
-    .nai-il-ideas .nai-il-idea{text-align:left;font:.9em sans-serif;line-height:1.3;padding:.4em .65em;border-radius:.45em;
-      border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;cursor:pointer;white-space:normal}
-    .nai-il-ideas .nai-il-idea:hover{background:rgba(245,243,194,.2);border-color:rgba(245,243,194,.6)}
-    .nai-il-ideas .nai-il-idea-more{align-self:flex-start;font-size:.8em;opacity:.8;display:inline-block}
-    .nai-il-ideas .nai-il-ideas-note{font:.85em sans-serif;opacity:.75}
     /* Full screen: configuration | image | characters (side by side when the image leaves room, else stacked) */
     .nai-il-lightbox{padding:12px;gap:12px;box-sizing:border-box}
     .nai-il-lightbox.nai-il-lb-h{flex-direction:row}
@@ -910,120 +899,6 @@
     setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
   }
 
-  // ---- 💡 Suggestions for "Your turn" (NovelAI's GLM text model, same login as the images) ----
-  const vnSuggest = () => GM_getValue('vnSuggest', true) !== false;
-
-  function askGlm(messages, maxTokens) {
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: 'https://text.novelai.net/oa/v1/chat/completions',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken() },
-        data: JSON.stringify({ model: GM_getValue('suggestModel', 'glm-4-6'), messages, max_tokens: maxTokens, temperature: 0.9 }),
-        timeout: 90000,
-        onload: (res) => {
-          if (res.status < 200 || res.status >= 300) {
-            let why = '';
-            try { const j = JSON.parse(res.responseText); why = j.message || (j.error && (j.error.message || j.error)) || ''; } catch (e) { why = String(res.responseText || '').slice(0, 120); }
-            reject(new Error('NovelAI answered ' + res.status + (why ? ' – ' + why : '')));
-            return;
-          }
-          try {
-            const j = JSON.parse(res.responseText);
-            const c = j.choices && j.choices[0];
-            resolve(String((c && (c.message ? c.message.content : c.text)) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim());
-          } catch (e) { reject(new Error('Unreadable answer')); }
-        },
-        onerror: () => reject(new Error('Network error')),
-        ontimeout: () => reject(new Error('Timed out')),
-      });
-    });
-  }
-
-  // Finds the NovelAI script's "💡 Suggestion bridge": request box, button, answer box.
-  function findSuggestControls(fromEl) {
-    const LABEL = '💡 Suggestion bridge';
-    const isLabel = (e) => e.children.length === 0 && e.textContent.trim() === LABEL && !e.closest('.nai-il-viewer, .nai-il-lightbox');
-    const findLabel = (scope) => [...scope.querySelectorAll('*')].find(isLabel) || null;
-    let scope = fromEl ? fromEl.parentElement : null;
-    while (scope && scope !== document.documentElement && !findLabel(scope)) scope = scope.parentElement;
-    if (!scope || scope === document.documentElement) scope = document.body;
-    const label = findLabel(scope);
-    if (!label) return null;
-    const after = (el) => label.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
-    const fields = [...scope.querySelectorAll('textarea, input:not([type]), input[type="text"]')]
-      .filter((el) => !el.closest('.nai-il-viewer, .nai-il-lightbox') && after(el));
-    const button = [...scope.querySelectorAll('button')]
-      .find((b) => !b.closest('.nai-il-viewer, .nai-il-lightbox') && b.textContent.trim() === '💡 Get suggestions');
-    if (!button || fields.length < 2) return null;
-    return { input: fields[0], button, output: fields[1] };
-  }
-
-  // Asks the NovelAI script (which can always use GLM) for the suggestions.
-  function suggestViaScript(ctl, mode) {
-    return new Promise((resolve, reject) => {
-      const id = 's' + Date.now().toString(36) + Math.floor(Math.random() * 1000);
-      setNativeValue(ctl.input, JSON.stringify({ id, mode }));
-      setTimeout(() => ctl.button.click(), 450);
-      const started = Date.now();
-      const poll = setInterval(() => {
-        let ans = null;
-        try { ans = JSON.parse(ctl.output.value || 'null'); } catch (e) { /* not ready */ }
-        if (ans && ans.id === id) {
-          clearInterval(poll);
-          if (ans.error) reject(new Error('NovelAI script: ' + ans.error));
-          else resolve(String(ans.text || ''));
-        } else if (Date.now() - started > 90000 || !ctl.output.isConnected) {
-          clearInterval(poll);
-          reject(new Error('the NovelAI script did not answer'));
-        }
-      }, 500);
-    });
-  }
-
-  function parseSuggestions(answer, mode) {
-    const out = [];
-    for (const line of String(answer).split(/\r?\n/)) {
-      const m = /^\s*(?:\d+[.)]|[-•*])\s*(?:\**\s*(do|say|story)\s*\**\s*[:\-–]\s*)?(.+)$/i.exec(line);
-      if (!m) continue;
-      const text = m[2].trim().replace(/^["“]|["”]$/g, '').trim();
-      if (!text) continue;
-      out.push({ kind: mode === 'adventure' ? (m[1] ? m[1].toLowerCase() : 'do') : 'write', text });
-    }
-    return out.slice(0, 6);
-  }
-
-  // Returns [{ kind: 'do'|'say'|'story'|'write', text }]
-  async function suggestTurns(mode, fromEl) {
-    // 1) through the NovelAI script (preferred – uses NovelAI's own GLM access)
-    const ctl = findSuggestControls(fromEl);
-    let firstError = null;
-    if (ctl) {
-      try { return parseSuggestions(await suggestViaScript(ctl, mode), mode); }
-      catch (e) { firstError = e; }
-    }
-    // 2) backup: ask NovelAI's text service directly
-    let story = storyText();
-    if (story.length > 3500) story = story.slice(story.length - 3500);
-    if (!story) throw new Error('No story text found');
-    const ask = mode === 'adventure'
-      ? 'Give 4 short, varied options for what the protagonist ("you") could do or say next. Mix actions and lines of dialogue, ' +
-        'and make them fit the scene. Write them in the same language as the story. Format, one per line, nothing else:\n' +
-        '1. Do: <the action, without "You", e.g. open the door>\n2. Say: <what they say, without quotes>\n…'
-      : 'Give 4 short, varied ideas for what could happen next, each ONE sentence of story prose that could continue the text ' +
-        '(different directions: action, dialogue, a surprise, a quiet moment). Same language as the story. ' +
-        'Format, one per line, nothing else:\n1. <sentence>\n2. <sentence>\n…';
-    try {
-      const answer = await askGlm([
-        { role: 'system', content: 'You suggest what could happen next in an interactive story. Answer only with the numbered list.' },
-        { role: 'user', content: 'Story so far (latest part):\n"""\n' + story + '\n"""\n\n' + ask },
-      ], 400);
-      return parseSuggestions(answer, mode);
-    } catch (e) {
-      throw new Error((firstError ? firstError.message + '; direct: ' : (ctl ? '' : 'update the NovelAI script for suggestions; direct: ')) + e.message);
-    }
-  }
-
   function showTurnForm(box, body, tag, turn) {
     box.classList.add('nai-il-vn-turn');
     tag.innerHTML = '';
@@ -1050,12 +925,8 @@
     const kinds = turn.mode === 'adventure'
       ? [['do', 'Do', true], ['say', 'Say', false], ['story', 'Story', false]]
       : [['write', 'Write', true]];
-    let chosenKind = kinds[0][0]; // Enter sends with this one (a suggestion can change it)
+    let chosenKind = kinds[0][0]; // Enter sends with this one
     const kindButtons = {};
-    const markKind = (kind) => {
-      chosenKind = kind;
-      for (const [k, b] of Object.entries(kindButtons)) b.className = k === kind ? 'primary' : '';
-    };
     for (const [kind, label, primary] of kinds) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1077,74 +948,10 @@
     });
     ['click', 'mousedown', 'keyup', 'keypress'].forEach((ev) => form.addEventListener(ev, (e) => e.stopPropagation()));
 
-    // 💡 The AI reads the latest story and offers options; clicking one puts it in the box.
-    const ideas = document.createElement('div');
-    ideas.className = 'nai-il-ideas';
-    // ✕ Turn suggestions off (back on: Violentmonkey menu → "Your turn: AI suggestions on/off").
-    const offButton = () => {
-      const off = document.createElement('button');
-      off.type = 'button';
-      off.className = 'nai-il-idea nai-il-idea-more';
-      off.textContent = '✕ Turn off suggestions';
-      off.title = 'Turn them back on in the Violentmonkey menu: "Your turn: AI suggestions on/off"';
-      off.addEventListener('click', (e) => {
-        e.preventDefault(); e.stopPropagation();
-        GM_setValue('vnSuggest', false);
-        ideas.remove();
-        ta.focus();
-      });
-      return off;
-    };
-    const loadIdeas = async () => {
-      ideas.replaceChildren();
-      const wait = document.createElement('div');
-      wait.className = 'nai-il-ideas-note';
-      wait.textContent = '💡 Reading the story for ideas…';
-      ideas.appendChild(wait);
-      try {
-        const list = await suggestTurns(turn.mode, turn.viewer || liveViewer());
-        ideas.replaceChildren();
-        if (!list.length) throw new Error('no options in the answer');
-        for (const it of list) {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'nai-il-idea';
-          const label = turn.mode === 'adventure' ? (it.kind === 'say' ? '💬 ' : it.kind === 'story' ? '📖 ' : '👉 ') : '💡 ';
-          b.textContent = label + it.text;
-          b.title = 'Put this in the box – edit it if you like, then press Enter';
-          b.addEventListener('click', (e) => {
-            e.preventDefault(); e.stopPropagation();
-            ta.value = it.text;
-            if (kindButtons[it.kind]) markKind(it.kind);
-            ta.focus();
-          });
-          ideas.appendChild(b);
-        }
-        const more = document.createElement('button');
-        more.type = 'button';
-        more.className = 'nai-il-idea nai-il-idea-more';
-        more.textContent = '🔄 Other options';
-        more.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); loadIdeas(); });
-        ideas.appendChild(more);
-        ideas.appendChild(offButton());
-      } catch (e) {
-        ideas.replaceChildren();
-        const note = document.createElement('div');
-        note.className = 'nai-il-ideas-note';
-        note.textContent = '💡 No suggestions right now (' + e.message + ') – type your own.';
-        const retry = document.createElement('button');
-        retry.type = 'button';
-        retry.className = 'nai-il-idea nai-il-idea-more';
-        retry.textContent = '🔄 Try again';
-        retry.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); loadIdeas(); });
-        ideas.append(note, retry, offButton());
-      }
-    };
 
     body.textContent = '';
-    form.append(title, ...(vnSuggest() ? [ideas] : []), ta, row, err);
+    form.append(title, ta, row, err);
     box.appendChild(form);
-    if (vnSuggest()) loadIdeas();
     setTimeout(() => ta.focus(), 0);
   }
 
