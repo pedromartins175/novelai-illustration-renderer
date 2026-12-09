@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.10.0
+// @version      4.10.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -13,6 +13,7 @@
 // @grant        GM_registerMenuCommand
 // @connect      image.novelai.net
 // @connect      api.novelai.net
+// @connect      text.novelai.net
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -2161,9 +2162,11 @@
   let ttsToken = 0;
   const ttsInflight = new Map();
 
-  function ttsRequest(method, text, seed) {
+  // NovelAI moved text-to-speech from api.novelai.net to text.novelai.net (Nov 2026).
+  const TTS_BASES = ['https://text.novelai.net/ai/generate-voice'];
+  function ttsRequest(method, text, seed, base) {
     const body = { text, seed, voice: -1, opus: false, version: 'v2' };
-    const url = 'https://api.novelai.net/ai/generate-voice' + (method === 'GET'
+    const url = (base || TTS_BASES[0]) + (method === 'GET'
       ? '?' + Object.entries(body).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&') : '');
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
@@ -2178,9 +2181,11 @@
             return resolve(new Blob([res.response], { type: /audio|video|octet/.test(type) ? type : 'audio/mpeg' }));
           }
           let msg = '';
-          try { msg = new TextDecoder().decode(res.response).slice(0, 200); } catch (e) { /* ignore */ }
-          const err = new Error('voice ' + res.status + (msg ? ': ' + msg : ''));
+          try { msg = new TextDecoder().decode(res.response); } catch (e) { /* ignore */ }
+          try { const j = JSON.parse(msg); if (j && j.message) msg = j.message; } catch (e) { /* not JSON */ }
+          const err = new Error('voice ' + res.status + (msg ? ': ' + msg.slice(0, 600) : ''));
           err.status = res.status;
+          err.body = msg;
           reject(err);
         },
         onerror: () => reject(new Error('could not reach NovelAI’s voice service')),
@@ -2188,6 +2193,32 @@
       });
     });
   }
+  // Tries the voice service: the way that worked last time first, then the new address (POST, then the older GET),
+  // then any address NovelAI's error message points to.
+  async function ttsTryAll(text, seed) {
+    const ways = [];
+    const known = GM_getValue('ttsWay', null);
+    if (known && known.url && known.method) ways.push(known);
+    for (const url of TTS_BASES) for (const method of ['POST', 'GET']) ways.push({ url, method });
+    let lastErr = null;
+    for (let k = 0; k < ways.length; k++) {
+      const w = ways[k];
+      if (k > 0 && ways.slice(0, k).some((x) => x.url === w.url && x.method === w.method)) continue;
+      try {
+        const blob = await ttsRequest(w.method, text, seed, w.url);
+        if (!known || known.url !== w.url || known.method !== w.method) GM_setValue('ttsWay', w);
+        return blob;
+      } catch (e) {
+        lastErr = e;
+        if (e.status === 401 || e.status === 402 || e.status === 403) throw e; // login / subscription – no point trying more
+        const moved = /(https:\/\/[a-z0-9.-]*novelai\.net\/[^\s"'<>,)]*voice[^\s"'<>,)]*)/i.exec(e.body || '');
+        if (moved && !ways.some((x) => x.url === moved[1])) { ways.push({ url: moved[1], method: 'POST' }, { url: moved[1], method: 'GET' }); }
+      }
+    }
+    if (GM_getValue('ttsWay', null)) GM_setValue('ttsWay', null);
+    throw lastErr || new Error('the voice service did not answer');
+  }
+
   // One voice line, from this browser's cache or from NovelAI.
   async function ttsLine(text, seed) {
     const key = 'tts|' + hashStr(seed + '|v2|' + text);
@@ -2196,11 +2227,7 @@
     if (ttsInflight.has(key)) return ttsInflight.get(key);
     const job = (async () => {
       if (!authToken()) throw new Error('no NovelAI login found');
-      let blob;
-      try { blob = await ttsRequest('POST', text, seed); } catch (e) {
-        if (e.status === 401 || e.status === 402) throw e;
-        blob = await ttsRequest('GET', text, seed); // older form of the same service
-      }
+      const blob = await ttsTryAll(text, seed);
       await assetPut(key, blob).catch(() => {});
       return blob;
     })();
