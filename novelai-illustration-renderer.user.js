@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.13.0
+// @version      4.14.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -1659,14 +1659,14 @@
     const cPre = check('Prepare the emotions a scene needs in advance', vnPrefetch());
     sec('📷 Precise Reference (optional)');
     const ro = refOpt();
-    const nRefs = Object.keys(refMetaAll()).length;
+    const nRefs = new Set(Object.keys(refMetaAll()).map((k) => k.split('|')[0])).size;
     const fRefUse = pick('Use the characters\' reference pictures for', ro.use, [
       ['off', 'Nothing – off (no extra Anlas)'],
       ['sprites', 'Character sprites (layered view)'],
       ['all', 'Sprites and one-character scene pictures'],
     ], 'Costs ' + REF_COST + ' Anlas per reference for every picture that uses it – Opus too. Sprites are made once and reused, so they ' +
       'cost it once each. Scene pictures with two or more characters never use references (NovelAI would blend them into one person). ' +
-      'Add a picture in a character\'s card (click their circle). Characters with a picture: ' + nRefs + '.');
+      'Add pictures in a character\'s card (click their circle) – one for any outfit and one per outfit. Characters with a picture: ' + nRefs + '.');
     const fRefLevel = pick('How closely to follow the picture', ro.level, Object.entries(REF_LEVELS).map(([k, l]) => [k, l.label]),
       'Needs NovelAI Diffusion V4.5 or V5 (V5 Medium switches to High effort while a reference is used). Changing this makes new sprites.');
     const info = d.createElement('div');
@@ -1832,27 +1832,47 @@
     if (!authToken()) throw new Error('No NovelAI login found – log in to novelai.net first.');
     const last = latestEntry(getHistory());
     const g = (last && last.data) || {};
-    const m = g.m || 'nai-diffusion-4-5-full';
     const who = desc || look;
     if (!who) throw new Error('Describe the character first (or fill in the appearance).');
     const req = {
-      m, sc: g.sc, sa: g.sa, q: g.q, cr: g.cr, st: Math.min(28, g.st || 28), w: 832, h: 1216, s: null, c: [],
-      // a typed description is used on its own; otherwise their appearance and outfit
+      m: g.m || 'nai-diffusion-4-5-full', sc: g.sc, sa: g.sa, q: g.q, cr: g.cr, st: Math.min(28, g.st || 28), w: 832, h: 1216, s: null, c: [],
       p: ['solo', 'full body', 'standing', 'front view', 'looking at viewer', 'neutral expression', 'simple background', 'white background',
-        who, desc ? '' : outfit].filter(Boolean).join(', '),
+        who, outfit].filter(Boolean).join(', '),
       n: ['multiple views, multiple people, 2girls, 2boys, cropped, out of frame, text, watermark, scenery', g.n].filter(Boolean).join(', '),
     };
     return firstFileFromZip(await callImageApi(req));
   }
 
+  // 📷 Reference pictures of a character (Precise Reference), saved in this browser by name and outfit:
+  // one for "any outfit" and one per outfit (current outfit or a wardrobe outfit).
   function refSection(card, d, c, current, fillLook) {
     const name = c.n;
+    if (!name) return;
+    const cur = () => (current ? current() : { l: c.l || '', o: c.o || '' });
+    const wardrobe = (((lb && lb.castData) || readCastData() || {}).w || [])
+      .filter((w) => w && w.o && (!w.who || refName(w.who) === refName(name)));
     const l = d.createElement('label');
-    l.textContent = '📷 Reference picture – keeps ' + (name || 'this character') + ' looking the same (+' + REF_COST + ' Anlas per picture that uses it)';
+    l.textContent = '📷 Reference pictures – keep ' + name + ' looking the same (+' + REF_COST + ' Anlas per picture that uses one)';
+    const slot = d.createElement('select');
+    slot.title = 'Which reference: any outfit, or ' + name + ' in a particular outfit';
+    // which outfit the chosen slot is for ('' = any outfit)
+    const slotOutfit = () => (slot.value === 'cur' ? cur().o : slot.value.startsWith('w:') ? (wardrobe[+slot.value.slice(2)] || {}).o || '' : '');
+    const fillSlots = () => {
+      const keep = slot.value;
+      slot.textContent = '';
+      const has = (o) => (refMetaAll()[refKey(name, o)] ? ' ✓' : '');
+      const add = (v, t) => { const op = d.createElement('option'); op.value = v; op.textContent = t; slot.appendChild(op); };
+      const co = cur().o;
+      if (co) add('cur', '👕 Current outfit: ' + co.slice(0, 45) + (co.length > 45 ? '…' : '') + has(co));
+      wardrobe.forEach((w, i) => { if (refOutfitNorm(w.o) !== refOutfitNorm(co)) add('w:' + i, '👗 ' + (w.n || 'Outfit ' + (i + 1)) + has(w.o)); });
+      add('any', '👤 Any outfit – appearance only' + has(''));
+      slot.value = [...slot.options].some((o) => o.value === keep) ? keep : slot.options[0].value;
+    };
     const box = d.createElement('div');
     box.className = 'nai-il-ref';
     const th = d.createElement('span');
     th.className = 'nai-il-ref-th';
+    th.title = 'Click to see it bigger';
     const side = d.createElement('div');
     side.className = 'nai-il-ref-side';
     const btns = d.createElement('div');
@@ -1861,6 +1881,8 @@
     file.type = 'file';
     file.accept = 'image/png,image/jpeg,image/webp';
     file.style.display = 'none';
+    const note = d.createElement('div');
+    note.className = 'nai-il-cedit-hint';
     const mk = (t, title, fn) => {
       const b = d.createElement('button');
       b.type = 'button';
@@ -1870,100 +1892,85 @@
       btns.appendChild(b);
       return b;
     };
-    const ow = d.createElement('label');
-    ow.className = 'nai-il-cedit-check';
-    const oc = d.createElement('input');
-    oc.type = 'checkbox';
-    const ot = d.createElement('span');
-    ot.textContent = 'Keep the outfit from the picture (V5) – off lets the wardrobe change it';
-    ow.append(oc, ot);
-    const note = d.createElement('div');
-    note.className = 'nai-il-cedit-hint';
     // ✨ make the reference with the AI
     const genRow = d.createElement('div');
     genRow.className = 'nai-il-wardrobe-row';
     const genIn = d.createElement('input');
     genIn.type = 'text';
-    genIn.placeholder = 'Describe them (optional) – e.g. muscular man, short black hair';
     genIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); genBtn.click(); } });
     const genBtn = d.createElement('button');
     genBtn.type = 'button';
     genBtn.textContent = '✨ Generate';
-    genBtn.title = 'Draw a full-body picture of this character (from your description, or from their appearance and outfit) and use it as the reference';
     genRow.append(genIn, genBtn);
     let thumbUrl = null;
     const show = async () => {
-      const meta = refMeta(name);
-      oc.checked = !!(meta && meta.outfit);
-      ow.style.display = meta ? '' : 'none';
+      const o = slotOutfit();
+      const meta = refMetaAll()[refKey(name, o)];
+      genIn.placeholder = o ? 'Extra details (optional) – e.g. holding a sword, helmet off' : 'Describe them (optional) – e.g. muscular man, short black hair';
+      genBtn.title = o ? 'Draw ' + name + ' wearing this outfit and use it as the reference for it'
+        : 'Draw ' + name + ' (from your description, or their appearance) and use it as the reference for any outfit';
       bDel.style.display = meta ? '' : 'none';
-      const blob = meta ? await refBlob(name) : null;
+      const blob = meta ? await refBlob(refKey(name, o)) : null;
       if (thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; }
       if (blob) { thumbUrl = URL.createObjectURL(blob); th.style.backgroundImage = 'url("' + thumbUrl + '")'; th.textContent = ''; th.classList.add('has'); }
-      else { th.style.backgroundImage = ''; th.textContent = '📷'; th.classList.remove('has'); }
+      else { th.style.backgroundImage = ''; th.textContent = '📷'; th.classList.remove('has', 'big'); }
       const use = refOpt().use;
-      note.textContent = !meta ? 'No picture yet. A clear picture of just this character works best (a sprite is ideal).'
-        : use === 'off' ? 'Saved – but Precise Reference is off. Turn it on in 💰 Picture settings.'
-          : use === 'sprites' ? 'Used for this character\'s sprites (they are made again with it the first time they are needed).'
-            : 'Used for this character\'s sprites and for scene pictures where they are the only character.';
+      const fallback = o && !meta && refMetaAll()[refName(name)] ? ' Until then the any-outfit picture is used.' : '';
+      note.textContent = (!meta ? (o ? 'No picture for this outfit yet – ✨ Generate draws ' + name + ' wearing it.' : 'No picture yet.') + fallback
+        : o ? 'Used whenever ' + name + ' wears this outfit – the outfit is copied too.'
+          : 'Used when ' + name + ' wears an outfit without its own picture – only the face and body are copied.')
+        + (use === 'off' ? ' Precise Reference is off – turn it on in 💰 Picture settings.' : '');
     };
     const save = async (blob) => {
-      try { await setRef(name, blob, oc.checked); } catch (e) { note.textContent = '⚠️ Could not save the picture: ' + e.message; return; }
+      try { await setRef(name, slotOutfit(), blob); } catch (e) { note.textContent = '⚠️ Could not save the picture: ' + e.message; return false; }
+      fillSlots();
       await show();
       if (lb) { lb.vnId = null; lb.sig = null; renderLightbox(); }
+      return true;
     };
     genBtn.addEventListener('click', async (e) => {
       e.preventDefault(); e.stopPropagation();
       if (genBtn.disabled) return;
-      const cur = current ? current() : { l: c.l, o: c.o };
+      const o = slotOutfit();
+      const extra = genIn.value.trim();
       genBtn.disabled = true;
       genBtn.textContent = '⏳ Drawing…';
-      note.textContent = '✨ Drawing a reference picture of ' + name + '…';
+      note.textContent = '✨ Drawing ' + name + (o ? ' in this outfit' : '') + '…';
       try {
-        const blob = await generateRefPicture(genIn.value.trim(), cur.l, cur.o);
-        await save(blob);
-        th.classList.add('big');
-        if (genIn.value.trim() && fillLook) fillLook(genIn.value.trim()); // an empty appearance gets the description (press 💾 Save to keep it)
-        note.textContent = '✨ New reference saved. Not right? Change the description and press ✨ Generate again. ' + note.textContent;
+        // with an outfit: their appearance + the outfit (+ extra details); without: the description, else the appearance
+        const look = cur().l;
+        const blob = o ? await generateRefPicture('', [look, extra].filter(Boolean).join(', '), o) : await generateRefPicture(extra, look, '');
+        if (await save(blob)) {
+          th.classList.add('big');
+          if (!o && extra && fillLook) fillLook(extra); // an empty appearance gets the description (press 💾 Save to keep it)
+          note.textContent = '✨ Saved. Not right? Change the details and press ✨ Generate again. ' + note.textContent;
+        }
       } catch (err) {
         note.textContent = '⚠️ ' + err.message;
       }
       genBtn.disabled = false;
       genBtn.textContent = '✨ Generate';
     });
-    th.title = 'Click to see it bigger';
     th.addEventListener('click', (e) => { e.stopPropagation(); if (th.classList.contains('has')) th.classList.toggle('big'); });
-    mk('⬆ Upload…', 'Choose a picture of this character from your computer', () => file.click());
-    mk('🎭 Use sprite', 'Use this character\'s neutral sprite from the layered view', async () => {
-      const vn = readVnData();
-      const ch = vn && (vn.chars || []).find((x) => refName(x.n) === refName(name));
-      let blob = null;
-      if (ch) {
-        for (const job of [spriteJob(vn, ch, 'neutral', true), spriteJob(vn, ch, 'neutral')]) {
-          blob = await assetDo('readonly', (st) => st.get(job.key)).catch(() => null);
-          if (blob) break;
-        }
-      }
-      if (!blob) { note.textContent = 'No sprite of ' + name + ' yet – open the 🎭 layered view with them in the scene first.'; return; }
-      await save(blob);
-    });
+    mk('⬆ Upload…', 'Choose a picture from your computer for this slot', () => file.click());
     mk('🖼 Use picture', 'Use the picture on screen (best when it shows only this character)', async () => {
-      const img = lb && lb.frame && (lb.frame.querySelector('.nai-il-vncg.on') || lb.frame.querySelector('img:not(.nai-il-vnbg):not(.nai-il-vncg)'));
+      const img = lb && lb.frame && lb.frame.querySelector('img:not(.nai-il-vnbg)');
       const src = img && img.getAttribute('src');
       if (!src) { note.textContent = 'No picture on screen.'; return; }
       try { await save(await (await fetch(src)).blob()); } catch (e) { note.textContent = '⚠️ ' + e.message; }
     });
-    const bDel = mk('🗑 Remove', 'Remove the reference picture', async () => { await save(null); });
+    const bDel = mk('🗑 Remove', 'Remove this reference picture', async () => { await save(null); });
     file.addEventListener('change', async () => {
       const f = file.files && file.files[0];
       file.value = '';
       if (f) await save(f);
     });
-    oc.addEventListener('change', () => { setRefOutfit(name, oc.checked); refPrepared.clear(); });
-    if (!name) { l.style.display = 'none'; box.style.display = 'none'; }
-    side.append(genRow, btns, ow, note);
+    slot.addEventListener('change', () => { th.classList.remove('big'); show(); });
+    slot.addEventListener('focus', fillSlots); // the outfit field may have changed
+    side.append(genRow, btns, note);
     box.append(th, side, file);
-    card.append(l, box);
+    card.append(l, slot, box);
+    fillSlots();
     show();
   }
 
@@ -2542,7 +2549,7 @@
       s: seedFor('sprite|' + ch.n.toLowerCase() + '|' + ch.p) }; // same seed for every emotion → same person
     const refs = noRef ? null : refsForSprite(ch, req.m);
     const parts = [req.m, req.p, req.n];
-    if (refs) { req.refs = refs; parts.push(refs.map((r) => r.n + '|' + r.at + '|' + r.outfit + '|' + r.st).join(',')); } // 📷 with a reference = new sprites
+    if (refs) { req.refs = refs; parts.push(refs.map((r) => r.k + '|' + r.at + '|' + r.keep + '|' + r.st).join(',')); } // 📷 with a reference = new sprites
     return { key: 'sp|' + hashStr(JSON.stringify(parts)), kind: 'sprite', req, label: ch.n + ' (' + emotion + ')' + (refs ? ' 📷' : '') };
   }
 
@@ -2562,34 +2569,38 @@
     return { use: o.use === 'sprites' || o.use === 'all' ? o.use : 'off', level: REF_LEVELS[o.level] ? o.level : 'strong' };
   }
   const refName = (n) => String(n || '').trim().toLowerCase();
+  // One reference per character and outfit: 'selka' = any outfit, 'selka|o:…' = Selka in that outfit.
   const refMetaAll = () => GM_getValue('refMeta', null) || {};
-  const refMeta = (n) => refMetaAll()[refName(n)] || null;
+  const refOutfitNorm = (o) => squash(o).toLowerCase().replace(/[.\s]+$/, '');
+  const refKey = (n, outfit) => refName(n) + (refOutfitNorm(outfit) ? '|o:' + hashStr(refOutfitNorm(outfit)) : '');
   const refSupported = (model) => /^nai-diffusion-(4-5|5)/.test(String(model || ''));
   const refIsV5 = (model) => /^nai-diffusion-5/.test(String(model || ''));
-  const refPrepared = new Map(); // name|time|model kind -> base64
-  const refBlob = (n) => assetDo('readonly', (st) => st.get('ref|' + refName(n))).catch(() => null);
-  async function setRef(n, blob, outfit) {
-    const k = refName(n);
-    if (!k) return;
+  const refPrepared = new Map(); // key|time|model kind -> base64
+  const refBlob = (key) => assetDo('readonly', (st) => st.get('ref|' + key)).catch(() => null);
+  async function setRef(n, outfit, blob) {
+    const key = refKey(n, outfit);
+    if (!refName(n)) return;
     const all = refMetaAll();
-    if (blob) { await assetPut('ref|' + k, blob); all[k] = { at: Date.now(), outfit: !!outfit }; }
-    else { await assetDo('readwrite', (st) => st.delete('ref|' + k)).catch(() => {}); delete all[k]; }
+    if (blob) { await assetPut('ref|' + key, blob); all[key] = { at: Date.now(), n: refName(n), o: String(outfit || '').trim() }; }
+    else { await assetDo('readwrite', (st) => st.delete('ref|' + key)).catch(() => {}); delete all[key]; }
     GM_setValue('refMeta', all);
     refPrepared.clear();
   }
-  function setRefOutfit(n, outfit) {
+  // The reference for a character wearing this outfit: that outfit's picture (outfit kept), else the any-outfit one.
+  function pickRef(n, outfit) {
     const all = refMetaAll();
-    const k = refName(n);
-    if (!all[k]) return;
-    all[k] = { ...all[k], outfit: !!outfit };
-    GM_setValue('refMeta', all);
+    const ko = refKey(n, outfit);
+    if (ko !== refName(n) && all[ko]) return { k: ko, at: all[ko].at, keep: true };
+    const kb = refName(n);
+    return all[kb] ? { k: kb, at: all[kb].at, keep: false } : null;
   }
+  const castOutfit = (n) => { const m = (((readCastData() || {}).c) || []).find((x) => x && refName(x.n) === refName(n)); return m ? m.o || '' : ''; };
   function refStrength(model) { const l = REF_LEVELS[refOpt().level]; return refIsV5(model) ? l.v5 : l.v4; }
   // Sprites: one character per picture – its reference is used when it has one.
   function refsForSprite(ch, model) {
     if (refOpt().use === 'off' || !refSupported(model)) return null;
-    const m = refMeta(ch.n);
-    return m ? [{ n: refName(ch.n), at: m.at, outfit: !!m.outfit, st: refStrength(model) }] : null;
+    const r = pickRef(ch.n, castOutfit(ch.n));
+    return r ? [{ ...r, st: refStrength(model) }] : null;
   }
   // Scene pictures: only with one character in the picture (NovelAI blends several character references into one person).
   function refsForScene(data) {
@@ -2601,8 +2612,8 @@
       return (look.length >= 8 && p.includes(look)) || p.includes(' ' + refName(m.n) + ' ') || p.includes(' ' + refName(m.n) + ',');
     });
     if (!hit && cast.length === 1) hit = cast[0];
-    const meta = hit ? refMeta(hit.n) : null;
-    return meta ? [{ n: refName(hit.n), at: meta.at, outfit: !!meta.outfit, st: refStrength(data.m) }] : null;
+    const r = hit ? pickRef(hit.n, hit.o) : null;
+    return r ? [{ ...r, st: refStrength(data.m) }] : null;
   }
   // V5: covered and centre-cropped to the closest of 97 one-megapixel buckets. V4.5: fitted onto one of 3 canvases over black.
   function refBucket(w, h) {
@@ -2646,15 +2657,15 @@
     if (!req || !Array.isArray(req.refs) || !req.refs.length || !refSupported(req.m)) return req;
     const imgs = [];
     for (const r of req.refs) {
-      const key = r.n + '|' + r.at + '|' + (refIsV5(req.m) ? 5 : 4);
+      const key = r.k + '|' + r.at + '|' + (refIsV5(req.m) ? 5 : 4);
       let b64 = refPrepared.get(key);
       if (!b64) {
-        const blob = await refBlob(r.n);
+        const blob = await refBlob(r.k);
         if (!blob) continue;
         b64 = await prepareRef(blob, req.m);
         refPrepared.set(key, b64);
       }
-      imgs.push({ b64, st: r.st, desc: refIsV5(req.m) && r.outfit ? 'character_mainoutfit' : 'character' });
+      imgs.push({ b64, st: r.st, desc: refIsV5(req.m) && r.keep ? 'character_mainoutfit' : 'character' }); // an outfit's picture keeps the outfit
     }
     return imgs.length ? { ...req, refImgs: imgs } : req;
   }
