@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.10.1
+// @version      4.11.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -10,6 +10,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @connect      image.novelai.net
 // @connect      api.novelai.net
@@ -172,6 +173,8 @@
 
   // History: [{ id, data, t }] oldest first
   const getHistory = () => GM_getValue('history', []);
+  // The newest picture of the story's current moment (redrawn older 📚 scenes don't count).
+  const latestEntry = (h) => { for (let i = h.length - 1; i >= 0; i--) if (!(h[i].data && h[i].data.redraw)) return h[i]; return null; };
   function setHistory(h) {
     while (h.length > HISTORY_LIMIT) dbDel(h.shift().id).catch(() => {});
     GM_setValue('history', h);
@@ -282,7 +285,7 @@
   // id -> { state: 'loading' | 'error', msg }
   const jobs = new Map();
 
-  async function generate(id, data) {
+  async function generate(id, data, sceneId) {
     if (jobs.get(id) && jobs.get(id).state === 'loading') return;
     if (!authToken()) {
       jobs.set(id, { state: 'error', msg: 'No NovelAI login found – log in to novelai.net in this browser (or paste an API token in the Violentmonkey menu), then press Regenerate.' });
@@ -295,6 +298,7 @@
       const blob = await firstFileFromZip(await callImageApi(data));
       await dbPut(id, blob);
       addToHistory(id, data);
+      try { attachImage(id, data, sceneId); } catch (e) { /* scenes are optional */ }
       jobs.delete(id);
     } catch (e) {
       jobs.set(id, { state: 'error', msg: e.message });
@@ -410,6 +414,31 @@
     .nai-il-vnname{position:absolute;left:5%;z-index:41;font:700 1em sans-serif;color:#fff;padding:.25em .9em;border-radius:.45em .45em 0 0;
       text-shadow:0 1px 2px rgba(0,0,0,.6);display:none;line-height:1.3}
     .nai-il-vnstage .nai-il-vn{z-index:40;font-size:1em}
+    /* 📚 scenes */
+    .nai-il-scenebar{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:150;display:flex;gap:4px;
+      align-items:center;flex-wrap:wrap;justify-content:center;max-width:96%;box-sizing:border-box;padding:4px 6px;border-radius:10px;
+      background:rgba(10,10,25,.75);border:1px solid rgba(255,255,255,.2);font:12px sans-serif;color:#fff;opacity:.5;
+      transition:opacity .2s;cursor:default;line-height:1.2}
+    .nai-il-scenebar:hover,.nai-il-scenebar.past{opacity:1}
+    .nai-il-scenebar button{font:600 12px sans-serif;padding:4px 8px;border-radius:7px;border:1px solid rgba(255,255,255,.25);
+      background:rgba(255,255,255,.1);color:#fff;cursor:pointer;line-height:1.2}
+    .nai-il-scenebar button:hover:not(:disabled){background:rgba(255,255,255,.22)}
+    .nai-il-scenebar button:disabled{opacity:.35;cursor:default}
+    .nai-il-scenebar .nai-il-sb-label{padding:0 4px;white-space:nowrap}
+    .nai-il-scenebar .nai-il-sb-msg{color:#ffd38a;white-space:normal}
+    .nai-il-scenebar .nai-il-sb-msg:empty{display:none}
+    .nai-il-scene-empty{width:min(560px,80vw);aspect-ratio:832/1216;max-height:80vh;box-sizing:border-box;padding:24px;
+      background:linear-gradient(#1b1b33,#0b0b16);border-radius:8px;color:#ccc;font:15px sans-serif;line-height:1.5;text-align:center}
+    .nai-il-cedit.nai-il-scenes-card{width:min(560px,94%)}
+    .nai-il-scenes{display:flex;flex-direction:column;gap:5px;max-height:55vh;overflow:auto;scrollbar-width:thin}
+    .nai-il-cedit .nai-il-scenes button.nai-il-scene-row{display:flex;gap:8px;align-items:center;text-align:left;padding:5px;
+      font:12px sans-serif;width:100%;background:rgba(255,255,255,.06);border-radius:8px}
+    .nai-il-cedit .nai-il-scenes button.nai-il-scene-row:hover{background:rgba(255,255,255,.14)}
+    .nai-il-cedit .nai-il-scenes button.nai-il-scene-row.on{outline:2px solid #f5f3c2}
+    .nai-il-scene-row .th{flex:0 0 36px;height:52px;border-radius:4px;background:#333 center/cover no-repeat;display:flex;
+      align-items:center;justify-content:center;font-size:16px}
+    .nai-il-scene-row .tx{flex:1;min-width:0;line-height:1.3;opacity:.92;overflow:hidden;display:-webkit-box;
+      -webkit-line-clamp:3;-webkit-box-orient:vertical}
     /* the 6 character buttons */
     .nai-il-cast{align-items:center}
     .nai-il-lb-h .nai-il-cast{justify-content:center}
@@ -663,7 +692,7 @@
   function setVnParagraphs(n) {
     GM_setValue('vnParagraphs', Math.max(1, Math.min(30, Math.floor(n) || 1)));
     const h = getHistory();
-    const newest = h[h.length - 1];
+    const newest = latestEntry(h);
     if (newest) {
       const text = readEditorText();
       if (text) { newest.data = { ...newest.data, t: text }; setHistory(h); }
@@ -719,18 +748,26 @@
   let genMark = null;
   let genLastText = null;
   let genChangedAt = 0;
+  let genPrevText = null; // the story when it last stood still
+  let genKey = null;
   function startGenWatcher() {
     setInterval(() => {
       const now = storyText();
       if (!now) return;
-      if (genLastText === null) { genLastText = now; genMark = makeMark(); return; }
+      if (genLastText === null) { genLastText = now; genPrevText = now; genMark = makeMark(); genKey = storyKey(); seedScenes(); return; }
       if (now !== genLastText) { genLastText = now; genChangedAt = Date.now(); return; }
       if (!genChangedAt || Date.now() - genChangedAt < 1800) return;
       genChangedAt = 0; // settled
-      const fresh = textSince(genMark);
+      let fresh = textSince(genMark);
+      if (fresh === null && genPrevText) fresh = appendedSince(genPrevText, now); // a retry replaced the last text
       genMark = makeMark();
-      if (!fresh) return; // nothing new at the end (an edit, undo, or the mark was lost)
+      genPrevText = now;
+      const k = storyKey();
+      if (k !== genKey) { genKey = k; seedScenes(); fresh = ''; } // another story was opened
+      pruneScenes();
+      if (!fresh) { if (lb) { updateSceneBar(); if (lb.sceneIdx !== null) renderLightbox(); } return; } // an edit or undo
       GM_setValue('vnGen', { t: fresh, at: Date.now() });
+      addScene(fresh);
       markShownText();
       renderAll();
       if (lb) renderLightbox();
@@ -741,7 +778,7 @@
     const own = entry && entry.data ? entry.data.t || '' : '';
     if (vnSource() !== 'since') return own;
     const h = getHistory();
-    const newest = h[h.length - 1];
+    const newest = latestEntry(h);
     if (entry && newest && entry.id !== newest.id) return own; // older picture: its own text
     const gen = GM_getValue('vnGen', null);
     return gen && gen.t && (!entry || gen.at > entry.t) ? gen.t : own;
@@ -998,7 +1035,7 @@
       const last = page === pages.length - 1;
       tag.innerHTML = !done() ? ''
         : (last && turn ? (page + 1) + ' / ' + pages.length + ' · click for your turn <b>✍️</b>'
-        : last && onFinished ? (page + 1) + ' / ' + pages.length + ' · click to continue the story <b>▶</b>'
+        : last && onFinished ? (page + 1) + ' / ' + pages.length + ' · ' + (onFinished.label || 'click to continue the story') + ' <b>▶</b>'
           : (page + 1) + ' / ' + pages.length + ' <b>▼</b>');
     };
     const type = () => {
@@ -1183,6 +1220,7 @@
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); msg.textContent = ''; fn(); });
       tools.appendChild(b);
     };
+    add('📚 Scenes', 'Every story generation so far, with its text and picture – go back, replay, edit the text or redraw', () => openScenesCard());
     if (inWindow) {
       add('⛶ Full screen', 'Fill the whole screen (Esc leaves full screen)', () => {
         const d = win.document;
@@ -2067,6 +2105,7 @@
       if (vnLastOn !== null && d.on !== vnLastOn) GM_setValue('vnView', d.on ? 'layered' : 'scene');
       vnLastOn = d.on;
     }
+    if (d && d.on) { try { attachVn(d); } catch (e) { /* scenes are optional */ } }
     return d;
   }
   // The scene to show: layered mode on and a scene with lines received.
@@ -2589,14 +2628,13 @@
     const vn = st.vn;
     const line = st.cur || { s: '', f: '', e: 'neutral' };
     // CG: a full picture made after this scene was received covers the stage until the next scene
-    const h = getHistory();
-    const newest = h[h.length - 1];
-    const cgOn = newest && st.since && newest.t > st.since && !jobs.size;
+    const nw = latestEntry(getHistory()); // redrawn old scenes are not this moment's picture
+    const cgOn = !st.past && nw && st.since && nw.t > st.since && !jobs.size;
     if (cgOn) {
-      const u = await urlFor(newest.id);
+      const u = await urlFor(nw.id);
       if (u && st.cg.getAttribute('src') !== u) st.cg.src = u;
       lb.link.href = u || lb.link.href;
-      lb.link.download = 'illustration-' + newest.id + '.png';
+      lb.link.download = 'illustration-' + nw.id + '.png';
     }
     st.cg.classList.toggle('on', !!cgOn);
     // background
@@ -2614,7 +2652,7 @@
         const job = spriteJob(vn, s.ch, emo);
         url = await assetUrl(job.key);
         if (url) break;
-        if (vnAutoSprites()) enqueue(job, 0); // needed right now
+        if (vnAutoSprites() && !st.past) enqueue(job, 0); // needed right now (older scenes use what is saved)
       }
       if (!url) url = lb.vnSpriteFallback && lb.vnSpriteFallback[s.ch.n]; // their last face from an earlier scene
       if (url) {
@@ -2719,6 +2757,472 @@
     }
   }
 
+  // ---------------------------------------------------------------
+  // 📚 Scenes: every story generation is kept with its text and picture(s), per story.
+  // Go back, replay, edit the text, redraw or pick another version of the picture.
+  // ---------------------------------------------------------------
+  const SCENES_LIMIT = 200;
+  function storyKey() {
+    try { const id = new URLSearchParams(location.search).get('id'); if (id) return 'id:' + id; } catch (e) { /* ignore */ }
+    const t = storyText();
+    return t ? 'st:' + hashStr(squash(t).slice(0, 200)) : null;
+  }
+  const scenesSlot = (k) => 'scenes:' + k;
+  function getScenes(k) {
+    k = k === undefined ? storyKey() : k;
+    return k ? GM_getValue(scenesSlot(k), []) : [];
+  }
+  function setScenes(list, k) {
+    k = k === undefined ? storyKey() : k;
+    if (!k) return;
+    while (list.length > SCENES_LIMIT) list.shift();
+    GM_setValue(scenesSlot(k), list);
+    const idx = GM_getValue('sceneStories', {});
+    idx[k] = Date.now();
+    const keys = Object.keys(idx).sort((a, b) => idx[b] - idx[a]);
+    for (const old of keys.slice(40)) { GM_deleteValue(scenesSlot(old)); delete idx[old]; } // keep the 40 latest stories
+    GM_setValue('sceneStories', idx);
+  }
+  function updateScene(id, patch) {
+    const list = getScenes();
+    const s = list.find((x) => x.id === id);
+    if (!s) return null;
+    Object.assign(s, patch);
+    setScenes(list);
+    return s;
+  }
+  const newSceneId = () => 's' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+
+  // Is (most of) this text still in the story? Small edits keep it; undone or retried text is gone.
+  function inStory(t, story) {
+    const q = squash(t);
+    if (!q) return false;
+    if (q.length < 40) return story.includes(q);
+    const n = q.length;
+    return [q.slice(0, 40), q.slice((n >> 1) - 20, (n >> 1) + 20), q.slice(-40)].some((p) => story.includes(p));
+  }
+  // Undo / retry in NovelAI: the last scenes whose text left the story are dropped.
+  function pruneScenes() {
+    const k = storyKey();
+    if (!k) return;
+    const list = getScenes(k);
+    const story = squash(storyText());
+    let changed = false;
+    for (let i = 0; i < 3 && list.length; i++) {
+      if (inStory(list[list.length - 1].t, story)) break;
+      list.pop();
+      changed = true;
+    }
+    if (changed) setScenes(list, k);
+  }
+  function addScene(text) {
+    const k = storyKey();
+    if (!k || !text) return;
+    const list = getScenes(k);
+    const last = list[list.length - 1];
+    if (last && squash(last.t) === squash(text)) return;
+    list.push({ id: newSceneId(), at: Date.now(), t: text, imgs: [], pick: 0 });
+    setScenes(list, k);
+  }
+  // New text at the end after a retry (the old "where the text ended" mark is gone).
+  function appendedSince(prev, now) {
+    const n = Math.min(prev.length, now.length);
+    let p = 0;
+    while (p < n && prev[p] === now[p]) p++;
+    // the replaced generation started where the newest scene started
+    const list = getScenes();
+    const last = list[list.length - 1];
+    const at = last ? prev.lastIndexOf(String(last.t).slice(0, 80)) : -1;
+    if (p < prev.length * 0.5) return ''; // the story changed a lot (another story, a big edit)
+    let s = 0;
+    while (s < n - p && prev[prev.length - 1 - s] === now[now.length - 1 - s]) s++;
+    if (s > 30) return ''; // a change in the middle, not new text at the end
+    if (at >= 0 && at <= p && p - at < 400) p = at;
+    else while (p > 0 && !/\s/.test(now[p - 1])) p--;
+    const rest = now.slice(p).trim();
+    return rest.length > 6000 ? rest.slice(-6000) : rest;
+  }
+  // First time a story is seen: earlier pictures whose text is still in the story become its first scenes.
+  function seedScenes() {
+    const k = storyKey();
+    if (!k) return;
+    const seeded = GM_getValue('scenesSeeded', {});
+    if (seeded[k]) return;
+    seeded[k] = Date.now();
+    const keys = Object.keys(seeded).sort((a, b) => seeded[b] - seeded[a]);
+    for (const old of keys.slice(100)) delete seeded[old];
+    GM_setValue('scenesSeeded', seeded);
+    if (getScenes(k).length) return;
+    const story = squash(storyText());
+    const list = [];
+    for (const e of getHistory()) {
+      const t = e.data && e.data.t;
+      if (!t || e.data.redraw || !inStory(t, story)) continue;
+      const last = list[list.length - 1];
+      if (last && squash(last.t) === squash(t)) { last.imgs.push(e.id); last.pick = last.imgs.length - 1; continue; }
+      list.push({ id: newSceneId() + list.length, at: e.t, t, imgs: [e.id], pick: 0 });
+    }
+    if (list.length) setScenes(list, k);
+  }
+  // A finished picture joins its scene (the one with the same text, else the newest scene).
+  function attachImage(imgId, data, sceneId) {
+    const k = storyKey();
+    if (!k) return;
+    const list = getScenes(k);
+    let s = sceneId ? list.find((x) => x.id === sceneId) : null;
+    if (sceneId && !s) return; // that scene was removed meanwhile
+    if (!s && data && data.t) {
+      const q = squash(data.t);
+      for (let i = list.length - 1; i >= 0 && !s; i--) if (squash(list[i].t) === q) s = list[i];
+    }
+    if (!s && list.length) s = list[list.length - 1]; // a picture made now belongs to the newest scene
+    if (!s) {
+      if (!data || !data.t) return;
+      s = { id: newSceneId(), at: Date.now(), t: data.t, imgs: [], pick: 0 };
+      list.push(s);
+    }
+    s.imgs = (s.imgs || []).filter((x) => x !== imgId).concat(imgId);
+    s.pick = s.imgs.length - 1;
+    setScenes(list, k);
+  }
+  // 🎭 The layered scene (background, characters, speakers) is kept with its scene too.
+  let vnSnapId = null;
+  function attachVn(d) {
+    if (!d || !d.id || d.id === vnSnapId || !Array.isArray(d.lines) || !d.lines.length) return;
+    vnSnapId = d.id;
+    const k = storyKey();
+    if (!k) return;
+    const list = getScenes(k);
+    const q = squash(d.t || d.lines.map((l) => l.t).join(' ')).slice(0, 60);
+    let s = null;
+    for (let i = list.length - 1; i >= Math.max(0, list.length - 4) && !s; i--) {
+      const st = squash(list[i].t);
+      if (q && (st.includes(q) || q.includes(st.slice(0, 60)))) s = list[i];
+    }
+    if (!s && list.length && !list[list.length - 1].vn) s = list[list.length - 1];
+    if (!s) return;
+    const snap = { ...d };
+    delete snap.on;
+    s.vn = snap;
+    setScenes(list, k);
+  }
+
+  // ---- browsing the scenes in full screen ----
+  const sceneDrawing = new Map(); // scene id -> image id being drawn
+  function goScene(i) {
+    if (!lb) return;
+    const n = getScenes().length;
+    lb.sceneIdx = i === null || i >= n || !n ? null : Math.max(0, i);
+    lb.sig = null; lb.id = null; lb.vnId = null; lb.vnStage = null;
+    ttsStop();
+    closeCastEditor();
+    renderLightbox();
+  }
+  // ◀ from the live view goes to the scene before the one on screen.
+  function sceneStep(dir) {
+    if (!lb) return;
+    const list = getScenes();
+    if (!list.length) return;
+    if (lb.sceneIdx === null) {
+      if (dir > 0) return;
+      const gen = GM_getValue('vnGen', null);
+      const liveIsLast = gen && squash(gen.t) === squash(list[list.length - 1].t);
+      goScene(Math.max(0, list.length - (liveIsLast ? 2 : 1)));
+      return;
+    }
+    const next = lb.sceneIdx + dir;
+    goScene(next >= list.length ? null : Math.max(0, next));
+  }
+  function sceneImageData(list, i) {
+    const h = getHistory();
+    const find = (id) => { const e = h.find((x) => x.id === id); return e && e.data ? e.data : null; };
+    const s = list[i];
+    const imgs = (s && s.imgs) || [];
+    const own = imgs.length ? find(imgs[Math.min(s.pick || 0, imgs.length - 1)]) || imgs.map(find).find(Boolean) : null;
+    if (own) return { data: own, own: true };
+    for (let j = i - 1; j >= 0; j--) for (const id of [...(list[j].imgs || [])].reverse()) { const d = find(id); if (d) return { data: d, own: false }; }
+    for (let j = h.length - 1; j >= 0; j--) if (h[j].data && h[j].data.p) return { data: h[j].data, own: false };
+    return null;
+  }
+  function redrawScene(sc, data) {
+    const newId = Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36).padStart(2, '0');
+    sceneDrawing.set(sc.id, newId);
+    generate(newId, { ...data, s: null, t: sc.t, redraw: true }, sc.id);
+    updateSceneBar(true);
+  }
+  function sceneMsg(text) {
+    if (!lb || !lb.sceneBar) return;
+    const m = lb.sceneBar.querySelector('.nai-il-sb-msg');
+    if (m) m.textContent = text || '';
+  }
+
+  // The bar at the top of the picture: ◀ Scene 3 / 9 ▶ and, on an older scene, its tools.
+  function updateSceneBar(force) {
+    if (!lb || !lb.sceneBar) return;
+    const list = getScenes();
+    const i = lb.sceneIdx;
+    const sc = i === null ? null : list[i];
+    const imgs = sc ? (sc.imgs || []) : [];
+    const drawingId = sc ? sceneDrawing.get(sc.id) : null;
+    const job = drawingId ? jobs.get(drawingId) : null;
+    if (drawingId && !job) sceneDrawing.delete(sc.id);
+    const sig = [list.length, i, sc && sc.id, imgs.length, sc && sc.pick, job && job.state, layeredView()].join('|');
+    if (!force && lb.sceneBarSig === sig) return;
+    lb.sceneBarSig = sig;
+    const bar = lb.sceneBar;
+    const d = lb.doc;
+    bar.textContent = '';
+    bar.classList.toggle('past', i !== null);
+    bar.style.display = list.length ? 'flex' : 'none';
+    const btn = (text, title, fn, disabled) => {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.title = title;
+      b.disabled = !!disabled;
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
+      bar.appendChild(b);
+      return b;
+    };
+    const label = d.createElement('span');
+    label.className = 'nai-il-sb-label';
+    btn('◀', 'Previous scene (← key)', () => sceneStep(-1), i === 0);
+    label.textContent = i === null ? '📚 Scene ' + list.length + ' / ' + list.length + ' · live' : '📚 Scene ' + (i + 1) + ' / ' + list.length;
+    label.title = 'All scenes of this story';
+    label.style.cursor = 'pointer';
+    label.addEventListener('click', (e) => { e.stopPropagation(); openScenesCard(); });
+    bar.appendChild(label);
+    btn('▶', i !== null && i === list.length - 1 ? 'Back to the live story' : 'Next scene', () => sceneStep(1), i === null);
+    btn('🔁', 'Replay this scene from the start', () => {
+      const box = lb.frame && lb.frame.querySelector('.nai-il-vn');
+      if (box && box._restart) { ttsStop(); box._restart(); }
+    });
+    if (sc) {
+      if (imgs.length > 1) {
+        const pick = Math.min(sc.pick || 0, imgs.length - 1);
+        btn('‹', 'Previous version of the picture', () => { updateScene(sc.id, { pick: pick - 1 }); renderLightbox(); }, pick <= 0);
+        const v = d.createElement('span');
+        v.className = 'nai-il-sb-label';
+        v.textContent = '🖼 ' + (pick + 1) + '/' + imgs.length;
+        v.title = 'Versions of this scene\'s picture';
+        bar.appendChild(v);
+        btn('›', 'Next version of the picture', () => { updateScene(sc.id, { pick: pick + 1 }); renderLightbox(); }, pick >= imgs.length - 1);
+      }
+      const busy = job && job.state === 'loading';
+      btn(busy ? '⏳ Drawing…' : imgs.length ? '🔄 Redraw' : '🎨 Draw', 'Draw a new version of this scene\'s picture (same prompt, new seed) – the old ones are kept', () => {
+        const src = sceneImageData(list, i);
+        if (!src) { sceneMsg('Make a picture first (🎨 Generate image).'); return; }
+        if (!src.own) { openScenePromptCard(sc, src.data, true); return; }
+        redrawScene(sc, src.data);
+      }, busy);
+      btn('✏️ Prompt', 'Change the picture\'s prompt, then draw it', () => {
+        const src = sceneImageData(list, i);
+        if (!src) { sceneMsg('Make a picture first (🎨 Generate image).'); return; }
+        openScenePromptCard(sc, src.data, !src.own);
+      }, busy);
+      btn('⏭ Live', 'Back to the live story', () => goScene(null));
+    }
+    const m = d.createElement('span');
+    m.className = 'nai-il-sb-label nai-il-sb-msg';
+    if (job && job.state === 'error') m.textContent = '⚠️ ' + job.msg;
+    bar.appendChild(m);
+  }
+
+  // Draws an older scene (returns false when there is nothing to show → live view).
+  async function renderPastScene() {
+    const list = getScenes();
+    if (!list.length) { lb.sceneIdx = null; return false; }
+    if (lb.sceneIdx >= list.length) lb.sceneIdx = list.length - 1;
+    const i = lb.sceneIdx;
+    const sc = list[i];
+    const imgs = sc.imgs || [];
+    const imgId = imgs.length ? imgs[Math.min(sc.pick || 0, imgs.length - 1)] : null;
+    const layered = layeredView() && sc.vn && Array.isArray(sc.vn.lines) && sc.vn.lines.length;
+    const url = imgId && !layered ? await urlFor(imgId) : null;
+    if (!lb || lb.sceneIdx !== i) return true;
+    const sig = ['past', sc.id, sc.t, imgId, !!url, !!layered, vnInputMode()].join('|');
+    updateSceneBar();
+    if (lb.sig === sig && lb.frame && lb.frame.isConnected) { if (layered) refreshStage(); return true; }
+    const d = lb.doc;
+    const next = () => {
+      const n = getScenes().length;
+      goScene(lb.sceneIdx + 1 >= n - 1 ? null : lb.sceneIdx + 1); // the newest scene plays live, where the story continues
+      return true;
+    };
+    next.label = i + 1 >= list.length - 1 ? 'click for the live story' : 'click for the next scene';
+    const onEdit = (newText) => {
+      const old = sc.t;
+      if (!editStoryText(lb.viewer, imgId, old, newText)) return false;
+      updateScene(sc.id, { t: newText });
+      const gen = GM_getValue('vnGen', null);
+      const wasGen = gen && squash(gen.t) === squash(old);
+      if (wasGen) GM_setValue('vnGen', { ...gen, t: newText });
+      setTimeout(() => {
+        if (squash(storyText()).includes(squash(newText).slice(-2000))) return;
+        updateScene(sc.id, { t: old }); // the story did not take the edit
+        if (wasGen) GM_setValue('vnGen', gen);
+        if (lb) { lb.sig = null; renderLightbox(); }
+      }, 2600);
+      renderLightbox();
+      return true;
+    };
+    const frame = d.createElement('div');
+    if (layered) {
+      frame.className = 'nai-il-frame nai-il-vnframe';
+      const st = buildStage(sc.vn);
+      st.past = true;
+      st.since = Date.now();
+      const script = vnScript(sc.vn, squashLine(sc.vn.t || '') !== squashLine(sc.t) ? sc.t : null);
+      const box = makeVnBox(script, VN_PAGE_CHARS, next, null, onEdit, (page) => { st.cur = script.meta[page] || null; refreshStage(); });
+      st.stage.appendChild(box);
+      frame.appendChild(st.stage);
+      lb.vnStage = st;
+    } else {
+      frame.className = 'nai-il-frame';
+      if (url) {
+        const img = d.createElement('img');
+        img.src = url;
+        img.addEventListener('load', layoutLightbox);
+        frame.appendChild(img);
+        lb.link.href = url;
+        lb.link.download = 'illustration-' + imgId + '.png';
+      } else {
+        const ph = d.createElement('div');
+        ph.className = 'nai-il-scene-empty';
+        ph.textContent = '📚 No picture for this scene – press 🎨 Draw above to make one.';
+        frame.appendChild(ph);
+      }
+      frame.appendChild(makeVnBox(sc.t, VN_PAGE_CHARS, next, null, onEdit));
+      lb.vnStage = null;
+    }
+    if (lb.frame) lb.frame.replaceWith(frame); else lb.center.insertBefore(frame, lb.center.firstChild);
+    lb.frame = frame;
+    lb.sig = sig;
+    lb.id = null;
+    lb.vnId = null;
+    layoutLightbox();
+    if (layered) refreshStage();
+    return true;
+  }
+
+  // ✏️ Change the prompt of a scene's picture, then draw it.
+  function openScenePromptCard(sc, data, borrowed) {
+    if (!lb) return;
+    const d = lb.doc;
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    h.textContent = '✏️ Picture prompt for this scene';
+    card.appendChild(h);
+    const hint = d.createElement('div');
+    hint.className = 'nai-il-cedit-hint';
+    hint.textContent = borrowed
+      ? 'This scene has no picture yet – this prompt is copied from an earlier picture. Change it to fit the scene text.'
+      : 'The old picture is kept – the new one is added as another version (switch with ‹ ›).';
+    card.appendChild(hint);
+    const field = (labelText, value) => {
+      const l = d.createElement('label');
+      l.textContent = labelText;
+      const ta = d.createElement('textarea');
+      ta.value = value || '';
+      card.append(l, ta);
+      return ta;
+    };
+    const base = field('Scene (base prompt)', data.p);
+    const chars = (Array.isArray(data.c) ? data.c : []).map((c, k) => field('Character ' + (k + 1), c.p));
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const msg = d.createElement('span');
+    msg.className = 'nai-il-cedit-msg';
+    const cancel = d.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
+    const go = d.createElement('button');
+    go.type = 'button';
+    go.className = 'primary';
+    go.textContent = '🎨 Draw';
+    go.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!base.value.trim()) { msg.textContent = 'Write the scene prompt first.'; return; }
+      const c = (Array.isArray(data.c) ? data.c : []).map((ch, k) => ({ ...ch, p: chars[k].value.trim() })).filter((ch) => ch.p);
+      redrawScene(sc, { ...data, p: base.value.trim(), c });
+      closeCastEditor();
+    });
+    row.append(msg, cancel, go);
+    card.appendChild(row);
+    showCard(card, { scenePrompt: sc.id });
+    base.focus();
+  }
+
+  // 📚 All scenes of this story: jump to one, replay from the start, remove one.
+  function openScenesCard() {
+    if (!lb) return;
+    if (lb.editing && lb.editing.scenes) { closeCastEditor(); return; }
+    const d = lb.doc;
+    const list = getScenes();
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit nai-il-scenes-card';
+    const h = d.createElement('h3');
+    h.textContent = '📚 Scenes of this story – ' + list.length;
+    card.appendChild(h);
+    if (!list.length) {
+      const p = d.createElement('div');
+      p.className = 'nai-il-cedit-hint';
+      p.textContent = 'Every new story generation becomes a scene here, with its text and picture.';
+      card.appendChild(p);
+    }
+    const box = d.createElement('div');
+    box.className = 'nai-il-scenes';
+    list.forEach((sc, i) => {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.className = 'nai-il-scene-row' + (lb.sceneIdx === i || (lb.sceneIdx === null && i === list.length - 1) ? ' on' : '');
+      const th = d.createElement('span');
+      th.className = 'th';
+      const imgs = sc.imgs || [];
+      const imgId = imgs.length ? imgs[Math.min(sc.pick || 0, imgs.length - 1)] : null;
+      th.textContent = imgId ? '' : (sc.vn ? '🎭' : '📄');
+      if (imgId) urlFor(imgId).then((u) => { if (u) th.style.backgroundImage = 'url("' + u + '")'; else th.textContent = '📄'; });
+      const tx = d.createElement('span');
+      tx.className = 'tx';
+      const n = d.createElement('b');
+      n.textContent = (i + 1) + (i === list.length - 1 ? ' · newest' : '') + (imgs.length > 1 ? ' · 🖼 ' + imgs.length : '') + ' — ';
+      tx.append(n, d.createTextNode(squash(sc.t).slice(0, 160)));
+      b.append(th, tx);
+      b.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); goScene(i); });
+      box.appendChild(b);
+    });
+    card.appendChild(box);
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const mk = (text, cls, fn, disabled) => {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      if (cls) b.className = cls;
+      b.disabled = !!disabled;
+      b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+      row.appendChild(b);
+      return b;
+    };
+    mk('🗑 Remove this scene', 'danger', () => {
+      const cur = getScenes();
+      const sc = cur[lb.sceneIdx];
+      if (!sc || !confirm('Remove scene ' + (lb.sceneIdx + 1) + ' from the list? The story text and pictures stay.')) return;
+      setScenes(cur.filter((x) => x.id !== sc.id));
+      closeCastEditor();
+      goScene(Math.min(lb.sceneIdx, getScenes().length - 1));
+    }, lb.sceneIdx === null);
+    mk('⏮ Replay from the start', '', () => { closeCastEditor(); goScene(0); }, !list.length);
+    mk('⏭ Live', '', () => { closeCastEditor(); goScene(null); });
+    mk('Close', 'primary', () => closeCastEditor());
+    card.appendChild(row);
+    showCard(card, { scenes: true });
+    const on = box.querySelector('.on');
+    if (on) on.scrollIntoView({ block: 'nearest' });
+  }
+
   // Full-screen view. It stays open while the story continues and follows the
   // viewer: new text and new images appear in it without closing.
   let lb = null; // { el, viewer, id, sig, frame, link, badge }
@@ -2769,13 +3273,21 @@
     cast.className = 'nai-il-lb-side nai-il-cast';
     for (const side of [config, cast]) side.addEventListener('click', (e) => e.stopPropagation());
     center.appendChild(badge);
+    const sceneBar = doc.createElement('div');
+    sceneBar.className = 'nai-il-scenebar';
+    sceneBar.style.display = 'none';
+    sceneBar.addEventListener('click', (e) => e.stopPropagation());
+    center.appendChild(sceneBar);
     el.classList.add('nai-il-lb-h');
     el.append(config, center, cast);
     doc.body.appendChild(el);
     lb = { el, viewer, id: null, sig: null, frame: null, link, badge, onKey, tools, doc, win: win || null, watch: null,
-      center, cast, castSig: null, castList: [], editor: null, editing: null, castTimer: null };
+      center, cast, castSig: null, castList: [], editor: null, editing: null, castTimer: null,
+      sceneBar, sceneBarSig: null, sceneIdx: null };
     lb.castTimer = setInterval(() => {
       renderCast(false);
+      updateSceneBar();
+      if (lb.sceneIdx !== null) { renderLightbox(); return; }
       const vn = activeVn();
       if ((vn ? vn.id : null) !== (lb && lb.vnId)) renderLightbox();
       else if (vn) refreshStage();
@@ -2834,6 +3346,12 @@
     const job = id ? jobs.get(id) : null;
     lb.badge.style.display = job && job.state === 'loading' ? 'block' : 'none';
     lb.badge.textContent = '🎨 Generating the new image…';
+    if (lb.sceneIdx !== null && lb.sceneIdx !== undefined) { // 📚 an older scene
+      lb.badge.style.display = 'none';
+      if (await renderPastScene()) return;
+      if (!lb) return;
+    }
+    updateSceneBar();
     const vn = activeVn();
     if (vn) { renderVnLightbox(vn); return; } // 🎭 layered visual novel (optional)
     if (lb.vnId) { lb.vnId = null; lb.vnStage = null; lb.id = null; } // layered mode was turned off
@@ -2907,6 +3425,12 @@
   }
 
   function onHotkey(e) {
+    if (lb && e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) { // ← previous scene
+      const t0 = e.target;
+      if (!(t0 && t0.closest && t0.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .nai-il-drawer, .nai-il-cedit'))) {
+        e.preventDefault(); e.stopPropagation(); sceneStep(-1); return;
+      }
+    }
     if (!vnEnabled() || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (!vnKeys().some((k) => k.toLowerCase() === keyName(e).toLowerCase())) return;
     // Never steal keys while typing (story editor, NovelAI fields, the "Your turn" box…)
@@ -3007,7 +3531,8 @@
       else if (since === '') {
         // nothing new was written – show the same text as the previous image
         const h = getHistory();
-        text = (h.length && h[h.length - 1].data && h[h.length - 1].data.t) || '';
+        const last = latestEntry(h);
+        text = (last && last.data && last.data.t) || '';
       }
     }
     if (!text) text = readEditorText(); // first image, or the story was changed → last N paragraphs
@@ -3054,7 +3579,8 @@
       else renderViewer(v);
     } else {
       const h = getHistory();
-      v.dataset.current = h.length ? h[h.length - 1].id : '';
+      const last = latestEntry(h) || h[h.length - 1];
+      v.dataset.current = last ? last.id : '';
       renderViewer(v);
     }
   }
