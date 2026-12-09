@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.14.0
+// @version      4.15.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -189,9 +189,7 @@
   // NovelAI image API
   // ---------------------------------------------------------------
   function callImageApi(m) {
-    const withRef = Array.isArray(m.refImgs) && m.refImgs.length > 0 && refSupported(m.m || 'nai-diffusion-4-5-full');
-    let model = m.m || 'nai-diffusion-4-5-full';
-    if (withRef && /^nai-diffusion-5-full-medium$/.test(model)) model = 'nai-diffusion-5-full'; // references need High effort
+    const model = m.m || 'nai-diffusion-4-5-full';
     const neg = m.n || '';
     const prompt = m.p || '';
     const seed = Number.isFinite(m.s) && m.s !== null ? m.s : Math.floor(Math.random() * 4294967295);
@@ -233,15 +231,6 @@
           caption: { base_caption: neg, char_captions: chars.map((c) => ({ char_caption: c.u || '', centers: [at(c)] })) },
           legacy_uc: false,
         },
-      });
-    }
-    if (withRef) { // 📷 Precise Reference
-      Object.assign(parameters, {
-        director_reference_images: m.refImgs.map((r) => r.b64),
-        director_reference_descriptions: m.refImgs.map((r) => ({ caption: { base_caption: r.desc, char_captions: [] }, legacy_uc: false })),
-        director_reference_information_extracted: m.refImgs.map(() => 1),
-        director_reference_strength_values: m.refImgs.map((r) => r.st),
-        director_reference_secondary_strength_values: m.refImgs.map(() => 0), // fidelity 1
       });
     }
     return new Promise((resolve, reject) => {
@@ -306,9 +295,7 @@
     jobs.set(id, { state: 'loading' });
     renderAll();
     try {
-      let sent = data;
-      try { const refs = refsForScene(data); if (refs) sent = await withRefs({ ...data, refs }); } catch (e) { /* draw without */ }
-      const blob = await firstFileFromZip(await callImageApi(sent));
+      const blob = await firstFileFromZip(await callImageApi(data));
       await dbPut(id, blob);
       addToHistory(id, data);
       try { attachImage(id, data, sceneId); } catch (e) { /* scenes are optional */ }
@@ -452,17 +439,6 @@
       align-items:center;justify-content:center;font-size:16px}
     .nai-il-scene-row .tx{flex:1;min-width:0;line-height:1.3;opacity:.92;overflow:hidden;display:-webkit-box;
       -webkit-line-clamp:3;-webkit-box-orient:vertical}
-    /* 📷 reference picture */
-    .nai-il-cedit .nai-il-cedit-sec{font:700 12px sans-serif;color:#f5f3c2;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.15)}
-    .nai-il-ref{display:flex;gap:10px;align-items:flex-start}
-    .nai-il-ref-th{flex:0 0 64px;height:90px;border-radius:6px;background:#2a2a40 center/cover no-repeat;border:1px dashed rgba(255,255,255,.35);
-      display:flex;align-items:center;justify-content:center;font-size:22px;opacity:.9}
-    .nai-il-ref-th.has{border-style:solid;cursor:zoom-in}
-    .nai-il-ref-th.big{flex-basis:150px;height:219px;cursor:zoom-out}
-    .nai-il-ref-side .nai-il-wardrobe-row button{white-space:nowrap}
-    .nai-il-ref-side{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
-    .nai-il-cedit .nai-il-ref-btns{display:flex;gap:5px;flex-wrap:wrap}
-    .nai-il-cedit .nai-il-ref-btns button{padding:5px 9px;font-size:12px}
     /* the 6 character buttons */
     .nai-il-cast{align-items:center}
     .nai-il-lb-h .nai-il-cast{justify-content:center}
@@ -1295,7 +1271,7 @@
         ? 'Back to the standard view: one full picture per moment'
         : 'Optional: backgrounds + character sprites made automatically, with speaker names and emotions';
       refreshBtn.style.display = layered ? '' : 'none';
-      if (costBtn) costBtn.style.display = ''; // also holds 📷 Precise Reference
+      if (costBtn) costBtn.style.display = layered ? '' : 'none';
       if (fixBtn) fixBtn.style.display = layered ? 'none' : '';
     };
     vnBtn.addEventListener('click', (e) => {
@@ -1326,7 +1302,7 @@
     var costBtn = document.createElement('button');
     costBtn.type = 'button';
     setBtnText(costBtn, '💰 Picture settings');
-    costBtn.title = 'Sizes, steps and emotions of the layered view, and 📷 Precise Reference – to control Anlas';
+    costBtn.title = 'Size, steps, framing and emotions of the automatic backgrounds and sprites – to save Anlas';
     costBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAssetSettings(); });
     tools.appendChild(costBtn);
     // 🔊 voice on/off + 🎙 settings (both views)
@@ -1599,9 +1575,8 @@
     const card = d.createElement('div');
     card.className = 'nai-il-cedit';
     const h = d.createElement('h3');
-    h.textContent = '💰 Picture settings';
+    h.textContent = '💰 Picture settings (layered view)';
     card.appendChild(h);
-    const sec = (t) => { const l = d.createElement('div'); l.className = 'nai-il-cedit-sec'; l.textContent = t; card.appendChild(l); };
     const pick = (label, value, options, hint) => {
       const l = d.createElement('label');
       l.textContent = label;
@@ -1617,7 +1592,6 @@
       return sel;
     };
     const sz = (k) => VN_SIZES[k];
-    sec('🎭 Layered view');
     const fBg = pick('Background size', o.bgSize, [
       ['normal', 'Normal – ' + sz('bg').normal.join('×')],
       ['small', 'Small – ' + sz('bg').small.join('×') + ' (fewer Anlas, a bit softer)'],
@@ -1657,18 +1631,6 @@
     const cBg = check('Make missing backgrounds', vnAutoBg());
     const cSp = check('Make missing character sprites', vnAutoSprites());
     const cPre = check('Prepare the emotions a scene needs in advance', vnPrefetch());
-    sec('📷 Precise Reference (optional)');
-    const ro = refOpt();
-    const nRefs = new Set(Object.keys(refMetaAll()).map((k) => k.split('|')[0])).size;
-    const fRefUse = pick('Use the characters\' reference pictures for', ro.use, [
-      ['off', 'Nothing – off (no extra Anlas)'],
-      ['sprites', 'Character sprites (layered view)'],
-      ['all', 'Sprites and one-character scene pictures'],
-    ], 'Costs ' + REF_COST + ' Anlas per reference for every picture that uses it – Opus too. Sprites are made once and reused, so they ' +
-      'cost it once each. Scene pictures with two or more characters never use references (NovelAI would blend them into one person). ' +
-      'Add pictures in a character\'s card (click their circle) – one for any outfit and one per outfit. Characters with a picture: ' + nRefs + '.');
-    const fRefLevel = pick('How closely to follow the picture', ro.level, Object.entries(REF_LEVELS).map(([k, l]) => [k, l.label]),
-      'Needs NovelAI Diffusion V4.5 or V5 (V5 Medium switches to High effort while a reference is used). Changing this makes new sprites.');
     const info = d.createElement('div');
     info.className = 'nai-il-cedit-hint';
     info.textContent = 'Opus: pictures are free when made one at a time at Normal size or smaller with 28 steps or less ' +
@@ -1693,7 +1655,6 @@
       GM_setValue('vnAutoBg', cBg.checked);
       GM_setValue('vnAutoSprites', cSp.checked);
       GM_setValue('vnPrefetch', cPre.checked);
-      GM_setValue('refOpts', { use: fRefUse.value, level: fRefLevel.value });
       vnQueue.length = 0; // drop what was planned with the old settings
       msg.textContent = 'Saved ✓';
       setTimeout(() => {
@@ -1826,154 +1787,6 @@
   }
 
 
-  // 📷 Reference picture of a character (Precise Reference), saved in this browser by name.
-  // ✨ Draws a reference picture of a character: one person, full body, plain background.
-  async function generateRefPicture(desc, look, outfit) {
-    if (!authToken()) throw new Error('No NovelAI login found – log in to novelai.net first.');
-    const last = latestEntry(getHistory());
-    const g = (last && last.data) || {};
-    const who = desc || look;
-    if (!who) throw new Error('Describe the character first (or fill in the appearance).');
-    const req = {
-      m: g.m || 'nai-diffusion-4-5-full', sc: g.sc, sa: g.sa, q: g.q, cr: g.cr, st: Math.min(28, g.st || 28), w: 832, h: 1216, s: null, c: [],
-      p: ['solo', 'full body', 'standing', 'front view', 'looking at viewer', 'neutral expression', 'simple background', 'white background',
-        who, outfit].filter(Boolean).join(', '),
-      n: ['multiple views, multiple people, 2girls, 2boys, cropped, out of frame, text, watermark, scenery', g.n].filter(Boolean).join(', '),
-    };
-    return firstFileFromZip(await callImageApi(req));
-  }
-
-  // 📷 Reference pictures of a character (Precise Reference), saved in this browser by name and outfit:
-  // one for "any outfit" and one per outfit (current outfit or a wardrobe outfit).
-  function refSection(card, d, c, current, fillLook) {
-    const name = c.n;
-    if (!name) return;
-    const cur = () => (current ? current() : { l: c.l || '', o: c.o || '' });
-    const wardrobe = (((lb && lb.castData) || readCastData() || {}).w || [])
-      .filter((w) => w && w.o && (!w.who || refName(w.who) === refName(name)));
-    const l = d.createElement('label');
-    l.textContent = '📷 Reference pictures – keep ' + name + ' looking the same (+' + REF_COST + ' Anlas per picture that uses one)';
-    const slot = d.createElement('select');
-    slot.title = 'Which reference: any outfit, or ' + name + ' in a particular outfit';
-    // which outfit the chosen slot is for ('' = any outfit)
-    const slotOutfit = () => (slot.value === 'cur' ? cur().o : slot.value.startsWith('w:') ? (wardrobe[+slot.value.slice(2)] || {}).o || '' : '');
-    const fillSlots = () => {
-      const keep = slot.value;
-      slot.textContent = '';
-      const has = (o) => (refMetaAll()[refKey(name, o)] ? ' ✓' : '');
-      const add = (v, t) => { const op = d.createElement('option'); op.value = v; op.textContent = t; slot.appendChild(op); };
-      const co = cur().o;
-      if (co) add('cur', '👕 Current outfit: ' + co.slice(0, 45) + (co.length > 45 ? '…' : '') + has(co));
-      wardrobe.forEach((w, i) => { if (refOutfitNorm(w.o) !== refOutfitNorm(co)) add('w:' + i, '👗 ' + (w.n || 'Outfit ' + (i + 1)) + has(w.o)); });
-      add('any', '👤 Any outfit – appearance only' + has(''));
-      slot.value = [...slot.options].some((o) => o.value === keep) ? keep : slot.options[0].value;
-    };
-    const box = d.createElement('div');
-    box.className = 'nai-il-ref';
-    const th = d.createElement('span');
-    th.className = 'nai-il-ref-th';
-    th.title = 'Click to see it bigger';
-    const side = d.createElement('div');
-    side.className = 'nai-il-ref-side';
-    const btns = d.createElement('div');
-    btns.className = 'nai-il-ref-btns';
-    const file = d.createElement('input');
-    file.type = 'file';
-    file.accept = 'image/png,image/jpeg,image/webp';
-    file.style.display = 'none';
-    const note = d.createElement('div');
-    note.className = 'nai-il-cedit-hint';
-    const mk = (t, title, fn) => {
-      const b = d.createElement('button');
-      b.type = 'button';
-      b.textContent = t;
-      b.title = title;
-      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
-      btns.appendChild(b);
-      return b;
-    };
-    // ✨ make the reference with the AI
-    const genRow = d.createElement('div');
-    genRow.className = 'nai-il-wardrobe-row';
-    const genIn = d.createElement('input');
-    genIn.type = 'text';
-    genIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); genBtn.click(); } });
-    const genBtn = d.createElement('button');
-    genBtn.type = 'button';
-    genBtn.textContent = '✨ Generate';
-    genRow.append(genIn, genBtn);
-    let thumbUrl = null;
-    const show = async () => {
-      const o = slotOutfit();
-      const meta = refMetaAll()[refKey(name, o)];
-      genIn.placeholder = o ? 'Extra details (optional) – e.g. holding a sword, helmet off' : 'Describe them (optional) – e.g. muscular man, short black hair';
-      genBtn.title = o ? 'Draw ' + name + ' wearing this outfit and use it as the reference for it'
-        : 'Draw ' + name + ' (from your description, or their appearance) and use it as the reference for any outfit';
-      bDel.style.display = meta ? '' : 'none';
-      const blob = meta ? await refBlob(refKey(name, o)) : null;
-      if (thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; }
-      if (blob) { thumbUrl = URL.createObjectURL(blob); th.style.backgroundImage = 'url("' + thumbUrl + '")'; th.textContent = ''; th.classList.add('has'); }
-      else { th.style.backgroundImage = ''; th.textContent = '📷'; th.classList.remove('has', 'big'); }
-      const use = refOpt().use;
-      const fallback = o && !meta && refMetaAll()[refName(name)] ? ' Until then the any-outfit picture is used.' : '';
-      note.textContent = (!meta ? (o ? 'No picture for this outfit yet – ✨ Generate draws ' + name + ' wearing it.' : 'No picture yet.') + fallback
-        : o ? 'Used whenever ' + name + ' wears this outfit – the outfit is copied too.'
-          : 'Used when ' + name + ' wears an outfit without its own picture – only the face and body are copied.')
-        + (use === 'off' ? ' Precise Reference is off – turn it on in 💰 Picture settings.' : '');
-    };
-    const save = async (blob) => {
-      try { await setRef(name, slotOutfit(), blob); } catch (e) { note.textContent = '⚠️ Could not save the picture: ' + e.message; return false; }
-      fillSlots();
-      await show();
-      if (lb) { lb.vnId = null; lb.sig = null; renderLightbox(); }
-      return true;
-    };
-    genBtn.addEventListener('click', async (e) => {
-      e.preventDefault(); e.stopPropagation();
-      if (genBtn.disabled) return;
-      const o = slotOutfit();
-      const extra = genIn.value.trim();
-      genBtn.disabled = true;
-      genBtn.textContent = '⏳ Drawing…';
-      note.textContent = '✨ Drawing ' + name + (o ? ' in this outfit' : '') + '…';
-      try {
-        // with an outfit: their appearance + the outfit (+ extra details); without: the description, else the appearance
-        const look = cur().l;
-        const blob = o ? await generateRefPicture('', [look, extra].filter(Boolean).join(', '), o) : await generateRefPicture(extra, look, '');
-        if (await save(blob)) {
-          th.classList.add('big');
-          if (!o && extra && fillLook) fillLook(extra); // an empty appearance gets the description (press 💾 Save to keep it)
-          note.textContent = '✨ Saved. Not right? Change the details and press ✨ Generate again. ' + note.textContent;
-        }
-      } catch (err) {
-        note.textContent = '⚠️ ' + err.message;
-      }
-      genBtn.disabled = false;
-      genBtn.textContent = '✨ Generate';
-    });
-    th.addEventListener('click', (e) => { e.stopPropagation(); if (th.classList.contains('has')) th.classList.toggle('big'); });
-    mk('⬆ Upload…', 'Choose a picture from your computer for this slot', () => file.click());
-    mk('🖼 Use picture', 'Use the picture on screen (best when it shows only this character)', async () => {
-      const img = lb && lb.frame && lb.frame.querySelector('img:not(.nai-il-vnbg)');
-      const src = img && img.getAttribute('src');
-      if (!src) { note.textContent = 'No picture on screen.'; return; }
-      try { await save(await (await fetch(src)).blob()); } catch (e) { note.textContent = '⚠️ ' + e.message; }
-    });
-    const bDel = mk('🗑 Remove', 'Remove this reference picture', async () => { await save(null); });
-    file.addEventListener('change', async () => {
-      const f = file.files && file.files[0];
-      file.value = '';
-      if (f) await save(f);
-    });
-    slot.addEventListener('change', () => { th.classList.remove('big'); show(); });
-    slot.addEventListener('focus', fillSlots); // the outfit field may have changed
-    side.append(genRow, btns, note);
-    box.append(th, side, file);
-    card.append(l, slot, box);
-    fillSlots();
-    show();
-  }
-
   function openCastEditor(k) {
     if (!lb) return;
     const c = lb.castList[k];
@@ -2020,7 +1833,6 @@
     vTry.textContent = '▶ Try';
     vrow.append(fVoice, vTry);
     card.append(vl, vrow);
-    refSection(card, d, c, () => ({ l: fLook.value.trim(), o: fOutfit.value.trim() }), (t) => { if (!fLook.value.trim()) fLook.value = t; });
     fOutfit.style.minHeight = '2.8em';
     const row = d.createElement('div');
     row.className = 'nai-il-cedit-row';
@@ -2541,133 +2353,13 @@
     const req = { ...vn.gp, st: vnSteps(vn.gp), p: vn.bg, c: [], n: vn.bgNeg || '', w, h, s: seedFor('bg|' + vn.loc) };
     return { key: 'bg|' + hashStr(JSON.stringify([req.m, req.p, req.n])), kind: 'bg', req, label: 'background: ' + vn.loc };
   }
-  function spriteJob(vn, ch, emotionIn, noRef) {
+  function spriteJob(vn, ch, emotionIn) {
     const emotion = vnEmotion(emotionIn);
     const emo = (vn.emo && vn.emo[emotion]) || '';
     const [w, h] = VN_SIZES.sprite[vnOpt().spSize] || VN_SIZES.sprite.normal;
     const req = { ...vn.gp, st: vnSteps(vn.gp), p: [framedPrompt(ch.p), emo].filter(Boolean).join(', '), c: [], n: vn.spriteNeg || '', w, h,
       s: seedFor('sprite|' + ch.n.toLowerCase() + '|' + ch.p) }; // same seed for every emotion → same person
-    const refs = noRef ? null : refsForSprite(ch, req.m);
-    const parts = [req.m, req.p, req.n];
-    if (refs) { req.refs = refs; parts.push(refs.map((r) => r.k + '|' + r.at + '|' + r.keep + '|' + r.st).join(',')); } // 📷 with a reference = new sprites
-    return { key: 'sp|' + hashStr(JSON.stringify(parts)), kind: 'sprite', req, label: ch.n + ' (' + emotion + ')' + (refs ? ' 📷' : '') };
-  }
-
-  // ---------------------------------------------------------------
-  // 📷 Precise Reference (optional): a reference picture per character keeps them looking the same.
-  // NovelAI charges 5 Anlas per reference for every picture that uses it – on Opus too.
-  // ---------------------------------------------------------------
-  const REF_COST = 5;
-  const REF_LEVELS = { // V4.5 strength runs 0–1, V5 0–5
-    light: { label: 'Light – more freedom for poses and expressions', v4: 0.5, v5: 0.6 },
-    normal: { label: 'Normal', v4: 0.75, v5: 1 },
-    strong: { label: 'Strong – recommended', v4: 0.9, v5: 1.8 },
-    max: { label: 'Very strong – can copy the pose too', v4: 1, v5: 3 },
-  };
-  function refOpt() {
-    const o = GM_getValue('refOpts', null) || {};
-    return { use: o.use === 'sprites' || o.use === 'all' ? o.use : 'off', level: REF_LEVELS[o.level] ? o.level : 'strong' };
-  }
-  const refName = (n) => String(n || '').trim().toLowerCase();
-  // One reference per character and outfit: 'selka' = any outfit, 'selka|o:…' = Selka in that outfit.
-  const refMetaAll = () => GM_getValue('refMeta', null) || {};
-  const refOutfitNorm = (o) => squash(o).toLowerCase().replace(/[.\s]+$/, '');
-  const refKey = (n, outfit) => refName(n) + (refOutfitNorm(outfit) ? '|o:' + hashStr(refOutfitNorm(outfit)) : '');
-  const refSupported = (model) => /^nai-diffusion-(4-5|5)/.test(String(model || ''));
-  const refIsV5 = (model) => /^nai-diffusion-5/.test(String(model || ''));
-  const refPrepared = new Map(); // key|time|model kind -> base64
-  const refBlob = (key) => assetDo('readonly', (st) => st.get('ref|' + key)).catch(() => null);
-  async function setRef(n, outfit, blob) {
-    const key = refKey(n, outfit);
-    if (!refName(n)) return;
-    const all = refMetaAll();
-    if (blob) { await assetPut('ref|' + key, blob); all[key] = { at: Date.now(), n: refName(n), o: String(outfit || '').trim() }; }
-    else { await assetDo('readwrite', (st) => st.delete('ref|' + key)).catch(() => {}); delete all[key]; }
-    GM_setValue('refMeta', all);
-    refPrepared.clear();
-  }
-  // The reference for a character wearing this outfit: that outfit's picture (outfit kept), else the any-outfit one.
-  function pickRef(n, outfit) {
-    const all = refMetaAll();
-    const ko = refKey(n, outfit);
-    if (ko !== refName(n) && all[ko]) return { k: ko, at: all[ko].at, keep: true };
-    const kb = refName(n);
-    return all[kb] ? { k: kb, at: all[kb].at, keep: false } : null;
-  }
-  const castOutfit = (n) => { const m = (((readCastData() || {}).c) || []).find((x) => x && refName(x.n) === refName(n)); return m ? m.o || '' : ''; };
-  function refStrength(model) { const l = REF_LEVELS[refOpt().level]; return refIsV5(model) ? l.v5 : l.v4; }
-  // Sprites: one character per picture – its reference is used when it has one.
-  function refsForSprite(ch, model) {
-    if (refOpt().use === 'off' || !refSupported(model)) return null;
-    const r = pickRef(ch.n, castOutfit(ch.n));
-    return r ? [{ ...r, st: refStrength(model) }] : null;
-  }
-  // Scene pictures: only with one character in the picture (NovelAI blends several character references into one person).
-  function refsForScene(data) {
-    if (refOpt().use !== 'all' || !data || !refSupported(data.m) || !Array.isArray(data.c) || data.c.length !== 1) return null;
-    const cast = ((readCastData() || {}).c || []).filter((m) => m && m.n);
-    const p = ' ' + squash(data.c[0].p).toLowerCase() + ' ';
-    let hit = cast.find((m) => {
-      const look = squash(m.l || '').toLowerCase().slice(0, 40);
-      return (look.length >= 8 && p.includes(look)) || p.includes(' ' + refName(m.n) + ' ') || p.includes(' ' + refName(m.n) + ',');
-    });
-    if (!hit && cast.length === 1) hit = cast[0];
-    const r = hit ? pickRef(hit.n, hit.o) : null;
-    return r ? [{ ...r, st: refStrength(data.m) }] : null;
-  }
-  // V5: covered and centre-cropped to the closest of 97 one-megapixel buckets. V4.5: fitted onto one of 3 canvases over black.
-  function refBucket(w, h) {
-    const portrait = [];
-    for (let hh = 4096; hh >= 1024; hh -= 64) portrait.push([Math.floor(1048576 / (hh * 64)) * 64, hh]);
-    const all = portrait.concat(portrait.slice(0, -1).reverse().map(([a, b]) => [b, a]));
-    const la = Math.log(Math.max(1, w) / Math.max(1, h));
-    return all.reduce((best, b) => (Math.abs(la - Math.log(b[0] / b[1])) < Math.abs(la - Math.log(best[0] / best[1])) ? b : best));
-  }
-  async function prepareRef(blob, model) {
-    const bmp = await createImageBitmap(blob);
-    const cv = document.createElement('canvas');
-    const ctx = cv.getContext('2d', { willReadFrequently: true });
-    ctx.imageSmoothingQuality = 'high';
-    if (refIsV5(model)) {
-      const [W, H] = refBucket(bmp.width, bmp.height);
-      cv.width = W; cv.height = H;
-      const sc = Math.max(W / bmp.width, H / bmp.height);
-      const dw = Math.max(W, Math.round(bmp.width * sc)), dh = Math.max(H, Math.round(bmp.height * sc));
-      ctx.drawImage(bmp, Math.floor((W - dw) / 2), Math.floor((H - dh) / 2), dw, dh);
-      const im = ctx.getImageData(0, 0, W, H); // NovelAI's hidden picture info is cleared, like the website does
-      for (let k = 3; k < im.data.length; k += 4) { if (im.data[k] === 254) im.data[k] = 255; else if (im.data[k] === 1) im.data[k] = 0; }
-      ctx.putImageData(im, 0, 0);
-    } else {
-      const sizes = [[1024, 1536], [1536, 1024], [1472, 1472]];
-      const a = bmp.width / bmp.height;
-      const [W, H] = sizes.reduce((b, s) => (Math.abs(s[0] / s[1] - a) < Math.abs(b[0] / b[1] - a) ? s : b));
-      cv.width = W; cv.height = H;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, W, H);
-      const dw = a > W / H ? W : Math.round(H * a), dh = a > W / H ? Math.round(W / a) : H;
-      ctx.drawImage(bmp, Math.round((W - dw) / 2), Math.round((H - dh) / 2), dw, dh);
-    }
-    if (bmp.close) bmp.close();
-    const png = await new Promise((res) => cv.toBlob(res, 'image/png'));
-    const url = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(png); });
-    return String(url).split(',')[1];
-  }
-  // Loads and prepares the reference pictures right before a request is sent.
-  async function withRefs(req) {
-    if (!req || !Array.isArray(req.refs) || !req.refs.length || !refSupported(req.m)) return req;
-    const imgs = [];
-    for (const r of req.refs) {
-      const key = r.k + '|' + r.at + '|' + (refIsV5(req.m) ? 5 : 4);
-      let b64 = refPrepared.get(key);
-      if (!b64) {
-        const blob = await refBlob(r.k);
-        if (!blob) continue;
-        b64 = await prepareRef(blob, req.m);
-        refPrepared.set(key, b64);
-      }
-      imgs.push({ b64, st: r.st, desc: refIsV5(req.m) && r.keep ? 'character_mainoutfit' : 'character' }); // an outfit's picture keeps the outfit
-    }
-    return imgs.length ? { ...req, refImgs: imgs } : req;
+    return { key: 'sp|' + hashStr(JSON.stringify([req.m, req.p, req.n])), kind: 'sprite', req, label: ch.n + ' (' + emotion + ')' };
   }
 
   // ---- generation queue: one image at a time; what is on screen goes first ----
@@ -2695,7 +2387,7 @@
     if (!authToken()) { vnRunning = null; vnLastError = 'No NovelAI login found – log in to novelai.net to make backgrounds and sprites.'; vnQueue.length = 0; refreshStage(); return; }
     refreshStage();
     try {
-      let blob = await firstFileFromZip(await callImageApi(await withRefs(job.req)));
+      let blob = await firstFileFromZip(await callImageApi(job.req));
       if (job.kind === 'sprite') blob = await finishSprite(blob);
       await assetPut(job.key, blob);
       if (job.kind === 'sprite') await assetPut('cutv|' + job.key, CUT_VERSION);
