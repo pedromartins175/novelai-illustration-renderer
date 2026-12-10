@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.18.0
+// @version      4.19.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -364,6 +364,15 @@
               : 'NovelAI did not accept your login – reload novelai.net (log in again if needed) and press Regenerate.'));
             return;
           }
+          if (res.status === 402) {
+            reject(new Error('Not enough Anlas on ' + (savedToken() ? 'the account "' + accountName() + '"' : 'your account') +
+              ' for this picture – pick another account in the 🔑 menu, or use settings that are free on Opus (normal size, 28 steps or less). (' + msg.slice(0, 160) + ')'));
+            return;
+          }
+          if (res.status === 429) {
+            reject(new Error('NovelAI is busy or this account is making pictures too fast – wait a moment and press 🔄 Try again. (' + msg.slice(0, 160) + ')'));
+            return;
+          }
           reject(new Error('HTTP ' + res.status + ' ' + msg.slice(0, 200)));
         },
         onerror: () => reject(new Error('Network error')),
@@ -398,10 +407,95 @@
   // id -> { state: 'loading' | 'error', msg }
   const jobs = new Map();
 
+  // ---------------------------------------------------------------
+  // ❗ When a picture could not be made, the last picture stays and a red "!" shows in its corner.
+  // Image errors come from here (e.g. no Anlas); errors of the NovelAI script's steps (e.g. the AI ran out
+  // of tokens) come from its hidden "[[illustration-error]]" line.
+  // ---------------------------------------------------------------
+  const ERROR_MARK = '[[illustration-error]]';
+  let errorEl = null;
+  function readScriptError() {
+    if (!errorEl || !errorEl.isConnected) {
+      errorEl = null;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(ERROR_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+      });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const el = n.parentElement;
+        if (!el || el.closest('.ProseMirror, [contenteditable="true"], textarea, input, .nai-il-lightbox, .nai-il-viewer')) continue;
+        if (el.textContent.trim().startsWith(ERROR_MARK)) { errorEl = el; break; }
+      }
+    }
+    if (!errorEl) return null;
+    errorEl.style.display = 'none';
+    if (!errorEl.textContent.trim().startsWith(ERROR_MARK)) { errorEl = null; return null; } // cleared
+    try { return JSON.parse(errorEl.textContent.trim().slice(ERROR_MARK.length)); } catch (e) { return null; }
+  }
+  // The error to show for a viewer right now: its failed picture, else the script's newest error.
+  function currentError(v) {
+    const id = v && v.dataset.current;
+    const job = id ? jobs.get(id) : null;
+    if (job && job.state === 'error') return { kind: 'image', id, msg: job.msg, data: job.data, sceneId: job.sceneId };
+    const se = readScriptError();
+    if (!se || !se.at || se.at <= GM_getValue('errDismissedAt', 0)) return null;
+    const last = latestEntry(getHistory());
+    if (last && last.t > se.at) return null; // a picture was made after it
+    return { kind: 'script', msg: se.m || 'The NovelAI script could not make the picture.', at: se.at };
+  }
+  // Adds (or removes) the "!" on a picture frame.
+  function setErrorMark(frame, v) {
+    if (!frame) return;
+    const err = currentError(v);
+    let mark = frame.querySelector(':scope > .nai-il-errmark');
+    const sig = err ? err.kind + '|' + err.msg : '';
+    if (!err) { if (mark) mark.remove(); const pop = frame.querySelector(':scope > .nai-il-errpop'); if (pop) pop.remove(); return; }
+    if (mark && mark._sig === sig) return;
+    if (mark) mark.remove();
+    const d = frame.ownerDocument;
+    mark = d.createElement('button');
+    mark.type = 'button';
+    mark.className = 'nai-il-errmark';
+    mark.textContent = '!';
+    mark.title = 'The new picture could not be made – click for details';
+    mark._sig = sig;
+    mark.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const old = frame.querySelector(':scope > .nai-il-errpop');
+      if (old) { old.remove(); return; }
+      const pop = d.createElement('div');
+      pop.className = 'nai-il-errpop';
+      ['click', 'mousedown', 'keydown'].forEach((ev) => pop.addEventListener(ev, (x) => x.stopPropagation()));
+      const t = d.createElement('div');
+      t.textContent = '❗ ' + (err.kind === 'image' ? 'The picture could not be made: ' : '') + err.msg;
+      pop.appendChild(t);
+      const row = d.createElement('div');
+      row.className = 'nai-il-errpop-row';
+      const mk = (text, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', (x) => { x.preventDefault(); x.stopPropagation(); fn(); }); row.appendChild(b); };
+      if (err.kind === 'image' && err.data) mk('🔄 Try again', () => { pop.remove(); jobs.delete(err.id); generate(err.id, err.data, err.sceneId); });
+      mk('✕ Dismiss', () => {
+        pop.remove();
+        if (err.kind === 'image') {
+          jobs.delete(err.id);
+          const last = latestEntry(getHistory());
+          if (v) v.dataset.current = last ? last.id : '';
+        } else GM_setValue('errDismissedAt', err.at);
+        renderAll();
+      });
+      pop.appendChild(row);
+      frame.appendChild(pop);
+    });
+    frame.appendChild(mark);
+  }
+  function refreshErrorMarks() {
+    document.querySelectorAll('.nai-il-viewer').forEach((v) => setErrorMark(v.querySelector('.nai-il-stage > .nai-il-frame'), v));
+    if (lb && lb.frame && lb.sceneIdx === null && !lb.vnStage && lb.frame.querySelector('img')) setErrorMark(lb.frame, lb.viewer);
+  }
+  setInterval(refreshErrorMarks, 1500); // the script's errors arrive on their own
+
   async function generate(id, data, sceneId) {
     if (jobs.get(id) && jobs.get(id).state === 'loading') return;
     if (!authToken()) {
-      jobs.set(id, { state: 'error', msg: 'No NovelAI login found – log in to novelai.net in this browser (or add an account in the 🔑 menu), then press Regenerate.' });
+      jobs.set(id, { state: 'error', data, sceneId, msg: 'No NovelAI login found – log in to novelai.net in this browser (or add an account in the 🔑 menu), then press 🔄 Try again.' });
       renderAll();
       return;
     }
@@ -414,7 +508,7 @@
       try { attachImage(id, data, sceneId); } catch (e) { /* scenes are optional */ }
       jobs.delete(id);
     } catch (e) {
-      jobs.set(id, { state: 'error', msg: e.message });
+      jobs.set(id, { state: 'error', data, sceneId, msg: e.message });
     }
     renderAll();
   }
@@ -440,6 +534,18 @@
     .nai-il-viewer details{opacity:.75;font-size:11px}
     .nai-il-viewer details p{margin:4px 0;word-break:break-word}
     .nai-il-frame{position:relative;display:inline-block;max-width:100%;line-height:0}
+    /* ❗ a new picture could not be made */
+    .nai-il-errmark{position:absolute;right:8px;bottom:8px;z-index:120;width:30px;height:30px;padding:0;border-radius:50%;
+      border:2px solid #fff;background:#d62828;color:#fff;font:900 18px/26px sans-serif;text-align:center;cursor:pointer;
+      box-shadow:0 2px 8px rgba(0,0,0,.6);animation:nai-il-errpulse 1.6s ease-in-out 3}
+    .nai-il-errmark:hover{background:#ef3b3b}
+    @keyframes nai-il-errpulse{50%{transform:scale(1.18)}}
+    .nai-il-errpop{position:absolute;right:8px;bottom:46px;z-index:121;width:min(340px,calc(100% - 16px));box-sizing:border-box;
+      padding:10px 12px;border-radius:10px;background:rgba(30,10,14,.96);border:1px solid #d62828;color:#fff;
+      font:13px/1.45 sans-serif;text-align:left;box-shadow:0 6px 20px rgba(0,0,0,.6);user-select:text;white-space:normal}
+    .nai-il-errpop-row{display:flex;gap:6px;justify-content:flex-end;margin-top:8px}
+    .nai-il-errpop-row button{font:600 12px sans-serif;padding:5px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.3);
+      background:rgba(255,255,255,.1);color:#fff;cursor:pointer}
     .nai-il-vn{position:absolute;left:3%;right:3%;bottom:3%;max-height:42%;box-sizing:border-box;
       padding:.7em 1em 1.3em;border-radius:.6em;background:rgba(10,10,25,.78);border:1px solid rgba(255,255,255,.25);
       box-shadow:0 2px 12px rgba(0,0,0,.5);color:#f4f4f8;font-family:Georgia,'Times New Roman',serif;line-height:1.45;
@@ -670,8 +776,12 @@
 
   async function renderViewer(v) {
     const history = getHistory();
-    const id = v.dataset.current;
-    const job = jobs.get(id);
+    let id = v.dataset.current;
+    let job = jobs.get(id);
+    if (job && job.state === 'error') { // ❗ keep showing the last picture; the "!" tells what went wrong
+      const last = latestEntry(history.filter((e) => e.id !== id));
+      if (last) { id = last.id; job = jobs.get(id); }
+    }
     const index = history.findIndex((e) => e.id === id);
     const entry = index >= 0 ? history[index] : null;
     const data = entry ? entry.data : (v._requestData || null);
@@ -704,6 +814,7 @@
           (newText) => editStoryText(v, id, vt, newText)));
       }
       stage.appendChild(frame);
+      setErrorMark(frame, v);
     } else {
       stage.innerHTML = '<div class="nai-il-msg">No illustrations yet – click 🎨 Illustrate.</div>';
     }
@@ -3512,8 +3623,12 @@
     if (!lb || !lb.el.isConnected) { lb = null; return; }
     if (!lb.viewer || !lb.viewer.isConnected) lb.viewer = liveViewer() || lb.viewer; // the panel was redrawn
     const v = lb.viewer;
-    const id = v && v.dataset.current;
-    const job = id ? jobs.get(id) : null;
+    let id = v && v.dataset.current;
+    let job = id ? jobs.get(id) : null;
+    if (job && job.state === 'error') { // ❗ keep showing the last picture; the "!" tells what went wrong
+      const last = latestEntry(getHistory().filter((e) => e.id !== id));
+      if (last) { id = last.id; job = jobs.get(id); }
+    }
     lb.badge.style.display = job && job.state === 'loading' ? 'block' : 'none';
     lb.badge.textContent = '🎨 Generating the new image…';
     if (lb.sceneIdx !== null && lb.sceneIdx !== undefined) { // 📚 an older scene
@@ -3547,7 +3662,7 @@
     const entry = getHistory().find((e) => e.id === id);
     const text = vnTextFor(entry);
     const sig = vnEnabled() && text ? vnSig(text) : '';
-    if (lb.id === id && lb.sig === sig) return; // nothing changed
+    if (lb.id === id && lb.sig === sig) { refreshErrorMarks(); return; } // nothing changed
     const frame = document.createElement('div');
     frame.className = 'nai-il-frame';
     const img = document.createElement('img');
@@ -3567,6 +3682,7 @@
     lb.sig = sig;
     lb.link.href = url;
     lb.link.download = 'illustration-' + id + '.png';
+    refreshErrorMarks();
   }
 
   // ---------------------------------------------------------------

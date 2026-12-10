@@ -1009,6 +1009,7 @@ async function fixAndRedraw(noteIn?: string, rememberIn?: boolean) {
     const prompt = (await composeFinalPrompt()).trim();
     if (!prompt) throw new Error('The prompt is empty.');
     currentLine = await requestLine(prompt);
+    await clearError();
     await status('👎 Redrawing with your correction' + (remember ? ' (saved as a world guideline)' : '') + '…');
     await renderReviewWindow(true);
   });
@@ -1633,6 +1634,24 @@ const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
 let currentLine = '';   // request / viewer line shown under the review controls
+// ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
+// Cleared as soon as a new picture is requested.
+const ERROR_MARK = '[[illustration-error]]';
+let errorLine = '';
+async function reportError(message: string) {
+  const outOfTokens = /token|budget|allowed output|output limit|rate limit|too many|429/i.test(message);
+  const m = outOfTokens
+    ? 'The AI ran out of tokens for now (NovelAI gives scripts a limited amount every few minutes), so no picture was made. ' +
+      'Wait a few minutes, then press 🎨 Generate image or 🤖 Rewrite. (' + message + ')'
+    : message;
+  errorLine = ERROR_MARK + ' ' + JSON.stringify({ m, at: Date.now() });
+  try { await api.v1.ui.updateParts([{ id: 'il-error', text: errorLine } as any]); } catch (_) { /* panel may be closed */ }
+}
+async function clearError() {
+  if (!errorLine) return;
+  errorLine = '';
+  try { await api.v1.ui.updateParts([{ id: 'il-error', text: '\u200b' } as any]); } catch (_) { /* panel may be closed */ }
+}
 let lastStatus = 'Ready.';
 
 async function windowIsOpen(): Promise<boolean> {
@@ -2428,6 +2447,7 @@ async function reviewContent(): Promise<any[]> {
   );
   // The image goes right under the status line, so it is visible without scrolling.
   if (currentLine) parts.splice(1, 0, { type: 'text', text: currentLine, noTemplate: true });
+  parts.splice(currentLine ? 2 : 1, 0, { type: 'text', id: 'il-error', text: errorLine || '\u200b', noTemplate: true }); // ❗ for the renderer
   return parts;
 }
 
@@ -2532,6 +2552,7 @@ async function runBusy(fn: () => Promise<void>) {
     await fn();
   } catch (e: any) {
     await status('Error: ' + (e && e.message ? e.message : String(e)));
+    await reportError(e && e.message ? e.message : String(e));
   } finally {
     busy = false;
   }
@@ -3034,6 +3055,7 @@ async function generateImage() {
     const prompt = (await composeFinalPrompt()).trim();
     if (!prompt) throw new Error('The prompt is empty – fill in the fields first.');
     currentLine = await requestLine(prompt);
+    await clearError();
     await markImageMade();
     await status('Generating the image…');
     await renderReviewWindow(true);
