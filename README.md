@@ -14,7 +14,8 @@ Both scripts are needed; the NovelAI script's 🎨 Illustration panel must stay 
 ## Updates
 
 - **Renderer:** updates itself from this repository. Violentmonkey checks about once a day; to get a change right away open the Violentmonkey dashboard and click *Check for updates* (↻).
-- **NovelAI script:** NovelAI can't update user scripts by themselves – when it changes, import the new `Story Illustrator.naiscript` (or paste `Story Illustrator script.txt`) again.
+- **NovelAI script:** from version 3.0.0 it updates itself too. Import `Story Illustrator.naiscript` once; after that the renderer hands it new versions (`story-illustrator.bundle.js`) and shows a note asking you to reload the page. The 🎨 Illustration panel must be open for that.
+- **Building:** `python3 build-script.py` makes the `.naiscript`, the `.txt` and the bundle from `story-illustrator.novelai-script.ts` (the version is `SCRIPT_VERSION` there; set the same number as `TEXT_SCRIPT_VERSION` in the renderer).
 
 ## Desktop app (Windows)
 

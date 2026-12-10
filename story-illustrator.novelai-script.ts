@@ -663,6 +663,8 @@ async function castLine(): Promise<string> {
     w: (await getWardrobe()).map((w) => ({ n: w.name, o: w.outfit, who: w.owner, def: w.def })),
     saved: (await getCharacterPresets()).map((p) => p.name),
     hero: await protagonist(), // 🎯 "You are" in the visual novel's Your turn box
+    sv: SCRIPT_VERSION,         // 🔄 for the renderer: which script is running…
+    upd: await pendingUpdate(), // …and which newer one is saved, waiting for a page reload
   });
 }
 
@@ -673,6 +675,13 @@ async function applyCastEdit() {
     await api.v1.storage.set('il-castIn', '');
     let req: any;
     try { req = JSON.parse(raw); } catch (_) { await status('Character edit: the request could not be read.'); return; }
+    // 🔄 A newer version of this script, from the renderer
+    if (req.update) {
+      try { await saveScriptUpdate(req.update); }
+      catch (e: any) { await status('🔄 The script update could not be saved: ' + (e && e.message ? e.message : String(e))); }
+      try { await api.v1.ui.updateParts([{ id: 'il-cast-data', text: await castLine() } as any]); } catch (_) { /* panel closed */ }
+      return;
+    }
     // Location / scene from the visual novel's ⚙️ Scene card
     if (typeof req.loc === 'string' || typeof req.scene === 'string') {
       if (typeof req.loc === 'string') await api.v1.storage.set('il-location', req.loc.trim());
@@ -1633,6 +1642,39 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
+// 🔄 Self-update: this script starts through a small loader (see the end of the .naiscript file). The renderer
+// (Violentmonkey) hands over newer versions of this code through the 🧩 Cast edit box; they are saved here and
+// run by the loader the next time the page loads.
+const SCRIPT_VERSION = '3.0.0';
+const CODE_CHUNK = 40000;
+function versionNewer(a: string, b: string): boolean {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+async function pendingUpdate(): Promise<string> {
+  try {
+    const meta: any = await api.v1.storage.getOrDefault('il-codeMeta', null);
+    const failed = await api.v1.storage.getOrDefault('il-codeTry', ''); // a saved version that did not start
+    return meta && meta.v && meta.v !== failed && versionNewer(meta.v, SCRIPT_VERSION) ? String(meta.v) : '';
+  } catch (_) { return ''; }
+}
+async function saveScriptUpdate(u: any) {
+  const v = String((u && u.v) || '');
+  const js = String((u && u.js) || '');
+  if (!/^\d+(\.\d+){1,3}$/.test(v) || js.length < 1000 || !js.includes('SCRIPT_VERSION')) throw new Error('The update could not be read.');
+  if (!versionNewer(v, SCRIPT_VERSION)) return;
+  if ((await api.v1.storage.getOrDefault('il-codeTry', '')) === v) return; // this version already failed to start here
+  const n = Math.ceil(js.length / CODE_CHUNK);
+  await api.v1.storage.set('il-codeMeta', null); // never leave a half-saved update marked as ready
+  for (let i = 0; i < n; i++) await api.v1.storage.set('il-code-' + i, js.slice(i * CODE_CHUNK, (i + 1) * CODE_CHUNK));
+  let back = '';
+  for (let i = 0; i < n; i++) back += String((await api.v1.storage.getOrDefault('il-code-' + i, '')) || '');
+  if (back !== js) throw new Error('NovelAI did not keep the update (' + back.length + ' of ' + js.length + ' characters).');
+  await api.v1.storage.set('il-codeMeta', { v, n, len: js.length });
+  await status('🔄 Story Illustrator ' + v + ' is ready – reload the page to use it.');
+}
+
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
