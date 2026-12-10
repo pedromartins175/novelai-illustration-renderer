@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.21.0
+// @version      4.22.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -15,7 +15,6 @@
 // @connect      image.novelai.net
 // @connect      api.novelai.net
 // @connect      text.novelai.net
-// @connect      raw.githubusercontent.com
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -548,12 +547,6 @@
     .nai-il-viewer details{opacity:.75;font-size:11px}
     .nai-il-viewer details p{margin:4px 0;word-break:break-word}
     .nai-il-frame{position:relative;display:inline-block;max-width:100%;line-height:0}
-    .nai-il-updnote{position:fixed;right:14px;bottom:14px;z-index:2147483000;max-width:420px;display:flex;gap:8px;align-items:center;
-      flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:#1d1d3a;border:1px solid #f5f3c2;color:#fff;
-      font:13px/1.4 sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.6)}
-    .nai-il-updnote span{flex:1 1 240px}
-    .nai-il-updnote button{font:600 12px sans-serif;padding:5px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.3);
-      background:rgba(255,255,255,.1);color:#fff;cursor:pointer}
     /* ❗ a new picture could not be made */
     .nai-il-errmark{position:absolute;right:8px;bottom:8px;z-index:120;width:30px;height:30px;padding:0;border-radius:50%;
       border:2px solid #fff;background:#d62828;color:#fff;font:900 18px/26px sans-serif;text-align:center;cursor:pointer;
@@ -1726,67 +1719,6 @@
     return true;
   }
   const CAST_MISSING = 'Can\'t find the 🧩 Cast edit box – update the NovelAI script and keep its 🎨 Illustration panel open.';
-
-  // ---------------------------------------------------------------
-  // 🔄 The NovelAI script updates through this renderer: when the running script (3.0.0 or newer – it has a
-  // loader) is older than the version this renderer was made for, its new code is fetched from GitHub and
-  // handed over through the 🧩 Cast edit box. It is used after the next page reload.
-  // ---------------------------------------------------------------
-  const TEXT_SCRIPT_VERSION = '3.0.1';
-  const TEXT_SCRIPT_URL = 'https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/story-illustrator.bundle.js';
-  const versionNewer = (a, b) => {
-    const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
-    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-    return false;
-  };
-  let scriptUpdBusy = false;
-  let scriptUpdNextTry = 0;
-  let scriptUpdNote = null;
-  function fetchTextScript() {
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method: 'GET', url: TEXT_SCRIPT_URL + '?t=' + Date.now(), timeout: 30000,
-        onload: (r) => (r.status === 200 && r.responseText ? resolve(r.responseText) : reject(new Error('GitHub answered ' + r.status))),
-        onerror: () => reject(new Error('GitHub could not be reached')),
-        ontimeout: () => reject(new Error('GitHub took too long')),
-      });
-    });
-  }
-  function showScriptUpdateNote(v) {
-    if (scriptUpdNote && scriptUpdNote.isConnected) return;
-    if (GM_getValue('scriptUpdLater', '') === v + '|' + pageLoadId) return;
-    const box = document.createElement('div');
-    box.className = 'nai-il-updnote';
-    const t = document.createElement('span');
-    t.textContent = '🔄 Story Illustrator script ' + v + ' is ready. Reload the page to use it (wait until NovelAI has saved your story).';
-    const mk = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); return b; };
-    box.append(t, mk('Reload now', () => location.reload()), mk('Later', () => { GM_setValue('scriptUpdLater', v + '|' + pageLoadId); box.remove(); }));
-    document.body.appendChild(box);
-    scriptUpdNote = box;
-  }
-  const pageLoadId = Date.now().toString(36);
-  async function checkScriptUpdate() {
-    const cast = readCastData();
-    if (!cast || !cast.sv) return; // no script, its panel is closed, or an older script without the loader
-    if (cast.upd && versionNewer(cast.upd, cast.sv)) { showScriptUpdateNote(cast.upd); if (!versionNewer(TEXT_SCRIPT_VERSION, cast.upd)) return; }
-    if (!versionNewer(TEXT_SCRIPT_VERSION, cast.sv) || scriptUpdBusy || Date.now() < scriptUpdNextTry) return;
-    scriptUpdBusy = true;
-    scriptUpdNextTry = Date.now() + 10 * 60000; // one attempt every 10 minutes
-    try {
-      const js = await fetchTextScript();
-      const v = (/SCRIPT_VERSION = '([\d.]+)'/.exec(js) || [])[1] || '';
-      if (!v || !versionNewer(v, cast.sv)) return; // GitHub still serves the old file – try again later
-      const ctl = findCastControls();
-      if (!ctl) return;
-      setNativeValue(ctl.input, JSON.stringify({ update: { v, js } }));
-      setTimeout(() => ctl.button.click(), 700); // let NovelAI save the request first
-    } catch (e) {
-      console.warn('[Illustration Renderer] script update:', e.message);
-    } finally {
-      scriptUpdBusy = false;
-    }
-  }
-  setInterval(() => { checkScriptUpdate().catch(() => {}); }, 5000);
 
   // A card over the image (character editor or ⚙️ Scene); only one at a time.
   function showCard(card, editing) {
