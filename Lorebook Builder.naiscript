@@ -1,0 +1,800 @@
+/*---
+compatibilityVersion: naiscript-1.0
+id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
+name: Lorebook Builder
+createdAt: 1765073460000
+updatedAt: 1797030000000
+version: 1.2.0
+author: Claude
+description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review.
+memoryLimit: 8
+---*/
+
+// ---------------------------------------------------------------------------
+// Entry types and the Lorebook category each one is filed under
+// ---------------------------------------------------------------------------
+type EntryType = "world" | "character" | "location";
+type FieldName = "name" | "keys" | "personality" | "appearance" | "desc";
+
+const TYPES: Record<EntryType, { label: string; category: string }> = {
+    world: { label: "World", category: "World" },
+    character: { label: "Character", category: "Characters" },
+    location: { label: "Location", category: "Locations" },
+};
+
+// Storage keys the panel's inputs are bound to (drafts survive reloads)
+const K = {
+    type: "lb-type",
+    name: "lb-name",
+    keys: "lb-keys",
+    personality: "lb-personality",
+    appearance: "lb-appearance",
+    desc: "lb-desc",
+    always: "lb-always",
+    idea: "lb-idea",
+};
+
+// Labels the AI uses in its answer, so each part can be put in the right field
+const AI_LABEL: Record<FieldName, string> = {
+    name: "Name",
+    keys: "Keys",
+    personality: "Personality",
+    appearance: "Physical appearance",
+    desc: "Description",
+};
+
+const PANEL_ID = "lorebookBuilderPanel";
+let currentType: EntryType = "character";
+let status = "";
+let aiBusy = false;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+async function getText(key: string): Promise<string> {
+    const v = await api.v1.storage.get(key);
+    return typeof v === "string" ? v.trim() : "";
+}
+
+function fieldsFor(type: EntryType): FieldName[] {
+    return type === "character" ? ["name", "keys", "personality", "appearance"] : ["name", "keys", "desc"];
+}
+
+function buildText(type: EntryType, name: string, f: { personality: string; appearance: string; desc: string }): string {
+    if (type === "character") {
+        const lines = [`Character: ${name}`];
+        if (f.personality) lines.push(`Personality: ${f.personality}`);
+        if (f.appearance) lines.push(`Physical appearance: ${f.appearance}`);
+        return lines.join("\n");
+    }
+    return `${TYPES[type].label}: ${name}` + (f.desc ? `\n${f.desc}` : "");
+}
+
+// Finds the category for this type, creating it if the Lorebook doesn't have it yet
+async function getCategoryId(type: EntryType): Promise<string> {
+    const wanted = TYPES[type].category.toLowerCase();
+    const cats = await api.v1.lorebook.categories();
+    const found = cats.find((c: any) => (c.name || "").trim().toLowerCase() === wanted);
+    if (found) return found.id;
+
+    const id = api.v1.uuid();
+    const result: any = await api.v1.lorebook.createCategory({ id, name: TYPES[type].category, enabled: true });
+    if (typeof result === "string") return result;
+    return result?.id ?? id;
+}
+
+async function setStatus(text: string): Promise<void> {
+    status = text;
+    await renderPanel();
+}
+
+// ---------------------------------------------------------------------------
+// AI help
+// ---------------------------------------------------------------------------
+
+// A few existing Lorebook entries, so new entries fit the world you already have
+async function loreContext(): Promise<string> {
+    try {
+        const entries: any[] = await api.v1.lorebook.entries();
+        const texts = entries
+            .filter((e) => e.enabled !== false && typeof e.text === "string" && e.text.trim())
+            .slice(0, 8)
+            .map((e) => e.text.trim().slice(0, 600));
+        return texts.join("\n----\n");
+    } catch {
+        return "";
+    }
+}
+
+function parseAnswer(answer: string, targets: FieldName[]): Partial<Record<FieldName, string>> {
+    const clean = answer.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+    const out: Partial<Record<FieldName, string>> = {};
+    if (targets.length === 1 && !new RegExp(`^\\s*${AI_LABEL[targets[0]]}\\s*:`, "im").test(clean)) {
+        out[targets[0]] = clean;
+        return out;
+    }
+    const all = (Object.keys(AI_LABEL) as FieldName[]).map((f) => AI_LABEL[f]).join("|");
+    for (const f of targets) {
+        const re = new RegExp(`^\\s*\\**${AI_LABEL[f]}\\**\\s*:\\s*\\**\\s*([\\s\\S]*?)(?=^\\s*\\**(?:${all})\\**\\s*:|$(?![\\s\\S]))`, "im");
+        const m = clean.match(re);
+        if (m && m[1].trim()) out[f] = m[1].trim();
+    }
+    return out;
+}
+
+/**
+ * Asks the AI to write the given fields.
+ * onlyEmpty = true leaves fields you've already written untouched.
+ */
+async function aiWrite(targets: FieldName[], onlyEmpty: boolean): Promise<void> {
+    if (aiBusy) return;
+
+    const current: Record<FieldName, string> = {
+        name: await getText(K.name),
+        keys: await getText(K.keys),
+        personality: await getText(K.personality),
+        appearance: await getText(K.appearance),
+        desc: await getText(K.desc),
+    };
+    const idea = await getText(K.idea);
+    const todo = onlyEmpty ? targets.filter((f) => !current[f]) : targets;
+
+    if (!todo.length) {
+        api.v1.ui.toast("Every field already has text. Use a field's own AI button to rewrite it.", { type: "info" });
+        return;
+    }
+    if (!current.name && !idea && !todo.includes("name")) {
+        api.v1.ui.toast("Give the entry a name or an idea first, so the AI knows what to write about.", { type: "warning" });
+        return;
+    }
+
+    aiBusy = true;
+    await setStatus("✨ The AI is writing…");
+
+    const kind = TYPES[currentType].label.toLowerCase();
+    const known = fieldsFor(currentType)
+        .filter((f) => current[f] && !todo.includes(f))
+        .map((f) => `${AI_LABEL[f]}: ${current[f]}`)
+        .join("\n");
+    const lore = await loreContext();
+
+    const guidance: Record<FieldName, string> = {
+        name: "a fitting, memorable name",
+        keys: "3 to 6 comma-separated words or short phrases that would appear in a story when this comes up (the name, nicknames, titles)",
+        personality: "2 to 4 sentences: temperament, values, quirks, how they speak and treat others",
+        appearance: "2 to 4 sentences: age, build, face, hair, eyes, clothing and any distinguishing marks",
+        desc:
+            currentType === "world"
+                ? "3 to 5 sentences: setting, history, rules or magic, powers and factions, tone"
+                : "2 to 4 sentences: what it looks and sounds like, atmosphere, who is found there, why it matters",
+    };
+
+    const system =
+        "You write entries for a NovelAI Lorebook. Write concise, concrete, vivid prose in third person, present tense. " +
+        "No lists, no markdown, no commentary. Answer only with the requested fields, each on its own line starting with its label and a colon.";
+
+    const user = [
+        `Entry type: ${kind}`,
+        idea ? `The author's idea: ${idea}` : "",
+        known ? `Already written (keep consistent with this):\n${known}` : "",
+        lore ? `Existing Lorebook entries for this story (stay consistent with them):\n${lore}` : "",
+        `Write these fields for the ${kind}:`,
+        ...todo.map((f) => `${AI_LABEL[f]}: ${guidance[f]}`),
+    ]
+        .filter(Boolean)
+        .join("\n\n");
+
+    let answer = "";
+    try {
+        const params = await api.v1.generationParameters.get();
+        params.max_tokens = 450;
+        await api.v1.generate(
+            [
+                { role: "system" as const, content: system },
+                { role: "user" as const, content: user },
+            ],
+            params,
+            (data: any, final: boolean) => {
+                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
+            },
+            "background"
+        );
+
+        const result = parseAnswer(answer, todo);
+        const filled = Object.keys(result) as FieldName[];
+        for (const f of filled) await api.v1.storage.set(K[f], result[f]!);
+
+        aiBusy = false;
+        if (filled.length) {
+            await setStatus(`✨ AI wrote: ${filled.map((f) => AI_LABEL[f]).join(", ")}. Edit anything you like, then create the entry.`);
+        } else {
+            api.v1.log("Lorebook Builder: could not read the AI's answer:", answer);
+            await setStatus("The AI's answer couldn't be read. Try again.");
+        }
+    } catch (err: any) {
+        aiBusy = false;
+        api.v1.error("Lorebook Builder AI error:", err);
+        await setStatus(`AI help failed: ${err?.message || err}`);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+async function setType(type: EntryType): Promise<void> {
+    currentType = type;
+    await api.v1.storage.set(K.type, type);
+    await renderPanel();
+}
+
+async function clearForm(): Promise<void> {
+    for (const key of [K.name, K.keys, K.personality, K.appearance, K.desc, K.idea]) {
+        await api.v1.storage.set(key, "");
+    }
+    await api.v1.storage.set(K.always, false);
+}
+
+async function createEntry(): Promise<void> {
+    const name = await getText(K.name);
+    if (!name) {
+        api.v1.ui.toast("Give the entry a name first.", { type: "warning" });
+        return;
+    }
+
+    const granted = await api.v1.permissions.request(
+        "lorebookEdit",
+        "Lorebook Builder needs permission to add entries to this story's Lorebook."
+    );
+    if (!granted) {
+        api.v1.ui.toast("Permission denied — no entry was created.", { type: "error" });
+        return;
+    }
+
+    const fields = {
+        personality: await getText(K.personality),
+        appearance: await getText(K.appearance),
+        desc: await getText(K.desc),
+    };
+    const keyText = await getText(K.keys);
+    const keys = keyText.split(",").map((k) => k.trim()).filter(Boolean);
+    const always = (await api.v1.storage.get(K.always)) === true;
+
+    try {
+        const category = await getCategoryId(currentType);
+        await api.v1.lorebook.createEntry({
+            id: api.v1.uuid(),
+            displayName: name,
+            text: buildText(currentType, name, fields),
+            keys: keys.length ? keys : [name],
+            category,
+            enabled: true,
+            forceActivation: always,
+        });
+        api.v1.ui.toast(`Added "${name}" to ${TYPES[currentType].category}.`, { type: "success" });
+        await clearForm();
+        await setStatus(`Added "${name}" to ${TYPES[currentType].category}.`);
+    } catch (err) {
+        api.v1.error("Lorebook Builder error:", err);
+        api.v1.ui.toast("Could not create the entry. Check the script log.", { type: "error" });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 🔄 Update the Lorebook from the story
+// Reads what was written since the last check, and proposes changes to the entries
+// it touches (and entries for important new characters / places). You review each
+// one before it is applied – or let it apply by itself. The last update can be undone.
+// ---------------------------------------------------------------------------
+type Proposal = {
+    kind: "update" | "new";
+    id?: string;
+    name: string;
+    type?: EntryType;
+    keys?: string[];
+    oldText?: string;
+    why: string;
+    textKey: string; // storage key holding the (editable) new text
+    state: "open" | "applied" | "skipped";
+};
+const U = { auto: "lb-upd-auto", every: "lb-upd-every", noAsk: "lb-upd-noask" };
+const UPD_MARK = "lb-upd-mark"; // per story: where the last check ended
+const UPD_UNDO = "lb-upd-undo"; // per story: what the last applied update changed
+const UPD_STORY_CHARS = 6000;
+const UPD_MAX_ENTRIES = 10;
+const TAG_LINE = /^\s*(Image tags|Appearance|Outfit)\s*:/i; // lines Story Illustrator relies on – never rewritten
+
+let proposals: Proposal[] = [];
+let updBusy = false;
+let updStatus = "";
+let genCount = 0;
+
+const squash = (t: string) => String(t || "").replace(/\s+/g, " ").trim();
+
+async function storyNow(): Promise<string> {
+    const all: any[] = await api.v1.document.scan();
+    return squash(
+        all
+            .map((s) => String((s.section && s.section.text) || "").trim())
+            .filter((t) => t && !t.startsWith("[[illustration"))
+            .join("\n")
+    );
+}
+
+// The story text written since the last check (or its last part, the first time).
+async function newStoryText(full: string): Promise<{ text: string; all: boolean }> {
+    let mark: any = null;
+    try { mark = await api.v1.storyStorage.get(UPD_MARK); } catch { /* none yet */ }
+    if (mark && typeof mark.tail === "string") {
+        for (const len of [300, 120, 50]) {
+            const tail = mark.tail.slice(-len);
+            if (tail.length < Math.min(len, 20)) continue;
+            const at = full.lastIndexOf(tail);
+            if (at >= 0) return { text: full.slice(at + tail.length).trim().slice(-UPD_STORY_CHARS), all: false };
+        }
+    }
+    return { text: full.slice(-UPD_STORY_CHARS), all: true };
+}
+
+function keepTagLines(oldText: string, newText: string): string {
+    const kept = oldText.split("\n").filter((l) => TAG_LINE.test(l));
+    const body = newText.split("\n").filter((l) => !TAG_LINE.test(l)).join("\n").trim();
+    return kept.length ? body + "\n" + kept.join("\n") : body;
+}
+
+function mentioned(entry: any, lower: string): boolean {
+    const words = [entry.displayName, ...(Array.isArray(entry.keys) ? entry.keys : [])]
+        .map((k) => String(k || "").trim().toLowerCase())
+        .filter((k) => k.length >= 3 && !/[\\^$*+?()[\]{}|]/.test(k)); // plain words only (no regex keys)
+    return words.some((k) => lower.includes(k));
+}
+
+async function setUpdStatus(text: string): Promise<void> {
+    updStatus = text;
+    await renderPanel();
+}
+
+async function checkStory(automatic: boolean): Promise<void> {
+    if (updBusy || aiBusy) return;
+    updBusy = true;
+    try {
+        const full = await storyNow();
+        const fresh = await newStoryText(full);
+        if (fresh.text.length < 200) {
+            if (!automatic) await setUpdStatus("Nothing new in the story since the last check.");
+            return;
+        }
+        await setUpdStatus("🔄 Reading the new part of the story…");
+
+        const entries: any[] = (await api.v1.lorebook.entries()).filter((e: any) => typeof e.text === "string" && e.text.trim());
+        const lower = fresh.text.toLowerCase();
+        const touched = entries.filter((e) => e.enabled !== false && mentioned(e, lower)).slice(0, UPD_MAX_ENTRIES);
+        const otherNames = entries.filter((e) => !touched.includes(e)).map((e) => e.displayName).filter(Boolean).slice(0, 80);
+
+        const system =
+            "You keep a NovelAI Lorebook up to date with a story. Lorebook entries are short reference notes: concise, concrete " +
+            "prose in third person, present tense. You only record LASTING facts, never a log of events.";
+        const user = [
+            "Lorebook entries that appear in the new part of the story:\n" +
+                (touched.length
+                    ? touched.map((e) => `### ${e.displayName}\n${String(e.text).trim().slice(0, 900)}`).join("\n\n")
+                    : "(none)"),
+            otherNames.length ? "Other entries that already exist (do NOT create these again): " + otherNames.join(", ") : "",
+            'New part of the story:\n"""\n' + fresh.text + '\n"""',
+            "Decide what in the Lorebook is now out of date or missing.\n" +
+                "- UPDATE an entry only when the new part establishes something LASTING about it: a changed look, an injury or " +
+                "death, a new role, title, home or goal, a changed relationship, an important revealed fact. Passing actions, " +
+                "moods and dialogue are NOT reasons.\n" +
+                "- For an update, write the entry's FULL new text: keep its first line and its labels (such as Personality: and " +
+                "Physical appearance:) exactly, merge the new facts into the right place, and replace facts that are no longer " +
+                "true. Keep it compact – about the same length, never a list of events. Copy any line starting with " +
+                '"Image tags:", "Appearance:" or "Outfit:" unchanged.\n' +
+                "- NEW entries only for a named character or place that is clearly important from now on and has no entry. " +
+                'A character entry is "Character: <name>", then "Personality: …" and "Physical appearance: …" lines (2 to 3 ' +
+                'sentences each). A location or world entry is "Location: <name>" or "World: <name>", then 2 to 4 sentences.\n' +
+                "- At most 4 updates and 2 new entries – the most important ones. Most of the time little or nothing changes.",
+            "Answer in EXACTLY this format, nothing else:\n" +
+                "### UPDATE | <entry name, exactly as given>\nWhy: <what changed, max 12 words>\n<the full new text of the entry>\n" +
+                "### NEW | <character, location or world> | <name> | <3 to 5 comma-separated activation keys>\nWhy: <max 12 words>\n<the text of the new entry>\n" +
+                "(or the single line: ### NONE)\n/nothink",
+        ]
+            .filter(Boolean)
+            .join("\n\n");
+
+        let answer = "";
+        const params = await api.v1.generationParameters.get();
+        params.max_tokens = 1000;
+        const response: any = await api.v1.generate(
+            [
+                { role: "system" as const, content: system },
+                { role: "user" as const, content: user },
+            ],
+            params,
+            (data: any, final: boolean) => {
+                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
+            },
+            "background"
+        );
+        if (!answer && response && response.choices && response.choices[0]) answer = String(response.choices[0].text || "");
+        answer = answer.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+        if (!/^\s*###\s*(UPDATE|NEW|NONE)/im.test(answer)) {
+            api.v1.log("Lorebook Builder: could not read the update answer:", answer);
+            await setUpdStatus("The AI's answer couldn't be read – nothing was changed. Try again.");
+            return;
+        }
+
+        const found: Proposal[] = [];
+        const blocks = answer.split(/^\s*###\s*/m).map((b) => b.trim()).filter(Boolean);
+        for (const block of blocks) {
+            const lines = block.split("\n");
+            const head = lines.shift()!.split("|").map((c) => c.trim());
+            let why = "";
+            if (lines.length && /^\s*why\s*:/i.test(lines[0])) why = lines.shift()!.replace(/^\s*why\s*:\s*/i, "").trim();
+            const text = lines.join("\n").trim();
+            if (!text) continue;
+            const textKey = "lb-upd-text-" + found.length;
+            if (/^update$/i.test(head[0]) && head[1]) {
+                const entry =
+                    touched.find((e) => String(e.displayName).toLowerCase() === head[1].toLowerCase()) ||
+                    entries.find((e) => String(e.displayName).toLowerCase() === head[1].toLowerCase());
+                if (!entry) continue;
+                const next = keepTagLines(String(entry.text), text);
+                if (squash(next) === squash(entry.text)) continue; // nothing really changed
+                await api.v1.storage.set(textKey, next);
+                found.push({ kind: "update", id: entry.id, name: entry.displayName, oldText: String(entry.text), why, textKey, state: "open" });
+            } else if (/^new$/i.test(head[0]) && head[2]) {
+                const t = head[1].toLowerCase();
+                const type: EntryType = t.startsWith("loc") ? "location" : t.startsWith("world") ? "world" : "character";
+                if (entries.some((e) => String(e.displayName).toLowerCase() === head[2].toLowerCase())) continue;
+                const keys = (head[3] || head[2]).split(",").map((k) => k.trim()).filter(Boolean);
+                await api.v1.storage.set(textKey, text);
+                found.push({ kind: "new", type, name: head[2], keys, why, textKey, state: "open" });
+            }
+        }
+
+        await api.v1.storyStorage.set(UPD_MARK, { tail: full.slice(-300) });
+        proposals = found;
+        if (!found.length) {
+            await setUpdStatus("Checked the new part of the story – the Lorebook is up to date.");
+        } else if ((await api.v1.storage.get(U.noAsk)) === true) {
+            await applyProposals(found.map((_, i) => i));
+        } else {
+            api.v1.ui.toast(`Lorebook Builder: ${found.length} suggested change${found.length > 1 ? "s" : ""} – review them in the panel.`, { type: "info" });
+            await setUpdStatus(`${found.length} suggested change${found.length > 1 ? "s" : ""} below. Edit the text if you like, then apply or skip each one.`);
+        }
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder update error:", err);
+        await setUpdStatus(`The check failed: ${err?.message || err}`);
+    } finally {
+        updBusy = false;
+        await renderPanel();
+    }
+}
+
+async function applyProposals(indexes: number[]): Promise<void> {
+    const todo = indexes.map((i) => proposals[i]).filter((p) => p && p.state === "open");
+    if (!todo.length) return;
+    const granted = await api.v1.permissions.request(
+        "lorebookEdit",
+        "Lorebook Builder needs permission to update this story's Lorebook."
+    );
+    if (!granted) {
+        api.v1.ui.toast("Permission denied — nothing was changed.", { type: "error" });
+        return;
+    }
+    // Everything applied since the last check can be undone together.
+    let undo: any[] = [];
+    try { undo = (await api.v1.storyStorage.get(UPD_UNDO)) || []; } catch { undo = []; }
+    if (!Array.isArray(undo) || !proposals.some((p) => p.state === "applied")) undo = [];
+    let done = 0;
+    for (const p of todo) {
+        try {
+            const text = (await getText(p.textKey)) || "";
+            if (!text) { p.state = "skipped"; continue; }
+            if (p.kind === "update" && p.id) {
+                const current: any = await api.v1.lorebook.entry(p.id);
+                undo.push({ id: p.id, name: p.name, text: current && typeof current.text === "string" ? current.text : p.oldText });
+                await api.v1.lorebook.updateEntry(p.id, { text });
+            } else {
+                const id = api.v1.uuid();
+                const made: any = await api.v1.lorebook.createEntry({
+                    id,
+                    displayName: p.name,
+                    text,
+                    keys: p.keys && p.keys.length ? p.keys : [p.name],
+                    category: await getCategoryId(p.type || "character"),
+                    enabled: true,
+                });
+                undo.push({ id: typeof made === "string" ? made : id, name: p.name, created: true });
+            }
+            p.state = "applied";
+            done++;
+        } catch (err) {
+            api.v1.error("Lorebook Builder: could not apply the change to " + p.name, err);
+        }
+    }
+    await api.v1.storyStorage.set(UPD_UNDO, undo);
+    const names = todo.filter((p) => p.state === "applied").map((p) => p.name).join(", ");
+    if (done) api.v1.ui.toast(`Lorebook updated: ${names}.`, { type: "success" });
+    await setUpdStatus(done ? `Updated: ${names}.` : "Nothing could be applied – see the script log.");
+}
+
+async function skipProposal(i: number): Promise<void> {
+    if (proposals[i]) proposals[i].state = "skipped";
+    await renderPanel();
+}
+
+async function undoLastUpdate(): Promise<void> {
+    let undo: any[] = [];
+    try { undo = (await api.v1.storyStorage.get(UPD_UNDO)) || []; } catch { undo = []; }
+    if (!Array.isArray(undo) || !undo.length) {
+        await setUpdStatus("There is no update to undo.");
+        return;
+    }
+    const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to restore the Lorebook entries.");
+    if (!granted) return;
+    const names: string[] = [];
+    for (const u of undo.reverse()) {
+        try {
+            if (u.created) await api.v1.lorebook.removeEntry(u.id);
+            else await api.v1.lorebook.updateEntry(u.id, { text: u.text });
+            names.push(u.name);
+        } catch (err) {
+            api.v1.error("Lorebook Builder: could not undo " + u.name, err);
+        }
+    }
+    await api.v1.storyStorage.set(UPD_UNDO, []);
+    proposals = [];
+    await setUpdStatus(names.length ? `Undone: ${names.join(", ")}.` : "Nothing could be undone – see the script log.");
+}
+
+function proposalPart(p: Proposal, i: number): UIPart {
+    const title =
+        p.kind === "update" ? `✏️ Update: ${p.name}` : `➕ New ${TYPES[p.type || "character"].label.toLowerCase()}: ${p.name}`;
+    const done = p.state !== "open";
+    const content: UIPart[] = [
+        { type: "text", text: title + (p.state === "applied" ? "  ✓ applied" : p.state === "skipped" ? "  – skipped" : ""), noTemplate: true, style: { fontWeight: "bold" } } as UIPart,
+    ];
+    if (p.why) content.push({ type: "text", text: "Why: " + p.why, noTemplate: true, style: { fontStyle: "italic", fontSize: "12px" } } as UIPart);
+    if (!done) {
+        content.push(field("New text (you can edit it)", p.textKey, "", true));
+        if (p.oldText) {
+            content.push({
+                type: "collapsibleSection",
+                title: "Current text",
+                initialCollapsed: true,
+                content: [{ type: "text", text: p.oldText, noTemplate: true, style: { fontSize: "12px", whiteSpace: "pre-wrap" } } as UIPart],
+            } as UIPart);
+        }
+        content.push({
+            type: "row",
+            spacing: "start",
+            content: [
+                { type: "button", text: "Apply", iconId: "check", callback: () => applyProposals([i]), disabledWhileCallbackRunning: true } as UIPart,
+                { type: "button", text: "Skip", callback: () => skipProposal(i), style: { marginLeft: "8px" } } as UIPart,
+            ],
+        } as UIPart);
+    }
+    return { type: "box", content, style: { padding: "8px", marginTop: "8px" } } as UIPart;
+}
+
+function updateSection(): UIPart {
+    const open = proposals.filter((p) => p.state === "open").length;
+    const content: UIPart[] = [
+        {
+            type: "text",
+            text: "Reads what was written since the last check and suggests changes to the entries it touches, plus entries for important new characters and places.",
+            noTemplate: true,
+            style: { fontSize: "12px", marginBottom: "6px" },
+        } as UIPart,
+        {
+            type: "button",
+            text: updBusy ? "🔄 Reading the story…" : "🔄 Check the story for Lorebook updates",
+            callback: () => checkStory(false),
+            disabled: updBusy || aiBusy,
+            disabledWhileCallbackRunning: true,
+            style: { fontWeight: "bold" },
+        } as UIPart,
+    ];
+    if (updStatus) content.push({ type: "text", text: updStatus, noTemplate: true, style: { marginTop: "6px", fontStyle: "italic" } } as UIPart);
+    proposals.forEach((p, i) => content.push(proposalPart(p, i)));
+    if (open > 1) {
+        content.push({
+            type: "button",
+            text: `Apply all ${open}`,
+            iconId: "check",
+            callback: () => applyProposals(proposals.map((_, i) => i)),
+            disabledWhileCallbackRunning: true,
+            style: { marginTop: "8px" },
+        } as UIPart);
+    }
+    content.push(
+        { type: "button", text: "↩ Undo the last update", callback: undoLastUpdate, disabledWhileCallbackRunning: true, style: { marginTop: "8px", fontSize: "12px" } } as UIPart,
+        { type: "checkboxInput", label: "Check automatically while the story is written", storageKey: U.auto, style: { marginTop: "10px" } } as UIPart,
+        { type: "numberInput", label: "…every N story generations", storageKey: U.every, style: { width: "100%" } } as UIPart,
+        { type: "checkboxInput", label: "Apply the changes without asking (they can still be undone)", storageKey: U.noAsk } as UIPart
+    );
+    return {
+        type: "collapsibleSection",
+        title: "🔄 Update from the story" + (open ? `  (${open} to review)` : ""),
+        initialCollapsed: !open && !updStatus,
+        content,
+        style: { marginBottom: "12px" },
+    } as UIPart;
+}
+
+async function onGenerationEnded(): Promise<void> {
+    try {
+        if ((await api.v1.storage.get(U.auto)) !== true) return;
+        genCount++;
+        const every = Math.max(1, Math.floor(Number(await api.v1.storage.get(U.every)) || 10));
+        if (genCount % every === 0) await checkStory(true);
+    } catch (err) {
+        api.v1.error("Lorebook Builder automatic check error:", err);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UI
+// ---------------------------------------------------------------------------
+function typeOption(type: EntryType): UIPart {
+    const selected = type === currentType;
+    return {
+        type: "button",
+        text: (selected ? "● " : "○ ") + TYPES[type].label,
+        callback: () => setType(type),
+        style: { width: "100%", justifyContent: "flex-start", fontWeight: selected ? "bold" : "normal" },
+    } as UIPart;
+}
+
+function field(label: string, key: string, placeholder: string, multiline = false): UIPart {
+    return {
+        type: multiline ? "multilineTextInput" : "textInput",
+        label,
+        storageKey: key,
+        placeholder,
+        style: multiline ? { width: "100%", minHeight: "90px" } : { width: "100%" },
+    } as UIPart;
+}
+
+// A field with its own "✨" button that (re)writes just that field
+function aiField(label: string, name: FieldName, placeholder: string, multiline = false): UIPart {
+    return {
+        type: "column",
+        content: [
+            field(label, K[name], placeholder, multiline),
+            {
+                type: "button",
+                text: `✨ Write ${label.toLowerCase()} with AI`,
+                callback: () => aiWrite([name], false),
+                disabled: aiBusy,
+                disabledWhileCallbackRunning: true,
+                style: { alignSelf: "flex-end", marginTop: "4px", fontSize: "12px" },
+            },
+        ],
+        style: { marginBottom: "10px" },
+    } as UIPart;
+}
+
+async function renderPanel(): Promise<void> {
+    const typeFields: UIPart[] =
+        currentType === "character"
+            ? [
+                  aiField("Personality", "personality", "Temperament, values, quirks, how they speak…", true),
+                  aiField("Physical appearance", "appearance", "Build, hair, eyes, clothing, distinguishing marks…", true),
+              ]
+            : [
+                  aiField(
+                      currentType === "world" ? "World description" : "Location description",
+                      "desc",
+                      currentType === "world"
+                          ? "History, rules, magic, factions…"
+                          : "What it looks like, atmosphere, who lives there…",
+                      true
+                  ),
+              ];
+
+    const content: UIPart[] = [
+        updateSection(),
+        {
+            // NovelAI's script UI has no native <select>, so this collapsible
+            // section works as the dropdown: open it and pick a type.
+            type: "collapsibleSection",
+            title: `Entry type: ${TYPES[currentType].label}  ▾`,
+            initialCollapsed: true,
+            content: [
+                {
+                    type: "column",
+                    content: [typeOption("world"), typeOption("character"), typeOption("location")],
+                },
+            ],
+            style: { marginBottom: "10px" },
+        } as UIPart,
+
+        // --- AI helper box ---
+        {
+            type: "box",
+            content: [
+                field(
+                    "Idea for the AI (optional)",
+                    K.idea,
+                    `e.g. "a grumpy blacksmith who secretly writes poetry" — the AI uses this, your filled fields and your existing Lorebook`,
+                    true
+                ),
+                {
+                    type: "button",
+                    text: aiBusy ? "✨ Writing…" : "✨ Fill empty fields with AI",
+                    callback: () => aiWrite(fieldsFor(currentType), true),
+                    disabled: aiBusy,
+                    disabledWhileCallbackRunning: true,
+                    style: { marginTop: "6px", fontWeight: "bold" },
+                },
+            ],
+            style: { marginBottom: "12px", padding: "8px" },
+        } as UIPart,
+
+        field("Name", K.name, "e.g. Mira Vale"),
+        { type: "text", text: "", style: { height: "8px" } } as UIPart,
+        aiField("Activation keys", "keys", "Comma-separated, e.g. Mira, Mira Vale, the healer — blank uses the name"),
+        ...typeFields,
+        {
+            type: "checkboxInput",
+            label: "Always on (insert even without a key match)",
+            storageKey: K.always,
+            style: { marginBottom: "10px" },
+        } as UIPart,
+        {
+            type: "row",
+            spacing: "start",
+            content: [
+                {
+                    type: "button",
+                    text: `Create ${TYPES[currentType].label.toLowerCase()} entry`,
+                    iconId: "plus",
+                    callback: createEntry,
+                    disabled: aiBusy,
+                    disabledWhileCallbackRunning: true,
+                } as UIPart,
+                {
+                    type: "button",
+                    text: "Clear",
+                    callback: async () => {
+                        await clearForm();
+                        await setStatus("");
+                    },
+                    disabled: aiBusy,
+                    style: { marginLeft: "8px" },
+                } as UIPart,
+            ],
+        } as UIPart,
+    ];
+
+    if (status) {
+        content.push({ type: "text", text: status, noTemplate: true, style: { marginTop: "8px", fontStyle: "italic" } } as UIPart);
+    }
+
+    await api.v1.ui.register([
+        {
+            type: "scriptPanel",
+            id: PANEL_ID,
+            name: "Lorebook Builder",
+            iconId: "file-text",
+            content: [{ type: "container", content, style: { padding: "8px", width: "100%" } }],
+        },
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+(async () => {
+    const saved = await api.v1.storage.get(K.type);
+    if (saved === "world" || saved === "character" || saved === "location") currentType = saved;
+    await api.v1.storage.setIfAbsent(U.every, 10);
+    await renderPanel();
+    try {
+        api.v1.hooks.register("onGenerationEnd", () => { onGenerationEnded(); });
+    } catch (err) {
+        api.v1.error("Lorebook Builder: automatic checks are not available:", err);
+    }
+    api.v1.log("Lorebook Builder ready.");
+})();

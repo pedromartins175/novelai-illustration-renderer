@@ -8,6 +8,7 @@ Illustrates NovelAI stories and turns them into a visual novel. Two parts:
 | `Story Illustrator.naiscript` | NovelAI user script: reads the story, detects location and characters, builds prompts, settings | NovelAI → User Scripts (Alt+X) → Import |
 | `Story Illustrator script.txt` | The same NovelAI script as plain text | NovelAI → User Scripts → New script → paste |
 | `story-illustrator.novelai-script.ts` | Source of the NovelAI script | – |
+| `Lorebook Builder.naiscript` | Separate NovelAI user script: creates Lorebook entries (World, Character, Location) and keeps them up to date with the story | NovelAI → User Scripts (Alt+X) → Import |
 
 Both scripts are needed; the NovelAI script's 🎨 Illustration panel must stay open while using the full-screen views.
 
