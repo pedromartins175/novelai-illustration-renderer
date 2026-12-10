@@ -1,4 +1,4 @@
-// Story Illustrator 3.0.0 - built from story-illustrator.novelai-script.ts
+// Story Illustrator 3.0.1 - built from story-illustrator.novelai-script.ts
 "use strict";
 const MARKER_PREFIX = '[[illustration:';
 const MARKER_RE = /^\s*\[\[illustration:[a-z0-9]+\]\]/;
@@ -76,6 +76,7 @@ const DEFAULTS = {
     'il-readSince': true,
     'il-fixTurn': true,
     'il-aiThink': false,
+    'il-plan': 'standard',
     'il-noExtras': true,
     'il-maxChars': 1500,
     'il-imageModel': 'nai-diffusion-4-5-full',
@@ -404,7 +405,75 @@ async function glmGenerate(messages, params, callback, behaviour) {
         if (last >= 0 && !/\/nothink\s*$/.test(String(msgs[last].content)))
             msgs[last].content = String(msgs[last].content) + '\n/nothink';
     }
-    return api.v1.generate(msgs, params, callback, behaviour);
+    const step = stepName(String((messages[0] && messages[0].content) || ''));
+    const before = await allowedOutput();
+    if (before !== null && before < Math.min(Number(params && params.max_tokens) || 100, 100)) {
+        await showTokens();
+        throw new Error('Out of AI tokens for now (' + before + ' left of ' + TOKEN_LIMIT + '). They come back about 4 minutes after they were used.');
+    }
+    const response = await api.v1.generate(msgs, params, callback, behaviour);
+    try {
+        const text = String((response && response.choices && response.choices[0] && response.choices[0].text) || '');
+        const visible = Math.ceil(text.replace(/<think>[\s\S]*?<\/think>/gi, '').length / 3.6);
+        const after = await allowedOutput();
+        const exact = before !== null && after !== null && before - after >= 0;
+        const used = exact ? before - after : Math.ceil(text.length / 3.6);
+        tokenLog.unshift({ step: step === 'Scene plan' ? 'Scene plan (' + String(await setting('il-plan')) + ')' : step, used, exact,
+            thinking: /<think>/i.test(text) || (exact && used > visible * 1.8 + 80) });
+        tokenLog.length = Math.min(tokenLog.length, 4);
+        await showTokens();
+    }
+    catch (_) { }
+    return response;
+}
+const TOKEN_LIMIT = 2048;
+const tokenLog = [];
+async function allowedOutput() {
+    try {
+        const v = await api.v1.script.getAllowedOutput();
+        return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.floor(v)) : null;
+    }
+    catch (_) {
+        return null;
+    }
+}
+function stepName(system) {
+    if (system === PER_CHARACTER_SYSTEM)
+        return 'Scene plan';
+    if (/^You are a proofreader/.test(system))
+        return 'Spelling check';
+    if (/which characters are physically present/.test(system))
+        return 'Scene detection';
+    if (/^You identify where/.test(system))
+        return 'Location';
+    if (/^You label the lines/.test(system))
+        return 'Line tags';
+    if (/^Convert the character/.test(system))
+        return 'Appearance tags';
+    if (/costume designer/.test(system))
+        return 'Outfit';
+    if (/Lorebook/.test(system))
+        return 'Lorebook entry';
+    return 'AI step';
+}
+async function tokenLine() {
+    const left = await allowedOutput();
+    const n = (x) => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const steps = tokenLog.map((t) => t.step + ' ' + (t.exact ? '' : '≈') + n(t.used) + (t.thinking ? ' 🧠' : '')).join(' · ');
+    return '🪙 AI tokens: ' + (left === null ? 'unknown' : n(left) + ' of ' + n(TOKEN_LIMIT) + ' left') +
+        (steps ? ' · last: ' + steps : '') +
+        (tokenLog.some((t) => t.thinking) ? ' · 🧠 = the AI wrote hidden thinking (costs extra)' : '');
+}
+async function showTokens() {
+    const text = await tokenLine();
+    try {
+        await api.v1.ui.updateParts([{ id: 'il-tokens', text }]);
+    }
+    catch (_) { }
+    try {
+        await api.v1.ui.updateParts([{ id: 'il-win-tokens', text }]);
+    }
+    catch (_) { }
 }
 async function buildPrompt(story) {
     await aiFillSceneAndActions(story);
@@ -781,6 +850,7 @@ async function aiFillSceneAndActions(story, forcedMoment = '', correction = '') 
     const guide = await guidelinesFor([story, names.join(', '), String((await setting('il-location')) || '')].join('\n'));
     const hero = await protagonist();
     const heroIndex = hero ? names.findIndex((nm) => nm.toLowerCase() === hero.toLowerCase()) : -1;
+    const light = String(await setting('il-plan')) === 'light';
     let hint = null;
     try {
         hint = JSON.parse(String((await setting('il-turnHint')) || '') || 'null');
@@ -806,25 +876,30 @@ async function aiFillSceneAndActions(story, forcedMoment = '', correction = '') 
         (correction ? 'THE USER SAYS THE LAST PICTURE GOT THIS WRONG – fix it in everything you write:\n"""\n' + correction + '\n"""\n\n' : '') +
         (forcedMoment
             ? 'THE KEY MOMENT TO ILLUSTRATE (chosen by the user):\n"""\n' + forcedMoment + '\n"""\n\n'
-            : 'STEP 1 – Find the beats: the 2 to 5 most visual moments of the NEW part of the passage, in story order.\n' +
-                'Give each an importance from 1 to 10 = how much it matters for the scene AND how strong it is as a picture. ' +
-                'The main event, a turning point, a dramatic or emotional peak, or a big physical action (a fight, a kiss, a fall, ' +
-                'an entrance, a transformation) scores high. Small gestures, glances, sighs, filler, and lines of dialogue that ' +
-                'change nothing score low.\n' +
-                'STEP 2 – Choose the KEY moment to draw. Normally the LATEST beat. But if the latest beat is only a minor follow-up ' +
-                '(3 or more points less important) to a bigger beat that is still happening or has just happened, choose the bigger ' +
-                'beat. Never choose a beat that the story has clearly ended or undone (if they fought earlier but are calmly ' +
-                'talking now, the fight is over).\n\n') +
-        'STEP ' + (forcedMoment ? '1' : '3') + ' – Be the film director: picture the key moment as one frame and describe the ' +
-        'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n' +
-        'Every Doing, Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
+            : light
+                ? 'Choose the KEY moment to draw: the most important visual moment of the NEW part of the passage. Normally the latest ' +
+                    'one – but if that is only a minor follow-up to a bigger moment that is still happening, choose the bigger one.\n\n'
+                : 'STEP 1 – Find the beats: the 2 to 5 most visual moments of the NEW part of the passage, in story order.\n' +
+                    'Give each an importance from 1 to 10 = how much it matters for the scene AND how strong it is as a picture. ' +
+                    'The main event, a turning point, a dramatic or emotional peak, or a big physical action (a fight, a kiss, a fall, ' +
+                    'an entrance, a transformation) scores high. Small gestures, glances, sighs, filler, and lines of dialogue that ' +
+                    'change nothing score low.\n' +
+                    'STEP 2 – Choose the KEY moment to draw. Normally the LATEST beat. But if the latest beat is only a minor follow-up ' +
+                    '(3 or more points less important) to a bigger beat that is still happening or has just happened, choose the bigger ' +
+                    'beat. Never choose a beat that the story has clearly ended or undone (if they fought earlier but are calmly ' +
+                    'talking now, the fight is over).\n\n') +
+        (light ? '' :
+            'STEP ' + (forcedMoment ? '1' : '3') + ' – Be the film director: picture the key moment as one frame and describe the ' +
+                'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n') +
+        'Every ' + (light ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
         'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n\n' +
         'Answer in EXACTLY this format, nothing else:\n' +
-        (forcedMoment ? '' :
+        (forcedMoment || light ? '' :
             'Beat 1: <what happens, max 8 words> | <who> | <importance 1-10>\n(one Beat line per beat, in story order)\n' +
                 'Key: <number of the chosen beat> – <why, max 10 words>\n') +
-        'Shot: <2-3 plain sentences like a film director: camera position and framing, where each character is ' +
-        '(left / center / right, near / far), what each one is doing, the light and the mood>\n' +
+        (light ? '' :
+            'Shot: <2-3 plain sentences like a film director: camera position and framing, where each character is ' +
+                '(left / center / right, near / far), what each one is doing, the light and the mood>\n') +
         'Camera: <tags: ONE framing (close-up, portrait, upper body, cowboy shot, full body, wide shot) plus angle or effect ' +
         'tags if they help (from side, from above, from below, from behind, dutch angle, dynamic angle, motion lines, depth of field)>\n' +
         'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
@@ -832,8 +907,9 @@ async function aiFillSceneAndActions(story, forcedMoment = '', correction = '') 
         'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
         cast.map((_, k) => 'In shot ' + (k + 1) + ': <yes, or no if ' + names[k] + ' is not visible in the key moment>\n' +
             'Position ' + (k + 1) + ': <far left, left, center, right or far right>\n' +
-            'Doing ' + (k + 1) + ': <ONE short sentence without the name and without commas: what ' + names[k] + ' is doing ' +
-            'in the key moment, e.g. she leaps onto the table and slashes with her dagger>\n' +
+            (light ? '' :
+                'Doing ' + (k + 1) + ': <ONE short sentence without the name and without commas: what ' + names[k] + ' is doing ' +
+                    'in the key moment, e.g. she leaps onto the table and slashes with her dagger>\n') +
             'Action ' + (k + 1) + ': <tags for ' + names[k] + "'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n" +
             'Interaction ' + (k + 1) + ': <ONE short action tag ' + names[k] + ' does TO another character, then -> and that ' +
             'character\'s name (e.g. "hug -> ' + (names[(k + 1) % names.length] || 'Name') + '"); use <-> if both do it to each ' +
@@ -846,7 +922,7 @@ async function aiFillSceneAndActions(story, forcedMoment = '', correction = '') 
     ], {
         model: String(await setting('il-glmModel')),
         temperature: Math.min(0.5, Number(await setting('il-temperature')) || 0.5),
-        max_tokens: 1200,
+        max_tokens: light ? 500 : 1200,
     }, undefined, 'background');
     const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     const beats = [];
@@ -1613,7 +1689,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow = null;
-const SCRIPT_VERSION = '3.0.0';
+const SCRIPT_VERSION = '3.0.1';
 const CODE_CHUNK = 40000;
 function versionNewer(a, b) {
     const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -2418,6 +2494,8 @@ async function reviewContent() {
     const names = slots.map((m, i) => m.name || 'Character ' + (i + 1));
     const parts = [
         { type: 'text', id: 'il-win-status', text: lastStatus, noTemplate: true },
+        { type: 'text', id: 'il-win-tokens', text: await tokenLine(), noTemplate: true },
+        { type: 'button', text: '🪙 Refresh tokens', callback: () => { showTokens(); } },
         (await sceneLocked())
             ? { type: 'button', text: '🔓 Unlock scene', callback: () => { toggleSceneLock(); } }
             : { type: 'button', text: '🔒 Lock scene', callback: () => { toggleSceneLock(); } },
@@ -3171,6 +3249,15 @@ const DROPDOWNS = {
         options: [['panel', 'Bottom of the page (under the story)'], ['window', 'Floating window']],
         open: false,
     },
+    plan: {
+        key: 'il-plan',
+        title: 'Scene plan',
+        options: [
+            ['standard', 'Standard – story beats, director’s shot and camera (best pictures, most AI tokens)'],
+            ['light', 'Light – key moment, actions and interactions only (about half the AI tokens)'],
+        ],
+        open: false,
+    },
 };
 function optionName(dd, id) {
     const found = dd.options.find(([oid]) => oid === id);
@@ -3246,6 +3333,7 @@ function buildPanelContent() {
         { type: 'button', text: '🖼️ Open illustration window', callback: () => { openGallery(); } },
         { type: 'button', text: '🧹 Remove old image markers from the story', callback: () => { deleteAllIllustrations(); } },
         { type: 'text', id: 'il-status', text: 'Ready.', noTemplate: true },
+        { type: 'text', id: 'il-tokens', text: '🪙 AI tokens: …', noTemplate: true },
         { type: 'button', text: '▶ Continue story', callback: () => { continueStory(); } },
         ...area('Last prompt (editable)', 'il-lastPrompt'),
         ...castParts(),
@@ -3284,6 +3372,9 @@ function buildPanelContent() {
         heading('Display & automation'),
         ...dropdownParts('display'),
         ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
+        ...dropdownParts('plan'),
+        note('Each picture spends part of the script’s AI tokens (2,048 every 4 minutes, shared by all steps). ' +
+            'The 🪙 line in the 🎨 Illustration panel shows what is left and what the last steps used.'),
         ...check('🧠 Let the AI think before answering (better on hard scenes, but uses much more of the script’s AI budget)', 'il-aiThink'),
         ...check('🎭 Layered view (optional) – backgrounds + character sprites made automatically, instead of the standard scene view', 'il-vnLayers'),
         ...num('…only every N generations (1 = every time)', 'il-autoEvery'),

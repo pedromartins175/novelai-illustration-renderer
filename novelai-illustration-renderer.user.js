@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.20.0
+// @version      4.21.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -1732,7 +1732,7 @@
   // loader) is older than the version this renderer was made for, its new code is fetched from GitHub and
   // handed over through the 🧩 Cast edit box. It is used after the next page reload.
   // ---------------------------------------------------------------
-  const TEXT_SCRIPT_VERSION = '3.0.0';
+  const TEXT_SCRIPT_VERSION = '3.0.1';
   const TEXT_SCRIPT_URL = 'https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/story-illustrator.bundle.js';
   const versionNewer = (a, b) => {
     const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
