@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.16.0
+// @version      4.17.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -475,6 +475,9 @@
       background:rgba(255,255,255,.14);color:#fff;cursor:pointer}
     .nai-il-turn button.primary{background:rgba(245,243,194,.9);color:#1a1a2e;border-color:transparent}
     .nai-il-turn .nai-il-turn-err{font:.85em sans-serif;color:#ffb0b0}
+    .nai-il-turn .nai-il-turn-aim{align-items:center;font:.85em sans-serif}
+    .nai-il-turn .nai-il-turn-aim button{padding:.25em .7em;font-weight:500;opacity:.8}
+    .nai-il-turn .nai-il-turn-aim button.on{background:#f5f3c2;color:#1a1a2e;border-color:transparent;opacity:1;font-weight:700}
     /* Full screen: configuration | image | characters (side by side when the image leaves room, else stacked) */
     .nai-il-lightbox{padding:12px;gap:12px;box-sizing:border-box}
     .nai-il-lightbox.nai-il-lb-h{flex-direction:row}
@@ -1072,8 +1075,37 @@
     row.className = 'nai-il-turn-row';
     const err = document.createElement('div');
     err.className = 'nai-il-turn-err';
+    // 🎯 Who the action or words are aimed at: the characters in the scene.
+    const names = turn.mode === 'adventure'
+      ? [...new Set((((readCastData() || {}).c) || []).map((m) => m && String(m.n || '').trim()).filter(Boolean))] : [];
+    let target = names.includes(GM_getValue('turnTarget', '')) ? GM_getValue('turnTarget', '') : '';
+    const aimRow = document.createElement('div');
+    aimRow.className = 'nai-il-turn-row nai-il-turn-aim';
+    if (names.length) {
+      const lbl = document.createElement('span');
+      lbl.textContent = '🎯 To:';
+      lbl.title = 'Who your action (Do) or words (Say) are aimed at';
+      aimRow.appendChild(lbl);
+      const chips = [];
+      const pick = (n) => {
+        target = n;
+        GM_setValue('turnTarget', n);
+        chips.forEach(([b, v]) => b.classList.toggle('on', v === n));
+      };
+      for (const n of ['', ...names]) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = n || 'Nobody';
+        b.title = n ? 'Aim it at ' + n + ' – e.g. Do "hug" → You hug ' + n + '. · Say → You say to ' + n + ', "…"' : 'Not aimed at anyone';
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); pick(n); ta.focus(); });
+        chips.push([b, n]);
+        aimRow.appendChild(b);
+      }
+      pick(target);
+    }
     const go = (kind) => {
-      if (turn.send(ta.value, kind)) {
+      const aimed = target && ta.value.trim() && (kind === 'do' || kind === 'say') ? '@[' + target + '] ' + ta.value.trim() : ta.value;
+      if (turn.send(aimed, kind)) {
         form.remove();
         box.classList.remove('nai-il-vn-turn');
         body.textContent = '⏳ The story continues…';
@@ -1109,7 +1141,9 @@
 
 
     body.textContent = '';
-    form.append(title, ta, row, err);
+    form.append(title, ta);
+    if (names.length) form.appendChild(aimRow);
+    form.append(row, err);
     box.appendChild(form);
     setTimeout(() => ta.focus(), 0);
   }

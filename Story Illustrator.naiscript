@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796786219572
-version: 2.9.0
+updatedAt: 1796865482838
+version: 2.10.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -2803,7 +2803,10 @@ async function continueStory() {
 //   say   -> > You say, "Hello!"           (Text Adventure "Say")
 //   story -> plain narration               (Text Adventure "Story")
 //   write -> plain paragraph               (Storyteller)
-function formatTurn(text: string, mode: string): string {
+// 🎯 With a target (chosen in the visual novel): "> You say to Bram, …" and "> You hug Bram."
+const mentions = (text: string, name: string) =>
+  !!name && new RegExp('(^|[^\\p{L}])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^\\p{L}])', 'iu').test(text);
+function formatTurn(text: string, mode: string, target = ''): string {
   let t = String(text || '').trim();
   if (!t) return '';
   const endPunct = /[.!?…"'”»)]$/;
@@ -2812,20 +2815,27 @@ function formatTurn(text: string, mode: string): string {
     t = t.replace(/\bI'm\b/g, "you're").replace(/\bI\b/g, 'you').replace(/\bmyself\b/gi, 'yourself')
       .replace(/\bmy\b/gi, 'your').replace(/\bme\b/gi, 'you').replace(/\bmine\b/gi, 'yours');
     t = t.charAt(0).toLowerCase() + t.slice(1);
+    if (target && !mentions(t, target)) return '> You ' + t.replace(/[.!?…]+$/, '') + ' (toward ' + target + ').'; // the AI check could not place the name
     return '> You ' + t + (endPunct.test(t) ? '' : '.');
   }
   if (mode === 'say') {
     t = t.replace(/^>\s*/, '').replace(/^(you|i)\s+say,?\s*/i, '').replace(/^["“]|["”]$/g, '');
-    return '> You say, "' + t + (/[.!?…]$/.test(t) ? '' : '.') + '"';
+    return '> You say' + (target ? ' to ' + target : '') + ', "' + t + (/[.!?…]$/.test(t) ? '' : '.') + '"';
   }
   return t; // story / write
+}
+// The visual novel puts the target in front of the text: "@[Bram] hug him".
+function splitTarget(raw: string): { text: string; target: string } {
+  const m = /^@\[([^\]]{1,60})\]\s*/.exec(String(raw || ''));
+  return m ? { text: raw.slice(m[0].length), target: m[1].trim() } : { text: String(raw || ''), target: '' };
 }
 
 // ✏️ Fixes spelling, grammar, punctuation and capitals of the player's text – nothing else.
 // Falls back to the original text if the AI is off, fails, or returns something that doesn't look like a correction.
-async function fixTurnText(text: string, mode: string): Promise<string> {
+async function fixTurnText(text: string, mode: string, target = ''): Promise<string> {
   if ((await setting('il-fixTurn')) === false || (await setting('il-engine')) === 'none') return text;
   if (text.length < 2) return text;
+  const aim = mode === 'do' && target && !mentions(text, target) ? target : ''; // the action needs the name worked in
   try {
     await status('✏️ Checking spelling and grammar…');
     const response = await glmGenerate(
@@ -2835,6 +2845,9 @@ async function fixTurnText(text: string, mode: string): Promise<string> {
           'Keep the same language, meaning, words, person (I / you / he / she), tense, tone, names, slang and swearing. ' +
           'Do not add, remove, explain or rephrase anything else, and do not make it sound more formal. ' +
           (mode === 'do' ? 'It is an action the player takes; if it has no subject (e.g. "open the door"), keep it without one. ' : '') +
+          (aim ? 'The action is aimed at ' + aim + ': add the name "' + aim + '" where it fits naturally, with a small word if needed ' +
+            '(e.g. "hug" → "hug ' + aim + '", "smile" → "smile at ' + aim + '", "give the key" → "give the key to ' + aim + '"). ' +
+            'Change "him", "her" or "them" to ' + aim + ' when they mean that person. This is the only thing you may add. ' : '') +
           (mode === 'say' ? 'It is something the player says aloud; return only the spoken words, without quotation marks. ' : '') +
           'If nothing needs fixing, return the text unchanged. Answer with the corrected text only – no quotes, no notes.' },
         { role: 'user', content: text },
@@ -2846,7 +2859,7 @@ async function fixTurnText(text: string, mode: string): Promise<string> {
     let fixed = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     fixed = fixed.replace(/^(corrected( text)?|here is[^:]*):\s*/i, '').trim();
     if (/^["“].*["”]$/s.test(fixed) && !/^["“].*["”]$/s.test(text)) fixed = fixed.slice(1, -1).trim(); // quotes it added
-    const ratio = fixed.length / text.length;
+    const ratio = fixed.length / (text.length + (aim ? aim.length + 4 : 0));
     if (!fixed || ratio < 0.6 || ratio > 1.6) return text; // doesn't look like a correction – keep the original
     if (fixed !== text) await status('✏️ Fixed: "' + fixed + '"');
     return fixed;
@@ -2864,8 +2877,9 @@ async function sendTurn(mode: string) {
         await status('Permission to edit the document was not granted.');
         return;
       }
-      text = await fixTurnText(text, mode);
-      await api.v1.document.appendParagraph({ text: formatTurn(text, mode) } as any);
+      const { text: said, target } = splitTarget(text);
+      text = said.trim() ? await fixTurnText(said.trim(), mode, target) : '';
+      if (text) await api.v1.document.appendParagraph({ text: formatTurn(text, mode, target) } as any);
       await api.v1.storage.set('il-userInput', '');
     }
     await continueStory();
