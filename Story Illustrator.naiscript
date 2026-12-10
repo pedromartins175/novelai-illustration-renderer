@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796942069662
-version: 3.0.2
+updatedAt: 1796944184622
+version: 3.1.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -98,6 +98,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-readSince': true,
   'il-fixTurn': true,
   'il-aiThink': false,
+  'il-oneCall': true, // detect the scene and plan the picture in ONE AI call
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -480,7 +481,7 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
     const after = await allowedOutput();
     const exact = before !== null && after !== null && before - after >= 0;
     const used = exact ? before! - after! : Math.ceil(text.length / 3.6);
-    tokenLog.unshift({ step: step === 'Scene plan' ? 'Scene plan (' + String(await setting('il-plan')) + ')' : step, used, exact,
+    tokenLog.unshift({ step: /plan$/.test(step) ? step + ' (' + String(await setting('il-plan')) + ')' : step, used, exact,
       thinking: /<think>/i.test(text) || (exact && used > visible * 1.8 + 80) });
     tokenLog.length = Math.min(tokenLog.length, 4);
     await showTokens();
@@ -499,6 +500,7 @@ async function allowedOutput(): Promise<number | null> {
 }
 function stepName(system: string): string {
   if (system === PER_CHARACTER_SYSTEM) return 'Scene plan';
+  if (system.startsWith(PER_CHARACTER_SYSTEM)) return 'Detection + plan';
   if (/^You are a proofreader/.test(system)) return 'Spelling check';
   if (/which characters are physically present/.test(system)) return 'Scene detection';
   if (/^You identify where/.test(system)) return 'Location';
@@ -865,7 +867,7 @@ function weighBeats(beats: Beat[]): number {
   return key;
 }
 
-async function aiFillSceneAndActions(story: string, forcedMoment = '', correction = '') {
+async function aiFillSceneAndActions(story: string, forcedMoment = '', correction = '', rawOverride: string | null = null) {
   if ((await setting('il-engine')) === 'none') return;
   const n = await slotCount();
   const cast: { m: CastMember; i: number }[] = [];
@@ -877,7 +879,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const castList = cast
     .map((x, k) => (k + 1) + '. ' + names[k] + ' – looks: ' + x.m.prompt + (x.m.outfit ? ' – wearing: ' + x.m.outfit : ''))
     .join('\n');
-  await status('Writing the scene and what each character is doing…');
+  if (rawOverride === null) await status('Writing the scene and what each character is doing…');
   const guide = await guidelinesFor([story, names.join(', '), String((await setting('il-location')) || '')].join('\n'));
   const hero = await protagonist();
   const heroIndex = hero ? names.findIndex((nm) => nm.toLowerCase() === hero.toLowerCase()) : -1;
@@ -945,7 +947,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
       (guide ? '\nGuide ' + (k + 1) + ': <extra appearance tags ' + names[k] + ' needs so the image follows the GUIDELINES ' +
         '(e.g. body type), or none>' : '')
     ).join('\n');
-  const response = await glmGenerate(
+  const response = rawOverride !== null ? { choices: [{ text: rawOverride }] } : await glmGenerate(
     [
       { role: 'system', content: PER_CHARACTER_SYSTEM },
       { role: 'user', content: userMsg },
@@ -1458,7 +1460,8 @@ async function locationQuestion(): Promise<{ intro: string; line: string }> {
   return { intro: intro ? intro + '\n' : '', line };
 }
 
-async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Promise<DetectResult> {
+// The detection question in pieces, so it can be asked alone or together with the scene plan.
+async function detectQuestion(story: string, lore: LoreEntry[], max: number): Promise<{ head: string; rules: string; format: string; guide: string }> {
   const lq = await locationQuestion();
   const known = lore.length
     ? lore.map((c) =>
@@ -1473,12 +1476,13 @@ async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Pro
     ? 'The protagonist – "you" / "I" in the passage – is ' + hero + '. If the protagonist is in the scene, list them as "Present: ' + hero +
       ' | <outfit>", never as a new character.' + (findLore(lore, hero) ? '' : ' (' + hero + ' is a known character.)') + '\n\n'
     : 'The protagonist ("you" / "I") has no known look – do NOT list them, neither as Present nor as New.\n\n';
-  const userMsg =
+  const head =
     guide +
     lq.intro +
     heroNote +
     'Known characters from the lorebook:\n' + known + (hero && !findLore(lore, hero) ? '\n- ' + hero + ' (the protagonist, "you")' : '') + '\n\n' +
-    'Passage:\n"""\n' + story + '\n"""\n\n' +
+    'Passage:\n"""\n' + story + '\n"""\n\n';
+  const rules =
     'The picture shows the most important moment of the NEW text (the next step picks which one), so list everyone ' +
     'who is PHYSICALLY PRESENT in the scene during the NEW text. Be strict – when unsure, leave them out:\n' +
     '- Do NOT count characters who are only mentioned, heard, remembered, thought of, talked about, or who already left.\n' +
@@ -1486,13 +1490,19 @@ async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Pro
     '- Do NOT add unnamed background people (crowd, guards, passers-by, customers…) unless they actively do something ' +
     'or are spoken to in the new text.\n' +
     'If the story is told in first or second person ("I" / "you"), the narrator counts only if they would be visible in the picture.\n' +
-    'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use what they usually wear.\n' +
-    'Answer in EXACTLY this format, nothing else:\n' +
+    'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use what they usually wear.\n';
+  const format =
     lq.line + '\n' +
     'Present: <name from the known list> | <outfit tags>\n' +
     '(one "Present:" line per known character in the scene)\n' +
     'New: <name or short label> | <appearance tags starting with 1girl / 1boy / 1other, then body, hair, eyes – NO clothing> | <outfit tags>\n' +
     '(one "New:" line per present character who is NOT in the known list; at most ' + max + ' characters in total)';
+  return { head, rules, format, guide };
+}
+
+async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Promise<DetectResult> {
+  const q = await detectQuestion(story, lore, max);
+  const userMsg = q.head + q.rules + 'Answer in EXACTLY this format, nothing else:\n' + q.format;
   const response = await glmGenerate(
     [
       { role: 'system', content: 'You identify where a story scene takes place and which characters are physically present, and what they wear.' },
@@ -1502,7 +1512,11 @@ async function detectWithGlm(story: string, lore: LoreEntry[], max: number): Pro
     undefined,
     'background'
   );
-  const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  return parseDetect(String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, ''), lore);
+}
+
+async function parseDetect(raw: string, lore: LoreEntry[]): Promise<DetectResult> {
+  const hero = await protagonist();
   const out: Detected[] = [];
   let location = '';
   const addKnown = (c: LoreEntry, outfit: string) => {
@@ -1582,19 +1596,21 @@ async function updateLocation(location: string) {
 
 // Fills the "Who is in it" slots with the characters present in the scene (and the location).
 // Characters you picked yourself or pinned with "Keep" stay; automatic ones are replaced.
-async function detectCast(story: string): Promise<CastMember[]> {
+async function detectCast(story: string, ready: DetectResult | null = null): Promise<CastMember[]> {
   const max = await castMax();
   const lore = await listLoreCharacters();
   loreChars = lore;
-  await status('Identifying where the scene is and who is in it…');
+  if (!ready) await status('Identifying where the scene is and who is in it…');
 
-  let result: DetectResult = { chars: [], location: '' };
-  if ((await setting('il-engine')) === 'none') {
+  let result: DetectResult = ready || { chars: [], location: '' };
+  if (ready) { /* already detected, together with the scene plan */ }
+  else if ((await setting('il-engine')) === 'none') {
     result.chars = detectByKeywords(story, lore, await protagonist());
   } else {
     try {
       result = await detectWithGlm(story, lore, max);
-    } catch (e) {
+    } catch (e: any) {
+      if (/Out of AI tokens/i.test(String(e && e.message))) throw e; // stop here with the clear message
       logError('identifying characters with GLM (using name matching instead)', e);
       result.chars = detectByKeywords(story, lore, await protagonist());
     }
@@ -1705,7 +1721,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.0.2';
+const SCRIPT_VERSION = '3.1.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2670,9 +2686,136 @@ async function toggleSceneLock() {
 async function detectAndBuild(story: string) {
   if (await sceneLocked()) {
     await status('🔒 Scene locked – keeping the same location and characters.');
-  } else if (await setting('il-autoCast')) await detectCast(story);
-  else await detectLocationOnly(story);
+  } else if (await setting('il-autoCast')) {
+    if ((await setting('il-oneCall')) !== false && (await setting('il-engine')) !== 'none') { await detectAndPlan(story); return; }
+    await detectCast(story);
+  } else await detectLocationOnly(story);
   await buildPrompt(story); // actions and scene details still follow the story
+}
+
+// 🔗 One AI call instead of two: where the scene is, who is in it, and the plan of the picture.
+// The answer's detection part fills the character slots; its plan part is then renumbered to those slots.
+async function detectAndPlan(story: string) {
+  const max = await castMax();
+  const lore = await listLoreCharacters();
+  loreChars = lore;
+  const light = String(await setting('il-plan')) === 'light';
+  const hero = await protagonist();
+  await status('Reading the scene: where it is, who is in it and what they are doing…');
+  const q = await detectQuestion(story, lore, max);
+  // characters the user picked by hand stay in the picture
+  const fixed: string[] = [];
+  const slots = await slotCount();
+  for (let i = 0; i < slots; i++) { const m = await readSlot(i); if (!m.auto && m.name && m.prompt) fixed.push(m.name); }
+  let hint: TurnHint | null = null;
+  try { hint = JSON.parse(String((await setting('il-turnHint')) || '') || 'null'); } catch (e) { hint = null; }
+  const squashT = (t: string) => String(t || '').replace(/\s+/g, ' ').trim();
+  if (hint && !squashT(story).includes(squashT(hint.line))) hint = null;
+  const userMsg =
+    q.head +
+    (fixed.length ? 'Already in the picture, chosen by the user – ALWAYS list each of them (as Present, or as New if not in the known list): ' +
+      fixed.join(', ') + '.\n\n' : '') +
+    'PART A – WHO AND WHERE\n' + q.rules.replace(' (the next step picks which one)', '') + '\n' +
+    'PART B – THE PICTURE\n' +
+    (hint ? 'In the player\'s turn "' + hint.line + '", ' + hint.me + ' acts on ' + hint.to + '. Unless the passage after it clearly moves on, ' +
+      'that is the key moment: write the Interaction of ' + hint.me + ' as "<action tag> -> ' + hint.to + '" (e.g. "punch -> ' + hint.to + '").\n' : '') +
+    (light
+      ? 'Choose the KEY moment to draw: the most important visual moment of the NEW part of the passage. Normally the latest ' +
+        'one – but if that is only a minor follow-up to a bigger moment that is still happening, choose the bigger one.\n'
+      : 'STEP 1 – Find the beats: the 2 to 5 most visual moments of the NEW part of the passage, in story order.\n' +
+        'Give each an importance from 1 to 10 = how much it matters for the scene AND how strong it is as a picture. ' +
+        'The main event, a turning point, a dramatic or emotional peak, or a big physical action (a fight, a kiss, a fall, ' +
+        'an entrance, a transformation) scores high. Small gestures, glances, sighs, filler, and lines of dialogue that ' +
+        'change nothing score low.\n' +
+        'STEP 2 – Choose the KEY moment to draw. Normally the LATEST beat. But if the latest beat is only a minor follow-up ' +
+        '(3 or more points less important) to a bigger beat that is still happening or has just happened, choose the bigger ' +
+        'beat. Never choose a beat that the story has clearly ended or undone (if they fought earlier but are calmly ' +
+        'talking now, the fight is over).\n' +
+        'STEP 3 – Be the film director: picture the key moment as one frame and describe the ' +
+        'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n') +
+    'Every ' + (light ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
+    'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n' +
+    'Looks and outfits belong ONLY in the Present / New lines – never repeat them in the other lines.\n\n' +
+    'Answer in EXACTLY this format, nothing else:\n' +
+    q.format + '\n' +
+    (light ? '' :
+      'Beat 1: <what happens, max 8 words> | <who> | <importance 1-10>\n(one Beat line per beat, in story order)\n' +
+      'Key: <number of the chosen beat> – <why, max 10 words>\n' +
+      'Shot: <2-3 plain sentences like a film director: camera position and framing, where each character is ' +
+      '(left / center / right, near / far), what each one is doing, the light and the mood>\n') +
+    'Camera: <tags: ONE framing (close-up, portrait, upper body, cowboy shot, full body, wide shot) plus angle or effect ' +
+    'tags if they help (from side, from above, from below, from behind, dutch angle, dynamic angle, motion lines, depth of field)>\n' +
+    'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
+    'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
+    'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
+    'Then, for EVERY character of your Present and New lines, numbered 1, 2, 3… in the order you listed them (N = that number):\n' +
+    'Who N: <the character\'s name, exactly as in your Present / New line>\n' +
+    'In shot N: <yes, or no if this character is not visible in the key moment>\n' +
+    'Position N: <far left, left, center, right or far right>\n' +
+    (light ? '' :
+      'Doing N: <ONE short sentence without the name and without commas: what this character is doing ' +
+      'in the key moment, e.g. she leaps onto the table and slashes with her dagger>\n') +
+    'Action N: <tags for this character\'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n' +
+    'Interaction N: <ONE short action tag this character does TO another character, then -> and that character\'s name ' +
+    '(e.g. "hug -> Name"); use <-> if both do it to each other; write none if this character is not doing anything to anyone>' +
+    (q.guide ? '\nGuide N: <extra appearance tags this character needs so the image follows the GUIDELINES (e.g. body type), or none>' : '');
+  const response = await glmGenerate(
+    [
+      { role: 'system', content: PER_CHARACTER_SYSTEM + ' First you also work out where the scene is and who is physically present.' },
+      { role: 'user', content: userMsg },
+    ] as any,
+    {
+      model: String(await setting('il-glmModel')),
+      temperature: Math.min(0.4, Number(await setting('il-temperature')) || 0.4),
+      max_tokens: light ? 800 : 1500,
+    } as any,
+    undefined,
+    'background'
+  );
+  const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  if (!/^\s*(location|present|new|composition|camera|base)\s*:/im.test(raw)) {
+    // the answer could not be read – do it in two steps this time
+    await detectCast(story);
+    await buildPrompt(story);
+    return;
+  }
+  const cast = await detectCast(story, await parseDetect(raw, lore));
+  const names = cast.map((m, k) => m.name || 'Character ' + (k + 1));
+  await aiFillSceneAndActions(story, '', '', renumberPlan(raw, names, lore, hero));
+}
+
+// The plan lines are numbered by the AI's own list; renumber them to the character slots (by name).
+function renumberPlan(raw: string, castNames: string[], lore: LoreEntry[], hero: string): string {
+  const clean = (t: string) => String(t || '').replace(/\*/g, '').trim().replace(/^["']|["'.]$/g, '').trim();
+  const who: { [n: number]: string } = {};
+  const listed: string[] = [];
+  const lines = raw.split(/\r?\n/);
+  for (const line of lines) {
+    const w = /^\s*\**who\s*(\d+)\**\s*:\s*(.*)$/i.exec(line);
+    if (w) { who[Number(w[1])] = clean(w[2]); continue; }
+    const p = /^\s*(?:present|new)\s*:\s*(.*)$/i.exec(line);
+    if (p) {
+      const cells = p[1].split('|');
+      for (const nm of (cells.length > 1 ? [cells[0]] : cells[0].split(','))) { const c = clean(nm); if (c && !/^none$/i.test(c)) listed.push(c); }
+    }
+  }
+  const lower = castNames.map((n) => n.toLowerCase());
+  const slotOf = (n: number): number => {
+    const a = who[n] || listed[n - 1] || '';
+    if (!a) return -1;
+    const c = findLore(lore, a);
+    const cands = [a.toLowerCase(), c ? c.name.toLowerCase() : '', hero && isYou(a) ? hero.toLowerCase() : ''].filter(Boolean);
+    return lower.findIndex((x) => cands.includes(x));
+  };
+  const out: string[] = [];
+  for (const line of lines) {
+    if (/^\s*\**(who\s*\d+|present|new|location)\**\s*:/i.test(line)) continue;
+    const m = /^(\s*)\**(in\s*shot|position|doing|action|interaction|guide)\s*(\d+)\**(\s*:.*)$/i.exec(line);
+    if (!m) { out.push(line); continue; }
+    const k = slotOf(Number(m[3]));
+    if (k >= 0) out.push(m[1] + m[2] + ' ' + (k + 1) + m[4]);
+  }
+  return out.join('\n');
 }
 
 // ---------------------------------------------------------------
@@ -3356,6 +3499,7 @@ function buildPanelContent(): any[] {
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
   ...dropdownParts('plan'),
+  ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls', 'il-oneCall'),
   note('Each picture spends part of the script’s AI tokens (2,048 every 4 minutes, shared by all steps). ' +
        'The 🪙 line in the 🎨 Illustration panel shows what is left and what the last steps used.'),
   ...check('🧠 Let the AI think before answering (better on hard scenes, but uses much more of the script’s AI budget)', 'il-aiThink'),

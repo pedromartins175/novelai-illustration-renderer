@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.22.0
+// @version      4.23.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -288,12 +288,20 @@
   const dbDel = (id) => dbDo('readwrite', (s) => s.delete(id));
 
   // History: [{ id, data, t }] oldest first
-  const getHistory = () => GM_getValue('history', []);
+  // Kept in memory (re-read from storage every few seconds, in case another NovelAI tab changed it).
+  let historyCache = null;
+  let historyAt = 0;
+  const getHistory = () => {
+    if (!historyCache || Date.now() - historyAt > 3000) { historyCache = GM_getValue('history', []); historyAt = Date.now(); }
+    return historyCache.slice();
+  };
   // The newest picture of the story's current moment (redrawn older 📚 scenes don't count).
   const latestEntry = (h) => { for (let i = h.length - 1; i >= 0; i--) if (!(h[i].data && h[i].data.redraw)) return h[i]; return null; };
   function setHistory(h) {
     while (h.length > HISTORY_LIMIT) dbDel(h.shift().id).catch(() => {});
     GM_setValue('history', h);
+    historyCache = h.slice();
+    historyAt = Date.now();
   }
   function addToHistory(id, data) {
     const h = getHistory().filter((e) => e.id !== id);
@@ -418,17 +426,7 @@
   const ERROR_MARK = '[[illustration-error]]';
   let errorEl = null;
   function readScriptError() {
-    if (!errorEl || !errorEl.isConnected) {
-      errorEl = null;
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-        acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(ERROR_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
-      });
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const el = n.parentElement;
-        if (!el || el.closest('.ProseMirror, [contenteditable="true"], textarea, input, .nai-il-lightbox, .nai-il-viewer')) continue;
-        if (el.textContent.trim().startsWith(ERROR_MARK)) { errorEl = el; break; }
-      }
-    }
+    if (errorEl && !errorEl.isConnected) errorEl = null; // found by the page scan (scan())
     if (!errorEl) return null;
     errorEl.style.display = 'none';
     if (!errorEl.textContent.trim().startsWith(ERROR_MARK)) { errorEl = null; return null; } // cleared
@@ -1673,9 +1671,12 @@
   const CAST_COLORS = ['#c0504d', '#3f7fbf', '#4f9a52', '#d08a2e', '#8a5bb0', '#2f9ea8'];
   let castEl = null;
 
+  let castElWalkAt = 0;
   function readCastData() {
     if (!castEl || !castEl.isConnected || !castEl.textContent.trim().startsWith(CAST_MARK)) {
       castEl = null;
+      if (Date.now() - castElWalkAt < 4000) return null; // the page scan finds it; search by hand only now and then
+      castElWalkAt = Date.now();
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
         acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(CAST_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
       });
@@ -2379,9 +2380,12 @@
   let vnEl = null;
   let vnLastOn = null;
 
+  let vnElWalkAt = 0;
   function readVnData() {
     if (!vnEl || !vnEl.isConnected || !vnEl.textContent.trim().startsWith(VN_MARK)) {
       vnEl = null;
+      if (Date.now() - vnElWalkAt < 4000) return null; // the page scan finds it; search by hand only now and then
+      vnElWalkAt = Date.now();
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
         acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(VN_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
       });
@@ -2625,6 +2629,7 @@
     }
   }
   // Plays a short sample with a voice (for the ▶ buttons).
+  let ttsSampleUrl = null;
   async function ttsTry(seed, msgEl) {
     ttsStop();
     const token = ttsToken;
@@ -2632,7 +2637,9 @@
     try {
       const blob = await ttsLine('Hello! This is how I sound in your story.', voiceSeed(seed) || 'Narrator');
       if (token !== ttsToken) return;
-      ttsAudio.src = URL.createObjectURL(blob);
+      if (ttsSampleUrl) URL.revokeObjectURL(ttsSampleUrl);
+      ttsSampleUrl = URL.createObjectURL(blob);
+      ttsAudio.src = ttsSampleUrl;
       ttsAudio.volume = Math.max(0, Math.min(1, Number(ttsOpt().volume)));
       ttsAudio.playbackRate = Math.max(0.5, Math.min(2, Number(ttsOpt().speed) || 1));
       await ttsAudio.play();
@@ -3063,15 +3070,21 @@
     return t ? 'st:' + hashStr(squash(t).slice(0, 200)) : null;
   }
   const scenesSlot = (k) => 'scenes:' + k;
+  const scenesCache = { k: null, list: null, at: 0 }; // in memory, like the history
   function getScenes(k) {
     k = k === undefined ? storyKey() : k;
-    return k ? GM_getValue(scenesSlot(k), []) : [];
+    if (!k) return [];
+    if (scenesCache.k !== k || !scenesCache.list || Date.now() - scenesCache.at > 3000) {
+      scenesCache.k = k; scenesCache.list = GM_getValue(scenesSlot(k), []); scenesCache.at = Date.now();
+    }
+    return scenesCache.list.slice();
   }
   function setScenes(list, k) {
     k = k === undefined ? storyKey() : k;
     if (!k) return;
     while (list.length > SCENES_LIMIT) list.shift();
     GM_setValue(scenesSlot(k), list);
+    scenesCache.k = k; scenesCache.list = list.slice(); scenesCache.at = Date.now();
     const idx = GM_getValue('sceneStories', {});
     idx[k] = Date.now();
     const keys = Object.keys(idx).sort((a, b) => idx[b] - idx[a]);
@@ -3761,7 +3774,17 @@
   // ---------------------------------------------------------------
   // Latest story paragraphs straight from the editor (used when a request has no story text).
   // Whole story text from the editor (illustration markers left out).
+  // The story is read again only after it changed (reading it makes the browser lay the page out).
+  let storyDirty = true;
+  let storyCache = '';
+  let storyCacheAt = 0;
   function storyText() {
+    if (!storyDirty && Date.now() - storyCacheAt < 5000) return storyCache;
+    storyDirty = false;
+    storyCacheAt = Date.now();
+    return (storyCache = readStoryText());
+  }
+  function readStoryText() {
     let editor = null;
     document.querySelectorAll('.ProseMirror').forEach((el) => {
       if (!editor || el.childElementCount > editor.childElementCount) editor = el;
@@ -3886,17 +3909,22 @@
     }
   }
 
+  const SKIP_SCAN = '.ProseMirror, [contenteditable="true"], .nai-il-viewer, .nai-il-lightbox, textarea, script, style';
   function scan() {
     if (drawer && !applyDrawer() && !liveViewer()) closeDrawer();
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (n.nodeValue && n.nodeValue.includes('[[illustration-')
-        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    // the story editor and our own views are skipped whole – they never hold the script's lines
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => {
+        if (n.nodeType === 1) return n.matches(SKIP_SCAN) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+        return n.nodeValue && n.nodeValue.includes('[[illustration-') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
     });
     const found = [];
     for (let n = walker.nextNode(); n; n = walker.nextNode()) found.push(n);
     for (const n of found) {
       const el = n.parentElement;
       if (!el || el.closest('.ProseMirror, [contenteditable="true"], .nai-il-viewer, textarea, input')) continue;
+      if (el.textContent.trim().startsWith(ERROR_MARK)) { el.style.display = 'none'; errorEl = el; continue; }
       if (el.textContent.trim().startsWith(CAST_MARK)) { el.style.display = 'none'; castEl = el; continue; }
       if (el.textContent.trim().startsWith(VN_MARK)) { el.style.display = 'none'; vnEl = el; continue; }
       const match = LINE_RE.exec(el.textContent || '');
@@ -3905,7 +3933,15 @@
   }
 
   let timer = null;
-  new MutationObserver(() => {
+  new MutationObserver((records) => {
+    let other = false;
+    for (const r of records) {
+      const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+      if (el && el.closest('.ProseMirror')) storyDirty = true; // typing / generating: no page scan needed
+      else if (!(el && el.closest('.nai-il-viewer, .nai-il-lightbox'))) other = true;
+    }
+    if (!other) return;
+    storyDirty = true; // the editor itself may have been replaced (another story)
     clearTimeout(timer);
     timer = setTimeout(scan, 100);
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
