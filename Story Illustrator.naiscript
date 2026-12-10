@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796865482838
-version: 2.10.0
+updatedAt: 1796865977798
+version: 2.11.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -128,6 +128,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-loreCategory': '',
   'il-loreMaxChars': 2500,
   'il-lastPrompt': '',
+  'il-turnHint': '',
 };
 
 async function setting(key: string): Promise<any> {
@@ -672,6 +673,7 @@ async function castLine(): Promise<string> {
     c: list,
     w: (await getWardrobe()).map((w) => ({ n: w.name, o: w.outfit, who: w.owner, def: w.def })),
     saved: (await getCharacterPresets()).map((p) => p.name),
+    hero: await protagonist(), // 🎯 "You are" in the visual novel's Your turn box
   });
 }
 
@@ -825,9 +827,19 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const guide = await guidelinesFor([story, names.join(', '), String((await setting('il-location')) || '')].join('\n'));
   const hero = await protagonist();
   const heroIndex = hero ? names.findIndex((nm) => nm.toLowerCase() === hero.toLowerCase()) : -1;
+  // 🎯 The player's last turn was aimed at someone ("> You punch Bram.") – that is the interaction, if it is in this passage.
+  let hint: TurnHint | null = null;
+  try { hint = JSON.parse(String((await setting('il-turnHint')) || '') || 'null'); } catch (e) { hint = null; }
+  const squashT = (t: string) => String(t || '').replace(/\s+/g, ' ').trim();
+  const meIdx = hint ? names.findIndex((nm) => nm.toLowerCase() === hint!.me.toLowerCase()) : -1;
+  const toIdx = hint ? names.findIndex((nm) => nm.toLowerCase() === hint!.to.toLowerCase()) : -1;
+  if (hint && (meIdx < 0 || toIdx < 0 || meIdx === toIdx || !squashT(story).includes(squashT(hint.line)))) hint = null;
   const userMsg =
     guide +
     (heroIndex >= 0 ? '"You" / "I" in the passage is ' + hero + ' (character ' + (heroIndex + 1) + ').\n\n' : '') +
+    (hint ? 'In the player\'s turn "' + hint.line + '", ' + names[meIdx] + ' (character ' + (meIdx + 1) + ') acts on ' + names[toIdx] +
+      ' (character ' + (toIdx + 1) + '). Unless the passage after it clearly moves on, that is the key moment: write Interaction ' + (meIdx + 1) +
+      ' as "<action tag> -> ' + names[toIdx] + '" (e.g. "punch -> ' + names[toIdx] + '").\n\n' : '') +
     (await locationHint()) +
     (cast.length
       ? 'These characters are in the image (fixed, in this order). Their looks and outfits are already decided – do NOT describe them again.\n' + castList + '\n\n'
@@ -954,6 +966,16 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
       const kind = parts[2] === '<->' || parts[2] === '↔' ? 'mutual' : 'to';
       interactions[k] = { verb: cleanVerb(parts[1]), target: j >= 0 && j !== k ? kind + ':' + names[j] : '' };
     }
+  }
+  // 🎯 make sure the aimed action is there: source# on you, target# on them
+  if (hint) {
+    const cur = interactions[meIdx];
+    if (!cur || cur.target !== 'to:' + names[toIdx]) {
+      const verb = (cur && cur.verb) || cleanVerb(hint.verb);
+      if (verb) interactions[meIdx] = { verb, target: 'to:' + names[toIdx] };
+    }
+    if (interactions[toIdx] && interactions[toIdx].target === 'to:' + names[meIdx]) interactions[toIdx] = { verb: '', target: '' }; // not both ways
+    await api.v1.storage.set('il-turnHint', ''); // used once
   }
   if (scene !== null) await api.v1.storage.set('il-scene', baseOnly(scene, names));
   // 🎬 the director's shot (shown in the panel) + camera tags + one-sentence composition for the Base Prompt
@@ -2824,10 +2846,25 @@ function formatTurn(text: string, mode: string, target = ''): string {
   }
   return t; // story / write
 }
-// The visual novel puts the target in front of the text: "@[Bram] hug him".
-function splitTarget(raw: string): { text: string; target: string } {
-  const m = /^@\[([^\]]{1,60})\]\s*/.exec(String(raw || ''));
-  return m ? { text: raw.slice(m[0].length), target: m[1].trim() } : { text: String(raw || ''), target: '' };
+// The visual novel puts the target (and who "you" are) in front of the text: "@[to=Bram;me=Selka] punch him".
+// The older "@[Bram] punch him" still works.
+function splitTarget(raw: string): { text: string; target: string; me: string } {
+  const m = /^@\[([^\]]{0,160})\]\s*/.exec(String(raw || ''));
+  if (!m) return { text: String(raw || ''), target: '', me: '' };
+  const rest = raw.slice(m[0].length);
+  if (!/=/.test(m[1])) return { text: rest, target: m[1].trim(), me: '' };
+  const kv: { [k: string]: string } = {};
+  for (const part of m[1].split(';')) { const [k, ...v] = part.split('='); if (k) kv[k.trim().toLowerCase()] = v.join('=').trim(); }
+  return { text: rest, target: kv.to || '', me: kv.me || '' };
+}
+// 🎯 "> You punch Bram." → the next picture: source#punch on you, target#punch on Bram.
+type TurnHint = { line: string; me: string; to: string; verb: string };
+function guessVerb(text: string, target: string): string {
+  let t = ' ' + String(text || '').toLowerCase().replace(/[.!?…"“”]/g, ' ') + ' ';
+  if (target) t = t.split(target.toLowerCase()).join(' ');
+  const words = t.replace(/\b(you|i|then|quickly|slowly|gently|suddenly|try to|tries to|at|to|the|a|an|him|her|them|his|their|on|in|with|hard|again)\b/g, ' ')
+    .split(/\s+/).filter(Boolean);
+  return words.length ? words[0].replace(/(es|s)$/, (x, _y, off, w) => (w.length > 4 ? '' : x)) : '';
 }
 
 // ✏️ Fixes spelling, grammar, punctuation and capitals of the player's text – nothing else.
@@ -2858,6 +2895,7 @@ async function fixTurnText(text: string, mode: string, target = ''): Promise<str
     );
     let fixed = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     fixed = fixed.replace(/^(corrected( text)?|here is[^:]*):\s*/i, '').trim();
+    fixed = fixed.replace(/\s*\/nothink\b/gi, '').trim(); // never let the AI switch leak into the story
     if (/^["“].*["”]$/s.test(fixed) && !/^["“].*["”]$/s.test(text)) fixed = fixed.slice(1, -1).trim(); // quotes it added
     const ratio = fixed.length / (text.length + (aim ? aim.length + 4 : 0));
     if (!fixed || ratio < 0.6 || ratio > 1.6) return text; // doesn't look like a correction – keep the original
@@ -2872,14 +2910,20 @@ async function fixTurnText(text: string, mode: string, target = ''): Promise<str
 async function sendTurn(mode: string) {
   try {
     let text = String((await setting('il-userInput')) || '').trim();
+    if (!text) await api.v1.storage.set('il-turnHint', ''); // "Just continue": the old turn no longer applies
     if (text) {
       if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds your text to the story.'))) {
         await status('Permission to edit the document was not granted.');
         return;
       }
-      const { text: said, target } = splitTarget(text);
+      const { text: said, target, me } = splitTarget(text);
+      if (me && me !== (await protagonist())) await presetSetValue('il-protagonist', me); // 🎯 "You are"
       text = said.trim() ? await fixTurnText(said.trim(), mode, target) : '';
-      if (text) await api.v1.document.appendParagraph({ text: formatTurn(text, mode, target) } as any);
+      const line = text ? formatTurn(text, mode, target) : '';
+      if (line) await api.v1.document.appendParagraph({ text: line } as any);
+      const hero = await protagonist();
+      await api.v1.storage.set('il-turnHint', line && mode === 'do' && target && hero && target.toLowerCase() !== hero.toLowerCase()
+        ? JSON.stringify({ line, me: hero, to: target, verb: guessVerb(text, target) } as TurnHint) : '');
       await api.v1.storage.set('il-userInput', '');
     }
     await continueStory();

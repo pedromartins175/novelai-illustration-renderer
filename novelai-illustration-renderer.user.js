@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.17.0
+// @version      4.18.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -477,6 +477,8 @@
     .nai-il-turn .nai-il-turn-err{font:.85em sans-serif;color:#ffb0b0}
     .nai-il-turn .nai-il-turn-aim{align-items:center;font:.85em sans-serif}
     .nai-il-turn .nai-il-turn-aim button{padding:.25em .7em;font-weight:500;opacity:.8}
+    .nai-il-turn .nai-il-turn-aim button:disabled{opacity:.25;cursor:default}
+    .nai-il-turn .nai-il-turn-aim > span{min-width:5.6em}
     .nai-il-turn .nai-il-turn-aim button.on{background:#f5f3c2;color:#1a1a2e;border-color:transparent;opacity:1;font-weight:700}
     /* Full screen: configuration | image | characters (side by side when the image leaves room, else stacked) */
     .nai-il-lightbox{padding:12px;gap:12px;box-sizing:border-box}
@@ -1075,36 +1077,52 @@
     row.className = 'nai-il-turn-row';
     const err = document.createElement('div');
     err.className = 'nai-il-turn-err';
-    // 🎯 Who the action or words are aimed at: the characters in the scene.
-    const names = turn.mode === 'adventure'
-      ? [...new Set((((readCastData() || {}).c) || []).map((m) => m && String(m.n || '').trim()).filter(Boolean))] : [];
+    // 🎯 Who you are, and who the action or words are aimed at: the characters in the scene.
+    const castNow = turn.mode === 'adventure' ? (readCastData() || {}) : {};
+    const names = [...new Set(((castNow.c) || []).map((m) => m && String(m.n || '').trim()).filter(Boolean))];
+    const heroNow = String(castNow.hero || '').trim();
+    let me = names.includes(heroNow) ? heroNow : names.includes(GM_getValue('turnYou', '')) ? GM_getValue('turnYou', '') : '';
     let target = names.includes(GM_getValue('turnTarget', '')) ? GM_getValue('turnTarget', '') : '';
-    const aimRow = document.createElement('div');
-    aimRow.className = 'nai-il-turn-row nai-il-turn-aim';
-    if (names.length) {
+    const chipRow = (labelText, tip, opts, onPick) => {
+      const r = document.createElement('div');
+      r.className = 'nai-il-turn-row nai-il-turn-aim';
       const lbl = document.createElement('span');
-      lbl.textContent = '🎯 To:';
-      lbl.title = 'Who your action (Do) or words (Say) are aimed at';
-      aimRow.appendChild(lbl);
-      const chips = [];
-      const pick = (n) => {
-        target = n;
-        GM_setValue('turnTarget', n);
-        chips.forEach(([b, v]) => b.classList.toggle('on', v === n));
-      };
-      for (const n of ['', ...names]) {
+      lbl.textContent = labelText;
+      lbl.title = tip;
+      r.appendChild(lbl);
+      const chips = opts.map(([v, text, title]) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.textContent = n || 'Nobody';
-        b.title = n ? 'Aim it at ' + n + ' – e.g. Do "hug" → You hug ' + n + '. · Say → You say to ' + n + ', "…"' : 'Not aimed at anyone';
-        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); pick(n); ta.focus(); });
-        chips.push([b, n]);
-        aimRow.appendChild(b);
-      }
-      pick(target);
+        b.textContent = text;
+        b.title = title;
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onPick(v); ta.focus(); });
+        r.appendChild(b);
+        return [b, v];
+      });
+      return { r, chips };
+    };
+    const youRow = chipRow('🙋 You are:', 'The character "you" means in the story – your action starts from them in the picture',
+      names.map((n) => [n, n, '"You" in the story is ' + n]), (v) => pickMe(v));
+    const aimRow = chipRow('🎯 To:', 'Who your action (Do) or words (Say) are aimed at',
+      [['', 'Nobody', 'Not aimed at anyone'], ...names.map((n) => [n, n, 'Aim it at ' + n + ' – Do "punch" → You punch ' + n + '. · Say → You say to ' + n + ', "…"'])],
+      (v) => pickTarget(v));
+    function pickTarget(v) {
+      target = v === me ? '' : v;
+      GM_setValue('turnTarget', target);
+      aimRow.chips.forEach(([b, n]) => { b.classList.toggle('on', n === target); b.disabled = !!n && n === me; });
     }
+    function pickMe(v) {
+      me = v;
+      GM_setValue('turnYou', v);
+      youRow.chips.forEach(([b, n]) => b.classList.toggle('on', n === me));
+      pickTarget(target);
+    }
+    if (names.length) pickMe(me);
     const go = (kind) => {
-      const aimed = target && ta.value.trim() && (kind === 'do' || kind === 'say') ? '@[' + target + '] ' + ta.value.trim() : ta.value;
+      const said = ta.value.trim();
+      const to = target && said && (kind === 'do' || kind === 'say') ? target : '';
+      const meta = [to ? 'to=' + to : '', me && said ? 'me=' + me : ''].filter(Boolean).join(';');
+      const aimed = meta ? '@[' + meta + '] ' + said : ta.value;
       if (turn.send(aimed, kind)) {
         form.remove();
         box.classList.remove('nai-il-vn-turn');
@@ -1142,7 +1160,7 @@
 
     body.textContent = '';
     form.append(title, ta);
-    if (names.length) form.appendChild(aimRow);
+    if (names.length) form.append(youRow.r, aimRow.r);
     form.append(row, err);
     box.appendChild(form);
     setTimeout(() => ta.focus(), 0);
