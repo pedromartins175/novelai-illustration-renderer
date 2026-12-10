@@ -15,3 +15,14 @@ Both scripts are needed; the NovelAI script's 🎨 Illustration panel must stay 
 
 - **Renderer:** updates itself from this repository. Violentmonkey checks about once a day; to get a change right away open the Violentmonkey dashboard and click *Check for updates* (↻).
 - **NovelAI script:** NovelAI can't update user scripts by themselves – when it changes, import the new `Story Illustrator.naiscript` (or paste `Story Illustrator script.txt`) again.
+
+## Desktop app (Windows)
+
+`desktop/` is a small app that opens the real NovelAI page in its own window with the picture tools built in – no browser or Violentmonkey needed.
+
+- **Download:** [Releases](https://github.com/pedromartins175/novelai-illustration-renderer/releases) → the newest *Story Illustrator desktop* → `Story-Illustrator-Setup-….exe` (installer) or `Story-Illustrator-Portable-….exe`.
+- **First start:** log in to NovelAI in the app. The NovelAI user script is still needed: menu **Story Illustrator → Save the NovelAI script (.naiscript) to import…**, then NovelAI → User Scripts → Import.
+- **Updates:** the picture tools update themselves from this repository (menu *Story Illustrator → Check for picture tools updates*). The app itself only changes with a new release.
+- **Data** (settings, scenes, accounts, pictures) is kept by the app, separately from your browser.
+
+For personal use. Not made by or affiliated with NovelAI.

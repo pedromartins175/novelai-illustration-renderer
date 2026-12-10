@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.19.0
+// @version      4.19.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -155,6 +155,9 @@
     return text;
   }
 
+  // In the desktop app prompt() comes from the app (browser windows have their own).
+  const askText = (w, message, value) => (typeof window.__storyIllustratorPrompt === 'function'
+    ? window.__storyIllustratorPrompt(message, value) : w.prompt(message, value));
   const accountSelects = new Set();
   function fillAccountSelect(sel, fresh) {
     const accs = getAccounts();
@@ -180,7 +183,7 @@
   }
   function addAccountFlow(win) {
     const w = win || window;
-    const token = (w.prompt('Paste the Persistent API Token of the other NovelAI account.\n' +
+    const token = (askText(w, 'Paste the Persistent API Token of the other NovelAI account.\n' +
       '(Log in to that account on novelai.net → User Settings → Account → Get Persistent API Token.)\n' +
       'It stays in this browser only.', '') || '').trim();
     if (!token) return null;
@@ -188,7 +191,7 @@
     const accs = getAccounts();
     const same = accs.find((x) => x.token === token);
     if (same) { GM_setValue('account', same.id); return same; }
-    const name = (w.prompt('A name for this account (e.g. Main, Second):', 'Account ' + (accs.length + 1)) || '').trim() || 'Account ' + (accs.length + 1);
+    const name = (askText(w, 'A name for this account (e.g. Main, Second):', 'Account ' + (accs.length + 1)) || '').trim() || 'Account ' + (accs.length + 1);
     const acc = { id: 'a' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name.slice(0, 40), token };
     accs.push(acc);
     GM_setValue('accounts', accs);
@@ -207,7 +210,7 @@
       const v = sel.value;
       if (v === '+add') addAccountFlow(w);
       else if (v === '+rename' && cur) {
-        const n = (w.prompt('New name for "' + cur.name + '":', cur.name) || '').trim();
+        const n = (askText(w, 'New name for "' + cur.name + '":', cur.name) || '').trim();
         if (n) GM_setValue('accounts', getAccounts().map((x) => (x.id === cur.id ? { ...x, name: n.slice(0, 40) } : x)));
       } else if (v === '+remove' && cur) {
         if (w.confirm('Remove the account "' + cur.name + '" from this list? (The account itself is not touched.)')) {
@@ -516,6 +519,16 @@
   // ---------------------------------------------------------------
   // Viewer inside the NovelAI "🎨 Illustration" window
   // ---------------------------------------------------------------
+  // Where a page's security policy refuses <style> elements (the desktop app), the same rules are added another way.
+  function ensureCss(el) {
+    try {
+      if (el.sheet) return;
+      const d = el.ownerDocument;
+      const sh = new d.defaultView.CSSStyleSheet();
+      sh.replaceSync(el.textContent);
+      d.adoptedStyleSheets = [...d.adoptedStyleSheets, sh];
+    } catch (e) { /* keep the element */ }
+  }
   const css = document.createElement('style');
   css.textContent = `
     .nai-il-viewer{display:flex;flex-direction:column;gap:8px;font:13px sans-serif;color:inherit;width:100%}
@@ -740,6 +753,7 @@
       border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#fff}
   `;
   document.head.appendChild(css);
+  ensureCss(css);
 
   const viewers = new Set(); // viewer elements currently on the page
   const blobUrls = new Map(); // id -> object URL
@@ -3606,6 +3620,7 @@
     st.textContent = css.textContent + `
       .nai-il-lightbox{background:#000;cursor:default}`;
     d.head.appendChild(st);
+    ensureCss(st);
     entryCloseOverlay();
     openLightbox(null, id, null, v, win);
     try { win.focus(); } catch (e) { /* ignore */ }
