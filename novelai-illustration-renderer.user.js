@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.26.1
+// @version      4.26.2
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4299,9 +4299,9 @@
       const ctl = findCastControls();
       if (!ctl) throw new Error('The script\'s 🧩 Cast edit box was not found – keep the 🎨 Illustration panel open.');
       setNativeValue(ctl.input, JSON.stringify(obj));
-      await pause(700); // NovelAI saves the box first
+      await pause(700); // NovelAI saves the box first (the script also reads it from there by itself)
       ctl.button.click();
-      await pause(350);
+      await pause(900); // time for the script to take it before the next message replaces it
     });
     bridgeQueue = job.catch(() => {});
     return job;
@@ -4348,14 +4348,26 @@
     if (!q || !q.id || !Array.isArray(q.messages) || aiSeen.has(q.id)) return;
     aiSeen.add(q.id);
     if (aiSeen.size > 50) aiSeen.delete(aiSeen.values().next().value);
+    const t0 = Date.now();
+    const diag = { at: new Date().toLocaleTimeString(), steps: ['question seen (' + q.max_tokens + ' tokens max)'] };
+    const note = (text) => { diag.steps.push('+' + ((Date.now() - t0) / 1000).toFixed(1) + 's ' + text); GM_setValue('aiDiag', diag); };
+    GM_setValue('aiDiag', diag);
     try {
       await bridgeSend({ ai: { id: q.id, ack: true } }); // "I'm here" – the script waits for the answer now
-    } catch (e) { return; } // the script falls back to its own call
+      note('confirmation handed to the script');
+    } catch (e) { note('could not reach the script: ' + e.message); return; } // the script falls back to its own call
     let reply;
-    try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; }
-    catch (e) { reply = { ai: { id: q.id, error: String(e && e.message ? e.message : e) } }; }
-    try { await bridgeSend(reply); } catch (e) { /* the script gives up after its timeout */ }
+    try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; note('NovelAI answered (' + reply.ai.text.length + ' characters)'); }
+    catch (e) { reply = { ai: { id: q.id, error: String(e && e.message ? e.message : e) } }; note('NovelAI call failed: ' + reply.ai.error); }
+    try { await bridgeSend(reply); note('answer handed to the script'); } catch (e) { note('could not hand the answer over: ' + e.message); }
   }
+  GM_registerMenuCommand('Direct AI: what happened last time', () => {
+    const d = GM_getValue('aiDiag', null);
+    const ver = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '';
+    alert(d ? 'Renderer ' + ver + ' – last direct AI question (' + d.at + '):\n\n' + d.steps.join('\n')
+      : 'Renderer ' + ver + ': no direct AI question has reached the renderer yet.\n\n' +
+        'The script\'s question is a hidden line in the 🎨 Illustration panel under the story – keep that panel open, and use script 3.4 or newer.');
+  });
 
   const SKIP_SCAN = '.ProseMirror, [contenteditable="true"], .nai-il-viewer, .nai-il-lightbox, textarea, script, style';
   function scan() {

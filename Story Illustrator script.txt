@@ -511,7 +511,7 @@ async function showAiLine(text: string) {
 }
 function aiAnswer(a: any) {
   const w = a && aiWaiting[String(a.id)];
-  if (!w) return;
+  if (!w) { if (a && !a.ack) directNote = 'the renderer\'s answer arrived after the step had ended'; return; }
   if (a.ack) w.ack();
   else if (typeof a.error === 'string') w.fail(a.error);
   else w.done(String(a.text || ''));
@@ -548,6 +548,20 @@ async function directGenerate(msgs: any[], params: any): Promise<string | null> 
     done: (t) => { acked = true; onAck(); finish({ text: t }); },
     fail: (m) => { acked = true; onAck(); finish({ error: m }); },
   };
+  // The answer is also looked for in the 🧩 Cast edit box's storage every moment: NovelAI may hold back the
+  // "Apply cast edit" button's action until the running action (this one) has finished.
+  let watching = true;
+  (async () => {
+    while (watching) {
+      await new Promise((r) => setTimeout(r, 250));
+      try {
+        const raw = String((await api.v1.storage.getOrDefault('il-castIn', '')) || '').trim();
+        if (!raw.startsWith('{"ai"')) continue;
+        const r = JSON.parse(raw);
+        if (r && r.ai && String(r.ai.id) === id) { await api.v1.storage.set('il-castIn', ''); aiAnswer(r.ai); }
+      } catch (_) { /* not ours, or half-written */ }
+    }
+  })();
   try {
     await showAiLine(AI_MARK + ' b64:' + toBase64(JSON.stringify({
       id,
@@ -562,6 +576,7 @@ async function directGenerate(msgs: any[], params: any): Promise<string | null> 
     if (r.error !== undefined || !String(r.text || '').trim()) throw new Error('direct AI call: ' + (r.error || 'empty answer'));
     return String(r.text).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   } finally {
+    watching = false;
     delete aiWaiting[id];
     await showAiLine('');
   }
@@ -1869,7 +1884,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.4.1';
+const SCRIPT_VERSION = '3.4.2';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
