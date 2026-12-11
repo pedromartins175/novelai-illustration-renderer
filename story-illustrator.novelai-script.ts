@@ -88,6 +88,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-fixTurn': true,
   'il-aiThink': false,
   'il-oneCall': true, // detect the scene and plan the picture in ONE AI call
+  'il-framing': 'auto', // 🎥 how close the camera is: 'auto' (the AI picks, varied) or one fixed framing
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -875,6 +876,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const hero = await protagonist();
   const heroIndex = hero ? names.findIndex((nm) => nm.toLowerCase() === hero.toLowerCase()) : -1;
   const light = String(await setting('il-plan')) === 'light'; // 🪶 a shorter plan: about half the AI tokens
+  const cam = await cameraAsk();
   // 🎯 The player's last turn was aimed at someone ("> You punch Bram.") – that is the interaction, if it is in this passage.
   let hint: TurnHint | null = null;
   try { hint = JSON.parse(String((await setting('il-turnHint')) || '') || 'null'); } catch (e) { hint = null; }
@@ -911,6 +913,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     (light ? '' :
     'STEP ' + (forcedMoment ? '1' : '3') + ' – Be the film director: picture the key moment as one frame and describe the ' +
     'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n') +
+    cam.guide +
     'Every ' + (light ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n\n' +
     'Answer in EXACTLY this format, nothing else:\n' +
@@ -920,8 +923,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     (light ? '' :
     'Shot: <2-3 plain sentences like a film director: camera position and framing, where each character is ' +
     '(left / center / right, near / far), what each one is doing, the light and the mood>\n') +
-    'Camera: <tags: ONE framing (close-up, portrait, upper body, cowboy shot, full body, wide shot) plus angle or effect ' +
-    'tags if they help (from side, from above, from below, from behind, dutch angle, dynamic angle, motion lines, depth of field)>\n' +
+    cam.line +
     'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
     'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
     'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
@@ -1034,7 +1036,8 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   if (scene !== null) await api.v1.storage.set('il-scene', baseOnly(scene, names));
   // 🎬 the director's shot (shown in the panel) + camera tags + one-sentence composition for the Base Prompt
   await api.v1.storage.set('il-shot', shot || '');
-  await api.v1.storage.set('il-camera', camera || '');
+  camera = await settleCamera(camera || '');
+  await api.v1.storage.set('il-camera', camera);
   await api.v1.storage.set('il-composition', composition || '');
   for (let k = 0; k < cast.length; k++) {
     const { m, i } = cast[k];
@@ -1775,7 +1778,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.2.0';
+const SCRIPT_VERSION = '3.3.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2749,6 +2752,51 @@ async function detectAndBuild(story: string) {
   await buildPrompt(story); // actions and scene details still follow the story
 }
 
+// 🎥 Framing: how close the camera is. Left alone, the AI settles on "cowboy shot" for nearly everything, so it gets
+// rules for choosing by what the moment shows, is told what the last pictures used, and can be fixed by a setting.
+const FRAMINGS = ['close-up', 'portrait', 'upper body', 'cowboy shot', 'full body', 'wide shot'];
+const framingOf = (tags: string): string => {
+  const t = ' ' + String(tags || '').toLowerCase().replace(/_/g, ' ') + ' ';
+  return FRAMINGS.find((f) => t.includes(f)) || '';
+};
+async function cameraAsk(): Promise<{ line: string; guide: string }> {
+  const angles = 'plus angle or effect tags if they help (from side, from above, from below, from behind, dutch angle, dynamic angle, motion lines, depth of field)';
+  const fixed = String((await setting('il-framing')) || 'auto');
+  if (FRAMINGS.includes(fixed)) {
+    return { line: 'Camera: <tags: ' + fixed + ' (always this framing), ' + angles + '>\n', guide: '' };
+  }
+  let recent: string[] = [];
+  try { const v: any = await api.v1.storage.getOrDefault('il-framingLog', []); if (Array.isArray(v)) recent = v.filter(Boolean); } catch (_) { /* none */ }
+  const guide =
+    'Choose the FRAMING by what the key moment shows – do not default to one framing:\n' +
+    '- close-up or portrait: an emotion on a face, a whisper, a kiss, tears, a look, a small object in the hands.\n' +
+    '- upper body: two people talking, a gesture, something handed over.\n' +
+    '- cowboy shot: a standing pose where the hands or hips matter (drawing a weapon, hands on hips).\n' +
+    '- full body: movement and action – a fight, a jump, running, falling, entering, a whole pose or outfit.\n' +
+    '- wide shot: a new or impressive place, three or more characters, distance between characters, travel.\n' +
+    (recent.length ? 'The last pictures used: ' + recent.join(', ') + '. ' +
+      (recent.length >= 2 && recent[0] === recent[1] ? 'Pick a DIFFERENT framing than "' + recent[0] + '" this time, unless only that one can show the moment.\n'
+        : 'Prefer a different framing than the last one when two would work.\n') : '');
+  return { line: 'Camera: <tags: ONE framing (close-up, portrait, upper body, cowboy shot, full body or wide shot – chosen by the rules above) ' + angles + '>\n', guide };
+}
+// Applies a fixed framing and remembers what was used (newest first).
+async function settleCamera(camera: string): Promise<string> {
+  const fixed = String((await setting('il-framing')) || 'auto');
+  let tags = camera;
+  if (FRAMINGS.includes(fixed)) {
+    const rest = tags.split(',').map((t) => t.trim()).filter((t) => t && !FRAMINGS.includes(t.toLowerCase().replace(/_/g, ' ')));
+    tags = [fixed, ...rest].join(', ');
+  }
+  const used = framingOf(tags);
+  if (used) {
+    try {
+      const v: any = await api.v1.storage.getOrDefault('il-framingLog', []);
+      await api.v1.storage.set('il-framingLog', [used, ...(Array.isArray(v) ? v : [])].slice(0, 3));
+    } catch (_) { /* not saved */ }
+  }
+  return tags;
+}
+
 // 🔗 One AI call instead of two: where the scene is, who is in it, and the plan of the picture.
 // The answer's detection part fills the character slots; its plan part is then renumbered to those slots.
 async function detectAndPlan(story: string) {
@@ -2756,6 +2804,7 @@ async function detectAndPlan(story: string) {
   const lore = await listLoreCharacters();
   loreChars = lore;
   const light = String(await setting('il-plan')) === 'light';
+  const cam = await cameraAsk();
   const hero = await protagonist();
   await status('Reading the scene: where it is, who is in it and what they are doing…');
   const q = await detectQuestion(story, lore, max);
@@ -2789,6 +2838,7 @@ async function detectAndPlan(story: string) {
         'talking now, the fight is over).\n' +
         'STEP 3 – Be the film director: picture the key moment as one frame and describe the ' +
         'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n') +
+    cam.guide +
     'Every ' + (light ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n' +
     'Looks and outfits belong ONLY in the Present / New lines – never repeat them in the other lines.\n\n' +
@@ -2799,8 +2849,7 @@ async function detectAndPlan(story: string) {
       'Key: <number of the chosen beat> – <why, max 10 words>\n' +
       'Shot: <2-3 plain sentences like a film director: camera position and framing, where each character is ' +
       '(left / center / right, near / far), what each one is doing, the light and the mood>\n') +
-    'Camera: <tags: ONE framing (close-up, portrait, upper body, cowboy shot, full body, wide shot) plus angle or effect ' +
-    'tags if they help (from side, from above, from below, from behind, dutch angle, dynamic angle, motion lines, depth of field)>\n' +
+    cam.line +
     'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
     'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
     'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
@@ -3431,6 +3480,20 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
     options: [['panel', 'Bottom of the page (under the story)'], ['window', 'Floating window']],
     open: false,
   },
+  framing: {
+    key: 'il-framing',
+    title: 'Camera framing',
+    options: [
+      ['auto', 'Automatic – the AI picks by the moment and varies it'],
+      ['close-up', 'Always close-up (face)'],
+      ['portrait', 'Always portrait (head and shoulders)'],
+      ['upper body', 'Always upper body'],
+      ['cowboy shot', 'Always cowboy shot (head to thighs)'],
+      ['full body', 'Always full body'],
+      ['wide shot', 'Always wide shot (the place and everyone in it)'],
+    ],
+    open: false,
+  },
   plan: {
     key: 'il-plan',
     title: 'Scene plan',
@@ -3558,6 +3621,7 @@ function buildPanelContent(): any[] {
   heading('Display & automation'),
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
+  ...dropdownParts('framing'),
   ...dropdownParts('plan'),
   ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls', 'il-oneCall'),
   note('Each picture spends part of the script’s AI tokens (2,048 every 4 minutes, shared by all steps). ' +
