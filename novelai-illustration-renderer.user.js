@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.41.0
+// @version      4.42.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -3316,10 +3316,43 @@
   // Go back, replay, edit the text, redraw or pick another version of the picture.
   // ---------------------------------------------------------------
   const SCENES_LIMIT = 200;
+  // Which story is open. The address of the page says so when it carries the story's id. Otherwise the story is
+  // recognised by its text – not by its first lines alone (NovelAI does not always keep the top of a long story on the
+  // page, and then every new paragraph looked like "another story": the new text was dropped and maps went missing),
+  // but by a few passages taken from all over it, which are refreshed as the story grows and kept between visits.
+  const keyMem = { key: null, text: null, anchors: [], savedAt: 0 };
+  function storyAnchors(sq) {
+    if (sq.length < 90) return sq ? [sq] : [];
+    const out = [];
+    for (const f of [0.08, 0.3, 0.52, 0.74, 0.93]) { const i = Math.max(0, Math.min(sq.length - 64, Math.floor(sq.length * f))); out.push(sq.slice(i, i + 64)); }
+    return out;
+  }
   function storyKey() {
     try { const id = new URLSearchParams(location.search).get('id'); if (id) return 'id:' + id; } catch (e) { /* ignore */ }
     const t = storyText();
-    return t ? 'st:' + hashStr(squash(t).slice(0, 200)) : null;
+    if (!t) return keyMem.key;
+    if (t === keyMem.text && keyMem.key) return keyMem.key;
+    const sq = squash(t);
+    const same = (list) => list.some((a) => a && sq.includes(a));
+    let key = keyMem.key && same(keyMem.anchors) ? keyMem.key : null;
+    let saved = null;
+    if (!key) { // not the story of a moment ago: one we have seen before, or a new one
+      saved = GM_getValue('storyKeys', []);
+      if (!Array.isArray(saved)) saved = [];
+      const hit = saved.find((x) => x && Array.isArray(x.a) && same(x.a));
+      key = hit ? hit.k : 'st:' + hashStr(sq.slice(0, 200));
+    }
+    const fresh = key !== keyMem.key;
+    keyMem.key = key;
+    keyMem.text = t;
+    keyMem.anchors = storyAnchors(sq);
+    if (fresh || Date.now() - keyMem.savedAt > 30000) { // remember the story for the next visit
+      keyMem.savedAt = Date.now();
+      const list = (saved || GM_getValue('storyKeys', []) || []).filter((x) => x && x.k !== key);
+      list.unshift({ k: key, a: keyMem.anchors });
+      GM_setValue('storyKeys', list.slice(0, 15));
+    }
+    return key;
   }
   const scenesSlot = (k) => 'scenes:' + k;
   const scenesCache = { k: null, list: null, at: 0 }; // in memory, like the history

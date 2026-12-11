@@ -818,7 +818,7 @@ async function applyCastEdit() {
       return;
     }
     // 🗺 A place made on the map → a Lorebook entry (written by the Lorebook Builder when it is installed)
-    if (req.lore) {
+    if (req.lore && typeof req.lore === 'object') { // (a number here is the character card's "add to lorebook", handled further down)
       await loreFromMap(req.lore);
       return;
     }
@@ -1966,7 +1966,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.17.0';
+const SCRIPT_VERSION = '3.18.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
