@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.37.0
+// @version      4.38.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4220,7 +4220,8 @@
   // Things kept with the map besides its places: how it is drawn, the town's description, a painted background.
   function mapMeta() {
     const rec = mapRec(mapStore());
-    return { id: rec ? rec.id : 'new', look: (rec && rec.look) || 'tiles', desc: (rec && rec.desc) || '', bg: (rec && rec.bg) || '' };
+    return { id: rec ? rec.id : 'new', look: (rec && rec.look) || 'tiles', desc: (rec && rec.desc) || '', bg: (rec && rec.bg) || '',
+      theme: rec && MAP_THEMES[rec.theme] ? rec.theme : 'village' };
   }
   function setMapMeta(change) {
     const st = mapStore();
@@ -4244,12 +4245,13 @@
   // ---------------------------------------------------------------
   const MAP_LW = 480; // the drawing is this many pixels wide, whatever the size on screen
   const MAP_KINDS = [
-    ['plaza', /plaza|square|well\b|fountain|cent(er|re)\b/i], ['market', /market|bazaar|stalls?\b/i],
-    ['yard', /training|yard|arena|barracks|practice|dojo/i], ['forest', /forest|\bwoods\b|grove|jungle|thicket/i],
+    ['plaza', /plaza|square|well\b|fountain|cent(er|re)\b|courtyard|bonfire/i], ['market', /market|bazaar|stalls?\b/i],
+    ['yard', /training|yard|arena|barracks|practice|dojo|court\b|volleyball|playground|stadium|parking/i], ['forest', /forest|\bwoods\b|grove|jungle|thicket|\bpark\b|bamboo/i],
     ['water', /lake|pond|river|\bsea\b|beach|ocean|swamp|dock|harbou?r|\bport\b|spring/i], ['farm', /farm|field|orchard|ranch|garden|vineyard/i],
-    ['cave', /cave|\bmine\b|dungeon|cavern|lair|crypt|ruins?\b/i], ['camp', /camp|hideout|tents?\b/i], ['tower', /tower|lighthouse|spire/i],
-    ['hall', /castle|palace|temple|church|shrine|cathedral|guild|hall\b|academy|school|library|manor|mansion|\bkeep\b|fort|hospital|office/i],
-    ['smith', /smith|forge/i], ['tavern', /tavern|\binn\b|\bbar\b|\bpub\b/i], ['shop', /shop|store|merchant|apothecary|bakery|butcher|tailor/i],
+    ['cave', /cave|\bmine\b|dungeon|cavern|lair|crypt|ruins?\b/i], ['camp', /camp|hideout|tents?\b/i], ['tower', /tower|lighthouse|spire|pagoda|skyscraper|high-?rise/i],
+    ['hall', /castle|palace|temple|church|shrine|cathedral|guild|hall\b|academy|school|library|manor|mansion|\bkeep\b|fort|hospital|office|station|department|mall|museum|theat(er|re)|cinema|hotel|onsen|bathhouse/i],
+    ['smith', /smith|forge|garage|workshop|mechanic/i], ['tavern', /tavern|\binn\b|\bbar\b|\bpub\b|caf[eé]|restaurant|tea ?house|izakaya|ramen|diner/i],
+    ['shop', /shop|store|merchant|apothecary|bakery|butcher|tailor|boutique|pharmacy|arcade|kiosk|salon/i],
     ['house', /house|home|cottage|hut|cabin|residence/i],
   ];
   const MAP_KIND_NAMES = { house: 'House', hall: 'Hall / temple / castle', smith: 'Blacksmith', tavern: 'Tavern / inn', shop: 'Shop', market: 'Market',
@@ -4263,14 +4265,18 @@
     [/\bgreen\b|emerald|moss/i, '#4f8a3a'], [/orange|terracotta|clay/i, '#cf6b2e'], [/yellow|gold(en)?\b|straw|thatch/i, '#c9a53a'],
     [/white|marble|pale/i, '#d9d9d9'], [/\bgr[ae]y\b|slate|silver/i, '#8d9299'], [/black|dark|charred/i, '#3b3b44'], [/brown|wooden|timber/i, '#8a5a3c'], [/pink|rose\b/i, '#c9708f']];
   // Looks taken from the words of the name and the description.
-  function mapStyleOf(t) {
+  function mapStyleOf(t, th) {
     const text = (t.n || '') + ' ' + (t.d || '');
     const kind = mapKindOf(t);
     const word = MAP_WORD_COLORS.find(([re]) => re.test(t.d || ''));
-    const roof = word ? word[1] : kind === 'hall' ? '#d9d9d9' : t.c || '#cf6b2e';
+    const build = th ? th.build : 'cottage';
+    // each preset has its own usual roof; a colour word in the description always wins
+    const usual = build === 'japanese' ? (kind === 'hall' ? '#2f3f4f' : '#3d4656') : build === 'hut' ? '#c9a53a'
+      : build === 'cottage' && kind === 'hall' ? '#d9d9d9' : t.c || '#cf6b2e';
+    const roof = word ? word[1] : usual;
     const wall = /stone|marble|granite|rock/i.test(text) || kind === 'hall' || kind === 'tower' ? 'stone'
       : /brick/i.test(text) || kind === 'tavern' ? 'brick' : /wood|timber|log|plank/i.test(text) || kind === 'smith' ? 'wood' : 'plaster';
-    return { kind, roof, wall };
+    return { kind, roof, wall, text };
   }
   function shadeHex(hex, f) {
     const n = parseInt(String(hex).replace('#', ''), 16) || 0;
@@ -4284,13 +4290,56 @@
   }
   const MAP_WALLS = { stone: ['#b9bcc2', '#9a9da4'], brick: ['#a8573f', '#8a4432'], wood: ['#a9713c', '#8a5a2e'], plaster: ['#e2c9a4', '#c9ad86'] };
 
-  function mapDrawTree(g, x, y, s) {
+  // ---- 🎨 presets: the same places, another world. A preset sets the ground, the roads, the plants and how buildings look. ----
+  const MAP_THEMES = {
+    village: { name: '🌳 Grassy village', ground: ['#5aa63c', '#63b244', '#4f9835'], road: 'cobble', rw: 12, build: 'cottage', trees: ['oak'], ring: true,
+      eg: 'a small town with a town hall in the north, a plaza with a well in the middle, a market to the west, a blacksmith to the east, a training yard in the south',
+      paint: 'fantasy village, green grass, cobblestone paths, cottage rooftops, trees' },
+    city: { name: '🏙 Modern city', ground: ['#a9adb3', '#b3b7bd', '#9ea2a8'], road: 'asphalt', rw: 16, build: 'modern', trees: ['street'], ring: false,
+      eg: 'a city block with an office tower in the north, a park in the middle, apartments to the west, a cafe and a garage to the east, a sports court in the south',
+      paint: 'modern city, asphalt roads, crosswalks, flat rooftops, office buildings, parked cars, street trees' },
+    shopping: { name: '🛍 Shopping district', ground: ['#dccfb6', '#e5d9c2', '#d0c3a8'], road: 'paving', rw: 14, build: 'store', trees: ['planter'], ring: false,
+      eg: 'a shopping street with a department store in the north, a fountain plaza in the middle, a bakery and a clothes shop to the west, a cafe and a bookstore to the east',
+      paint: 'shopping district, pedestrian street, storefronts with awnings, paved plaza, fountain, benches, planters' },
+    beach: { name: '🏖 Beach', ground: ['#ecd9a0', '#f4e4b4', '#e0cb8c'], road: 'boardwalk', rw: 12, build: 'hut', trees: ['palm'], ring: false, sea: true,
+      eg: 'a beach with a surf shop in the north, a beach bar to the west, a lifeguard tower to the east, a volleyball yard and a bonfire plaza near the water',
+      paint: 'tropical beach, sand, turquoise ocean, waves, palm trees, wooden huts, boardwalk, parasols' },
+    japan: { name: '⛩ Japanese village', ground: ['#6aa64c', '#74b056', '#5f9842'], road: 'gravel', rw: 12, build: 'japanese', trees: ['sakura', 'pine', 'sakura'], ring: true,
+      eg: 'a japanese village with a shrine in the north, a courtyard with a well in the middle, a tea house to the west, a dojo yard to the east, a koi pond in the south',
+      paint: 'traditional japanese village, tiled curved roofs, torii gate, cherry blossom trees, stone paths, koi pond, lanterns' },
+  };
+  const mapThemeOf = (key) => MAP_THEMES[key] || MAP_THEMES.village;
+
+  function mapDrawTree(g, x, y, s, type) {
     s = s || 1;
     g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.ellipse(x + 1, y + 1, 7 * s, 3 * s, 0, 0, 7); g.fill();
-    g.fillStyle = '#6b4423'; g.fillRect(Math.round(x - 1.5 * s), Math.round(y - 5 * s), Math.round(3 * s), Math.round(6 * s));
-    g.fillStyle = '#2c6e27'; g.beginPath(); g.arc(x, y - 11 * s, 8 * s, 0, 7); g.fill();
-    g.fillStyle = '#3d8f33'; g.beginPath(); g.arc(x - 1 * s, y - 12.5 * s, 6 * s, 0, 7); g.fill();
-    g.fillStyle = '#5ab446'; g.beginPath(); g.arc(x - 2.5 * s, y - 14 * s, 3 * s, 0, 7); g.fill();
+    if (type === 'palm') {
+      g.strokeStyle = '#8a6a3a'; g.lineWidth = Math.max(2, 2.4 * s); g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 3 * s, y - 8 * s, x + 1 * s, y - 15 * s); g.stroke();
+      const tx = x + 1 * s, ty = y - 15 * s;
+      for (const [dx, dy, c] of [[-9, 2, '#2f8a3a'], [9, 2, '#2f8a3a'], [-7, -5, '#3da548'], [7, -5, '#3da548'], [0, -8, '#55bf55'], [-3, 5, '#2a7a33'], [4, 5, '#2a7a33']]) {
+        g.strokeStyle = c; g.lineWidth = Math.max(2, 2.6 * s); g.beginPath(); g.moveTo(tx, ty); g.quadraticCurveTo(tx + dx * 0.5 * s, ty + (dy - 4) * 0.6 * s, tx + dx * s, ty + dy * s); g.stroke();
+      }
+      g.fillStyle = '#6b4a22'; g.beginPath(); g.arc(tx, ty + 1, 1.6 * s, 0, 7); g.fill();
+      return;
+    }
+    if (type === 'pine') {
+      g.fillStyle = '#5a3a1e'; g.fillRect(Math.round(x - 1 * s), Math.round(y - 4 * s), Math.round(2 * s), Math.round(5 * s));
+      for (const [k, c] of [[0, '#1f5a2c'], [1, '#27703a'], [2, '#318646']]) { const yy = y - (4 + k * 5) * s, w = (8 - k * 2) * s;
+        g.fillStyle = c; g.beginPath(); g.moveTo(x - w, yy); g.lineTo(x, yy - 8 * s); g.lineTo(x + w, yy); g.closePath(); g.fill(); }
+      return;
+    }
+    if (type === 'street' || type === 'planter') {
+      g.fillStyle = type === 'planter' ? '#b0744a' : '#6f757c'; g.fillRect(Math.round(x - 4 * s), Math.round(y - 3 * s), Math.round(8 * s), Math.round(5 * s));
+      g.fillStyle = '#5a3a1e'; g.fillRect(Math.round(x - 1), Math.round(y - 8 * s), 2, Math.round(6 * s));
+      g.fillStyle = '#2f7a34'; g.beginPath(); g.arc(x, y - 11 * s, 6 * s, 0, 7); g.fill();
+      g.fillStyle = '#49a04a'; g.beginPath(); g.arc(x - 1 * s, y - 12 * s, 4 * s, 0, 7); g.fill();
+      return;
+    }
+    const sak = type === 'sakura';
+    g.fillStyle = sak ? '#5a3a2a' : '#6b4423'; g.fillRect(Math.round(x - 1.5 * s), Math.round(y - 5 * s), Math.round(3 * s), Math.round(6 * s));
+    g.fillStyle = sak ? '#d9789c' : '#2c6e27'; g.beginPath(); g.arc(x, y - 11 * s, 8 * s, 0, 7); g.fill();
+    g.fillStyle = sak ? '#f0a3bf' : '#3d8f33'; g.beginPath(); g.arc(x - 1 * s, y - 12.5 * s, 6 * s, 0, 7); g.fill();
+    g.fillStyle = sak ? '#ffd3e2' : '#5ab446'; g.beginPath(); g.arc(x - 2.5 * s, y - 14 * s, 3 * s, 0, 7); g.fill();
   }
   function mapDrawBush(g, x, y) {
     g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(x, y + 2, 5, 2, 0, 0, 7); g.fill();
@@ -4306,6 +4355,35 @@
       g.fillRect(x + Math.floor(rnd() * Math.max(1, w - 2)), y + Math.floor(rnd() * Math.max(1, h - 1)), 3, 2);
     }
   }
+  // A stretch of road in the preset's material.
+  function mapRoad(g, r, rnd, kind) {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const along = w >= h; // runs left-right
+    if (kind === 'asphalt') {
+      g.fillStyle = '#4b4e56'; g.fillRect(x, y, w, h);
+      for (let i = 0; i < (w * h) / 60; i++) { g.fillStyle = rnd() < 0.5 ? '#555962' : '#42454c'; g.fillRect(x + Math.floor(rnd() * w), y + Math.floor(rnd() * h), 2, 1); }
+      g.fillStyle = '#e9e4c8';
+      if (along) for (let i = x + 4; i < x + w - 6; i += 12) g.fillRect(i, y + Math.floor(h / 2), 6, 1);
+      else for (let j = y + 4; j < y + h - 6; j += 12) g.fillRect(x + Math.floor(w / 2), j, 1, 6);
+    } else if (kind === 'paving') {
+      g.fillStyle = '#c98a66'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#b3744f';
+      for (let j = y; j < y + h; j += 4) g.fillRect(x, j, w, 1);
+      for (let j = y, k = 0; j < y + h; j += 4, k++) for (let i = x + (k % 2 ? 4 : 0); i < x + w; i += 8) g.fillRect(i, j, 1, 4);
+    } else if (kind === 'boardwalk') {
+      g.fillStyle = '#c29a62'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#9c7743';
+      if (along) for (let i = x + 3; i < x + w; i += 4) g.fillRect(i, y, 1, h); else for (let j = y + 3; j < y + h; j += 4) g.fillRect(x, j, w, 1);
+      g.fillStyle = '#dcb984'; if (along) g.fillRect(x, y, w, 1); else g.fillRect(x, y, 1, h);
+    } else if (kind === 'gravel') {
+      g.fillStyle = '#d3ccba'; g.fillRect(x, y, w, h);
+      for (let i = 0; i < (w * h) / 16; i++) { g.fillStyle = rnd() < 0.5 ? '#bfb8a4' : '#e3dccb'; g.fillRect(x + Math.floor(rnd() * w), y + Math.floor(rnd() * h), 1, 1); }
+      g.fillStyle = '#9a9488';
+      if (along) for (let i = x + 5; i < x + w - 5; i += 11) g.fillRect(i, y + Math.floor(h / 2) - 2, 6, 4);
+      else for (let j = y + 5; j < y + h - 5; j += 11) g.fillRect(x + Math.floor(w / 2) - 2, j, 4, 6);
+    } else mapCobble(g, x, y, w, h, rnd, false);
+  }
+  const MAP_ROAD_EDGE = { cobble: '#6f7a5c', asphalt: '#d9dbdf', paving: '#8f5f42', boardwalk: '#8a6a3c', gravel: '#8f8a78' };
   function mapSand(g, x, y, w, h, rnd) {
     g.fillStyle = '#c9b46a'; g.fillRect(x - 1, y - 1, w + 2, h + 2);
     g.fillStyle = '#e8d690'; g.fillRect(x, y, w, h);
@@ -4369,13 +4447,120 @@
     g.strokeStyle = 'rgba(30,20,10,.75)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     return { x: cx, y: by + bh };
   }
+  // 🏙 flat roof, rows of glass
+  function mapDrawModern(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 6), bh = Math.round(r.h * (big ? 0.88 : 0.74));
+    const bx = Math.round(r.x + 3), by = Math.round(r.y + r.h - bh - r.h * 0.06);
+    const roofH = Math.round(bh * (big ? 0.3 : 0.4)), wy = by + roofH, wallH = bh - roofH;
+    const cx = Math.round(bx + bw / 2);
+    g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(bx + 4, by + bh - 1, bw, 5);
+    g.fillStyle = '#c9ccd2'; g.fillRect(bx, by, bw, roofH); // roof slab
+    g.fillStyle = '#e4e6ea'; g.fillRect(bx + 2, by + 2, bw - 4, roofH - 4);
+    g.fillStyle = '#9da1a8'; g.fillRect(bx + 5, by + 4, 8, 6); g.fillRect(bx + bw - 14, by + roofH - 10, 9, 5); // roof units
+    g.fillStyle = '#7fb6d9'; g.fillRect(cx - 5, by + 4, 10, Math.max(3, roofH - 10)); // skylight
+    g.fillStyle = st.roof; g.fillRect(bx, wy - 2, bw, 3); // coloured band
+    g.fillStyle = st.wall === 'brick' ? '#a8573f' : '#eef0f3'; g.fillRect(bx, wy + 1, bw, wallH - 1);
+    const rows = Math.max(1, Math.floor((wallH - 12) / 9));
+    for (let k = 0; k < rows; k++) for (let xx = bx + 4; xx + 7 <= bx + bw - 3; xx += 10) {
+      g.fillStyle = rnd() < 0.25 ? '#ffe9a0' : '#6aa7d6'; g.fillRect(xx, wy + 4 + k * 9, 7, 6); g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(xx, wy + 4 + k * 9, 7, 1);
+    }
+    const dw = big ? 14 : 10, dh = 10;
+    g.fillStyle = '#2f3a4a'; g.fillRect(cx - dw / 2 - 1, wy + wallH - dh - 1, dw + 2, dh + 1);
+    g.fillStyle = '#9fd0ee'; g.fillRect(cx - dw / 2, wy + wallH - dh, dw / 2 - 1, dh); g.fillRect(cx + 1, wy + wallH - dh, dw / 2 - 1, dh);
+    if (st.kind === 'smith') { g.fillStyle = '#6f757c'; g.fillRect(bx + 4, wy + wallH - 12, 16, 12); g.fillStyle = '#8d939a'; for (let j = wy + wallH - 11; j < wy + wallH; j += 3) g.fillRect(bx + 4, j, 16, 1); }
+    if (st.kind === 'tavern' || st.kind === 'shop') { g.fillStyle = '#1d2230'; g.fillRect(cx - 14, wy + 2, 28, 7); g.fillStyle = st.kind === 'tavern' ? '#ff6ad5' : '#ffe36e'; g.fillRect(cx - 12, wy + 4, 24, 3); }
+    g.strokeStyle = 'rgba(20,24,34,.8)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: cx, y: by + bh };
+  }
+  // 🛍 a shop front: big window, striped awning, sign on the roof edge
+  function mapDrawStore(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 4), bh = Math.round(r.h * (big ? 0.84 : 0.72));
+    const bx = Math.round(r.x + 2), by = Math.round(r.y + r.h - bh - r.h * 0.07);
+    const roofH = Math.round(bh * 0.38), wy = by + roofH, wallH = bh - roofH;
+    const cx = Math.round(bx + bw / 2);
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
+    g.fillStyle = '#d8d2c6'; g.fillRect(bx, by, bw, roofH); g.fillStyle = '#ebe6dc'; g.fillRect(bx + 2, by + 2, bw - 4, roofH - 5);
+    g.fillStyle = shadeHex(st.roof, -0.35); g.fillRect(bx + 3, by + roofH - 9, bw - 6, 8); // sign board
+    g.fillStyle = '#fff6d8'; g.fillRect(bx + 7, by + roofH - 6, Math.max(6, bw - 14), 2);
+    g.fillStyle = st.wall === 'brick' ? '#b5654a' : '#f3ead9'; g.fillRect(bx, wy, bw, wallH);
+    const aw = 6; // awning
+    for (let xx = bx - 1, k = 0; xx < bx + bw + 1; xx += 4, k++) { g.fillStyle = k % 2 ? '#ffffff' : st.roof; g.fillRect(xx, wy, Math.min(4, bx + bw + 1 - xx), aw); }
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(bx, wy + aw, bw, 1);
+    const dh = Math.max(8, wallH - aw - 2), top = wy + wallH - dh;
+    g.fillStyle = '#4a3a2a'; g.fillRect(bx + 3, top, bw - 6, dh);
+    g.fillStyle = '#a8d8f0'; g.fillRect(bx + 4, top + 1, Math.round((bw - 8) * 0.55), dh - 3); // display window
+    const goods = ['#e0564a', '#f0b23e', '#5aa0e0', '#7ac06a'];
+    for (let k = 0; k < 4; k++) { g.fillStyle = goods[Math.floor(rnd() * 4)]; g.fillRect(bx + 6 + k * 6, top + dh - 7, 4, 4); }
+    const dx = bx + 5 + Math.round((bw - 8) * 0.55) + 2, dw = Math.max(6, bx + bw - 4 - dx);
+    g.fillStyle = '#7a5232'; g.fillRect(dx, top + 1, dw, dh - 1); g.fillStyle = '#c8e6f5'; g.fillRect(dx + 1, top + 2, dw - 2, Math.round(dh / 2));
+    if (big) { g.fillStyle = '#d8d2c6'; g.fillRect(bx + 6, by - 8, bw - 12, 8); for (let xx = bx + 9; xx + 5 < bx + bw - 8; xx += 9) { g.fillStyle = '#6aa7d6'; g.fillRect(xx, by - 6, 6, 4); } }
+    g.strokeStyle = 'rgba(40,30,20,.75)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: Math.round(dx + dw / 2), y: by + bh };
+  }
+  // 🏖 a hut on short stilts with a thatched roof
+  function mapDrawHut(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w * (big ? 0.92 : 0.8)), bh = Math.round(r.h * 0.66);
+    const bx = Math.round(r.x + (r.w - bw) / 2), by = Math.round(r.y + r.h - bh - r.h * 0.1);
+    const roofH = Math.round(bh * 0.55), wy = by + roofH, wallH = bh - roofH;
+    const cx = Math.round(bx + bw / 2);
+    g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(bx + 3, by + bh + 2, bw, 3);
+    g.fillStyle = '#7a5a34'; for (const px of [bx + 3, bx + bw - 5, cx - 1]) g.fillRect(px, wy + wallH - 1, 2, 5); // stilts
+    g.fillStyle = st.wall === 'plaster' ? '#f4efe2' : '#c79a62'; g.fillRect(bx + 3, wy, bw - 6, wallH);
+    g.fillStyle = 'rgba(120,90,50,.45)'; for (let xx = bx + 7; xx < bx + bw - 4; xx += 5) g.fillRect(xx, wy, 1, wallH);
+    g.fillStyle = '#3a2a1a'; g.fillRect(cx - 4, wy + wallH - Math.min(11, wallH - 1), 8, Math.min(11, wallH - 1));
+    g.fillStyle = '#6fc3e6'; if (bw > 40) { g.fillRect(bx + 8, wy + 3, 7, 6); g.fillRect(bx + bw - 15, wy + 3, 7, 6); }
+    g.fillStyle = st.roof; g.beginPath(); g.moveTo(bx - 3, wy + 2); g.lineTo(bx + bw * 0.22, by); g.lineTo(bx + bw * 0.78, by); g.lineTo(bx + bw + 3, wy + 2); g.closePath(); g.fill();
+    g.strokeStyle = shadeHex(st.roof, -0.3); g.lineWidth = 1;
+    for (let xx = bx; xx < bx + bw; xx += 4) { g.beginPath(); g.moveTo(xx + 0.5, wy + 2); g.lineTo(cx + (xx - cx) * 0.56, by + 1); g.stroke(); }
+    g.fillStyle = shadeHex(st.roof, -0.45); g.fillRect(bx - 3, wy + 1, bw + 6, 2);
+    if (st.kind === 'tavern' || st.kind === 'shop') { g.fillStyle = '#e0564a'; g.fillRect(bx + bw - 12, wy + 2, 9, 6); g.fillStyle = '#fff'; g.fillRect(bx + bw - 10, wy + 4, 5, 2); }
+    if (st.kind === 'smith' || st.kind === 'shop') { g.fillStyle = '#4aa3d8'; g.fillRect(bx - 4, wy + wallH - 12, 3, 13); g.fillStyle = '#f0b23e'; g.fillRect(bx - 8, wy + wallH - 14, 3, 15); } // surf boards
+    return { x: cx, y: by + bh + 3 };
+  }
+  // ⛩ wide tiled roof with turned-up corners, white walls in a dark timber frame
+  function mapDrawJapanese(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 12), bh = Math.round(r.h * (big ? 0.8 : 0.68));
+    const bx = Math.round(r.x + 6), by = Math.round(r.y + r.h - bh - r.h * 0.09);
+    const roofH = Math.round(bh * 0.52), wy = by + roofH, wallH = bh - roofH;
+    const cx = Math.round(bx + bw / 2);
+    const roof = (x0, y0, w, h, over) => {
+      g.fillStyle = st.roof; g.beginPath(); g.moveTo(x0 - over, y0 + h); g.quadraticCurveTo(x0 + w * 0.12, y0 + h * 0.55, x0 + w * 0.26, y0);
+      g.lineTo(x0 + w * 0.74, y0); g.quadraticCurveTo(x0 + w * 0.88, y0 + h * 0.55, x0 + w + over, y0 + h); g.closePath(); g.fill();
+      g.fillStyle = shadeHex(st.roof, -0.3); for (let yy = y0 + 3; yy < y0 + h; yy += 3) { const k = (yy - y0) / h; g.fillRect(Math.round(x0 + w * 0.26 * (1 - k) - over * k), yy, Math.round(w * (0.48 + 0.52 * k) + 2 * over * k), 1); }
+      g.fillStyle = shadeHex(st.roof, 0.35); g.fillRect(Math.round(x0 + w * 0.24), y0 - 1, Math.round(w * 0.52), 2); // ridge
+      g.fillStyle = shadeHex(st.roof, -0.5); g.fillRect(x0 - over, y0 + h - 1, w + 2 * over, 2);
+      g.fillStyle = st.roof; g.fillRect(x0 - over - 2, y0 + h - 3, 3, 2); g.fillRect(x0 + w + over - 1, y0 + h - 3, 3, 2); // turned-up tips
+    };
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
+    g.fillStyle = '#6a5a48'; g.fillRect(bx - 2, wy + wallH - 3, bw + 4, 3); // stone base
+    g.fillStyle = big ? '#b83a2e' : '#f1ebdd'; g.fillRect(bx, wy, bw, wallH - 3);
+    g.fillStyle = big ? '#7d241c' : '#3f2c1e'; g.fillRect(bx, wy, bw, 1);
+    for (let xx = bx; xx <= bx + bw - 1; xx += Math.max(8, Math.round(bw / 5))) g.fillRect(xx, wy, 2, wallH - 3);
+    g.fillRect(bx + bw - 2, wy, 2, wallH - 3);
+    const dh = Math.max(6, wallH - 5);
+    g.fillStyle = '#fbf6ea'; g.fillRect(cx - 7, wy + wallH - 3 - dh, 14, dh); // sliding paper door
+    g.fillStyle = '#3f2c1e'; g.fillRect(cx - 0.5, wy + wallH - 3 - dh, 1, dh); g.fillRect(cx - 7, wy + wallH - 3 - Math.round(dh / 2), 14, 1); g.fillRect(cx - 4, wy + wallH - 3 - dh, 1, dh); g.fillRect(cx + 3, wy + wallH - 3 - dh, 1, dh);
+    if (big) { roof(bx + Math.round(bw * 0.16), by - Math.round(roofH * 0.55), Math.round(bw * 0.68), Math.round(roofH * 0.6), 4); g.fillStyle = '#b83a2e'; g.fillRect(bx + Math.round(bw * 0.24), by - 2, Math.round(bw * 0.52), 4); }
+    roof(bx, by, bw, roofH, 6);
+    if (big && /shrine|temple|torii|jinja/i.test(st.text || '')) { // a red gate before a shrine
+      const ty = by + bh + 2; g.fillStyle = '#c8362a'; g.fillRect(cx - 10, ty - 12, 2, 13); g.fillRect(cx + 8, ty - 12, 2, 13); g.fillRect(cx - 13, ty - 14, 26, 2); g.fillRect(cx - 10, ty - 9, 20, 2);
+    }
+    if (st.kind === 'tavern' || st.kind === 'shop') { g.fillStyle = '#2f4a7a'; g.fillRect(cx - 9, wy + 1, 18, 5); g.fillStyle = '#fff'; g.fillRect(cx - 6, wy + 3, 3, 1); g.fillRect(cx - 1, wy + 3, 3, 1); g.fillRect(cx + 4, wy + 3, 3, 1);
+      g.fillStyle = '#d8442e'; g.beginPath(); g.arc(bx + bw - 3, wy + 6, 3, 0, 7); g.fill(); }
+    return { x: cx, y: by + bh };
+  }
   // Draws one place inside its square and returns where its road starts (null = no road goes there).
-  function mapDrawPlace(g, r, st, rnd) {
+  function mapDrawPlace(g, r, st, rnd, th) {
     const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
     const cx = x + Math.round(w / 2);
+    const tree = () => th.trees[Math.floor(rnd() * th.trees.length)];
     switch (st.kind) {
       case 'market': {
-        mapSand(g, x + 2, y + 6, w - 4, h - 12, rnd);
+        if (th.build === 'store' || th.build === 'modern') { g.fillStyle = '#cfc6b4'; g.fillRect(x + 2, y + 6, w - 4, h - 12); } else mapSand(g, x + 2, y + 6, w - 4, h - 12, rnd);
         const tx = x + Math.round(w * 0.28), ty = y + Math.round(h * 0.5), tr = Math.round(Math.min(w, h) * 0.2);
         g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(tx + 2, ty + tr * 0.7, tr, tr * 0.4, 0, 0, 7); g.fill();
         g.fillStyle = '#f1ece0'; g.beginPath(); g.moveTo(tx - tr, ty + tr * 0.6); g.lineTo(tx, ty - tr); g.lineTo(tx + tr, ty + tr * 0.6); g.closePath(); g.fill();
@@ -4388,6 +4573,18 @@
         return { x: cx, y: y + h - 5 };
       }
       case 'yard': {
+        if (th.build === 'modern' || th.build === 'store') { // a sports court
+          g.fillStyle = '#2f7a55'; g.fillRect(x + 4, y + 8, w - 8, h - 16); g.strokeStyle = '#f4f4f4'; g.lineWidth = 1;
+          g.strokeRect(x + 6.5, y + 10.5, w - 13, h - 21); g.beginPath(); g.moveTo(cx + 0.5, y + 10); g.lineTo(cx + 0.5, y + h - 10); g.stroke(); g.beginPath(); g.arc(cx, y + h / 2, 6, 0, 7); g.stroke();
+          g.fillStyle = '#e07a2e'; g.beginPath(); g.arc(cx + 9, y + h / 2 + 5, 2, 0, 7); g.fill();
+          return { x: cx, y: y + h - 6 };
+        }
+        if (th.build === 'hut') { // beach volleyball
+          g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(x + 6.5, y + 12.5, w - 13, h - 25);
+          g.fillStyle = '#6b4a22'; g.fillRect(cx - 1, y + 8, 2, h - 16); g.fillStyle = 'rgba(255,255,255,.75)'; for (let j = y + 12; j < y + h - 12; j += 3) g.fillRect(cx - 2, j, 4, 1);
+          g.fillStyle = '#fff'; g.beginPath(); g.arc(cx + 10, y + h / 2, 3, 0, 7); g.fill(); g.strokeStyle = '#e0564a'; g.beginPath(); g.arc(cx + 10, y + h / 2, 3, 0, 3); g.stroke();
+          return null;
+        }
         mapSand(g, x + 4, y + 8, w - 8, h - 16, rnd);
         mapFence(g, x + 4, y + 8, w - 8, h - 16, cx);
         for (const dx of [0.33, 0.67]) { const px = x + Math.round(w * dx), py = y + Math.round(h * 0.45);
@@ -4397,28 +4594,42 @@
         return { x: cx, y: y + h - 5 };
       }
       case 'plaza': {
-        mapCobble(g, x + 2, y + 2, w - 4, h - 4, rnd, true);
-        g.fillStyle = 'rgba(255,255,255,.18)'; for (let i = x + 2; i < x + w - 2; i += 8) g.fillRect(i, y + 2, 1, h - 4); for (let j = y + 2; j < y + h - 2; j += 8) g.fillRect(x + 2, j, w - 4, 1);
-        g.strokeStyle = '#7d7d7d'; g.lineWidth = 1; g.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
         const wy = y + Math.round(h * 0.55);
-        g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(cx + 1, wy + 2, 8, 6, 0, 0, 7); g.fill();
-        g.fillStyle = '#7a5a3a'; g.beginPath(); g.arc(cx, wy, 7, 0, 7); g.fill(); g.fillStyle = '#2a4a6a'; g.beginPath(); g.arc(cx, wy, 4, 0, 7); g.fill();
+        if (th.build === 'hut') { // a deck with a bonfire
+          mapRoad(g, { x: x + 3, y: y + 3, w: w - 6, h: h - 6 }, rnd, 'boardwalk');
+          g.fillStyle = '#6a6a70'; g.beginPath(); g.arc(cx, wy, 8, 0, 7); g.fill(); g.fillStyle = '#3a2a1a'; g.beginPath(); g.arc(cx, wy, 6, 0, 7); g.fill();
+          g.fillStyle = '#f08a2e'; g.beginPath(); g.moveTo(cx - 4, wy + 3); g.lineTo(cx, wy - 8); g.lineTo(cx + 4, wy + 3); g.closePath(); g.fill(); g.fillStyle = '#ffd24a'; g.fillRect(cx - 1, wy - 3, 2, 5);
+          return null;
+        }
+        if (th.build === 'japanese') { g.fillStyle = '#d3ccba'; g.fillRect(x + 2, y + 2, w - 4, h - 4); for (let i = 0; i < (w * h) / 14; i++) { g.fillStyle = rnd() < 0.5 ? '#bfb8a4' : '#e3dccb'; g.fillRect(x + 2 + Math.floor(rnd() * (w - 5)), y + 2 + Math.floor(rnd() * (h - 5)), 1, 1); } }
+        else if (th.build === 'cottage') { mapCobble(g, x + 2, y + 2, w - 4, h - 4, rnd, true); }
+        else { g.fillStyle = th.build === 'store' ? '#e9dfcb' : '#c3c7cd'; g.fillRect(x + 2, y + 2, w - 4, h - 4); }
+        g.fillStyle = 'rgba(255,255,255,.18)'; for (let i = x + 2; i < x + w - 2; i += 8) g.fillRect(i, y + 2, 1, h - 4); for (let j = y + 2; j < y + h - 2; j += 8) g.fillRect(x + 2, j, w - 4, 1);
+        g.strokeStyle = 'rgba(60,60,60,.55)'; g.lineWidth = 1; g.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(cx + 1, wy + 2, 9, 6, 0, 0, 7); g.fill();
+        if (th.build === 'modern' || th.build === 'store') { // a fountain
+          g.fillStyle = '#d9dce2'; g.beginPath(); g.arc(cx, wy, 10, 0, 7); g.fill(); g.fillStyle = '#4aa3e0'; g.beginPath(); g.arc(cx, wy, 8, 0, 7); g.fill();
+          g.fillStyle = '#bfe6ff'; g.beginPath(); g.arc(cx, wy, 3, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillRect(cx - 0.5, wy - 6, 1, 5);
+        } else { g.fillStyle = '#7a5a3a'; g.beginPath(); g.arc(cx, wy, 7, 0, 7); g.fill(); g.fillStyle = '#2a4a6a'; g.beginPath(); g.arc(cx, wy, 4, 0, 7); g.fill(); }
         for (const [lx, ly] of [[x + 7, y + 9], [x + w - 8, y + 9], [x + 7, y + h - 8], [x + w - 8, y + h - 8]]) {
-          g.fillStyle = '#2f3a4a'; g.fillRect(lx - 1, ly - 9, 2, 10); g.fillRect(lx - 3, ly, 6, 2); g.fillStyle = '#ffe9a0'; g.fillRect(lx - 2, ly - 12, 4, 4); }
+          if (th.build === 'japanese') { g.fillStyle = '#8f8a80'; g.fillRect(lx - 1, ly - 5, 2, 6); g.fillRect(lx - 3, ly - 8, 6, 3); g.fillRect(lx - 2, ly, 4, 2); g.fillStyle = '#ffe9a0'; g.fillRect(lx - 1, ly - 7, 2, 1); }
+          else { g.fillStyle = '#2f3a4a'; g.fillRect(lx - 1, ly - 9, 2, 10); g.fillRect(lx - 3, ly, 6, 2); g.fillStyle = '#ffe9a0'; g.fillRect(lx - 2, ly - 12, 4, 4); } }
         return null; // roads run up to its edge anyway
       }
       case 'forest': {
         const n = Math.max(5, Math.round((w * h) / 520));
         const pts = [];
         for (let k = 0; k < n; k++) pts.push([x + 8 + rnd() * (w - 16), y + 18 + rnd() * (h - 22)]);
-        pts.sort((a, b) => a[1] - b[1]).forEach(([px, py]) => mapDrawTree(g, Math.round(px), Math.round(py), 0.9 + rnd() * 0.5));
+        if (th.build === 'modern' || th.build === 'store') { g.fillStyle = '#6ab44c'; g.fillRect(x + 3, y + 3, w - 6, h - 6); g.strokeStyle = '#4f9a3a'; g.strokeRect(x + 3.5, y + 3.5, w - 7, h - 7); } // a park lawn
+        pts.sort((a, b) => a[1] - b[1]).forEach(([px, py]) => mapDrawTree(g, Math.round(px), Math.round(py), 0.9 + rnd() * 0.5, th.build === 'modern' || th.build === 'store' ? 'oak' : tree()));
         return null;
       }
       case 'water': {
-        g.fillStyle = '#e8d690'; g.beginPath(); g.ellipse(cx, y + h / 2, w / 2 - 2, h / 2 - 6, 0, 0, 7); g.fill();
+        g.fillStyle = th.build === 'modern' || th.build === 'store' ? '#d9dce2' : '#e8d690'; g.beginPath(); g.ellipse(cx, y + h / 2, w / 2 - 2, h / 2 - 6, 0, 0, 7); g.fill();
         g.fillStyle = '#3f8fd8'; g.beginPath(); g.ellipse(cx, y + h / 2, w / 2 - 5, h / 2 - 9, 0, 0, 7); g.fill();
         g.fillStyle = '#5aa8ea'; g.beginPath(); g.ellipse(cx - 3, y + h / 2 - 3, w / 2 - 13, h / 2 - 16, 0, 0, 7); g.fill();
         g.fillStyle = 'rgba(255,255,255,.55)'; for (let k = 0; k < 6; k++) g.fillRect(x + 14 + Math.floor(rnd() * (w - 30)), y + 16 + Math.floor(rnd() * (h - 32)), 5, 1);
+        if (th.build === 'japanese') for (const [dx, dy, c] of [[-6, -2, '#f08a2e'], [7, 3, '#f4f4f4'], [0, 6, '#e0564a']]) { g.fillStyle = c; g.fillRect(cx + dx, y + Math.round(h / 2) + dy, 4, 2); g.fillRect(cx + dx + 4, y + Math.round(h / 2) + dy, 1, 1); } // koi
         return null;
       }
       case 'farm': {
@@ -4445,65 +4656,125 @@
       case 'tower': {
         const tw = Math.round(Math.min(w * 0.44, 40)), bx = cx - Math.round(tw / 2), top = y + Math.round(h * 0.1), bot = y + Math.round(h * 0.9);
         g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, bot - 1, tw, 4);
-        g.fillStyle = '#b9bcc2'; g.fillRect(bx, top + 12, tw, bot - top - 12);
-        g.fillStyle = '#9a9da4'; for (let yy = top + 15; yy < bot; yy += 4) g.fillRect(bx, yy, tw, 1);
-        g.fillStyle = st.roof; g.beginPath(); g.moveTo(bx - 3, top + 14); g.lineTo(cx, top - 4); g.lineTo(bx + tw + 3, top + 14); g.closePath(); g.fill();
-        g.fillStyle = '#f3d98a'; g.fillRect(cx - 2, top + 22, 4, 6); g.fillStyle = '#5a3418'; g.fillRect(cx - 3, bot - 10, 6, 10);
-        g.strokeStyle = 'rgba(30,20,10,.7)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, top + 12.5, tw - 1, bot - top - 13);
+        if (th.build === 'modern' || th.build === 'store') { // a glass high-rise
+          g.fillStyle = '#dfe3e8'; g.fillRect(bx, top, tw, bot - top); g.fillStyle = st.roof; g.fillRect(bx, top, tw, 3);
+          for (let j = top + 6; j < bot - 12; j += 7) for (let i = bx + 3; i + 5 <= bx + tw - 2; i += 8) { g.fillStyle = rnd() < 0.2 ? '#ffe9a0' : '#6aa7d6'; g.fillRect(i, j, 5, 4); }
+          g.fillStyle = '#2f3a4a'; g.fillRect(cx - 4, bot - 9, 8, 9); g.fillStyle = '#9da1a8'; g.fillRect(cx - 1, top - 8, 1, 8);
+        } else if (th.build === 'hut') { // a lighthouse
+          for (let j = top + 10, k = 0; j < bot; j += 8, k++) { g.fillStyle = k % 2 ? '#e0564a' : '#f4f4f4'; g.fillRect(bx + 4, j, tw - 8, Math.min(8, bot - j)); }
+          g.fillStyle = '#2f3a4a'; g.fillRect(bx + 2, top + 6, tw - 4, 4); g.fillStyle = '#ffe9a0'; g.fillRect(bx + 6, top, tw - 12, 6); g.fillStyle = '#e0564a'; g.fillRect(bx + 4, top - 3, tw - 8, 3);
+          g.fillStyle = '#3a2a1a'; g.fillRect(cx - 3, bot - 8, 6, 8);
+        } else if (th.build === 'japanese') { // a pagoda
+          const tiers = 3, th2 = (bot - top) / tiers;
+          for (let k = tiers - 1; k >= 0; k--) { const ty = top + k * th2, wv = Math.round(tw * (0.6 + k * 0.2));
+            g.fillStyle = '#f1ebdd'; g.fillRect(cx - Math.round(wv / 2) + 3, ty + th2 * 0.45, wv - 6, th2 * 0.55 + 1); g.fillStyle = '#b83a2e'; g.fillRect(cx - Math.round(wv / 2) + 3, ty + th2 * 0.45, 2, th2 * 0.55); g.fillRect(cx + Math.round(wv / 2) - 5, ty + th2 * 0.45, 2, th2 * 0.55);
+            g.fillStyle = st.roof; g.beginPath(); g.moveTo(cx - wv / 2 - 4, ty + th2 * 0.5); g.quadraticCurveTo(cx - wv * 0.3, ty + th2 * 0.3, cx - wv * 0.18, ty + 2); g.lineTo(cx + wv * 0.18, ty + 2); g.quadraticCurveTo(cx + wv * 0.3, ty + th2 * 0.3, cx + wv / 2 + 4, ty + th2 * 0.5); g.closePath(); g.fill(); }
+          g.fillStyle = '#c9a53a'; g.fillRect(cx - 0.5, top - 6, 1, 8); g.fillStyle = '#3f2c1e'; g.fillRect(cx - 3, bot - 7, 6, 7);
+        } else {
+          g.fillStyle = '#b9bcc2'; g.fillRect(bx, top + 12, tw, bot - top - 12);
+          g.fillStyle = '#9a9da4'; for (let yy = top + 15; yy < bot; yy += 4) g.fillRect(bx, yy, tw, 1);
+          g.fillStyle = st.roof; g.beginPath(); g.moveTo(bx - 3, top + 14); g.lineTo(cx, top - 4); g.lineTo(bx + tw + 3, top + 14); g.closePath(); g.fill();
+          g.fillStyle = '#f3d98a'; g.fillRect(cx - 2, top + 22, 4, 6); g.fillStyle = '#5a3418'; g.fillRect(cx - 3, bot - 10, 6, 10);
+          g.strokeStyle = 'rgba(30,20,10,.7)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, top + 12.5, tw - 1, bot - top - 13);
+        }
         return { x: cx, y: bot };
       }
-      default: return mapDrawBuilding(g, r, st, rnd);
+      default:
+        return th.build === 'modern' ? mapDrawModern(g, r, st, rnd) : th.build === 'store' ? (st.kind === 'house' ? mapDrawModern(g, r, st, rnd) : mapDrawStore(g, r, st, rnd))
+          : th.build === 'hut' ? mapDrawHut(g, r, st, rnd) : th.build === 'japanese' ? mapDrawJapanese(g, r, st, rnd) : mapDrawBuilding(g, r, st, rnd);
     }
   }
-  // The whole town. tiles: [{…, px, py, ps}] with the squares already in drawing pixels.
-  function mapPaintTown(cv, W, H, tiles, seed) {
+  // The whole place. tiles: [{…, px, py, ps}] with the squares already in drawing pixels.
+  function mapPaintTown(cv, W, H, tiles, seed, themeKey) {
+    const th = mapThemeOf(themeKey);
     cv.width = W; cv.height = H;
     const g = cv.getContext('2d');
     g.imageSmoothingEnabled = false;
     const rnd = seeded(seed || 'map');
-    g.fillStyle = '#5aa63c'; g.fillRect(0, 0, W, H);
-    for (let i = 0; i < (W * H) / 26; i++) { g.fillStyle = rnd() < 0.5 ? '#63b244' : '#4f9835'; g.fillRect(Math.floor(rnd() * W), Math.floor(rnd() * H), 2, 1); }
-    const squares = tiles.map((t) => ({ t, st: mapStyleOf(t), r: { x: t.px, y: t.py, w: t.ps, h: t.ps } }));
-    // roads: from every door to a main street that leaves the town at the bottom
+    g.fillStyle = th.ground[0]; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < (W * H) / 26; i++) { g.fillStyle = rnd() < 0.5 ? th.ground[1] : th.ground[2]; g.fillRect(Math.floor(rnd() * W), Math.floor(rnd() * H), 2, 1); }
+    if (th.build === 'modern' || th.build === 'store') { g.fillStyle = 'rgba(0,0,0,.07)'; for (let i = 0; i < W; i += 16) g.fillRect(i, 0, 1, H); for (let j = 0; j < H; j += 16) g.fillRect(0, j, W, 1); } // paving slabs
+    const seaY = th.sea ? H - Math.round(H * 0.15) : H;
+    if (th.sea) {
+      g.fillStyle = '#d9c68a'; g.fillRect(0, seaY - 5, W, 5); // wet sand
+      g.fillStyle = '#35b2c9'; g.fillRect(0, seaY, W, H - seaY); g.fillStyle = '#2493b8'; g.fillRect(0, seaY + Math.round((H - seaY) * 0.5), W, H);
+      g.fillStyle = '#f4fbff'; for (let i = 0; i < W; i += 3) g.fillRect(i, seaY - 1 + Math.round(Math.sin(i / 9) * 1.6), 3, 2);
+      g.fillStyle = 'rgba(255,255,255,.55)'; for (let k = 0; k < 26; k++) g.fillRect(Math.floor(rnd() * W), seaY + 5 + Math.floor(rnd() * (H - seaY - 6)), 6, 1);
+    }
+    const squares = tiles.map((t) => ({ t, st: mapStyleOf(t, th), r: { x: t.px, y: t.py, w: t.ps, h: t.ps } }));
+    // roads: from every door to a main street that leaves the place at the bottom
     const plaza = squares.find((s) => s.st.kind === 'plaza');
-    const doors = squares.filter((s) => !['forest', 'water', 'plaza'].includes(s.st.kind)).map((s) => ({ s, x: Math.round(s.r.x + s.r.w / 2), y: Math.round(s.r.y + s.r.h) }));
+    const noDoor = ['forest', 'water', 'plaza'];
+    const doors = squares.filter((s) => !noDoor.includes(s.st.kind) && !(s.st.kind === 'yard' && th.build === 'hut')).map((s) => ({ s, x: Math.round(s.r.x + s.r.w / 2), y: Math.round(s.r.y + s.r.h) }));
     const hubX = plaza ? Math.round(plaza.r.x + plaza.r.w / 2) : doors.length ? Math.round(doors.reduce((a, d) => a + d.x, 0) / doors.length) : Math.round(W / 2);
     const hubY = plaza ? Math.round(plaza.r.y + plaza.r.h - 4) : doors.length ? Math.min(...doors.map((d) => d.y)) : Math.round(H / 2);
-    const RW = 12;
+    const RW = th.rw;
     const roads = [];
     const seg = (x1, y1, x2, y2) => roads.push({ x: Math.min(x1, x2) - RW / 2, y: Math.min(y1, y2) - RW / 2, w: Math.abs(x2 - x1) + RW, h: Math.abs(y2 - y1) + RW });
     if (squares.length) {
-      seg(hubX, hubY, hubX, H + RW);
+      seg(hubX, hubY, hubX, th.sea ? seaY + Math.round((H - seaY) * 0.55) : H + RW); // on a beach the main walk ends as a pier
       for (const d of doors) {
-        const lane = Math.min(H - 10, Math.round((d.y + 12) / 26) * 26 + 6); // neighbours share a street
+        const lane = Math.min(seaY - 12, Math.round((d.y + 12) / 26) * 26 + 6); // neighbours share a street
         seg(d.x, d.y - 2, d.x, lane);
         seg(d.x, lane, hubX, lane);
       }
     }
-    g.fillStyle = '#6f7a5c'; for (const r of roads) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
-    for (const r of roads) mapCobble(g, r.x, r.y, r.w, r.h, rnd, false);
-    // greenery where nothing else is
-    const busy = (x, y, pad) => squares.some((s) => x > s.r.x - pad && x < s.r.x + s.r.w + pad && y > s.r.y - pad && y < s.r.y + s.r.h + pad + 6)
-      || roads.some((r) => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad + 8);
-    for (let i = 0; i < 26; i++) {
+    g.fillStyle = MAP_ROAD_EDGE[th.road] || '#6f7a5c'; for (const r of roads) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+    for (const r of roads) mapRoad(g, r, rnd, th.road);
+    const onRoad = (x, y, pad) => roads.some((r) => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad + 8);
+    const busy = (x, y, pad) => y > seaY - 10 || squares.some((s) => x > s.r.x - pad && x < s.r.x + s.r.w + pad && y > s.r.y - pad && y < s.r.y + s.r.h + pad + 6) || onRoad(x, y, pad);
+    if (th.road === 'asphalt') { // a few parked cars
+      for (const r of roads.filter((q) => q.w > 60).slice(0, 5)) { const cxr = Math.round(r.x + 14 + rnd() * (r.w - 34)), cyr = Math.round(r.y + 2);
+        g.fillStyle = ['#d0463c', '#3f7fc8', '#f0b23e', '#f4f4f4', '#3a3f4a'][Math.floor(rnd() * 5)]; g.fillRect(cxr, cyr, 12, 6); g.fillStyle = '#bfe0f2'; g.fillRect(cxr + 3, cyr + 1, 6, 4); g.fillStyle = '#1d2230'; g.fillRect(cxr + 1, cyr + 6, 3, 1); g.fillRect(cxr + 8, cyr + 6, 3, 1); }
+    }
+    // small things where nothing else is
+    for (let i = 0; i < 30; i++) {
       const x = 14 + Math.floor(rnd() * (W - 28)), y = 22 + Math.floor(rnd() * (H - 34));
       if (busy(x, y, 8)) continue;
       const k = rnd();
-      if (k < 0.4) mapDrawBush(g, x, y);
-      else { const c = ['#f2f2f2', '#ffd24a', '#e87aa8', '#7ab0ff'][Math.floor(rnd() * 4)]; g.fillStyle = '#3d8f33'; g.fillRect(x, y, 1, 2); g.fillStyle = c; g.fillRect(x - 1, y - 1, 3, 1); g.fillRect(x, y - 2, 1, 3); }
+      if (th.build === 'cottage') {
+        if (k < 0.4) mapDrawBush(g, x, y);
+        else { const c = ['#f2f2f2', '#ffd24a', '#e87aa8', '#7ab0ff'][Math.floor(rnd() * 4)]; g.fillStyle = '#3d8f33'; g.fillRect(x, y, 1, 2); g.fillStyle = c; g.fillRect(x - 1, y - 1, 3, 1); g.fillRect(x, y - 2, 1, 3); }
+      } else if (th.build === 'modern') {
+        if (k < 0.35) mapDrawTree(g, x, y, 0.8, 'street');
+        else if (k < 0.7) { g.fillStyle = '#2f3a4a'; g.fillRect(x, y - 10, 1, 11); g.fillRect(x - 1, y, 3, 1); g.fillStyle = '#ffe9a0'; g.fillRect(x - 1, y - 12, 3, 2); } // street lamp
+        else { g.fillStyle = '#7a5232'; g.fillRect(x - 5, y, 10, 2); g.fillStyle = '#3a3f4a'; g.fillRect(x - 4, y + 2, 1, 2); g.fillRect(x + 3, y + 2, 1, 2); } // bench
+      } else if (th.build === 'store') {
+        if (k < 0.35) mapDrawTree(g, x, y, 0.8, 'planter');
+        else if (k < 0.65) { g.fillStyle = '#7a5232'; g.fillRect(x - 5, y, 10, 2); g.fillStyle = '#3a3f4a'; g.fillRect(x - 4, y + 2, 1, 2); g.fillRect(x + 3, y + 2, 1, 2); }
+        else { g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(x, y + 2, 6, 2, 0, 0, 7); g.fill(); g.fillStyle = '#f4f4f4'; g.beginPath(); g.arc(x, y - 3, 5, 0, 7); g.fill(); g.fillStyle = '#3a3f4a'; g.fillRect(x, y - 3, 1, 6); } // cafe table
+      } else if (th.build === 'hut') {
+        if (k < 0.4) { const c = ['#e0564a', '#3f9fd8', '#f0b23e', '#7ac06a'][Math.floor(rnd() * 4)]; g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(x + 2, y + 3, 8, 3, 0, 0, 7); g.fill();
+          g.fillStyle = c; g.beginPath(); g.arc(x, y - 2, 7, 0, 7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(x, y - 2); g.arc(x, y - 2, 7, 0, 0.8); g.closePath(); g.fill(); g.beginPath(); g.moveTo(x, y - 2); g.arc(x, y - 2, 7, 2.1, 2.9); g.closePath(); g.fill(); g.beginPath(); g.moveTo(x, y - 2); g.arc(x, y - 2, 7, 4.2, 5); g.closePath(); g.fill(); } // parasol
+        else if (k < 0.65) { g.fillStyle = ['#e0564a', '#3f9fd8', '#f4f4f4'][Math.floor(rnd() * 3)]; g.fillRect(x - 3, y - 5, 6, 10); g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(x - 3, y - 2, 6, 1); g.fillRect(x - 3, y + 2, 6, 1); } // towel
+        else { g.fillStyle = k < 0.85 ? '#f6b6a0' : '#fff'; g.fillRect(x, y, 2, 2); g.fillRect(x - 1, y + 1, 4, 1); } // shell
+      } else {
+        if (k < 0.3) { g.fillStyle = '#8f8a80'; g.fillRect(x - 1, y - 5, 2, 6); g.fillRect(x - 3, y - 8, 6, 3); g.fillRect(x - 2, y, 4, 2); g.fillStyle = '#ffe9a0'; g.fillRect(x - 1, y - 7, 2, 1); } // stone lantern
+        else if (k < 0.55) { for (const dx of [-3, 0, 3]) { g.fillStyle = '#4f9a3a'; g.fillRect(x + dx, y - 12 - (dx ? 0 : 3), 1, 13 + (dx ? 0 : 3)); g.fillStyle = '#7ac06a'; g.fillRect(x + dx - 1, y - 9, 3, 1); g.fillRect(x + dx - 1, y - 5, 3, 1); } } // bamboo
+        else if (k < 0.8) { g.fillStyle = '#8a8a8a'; g.beginPath(); g.ellipse(x, y, 4, 3, 0, 0, 7); g.fill(); g.fillStyle = '#a8a8a8'; g.fillRect(x - 2, y - 2, 3, 1); } // rock
+        else { g.fillStyle = '#ffd3e2'; g.fillRect(x, y, 1, 1); g.fillRect(x + 3, y + 2, 1, 1); g.fillRect(x - 2, y + 3, 1, 1); } // fallen petals
+      }
     }
     // the places, back to front
-    const starts = [];
-    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => starts.push(mapDrawPlace(g, s.r, s.st, seeded(s.t.id || s.t.n))));
+    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => mapDrawPlace(g, s.r, s.st, seeded(s.t.id || s.t.n), th));
     for (const s of squares) if (!['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'cave', 'camp'].includes(s.st.kind) && rnd() < 0.7) {
       const side = rnd() < 0.5 ? s.r.x - 7 : s.r.x + s.r.w + 7, ty = s.r.y + s.r.h - 6;
-      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) mapDrawTree(g, Math.round(side), Math.round(ty), 0.85);
+      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) mapDrawTree(g, Math.round(side), Math.round(ty), 0.85, th.trees[Math.floor(rnd() * th.trees.length)]);
     }
-    // a ring of trees around the town, open where the main street leaves
+    // the edge of the map
     const edge = [];
-    for (let x = 8; x < W; x += 15) { edge.push([x + rnd() * 3, 16 + rnd() * 2]); if (Math.abs(x - hubX) > 16 || !squares.length) edge.push([x + rnd() * 3, H - 2 - rnd() * 2]); }
-    for (let y = 30; y < H - 8; y += 15) { edge.push([8 + rnd() * 2, y + rnd() * 3]); edge.push([W - 8 - rnd() * 2, y + rnd() * 3]); }
-    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => mapDrawTree(g, Math.round(x), Math.round(y), 1));
+    if (th.ring) { // a ring of trees, open where the main street leaves
+      for (let x = 8; x < W; x += 15) { edge.push([x + rnd() * 3, 16 + rnd() * 2]); if (Math.abs(x - hubX) > 16 || !squares.length) edge.push([x + rnd() * 3, H - 2 - rnd() * 2]); }
+      for (let y = 30; y < H - 8; y += 15) { edge.push([8 + rnd() * 2, y + rnd() * 3]); edge.push([W - 8 - rnd() * 2, y + rnd() * 3]); }
+    } else if (th.sea) { // palms along the land side
+      for (let x = 10; x < W; x += 26) edge.push([x + rnd() * 8, 17 + rnd() * 3]);
+      for (let y = 40; y < seaY - 20; y += 30) { edge.push([9 + rnd() * 3, y + rnd() * 6]); edge.push([W - 9 - rnd() * 3, y + rnd() * 6]); }
+    } else { // a street around the block
+      const ring = [{ x: 0, y: 0, w: W, h: 9 }, { x: 0, y: H - 9, w: W, h: 9 }, { x: 0, y: 0, w: 9, h: H }, { x: W - 9, y: 0, w: 9, h: H }];
+      g.fillStyle = MAP_ROAD_EDGE[th.road]; for (const r of ring) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+      for (const r of ring) mapRoad(g, r, rnd, th.road);
+    }
+    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => mapDrawTree(g, Math.round(x), Math.round(y), 1, th.trees[Math.floor(rnd() * th.trees.length)]));
   }
 
   // ---- ✨ a town from one description ----
@@ -4673,6 +4944,17 @@
     const look = d.createElement('select');
     look.title = 'How the map is drawn';
     look.style.cssText = 'font:13px sans-serif;padding:7px 6px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0e111b;color:#fff;max-width:190px';
+    const preset = d.createElement('select');
+    preset.title = 'Preset: the ground, the roads, the plants and how the buildings look';
+    preset.style.cssText = look.style.cssText;
+    for (const k of Object.keys(MAP_THEMES)) { const o = d.createElement('option'); o.value = k; o.textContent = MAP_THEMES[k].name; preset.appendChild(o); }
+    const usePreset = () => { const th = mapThemeOf(mapMeta().theme); preset.value = mapMeta().theme; fTown.placeholder = 'Describe the whole place, e.g. ' + th.eg + '…'; };
+    preset.addEventListener('change', () => {
+      const m0 = mapMeta();
+      setMapMeta({ theme: preset.value, look: m0.look === 'squares' ? 'tiles' : m0.look });
+      say(mapThemeOf(preset.value).name + ': same places, new look. ' + (getMap().tiles.length ? '' : 'Describe the place in the box and press ✨ Build town.'));
+      draw();
+    });
     const editor = d.createElement('div');
     editor.className = 'nai-il-map-edit';
     editor.style.display = 'none';
@@ -4697,7 +4979,7 @@
       const bw = board.clientWidth, bh = board.clientHeight;
       if (!bw || !bh) return;
       const W = MAP_LW, H = Math.max(120, Math.round((MAP_LW * bh) / bw));
-      mapPaintTown(cv, W, H, shown.map((t) => { const side = MAP_SIZES[t.s] || MAP_SIZES.m; return Object.assign({}, t, { px: (t.x / 100) * W, py: (t.y / 100) * H, ps: (side / 100) * W }); }), meta.id);
+      mapPaintTown(cv, W, H, shown.map((t) => { const side = MAP_SIZES[t.s] || MAP_SIZES.m; return Object.assign({}, t, { px: (t.x / 100) * W, py: (t.y / 100) * H, ps: (side / 100) * W }); }), meta.id, meta.theme);
     };
     const queuePaint = () => { if (!paintQueued) { paintQueued = true; view0.requestAnimationFrame(paint); } };
     try { new view0.ResizeObserver(queuePaint).observe(board); } catch (e) { view0.addEventListener('resize', queuePaint); }
@@ -4730,8 +5012,8 @@
       say('🖌 NovelAI is painting the map… (about half a minute)');
       try {
         const buf = await callImageApi({
-          p: 'top-down view, from above, bird\'s-eye view, rpg game map, 16-bit pixel art, tileset, town map, ' + desc +
-            ', green grass, cobblestone paths, rooftops, trees, scenery, no humans, very aesthetic, masterpiece',
+          p: 'top-down view, from above, bird\'s-eye view, rpg game map, 16-bit pixel art, tileset, town map, ' + mapThemeOf(mapMeta().theme).paint + ', ' + desc +
+            ', scenery, no humans, very aesthetic, masterpiece',
           n: 'people, person, 1girl, 1boy, text, watermark, signature, isometric, perspective, horizon, sky, side view, blurry, lowres, worst quality, jpeg artifacts',
           w: 1216, h: 832, st: 28, sc: 6,
         });
@@ -4771,7 +5053,8 @@
         const kind = MAP_KIND_NAMES[String(p[1] || '').toLowerCase()] ? String(p[1]).toLowerCase() : '';
         const size = String(p[4] || 'M').toUpperCase().charAt(0);
         const w = sideOf(size), h = w * ratio;
-        const spot = (col, row) => ({ x: Math.max(4, Math.min(96 - w, 6 + ((col - 1) / 4) * (88 - w))), y: Math.max(6, Math.min(92 - h, 8 + ((row - 1) / 3) * (82 - h))) });
+        const low = mapThemeOf(mapMeta().theme).sea ? 16 : 0; // on a beach the bottom strip is water
+        const spot = (col, row) => ({ x: Math.max(4, Math.min(96 - w, 6 + ((col - 1) / 4) * (88 - w))), y: Math.max(6, Math.min(92 - low - h, 8 + ((row - 1) / 3) * (82 - low - h))) });
         const col = Number(p[2]) || 0, row = Number(p[3]) || 0;
         let at = null;
         // the wanted spot first, then the free spot nearest to it (half steps count too)
@@ -4797,7 +5080,7 @@
     let building = null;
     const buildTown = () => {
       const desc = fTown.value.trim();
-      if (!desc) { fTown.focus(); say('Describe the town first, e.g. "a small town with a plaza in the middle, a market to the west and a training yard in the south".'); return; }
+      if (!desc) { fTown.focus(); say('Describe the place first, e.g. "' + mapThemeOf(mapMeta().theme).eg + '".'); return; }
       if (building) return;
       setMapMeta({ desc });
       const byWords = (why) => {
@@ -4806,7 +5089,8 @@
           : why + ' I found no place words (house, market, tavern, forest…) in the description.');
       };
       const id = 'g' + Date.now().toString(36);
-      if (!sendCastRequest({ mapgen: { id, desc, have: getMap().tiles.map((t) => t.n) } })) { byWords('The NovelAI script is not reachable, so the AI was not used.'); return; }
+      const setting = mapThemeOf(mapMeta().theme).name.replace(/^\S+\s/, '');
+      if (!sendCastRequest({ mapgen: { id, desc: 'Setting: ' + setting + '. ' + desc, have: getMap().tiles.map((t) => t.n) } })) { byWords('The NovelAI script is not reachable, so the AI was not used.'); return; }
       say('✨ The AI is laying out the town…');
       let n = 0;
       building = setInterval(() => {
@@ -4824,7 +5108,7 @@
     };
     fTown.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); buildTown(); } });
     const bTown = mk('✨ Build town', 'The AI reads the description and makes the places, each at the spot the description gives it', buildTown);
-    head2.append(fTown, bTown, look);
+    head2.append(preset, fTown, bTown, look);
 
     const addPlace = () => {
       const name = fName.value.trim();
@@ -4989,6 +5273,7 @@
       const m = getMap();
       fillPick();
       fillLook();
+      usePreset();
       if (d.activeElement !== fTown) fTown.value = mapMeta().desc || fTown.value;
       board.textContent = '';
       board.appendChild(cv);
