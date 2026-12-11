@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.43.0
+// @version      4.44.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -760,6 +760,18 @@
     .nai-il-map-player::after{content:attr(data-name);position:absolute;left:50%;top:15px;transform:translateX(-50%);font:600 10px sans-serif;color:#fff;
       background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
     .nai-il-map-player[data-name=""]::after{display:none}
+    .nai-il-map-npc{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--c,#8a5a3c);border:2px solid #ffe9a8;
+      box-shadow:0 0 0 2px rgba(20,30,60,.55),0 3px 6px rgba(0,0,0,.55);z-index:5;cursor:pointer;font:700 10px/18px sans-serif;color:#fff;text-align:center;
+      touch-action:none;user-select:none;box-sizing:border-box;line-height:14px}
+    .nai-il-map-npc::after{content:attr(data-name);position:absolute;left:50%;top:17px;transform:translateX(-50%);font:600 10px/1.3 sans-serif;color:#ffe9a8;
+      background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
+    .nai-il-map-npc.met{border-color:#fff}
+    .nai-il-map-npc.met::after{color:#fff}
+    .nai-il-map-npc.near{outline:3px solid #7fd0ff;outline-offset:2px}
+    .nai-il-map-card{position:absolute;z-index:8;background:rgba(14,17,27,.96);border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:7px 9px;
+      font:13px sans-serif;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.6);max-width:min(330px,92%)}
+    .nai-il-map-card span{color:#b9c0d4;font-size:12px}
+    .nai-il-map-card .row{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
     .nai-il-map-tile.near{outline:3px solid #7fd0ff!important;outline-offset:2px}
     .nai-il-map-enter{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);z-index:7;background:#3d5bd9!important;border-color:#cfd8ff!important;
       box-shadow:0 4px 12px rgba(0,0,0,.6);white-space:nowrap}
@@ -4363,6 +4375,51 @@
   // sends your move to the story through the NovelAI script's "Your turn" ("> You go to Selka's house.").
   // One map per story, kept in this browser.
   // ---------------------------------------------------------------
+  // 👥 People on the map: random passers-by with a name of their own, to talk to.
+  const MAP_NAMES = {
+    fantasy: {
+      f: ['Mira', 'Elowen', 'Tamsin', 'Brisa', 'Odette', 'Linnea', 'Maren', 'Ysolde', 'Petra', 'Corliss', 'Fenna', 'Hilde', 'Isaura', 'Jessamy', 'Kestrel', 'Liora', 'Nerys', 'Orla', 'Rosalind', 'Sabine', 'Thea', 'Wilhelmina', 'Zinnia', 'Greta', 'Annika', 'Dalia', 'Edda', 'Runa', 'Sunniva', 'Vesna'],
+      m: ['Bram', 'Aldric', 'Corwin', 'Dunstan', 'Edric', 'Fintan', 'Garrick', 'Halvard', 'Ivo', 'Jorah', 'Kellan', 'Leofric', 'Merrick', 'Niall', 'Osric', 'Perrin', 'Quillon', 'Roderic', 'Soren', 'Tobias', 'Ulric', 'Wystan', 'Anselm', 'Benedikt', 'Cedric', 'Emeric', 'Lothar', 'Magnus', 'Rurik', 'Torsten'] },
+    modern: {
+      f: ['Alice', 'Bianca', 'Camila', 'Daphne', 'Elena', 'Fiona', 'Gabriela', 'Hannah', 'Ingrid', 'Julia', 'Karen', 'Larissa', 'Monica', 'Nicole', 'Olivia', 'Paula', 'Rachel', 'Sophie', 'Tessa', 'Valerie', 'Wendy', 'Yasmin', 'Zoe', 'Amanda', 'Clara', 'Diana', 'Helena', 'Irene', 'Lucia', 'Nadia'],
+      m: ['Adam', 'Bruno', 'Caleb', 'Daniel', 'Ethan', 'Felix', 'Gustavo', 'Henry', 'Isaac', 'Jonas', 'Kevin', 'Lucas', 'Marcus', 'Nathan', 'Oscar', 'Patrick', 'Rafael', 'Samuel', 'Thomas', 'Victor', 'Walter', 'Xavier', 'Andre', 'Diego', 'Edgar', 'Hugo', 'Leon', 'Martin', 'Owen', 'Simon'] },
+    japan: {
+      f: ['Akane', 'Chiyo', 'Emi', 'Fumiko', 'Hana', 'Izumi', 'Kaede', 'Mai', 'Natsuki', 'Rin', 'Sayuri', 'Tomoe', 'Umeko', 'Yui', 'Ayame', 'Kiku', 'Mitsu', 'Nao', 'Suzu', 'Yae'],
+      m: ['Daichi', 'Eiji', 'Goro', 'Haruto', 'Isamu', 'Jiro', 'Kenta', 'Masaru', 'Noboru', 'Ryota', 'Shinji', 'Takumi', 'Yasuo', 'Kazuo', 'Tetsuya', 'Hiroshi', 'Makoto', 'Renji', 'Sota', 'Genta'] },
+  };
+  const MAP_JOBS = {
+    village: ['farmer', 'baker', 'blacksmith\'s apprentice', 'town guard', 'traveling merchant', 'herbalist', 'hunter', 'bard', 'carpenter', 'innkeeper\'s helper', 'shepherd', 'old storyteller', 'stable hand', 'weaver'],
+    city: ['office worker', 'college student', 'barista', 'police officer', 'courier', 'street musician', 'photographer', 'taxi driver', 'journalist', 'nurse on a break', 'jogger', 'food truck cook', 'tourist', 'programmer'],
+    shopping: ['shop clerk', 'shopper with too many bags', 'security guard', 'florist', 'street performer', 'fashion student', 'cafe waiter', 'bookseller', 'delivery worker', 'jeweler', 'tourist', 'toy shop owner'],
+    beach: ['lifeguard', 'surfer', 'fisher', 'ice cream seller', 'tourist', 'boat mechanic', 'diver', 'beach bar bartender', 'shell collector', 'volleyball player', 'sailor', 'painter'],
+    japan: ['shrine attendant', 'tea house owner', 'carpenter', 'wandering swordsman', 'monk', 'rice farmer', 'merchant', 'potter', 'fisher', 'calligrapher', 'festival drummer', 'innkeeper'],
+    region: ['traveling merchant', 'ranger', 'pilgrim', 'hunter', 'courier', 'wandering knight', 'mapmaker', 'herb gatherer', 'caravan guard', 'traveling bard', 'prospector', 'shepherd'],
+    inside: ['cook', 'housekeeper', 'guest', 'caretaker', 'visitor', 'guard', 'servant', 'old friend of the house', 'repair worker', 'messenger'],
+  };
+  const MAP_PEOPLE_MAX = 12;
+  const mapNameSet = (theme) => (/japan/.test(theme) ? 'japan' : /^(city|shopping|beach|in_modern)$/.test(theme) ? 'modern' : 'fantasy');
+  const mapJobSet = (theme, level) => (level === 'region' ? 'region' : level === 'inside' ? 'inside' : MAP_JOBS[theme] ? theme : 'village');
+  const mapPeople = () => { const rec = mapRec(mapStore()); return rec && Array.isArray(rec.people) ? rec.people : []; };
+  // Every name in use: the story's characters and the people of every map.
+  function mapNamesTaken() {
+    const taken = new Set();
+    const add = (n) => { const w = String(n || '').trim().toLowerCase().split(/\s+/)[0]; if (w) taken.add(w); };
+    const cd = readCastData() || (lb && lb.castData) || null;
+    if (cd) { add(cd.hero); for (const c of cd.c || []) add(c && c.n); }
+    for (const rec of mapStore().list) for (const q of rec.people || []) add(q.n);
+    return taken;
+  }
+  // A random person nobody else is called like.
+  function mapNewPerson(theme, level, taken) {
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const g = Math.random() < 0.5 ? 'f' : 'm';
+    const sets = [MAP_NAMES[mapNameSet(theme)], MAP_NAMES.fantasy, MAP_NAMES.modern, MAP_NAMES.japan];
+    let name = '';
+    for (const set of sets) { const free = set[g].filter((n) => !taken.has(n.toLowerCase())); if (free.length) { name = pick(free); break; } }
+    if (!name) return null;
+    taken.add(name.toLowerCase());
+    return { id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: name, g, job: pick(MAP_JOBS[mapJobSet(theme, level)]), c: pick(MAP_COLORS) };
+  }
   const MAP_COLORS = ['#8a5a3c', '#a8443c', '#3f6fb0', '#5c8a3a', '#7a55a6', '#b08a2e', '#4a8f8f', '#6b6f7a'];
   const MAP_SIZES = { s: 11, m: 15, l: 21 }; // side of the square, in % of the board's width
   const MAP_ICONS = [[/house|home|cottage|hut|cabin/i, '🏠'], [/smith|forge/i, '⚒️'], [/tavern|inn|bar|pub/i, '🍺'], [/shop|store|market|merchant/i, '🛒'],
@@ -5420,7 +5477,7 @@
     editor.style.display = 'none';
     let editing = false;
     let selected = '';
-    const HINT_GO = 'Click a place to go there, or walk the dot with the arrow keys and press E next to it · drag a place to move it';
+    const HINT_GO = 'Click a place to go there, or walk the dot with the arrow keys and press E next to it · drag a place to move it · 👥 People adds passers-by to talk to';
     const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
     const say = (t) => { hint.textContent = t; };
     const save = (m) => { setMap(m); draw(); };
@@ -5740,7 +5797,8 @@
       editor.style.display = 'none';
       draw();
     });
-    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bEdit, bClose);
+    const bPeople = mk('👥 People', 'Puts a few random people on this map, each with a name nobody else has. Click one to talk – it is sent as your turn', () => addPeople());
+    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bEdit, bClose);
 
     const openEditor = (id) => {
       const m = getMap();
@@ -5855,6 +5913,150 @@
     });
     };
 
+    // 👥 People: random passers-by on the map. Click one (or walk up and press E) to talk; drag to move.
+    let nearNpc = null;
+    let card = null;
+    const closeCard = () => { if (card) { card.remove(); card = null; } };
+    const savePeople = (list) => setMapMeta({ people: list });
+    const placeFor = (q) => { // the place this person stands next to, for the first mention in the story
+      let best = null, bestD = 26;
+      for (const t of getMap().tiles) { const at = doorOf(t); const dist = Math.hypot(at.x - q.x, (at.y - q.y) / 1.2); if (dist < bestD) { bestD = dist; best = t; } }
+      if (!best) return '';
+      const lv = mapMeta().level;
+      const the = lv === 'region' || /'s\b|^the /i.test(best.n) ? '' : 'the ';
+      return (lv === 'inside' ? ' in ' : lv === 'region' ? ' on the road near ' : ' near ') + the + best.n;
+    };
+    const personSend = (q, what) => {
+      const story = vnInputMode() === 'storyteller';
+      const an = /^[aeiou]/i.test(q.job) ? 'an ' : 'a ';
+      const who = q.met ? q.n : q.n + ', ' + an + q.job + placeFor(q) + ',';
+      const pron = q.g === 'f' ? 'her' : 'him';
+      let text = what === 'look' ? 'take a good look at ' + who.replace(/,$/, '') : q.met ? 'talk to ' + q.n : 'walk up to ' + who + ' and talk to ' + pron;
+      if (story) text = 'You ' + text + '.';
+      const ctl = findTurnControls(liveViewer());
+      const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+      closeCard();
+      if (!sendTurn(liveViewer(), text, kind)) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
+      const list = mapPeople();
+      const mine = list.find((x) => x.id === q.id);
+      if (mine) { mine.met = 1; savePeople(list); }
+      pos.x = Math.max(1.5, Math.min(98.5, q.x + 2.6)); pos.y = q.y; pos.map = mapMeta().id; walkTo = null; savePlayer();
+      const msg = (what === 'look' ? '👀 Looking at ' : '💬 Talking to ') + q.n + '…';
+      if (mapUi && mapUi.win) { say(msg); draw(); return; }
+      closeMap();
+      if (lb && lb.mini) miniSay(msg, 3500);
+      else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = msg; }
+    };
+    const openCard = (q, dot) => {
+      closeCard();
+      card = d.createElement('div');
+      card.className = 'nai-il-map-card';
+      card.style.left = Math.max(2, Math.min(60, q.x - 14)) + '%';
+      if (q.y > 55) card.style.bottom = (100 - q.y + 4) + '%'; else card.style.top = (q.y + 5) + '%';
+      for (const ev of ['click', 'pointerdown', 'pointerup']) card.addEventListener(ev, (e) => e.stopPropagation());
+      const nm = d.createElement('div');
+      nm.innerHTML = '<b></b> <span></span>';
+      nm.firstChild.textContent = q.n;
+      nm.lastChild.textContent = '· ' + q.job + (q.met ? ' · met' : '');
+      const row = d.createElement('div');
+      row.className = 'row';
+      row.append(
+        mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
+        mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
+        mk('🎲 Other', 'Another random person here: new name and occupation', () => {
+          const list = mapPeople();
+          const mine = list.find((x) => x.id === q.id);
+          const meta = mapMeta();
+          const fresh = mapNewPerson(meta.theme, meta.level, mapNamesTaken());
+          if (!mine || !fresh) { say('No free names left.'); return; }
+          Object.assign(mine, { n: fresh.n, g: fresh.g, job: fresh.job, c: fresh.c, met: 0 });
+          savePeople(list);
+          closeCard(); draw();
+          say('🎲 Now it is ' + mine.n + ', ' + mine.job + '.');
+        }),
+        mk('🗑', 'Remove ' + q.n + ' from the map', () => { savePeople(mapPeople().filter((x) => x.id !== q.id)); closeCard(); draw(); say(q.n + ' left the map.'); }),
+        mk('🧹 All', 'Remove everyone from this map', () => { savePeople([]); closeCard(); draw(); say('Everyone left this map. 👥 People brings new ones.'); }));
+      card.append(nm, row);
+      board.appendChild(card);
+    };
+    const addPeople = () => {
+      const meta = mapMeta();
+      const list = mapPeople().slice();
+      if (list.length >= MAP_PEOPLE_MAX) { say('This map already has ' + list.length + ' people. Click one and use 🗑 or 🧹 All to make room.'); return; }
+      const want = Math.min(MAP_PEOPLE_MAX - list.length, meta.level === 'inside' ? 2 : meta.level === 'region' ? 3 : 4);
+      const taken = mapNamesTaken();
+      const tiles = getMap().tiles;
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !list.some((q) => Math.hypot(q.x - x, q.y - y) < 9) && Math.hypot(pos.x - x, pos.y - y) > 6;
+      const added = [];
+      for (let k = 0; k < want; k++) {
+        const q = mapNewPerson(meta.theme, meta.level, taken);
+        if (!q) break;
+        let ok = false;
+        for (let tries = 0; tries < 60 && !ok; tries++) { q.x = Math.round((6 + Math.random() * 88) * 10) / 10; q.y = Math.round((10 + Math.random() * 82) * 10) / 10; ok = free(q.x, q.y); }
+        list.push(q); added.push(q.n + ' (' + q.job + ')');
+      }
+      if (!added.length) { say('No free names left.'); return; }
+      savePeople(list);
+      draw();
+      say('👥 New here: ' + added.join(', ') + '. Click one – or walk up and press E – to talk.');
+    };
+    const drawPeople = () => {
+      nearNpc = null;
+      closeCard();
+      for (const q of mapPeople()) {
+        const b = d.createElement('div');
+        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '');
+        b.dataset.id = q.id;
+        b.dataset.name = q.n;
+        b.style.setProperty('--c', q.c || MAP_COLORS[0]);
+        b.style.left = q.x + '%';
+        b.style.top = q.y + '%';
+        b.textContent = q.n.slice(0, 1);
+        b.title = q.n + ' – ' + q.job + '\nClick to talk or look · drag to move';
+        let start = null;
+        b.addEventListener('click', (e) => e.stopPropagation());
+        b.addEventListener('pointerdown', (e) => {
+          if (e.button) return;
+          e.preventDefault(); e.stopPropagation();
+          const r = board.getBoundingClientRect();
+          start = { px: e.clientX, py: e.clientY, x: q.x, y: q.y, w: r.width, h: r.height, moved: false };
+          try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+        });
+        b.addEventListener('pointermove', (e) => {
+          if (!start) return;
+          const dx = e.clientX - start.px, dy = e.clientY - start.py;
+          if (!start.moved && Math.abs(dx) + Math.abs(dy) < 7) return;
+          start.moved = true;
+          closeCard();
+          q.x = Math.max(2, Math.min(98, start.x + (dx / start.w) * 100));
+          q.y = Math.max(3, Math.min(97, start.y + (dy / start.h) * 100));
+          b.style.left = q.x + '%';
+          b.style.top = q.y + '%';
+        });
+        const end = (e) => {
+          if (!start) return;
+          const moved = start.moved;
+          start = null;
+          e.stopPropagation();
+          if (moved) {
+            const list = mapPeople();
+            const mine = list.find((x) => x.id === q.id);
+            if (mine) { mine.x = Math.round(q.x * 10) / 10; mine.y = Math.round(q.y * 10) / 10; savePeople(list); }
+            findNear();
+            return;
+          }
+          if (e.type === 'pointercancel') return;
+          if (card && card.dataset.id === q.id) { closeCard(); return; }
+          openCard(q, b);
+          card.dataset.id = q.id;
+        };
+        b.addEventListener('pointerup', end);
+        b.addEventListener('pointercancel', end);
+        board.appendChild(b);
+      }
+    };
+
     function draw() {
       const m = getMap();
       fillPick();
@@ -5948,6 +6150,7 @@
         b.addEventListener('pointercancel', end);
         board.appendChild(b);
       }
+      drawPeople();
       board.append(player, enter);
       placePlayer();
       findNear();
@@ -5990,10 +6193,17 @@
         const dist = Math.hypot(dx, dy);
         if (dist < bestD) { bestD = dist; best = t; }
       }
-      if ((best && best.id) !== (nearTile && nearTile.id)) {
+      // a person right next to you comes before the place
+      let who = null, whoD = 4.6;
+      for (const q of mapPeople()) { const dist = Math.hypot(q.x - pos.x, (q.y - pos.y) / 1.2); if (dist < whoD) { whoD = dist; who = q; } }
+      if (who) best = null;
+      if ((best && best.id) !== (nearTile && nearTile.id) || (who && who.id) !== (nearNpc && nearNpc.id)) {
         nearTile = best;
+        nearNpc = who;
         for (const el2 of board.querySelectorAll('.nai-il-map-tile')) el2.classList.toggle('near', !!best && el2.dataset.id === best.id);
-        if (best && !editing) { enter.textContent = 'E · ' + (mapMeta().level === 'region' ? 'Travel to ' : 'Go to ') + best.n; enter.style.display = ''; } else enter.style.display = 'none';
+        for (const el2 of board.querySelectorAll('.nai-il-map-npc')) el2.classList.toggle('near', !!who && el2.dataset.id === who.id);
+        if (who && !editing) { enter.textContent = 'E · Talk to ' + who.n; enter.style.display = ''; }
+        else if (best && !editing) { enter.textContent = 'E · ' + (mapMeta().level === 'region' ? 'Travel to ' : 'Go to ') + best.n; enter.style.display = ''; } else enter.style.display = 'none';
       }
     };
     const savePlayer = () => { if (pos.map === mapMeta().id) { const st = mapStore(); const rec = mapRec(st); if (rec) { rec.px = Math.round(pos.x * 10) / 10; rec.py = Math.round(pos.y * 10) / 10; GM_setValue('maps', st); } } };
@@ -6024,16 +6234,17 @@
       }
       if (String(e.key).toLowerCase() === 'e') {
         e.preventDefault(); e.stopPropagation();
-        if (e.type === 'keydown' && !e.repeat && nearTile && !editing) visit(nearTile);
+        if (e.type === 'keydown' && !e.repeat && !editing) { if (nearNpc) personSend(nearNpc, 'talk'); else if (nearTile) visit(nearTile); }
       }
     };
     d.addEventListener('keydown', onWalkKey, true);
     d.addEventListener('keyup', onWalkKey, true);
     view0.addEventListener('blur', () => held.clear());
-    enter.addEventListener('click', (e) => { e.stopPropagation(); if (nearTile && !editing) visit(nearTile); });
+    enter.addEventListener('click', (e) => { e.stopPropagation(); if (editing) return; if (nearNpc) personSend(nearNpc, 'talk'); else if (nearTile) visit(nearTile); });
     for (const ev of ['pointerdown', 'pointerup']) enter.addEventListener(ev, (e) => e.stopPropagation());
     board.addEventListener('click', (e) => { // a click on open ground: walk there
       if (e.target !== board && e.target !== cv) return;
+      if (card) { closeCard(); return; }
       const r = board.getBoundingClientRect();
       walkTo = { x: Math.max(1.5, Math.min(98.5, ((e.clientX - r.left) / r.width) * 100)), y: Math.max(2, Math.min(98, ((e.clientY - r.top) / r.height) * 100)) };
       startWalking();
