@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.30.0
+// @version      4.31.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -714,6 +714,33 @@
     .nai-il-mini .nai-il-cast .nai-il-chip-name{font-size:12px;max-width:84px}
     .nai-il-mini .nai-il-frame[data-empty]{padding:8px!important;font-size:13px!important}
     .nai-il-mini-ctl{position:absolute;right:4px;bottom:4px;display:flex;gap:4px;z-index:5}
+    .nai-il-mini .nai-il-lb-center{position:relative;touch-action:none}
+    .nai-il-mini img{-webkit-user-drag:none;user-select:none}
+    .nai-il-mini.nai-il-mini-kb:not(.nai-il-mini-side){height:auto}
+    .nai-il-mini.nai-il-mini-kb:not(.nai-il-mini-side) .nai-il-frame,.nai-il-mini-min .nai-il-mini-act,.nai-il-mini-min .nai-il-mini-pos,
+    .nai-il-mini.nai-il-mini-kb:not(.nai-il-mini-side) .nai-il-mini-act,.nai-il-mini.nai-il-mini-kb:not(.nai-il-mini-side) .nai-il-mini-pos{display:none}
+    /* quick actions on the picture */
+    .nai-il-mini-act{position:absolute;left:4px;bottom:4px;display:flex;gap:6px;z-index:4}
+    .nai-il-mini-act button{width:36px;height:36px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(20,20,40,.78);
+      color:#fff;font:17px sans-serif;padding:0;cursor:pointer;line-height:1}
+    .nai-il-mini-pos{position:absolute;right:4px;top:4px;z-index:4;font:600 12px sans-serif;color:#fff;background:rgba(20,20,40,.82);
+      border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:4px 9px;cursor:pointer}
+    .nai-il-mini-msg{position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:6;font:12px sans-serif;color:#fff;
+      background:rgba(20,20,40,.9);border-radius:10px;padding:4px 10px;max-width:86%;text-align:center;pointer-events:none}
+    .nai-il-mini-msg:empty{display:none}
+    /* phone turned sideways: the picture stands at the left, the story keeps the rest */
+    .nai-il-lightbox.nai-il-mini.nai-il-mini-side{top:0;bottom:0;left:0;right:auto;width:var(--nai-il-mini-w,42vw);height:auto;
+      border-bottom:0;border-top:0;border-right:1px solid #3a3a55}
+    .nai-il-mini-side .nai-il-lb-side.nai-il-cast{flex-wrap:wrap;padding:2px 2px 36px;overflow:visible}
+    /* hold a character: quick actions */
+    .nai-il-chipmenu{position:fixed;z-index:2147483647;min-width:190px;max-width:min(300px,92vw);max-height:70vh;overflow:auto;
+      background:rgba(18,18,36,.98);border:1px solid rgba(255,255,255,.3);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.7);
+      padding:6px;display:flex;flex-direction:column;gap:4px;font:13px sans-serif;color:#eee}
+    .nai-il-chipmenu b{padding:4px 6px;color:#f5f3c2}
+    .nai-il-chipmenu button{text-align:left;padding:8px 10px;border-radius:7px;border:0;background:rgba(255,255,255,.08);color:#fff;
+      font:13px sans-serif;cursor:pointer}
+    .nai-il-chipmenu button:hover{background:rgba(255,255,255,.18)}
+    .nai-il-chipmenu small{padding:2px 6px;opacity:.7}
     .nai-il-mini-ctl .nai-il-mini-more{display:none}
     .nai-il-mini-ctl.nai-il-open .nai-il-mini-more{display:inline-block}
     /* the 🎨 Illustration controls keep working, but out of sight, while the picture bar is on */
@@ -726,7 +753,7 @@
     .nai-il-mini.nai-il-mini-min .nai-il-frame{display:none}
     .nai-il-mini .nai-il-cedit{position:fixed;max-height:92vh;width:min(400px,94vw)}
     /* optional: shrink NovelAI's page so the bar does not cover it */
-    html.nai-il-mini-push body > #__next{position:fixed!important;left:0!important;right:0!important;top:var(--nai-il-mini-top,0px)!important;
+    html.nai-il-mini-push body > #__next{position:fixed!important;left:var(--nai-il-mini-left,0px)!important;right:0!important;width:auto!important;top:var(--nai-il-mini-top,0px)!important;
       bottom:var(--nai-il-mini-bottom,0px)!important;height:auto!important;min-height:0!important;overflow:hidden!important}
     html.nai-il-mini-push body > #__next > *{height:100%!important;min-height:0!important;max-height:100%!important}
     /* character editor card (over the image) */
@@ -2097,7 +2124,26 @@
         b.title = (c.n || 'Character ' + (k + 1)) + (c.o ? '\nOutfit: ' + c.o : '') + (c.a ? '\nAction: ' + c.a : '') +
           '\n(click to edit)';
         if (lb.editing && lb.editing.i === c.i) b.classList.add('nai-il-on');
-        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openCastEditor(k); });
+        // 👆 hold (or right-click) a character: quick actions without opening the card
+        let hold = null;
+        let held = 0;
+        const stopHold = () => { clearTimeout(hold); hold = null; };
+        b.addEventListener('pointerdown', (e) => {
+          if (e.button) return;
+          const at = { x: e.clientX, y: e.clientY };
+          stopHold();
+          hold = setTimeout(() => { hold = null; held = Date.now(); openChipMenu(k, b); }, 520);
+          const move = (m) => { if (Math.abs(m.clientX - at.x) + Math.abs(m.clientY - at.y) > 12) { stopHold(); b.removeEventListener('pointermove', move); } };
+          b.addEventListener('pointermove', move);
+        });
+        for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stopHold);
+        b.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); stopHold(); held = Date.now(); openChipMenu(k, b); });
+        b.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (Date.now() - held < 700) return; // that was a hold, not a tap
+          closeChipMenu();
+          openCastEditor(k);
+        });
       } else {
         chip.textContent = '';
         name.textContent = '—';
@@ -2123,6 +2169,66 @@
     renderCast(true);
   }
 
+
+  // 👆 Quick actions for one character: lock / unlock the outfit, put on a saved outfit, open the card.
+  let chipMenu = null;
+  function closeChipMenu() {
+    if (!chipMenu) return;
+    chipMenu.el.remove();
+    chipMenu.doc.removeEventListener('pointerdown', chipMenu.away, true);
+    chipMenu = null;
+  }
+  function openChipMenu(k, anchor) {
+    closeChipMenu();
+    if (!lb) return;
+    const c = lb.castList[k];
+    if (!c) return;
+    const d = lb.doc;
+    const el = d.createElement('div');
+    el.className = 'nai-il-chipmenu';
+    const say = (t) => { if (lb && lb.mini) miniSay(t, 3200); else if (lb) { const m = lb.tools.querySelector('.nai-il-tool-msg'); if (m) m.textContent = t; } };
+    const title = d.createElement('b');
+    title.textContent = c.n || 'Character ' + (k + 1);
+    el.appendChild(title);
+    const item = (text, fn) => {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); closeChipMenu(); fn(); });
+      el.appendChild(b);
+    };
+    const note = (text) => { const n = d.createElement('small'); n.textContent = text; el.appendChild(n); };
+    if (c.o) note('Wearing: ' + c.o);
+    if (typeof c.ol === 'boolean') {
+      item(c.ol ? '🔓 Unlock the outfit (follow the story again)' : '🔒 Lock this outfit', () => {
+        if (!c.n) { say('Give this character a name first.'); return; }
+        if (!sendCastRequest({ olock: { who: c.n, lock: !c.ol } })) { say(CAST_MISSING); return; }
+        c.ol = !c.ol;
+        say(c.ol ? '🔒 ' + c.n + '’s outfit is locked.' : '🔓 ' + c.n + '’s outfit follows the story again.');
+      });
+    } else note('🔒 Outfit lock: update the NovelAI script to 3.11.0');
+    const who = String(c.n || '').trim().toLowerCase();
+    const own = ((lb.castData && lb.castData.w) || []).filter((w) => who && String(w.who || '').trim().toLowerCase() === who && w.o !== c.o).slice(0, 6);
+    for (const w of own) {
+      item('👗 ' + (w.def ? '⭐ ' : '') + w.n, () => {
+        if (!sendCastRequest({ i: c.i, o: w.o })) { say(CAST_MISSING); return; }
+        c.o = w.o;
+        say('👗 ' + (c.n || 'Character') + ' now wears: ' + w.n + '. Press 🔄 to draw it.');
+      });
+    }
+    item('✏️ Open the card…', () => openCastEditor(k));
+    d.body.appendChild(el);
+    const view = lb.win || window;
+    const r = anchor.getBoundingClientRect();
+    const mw = el.offsetWidth, mh = el.offsetHeight;
+    const left = Math.max(6, Math.min(view.innerWidth - mw - 6, r.left));
+    const below = r.bottom + 6 + mh <= view.innerHeight - 6;
+    el.style.left = left + 'px';
+    el.style.top = Math.max(6, below ? r.bottom + 6 : r.top - mh - 6) + 'px';
+    const away = (e) => { if (!el.contains(e.target)) closeChipMenu(); };
+    chipMenu = { el, doc: d, away };
+    setTimeout(() => { if (chipMenu && chipMenu.el === el) d.addEventListener('pointerdown', away, true); }, 0);
+  }
 
   function openCastEditor(k) {
     if (!lb) return;
@@ -3417,7 +3523,7 @@
     const sc = list[i];
     const imgs = sc.imgs || [];
     const imgId = imgs.length ? imgs[Math.min(sc.pick || 0, imgs.length - 1)] : null;
-    const layered = layeredView() && sc.vn && Array.isArray(sc.vn.lines) && sc.vn.lines.length;
+    const layered = !lb.mini && layeredView() && sc.vn && Array.isArray(sc.vn.lines) && sc.vn.lines.length;
     const url = imgId && !layered ? await urlFor(imgId) : null;
     if (!lb || lb.sceneIdx !== i) return true;
     const sig = ['past', sc.id, sc.t, imgId, !!url, !!layered, vnInputMode()].join('|');
@@ -3472,7 +3578,7 @@
         ph.textContent = '📚 No picture for this scene – press 🎨 Draw above to make one.';
         frame.appendChild(ph);
       }
-      frame.appendChild(makeVnBox(sc.t, VN_PAGE_CHARS, next, null, onEdit));
+      if (!lb.mini) frame.appendChild(makeVnBox(sc.t, VN_PAGE_CHARS, next, null, onEdit)); // the picture bar shows no text
       lb.vnStage = null;
     }
     if (lb.frame) lb.frame.replaceWith(frame); else lb.center.insertBefore(frame, lb.center.firstChild);
@@ -3990,6 +4096,7 @@
     lb.doc.removeEventListener('keydown', lb.onKey, true);
     if (lb.win) { clearInterval(lb.watch); try { if (!lb.win.closed) lb.win.close(); } catch (e) { /* already gone */ } }
     const wasMini = lb.mini;
+    closeChipMenu();
     lb = null;
     if (wasMini) applyMini();
   }
@@ -3999,6 +4106,37 @@
   // No story text, no tools – the story is read in NovelAI itself. It stays on until it is closed.
   // ---------------------------------------------------------------
   const MINI_SIZES = { s: '28vh', m: '40vh', l: '55vh' };
+  const MINI_WIDTHS = { s: '32vw', m: '42vw', l: '52vw' };
+  // ⌨️ The on-screen keyboard is open when the visible page is much lower than the tallest it has been in this orientation.
+  const tallest = {};
+  function keyboardOpen() {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight;
+    const key = window.innerWidth > window.innerHeight ? 'l' : 'p';
+    const w = Math.round(vv ? vv.width : window.innerWidth);
+    if (!tallest[key] || tallest[key].w !== w || h > tallest[key].h) tallest[key] = { w, h: Math.max(h, tallest[key] && tallest[key].w === w ? tallest[key].h : 0) };
+    return h < tallest[key].h * 0.78;
+  }
+  let miniResize = null;
+  const onMiniResize = () => {
+    clearTimeout(miniResize);
+    miniResize = setTimeout(() => { if (lb && lb.mini) { applyMini(); layoutLightbox(); setTimeout(applyMini, 80); } else keyboardOpen(); }, 60);
+  };
+  window.addEventListener('resize', onMiniResize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onMiniResize);
+  function miniSay(text, ms) {
+    if (!lb || !lb.miniMsg) return;
+    lb.miniMsg.textContent = text;
+    clearTimeout(lb.miniMsgTimer);
+    lb.miniMsgTimer = setTimeout(() => { if (lb && lb.miniMsg) lb.miniMsg.textContent = ''; }, ms || 2600);
+  }
+  // "3 / 12" on the picture while an earlier scene is shown; tap it for the newest.
+  function updateMiniPos() {
+    if (!lb || !lb.miniPos) return;
+    const past = lb.sceneIdx !== null && lb.sceneIdx !== undefined;
+    lb.miniPos.style.display = past ? '' : 'none';
+    if (past) lb.miniPos.textContent = (lb.sceneIdx + 1) + ' / ' + getScenes().length + '  ⏭';
+  }
   const miniOpts = () => Object.assign({ pos: 'top', size: 'm', min: false, push: false }, GM_getValue('miniOpts', {}) || {});
   const miniWanted = () => GM_getValue('miniOn', false) === true;
   // While the picture bar is on, the NovelAI script's 🎨 Illustration controls are moved out of sight (they must stay
@@ -4030,18 +4168,26 @@
     const root = document.documentElement;
     if (!lb || !lb.mini || !lb.el.isConnected) {
       root.classList.remove('nai-il-mini-push');
+      root.style.removeProperty('--nai-il-mini-left');
       root.style.removeProperty('--nai-il-mini-top');
       root.style.removeProperty('--nai-il-mini-bottom');
       return;
     }
     const o = miniOpts();
-    lb.el.classList.toggle('nai-il-mini-bottom', o.pos === 'bottom');
-    lb.el.classList.toggle('nai-il-mini-min', !!o.min);
+    // 📱 a phone turned sideways: the bar stands at the left and the page is shrunk to the right of it
+    const side = window.innerWidth > window.innerHeight && window.innerHeight <= 560 && o.land !== false;
+    lb.miniSide = side;
+    lb.el.classList.toggle('nai-il-mini-side', side);
+    lb.el.classList.toggle('nai-il-mini-bottom', !side && o.pos === 'bottom');
+    lb.el.classList.toggle('nai-il-mini-min', !side && !!o.min);
+    lb.el.classList.toggle('nai-il-mini-kb', !side && keyboardOpen());
     lb.el.style.setProperty('--nai-il-mini-size', MINI_SIZES[o.size] || MINI_SIZES.m);
+    lb.el.style.setProperty('--nai-il-mini-w', MINI_WIDTHS[o.size] || MINI_WIDTHS.m);
     const h = lb.el.offsetHeight + 'px';
-    root.classList.toggle('nai-il-mini-push', !!o.push);
-    root.style.setProperty('--nai-il-mini-top', o.pos === 'bottom' ? '0px' : h);
-    root.style.setProperty('--nai-il-mini-bottom', o.pos === 'bottom' ? h : '0px');
+    root.classList.toggle('nai-il-mini-push', side || !!o.push);
+    root.style.setProperty('--nai-il-mini-left', side ? lb.el.offsetWidth + 'px' : '0px');
+    root.style.setProperty('--nai-il-mini-top', side || o.pos === 'bottom' ? '0px' : h);
+    root.style.setProperty('--nai-il-mini-bottom', !side && o.pos === 'bottom' ? h : '0px');
     if (lb.miniCtl) {
       const [bMin, bTuck, , bSize, bPos, bPush] = lb.miniCtl.querySelectorAll('button');
       bTuck.style.opacity = o.tuck !== false ? '.5' : '1';
@@ -4050,7 +4196,10 @@
       bSize.textContent = { s: 'S', m: 'M', l: 'L' }[o.size] || 'M';
       bPos.textContent = o.pos === 'bottom' ? '⤒' : '⤓';
       bPos.title = o.pos === 'bottom' ? 'Move the bar to the top' : 'Move the bar to the bottom';
-      bPush.style.opacity = o.push ? '1' : '.5';
+      bPush.style.opacity = (side ? o.land !== false : o.push) ? '1' : '.5';
+      bPush.title = side
+        ? 'Sideways layout: the picture at the left and the NovelAI page shrunk beside it (turn it off if the page looks wrong)'
+        : 'Make room: shrink the NovelAI page so the bar does not cover it (experimental – turn it off if the page looks wrong)';
     }
   }
   function setMini(change) {
@@ -4143,11 +4292,68 @@
       ctl('Size of the picture: small / medium / large', () => setMini({ size: { s: 'm', m: 'l', l: 's' }[miniOpts().size] || 'm', min: false }));
       ctl('', () => setMini({ pos: miniOpts().pos === 'bottom' ? 'top' : 'bottom' }));
       ctl('Make room: shrink the NovelAI page so the bar does not cover it (experimental – turn it off if the page looks wrong)',
-        () => setMini({ push: !miniOpts().push })).textContent = '⇳';
+        () => setMini(lb && lb.miniSide !== undefined && window.innerWidth > window.innerHeight && window.innerHeight <= 560
+          ? { land: miniOpts().land === false } : { push: !miniOpts().push })).textContent = '⇳';
       ctl('Close the picture bar', () => closeMini()).textContent = '✕';
       [...miniCtl.querySelectorAll('button')].slice(3, 6).forEach((b) => b.classList.add('nai-il-mini-more'));
       el.appendChild(miniCtl);
+      // ▶ 🔄 👎 on the picture
+      const act = document.createElement('div');
+      act.className = 'nai-il-mini-act';
+      const actBtn = (text, title, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.title = title;
+        for (const ev of ['pointerdown', 'pointerup']) b.addEventListener(ev, (e) => e.stopPropagation());
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
+        act.appendChild(b);
+      };
+      const NO_PANEL = 'Can\'t find the 🎨 Illustration controls – open that panel once (it is hidden again by the bar).';
+      actBtn('▶', 'Continue the story', () => { if (lb.sceneIdx !== null) goScene(null); miniSay(continueStory() ? '▶ Continuing the story…' : 'Can\'t find NovelAI\'s Send button.'); });
+      actBtn('🔄', 'Draw this scene again', () => {
+        const b = scriptButton(configRoot(liveViewer()), SCRIPT_BUTTONS.generate);
+        if (b) { if (lb.sceneIdx !== null) goScene(null); b.click(); miniSay('🔄 Drawing it again…'); } else miniSay(NO_PANEL, 5000);
+      });
+      actBtn('👎', 'The picture is wrong – say what, and it is redrawn', () => { if (lb.sceneIdx !== null) goScene(null); openFixCard(); });
+      const pos = document.createElement('div');
+      pos.className = 'nai-il-mini-pos';
+      pos.title = 'An earlier scene – tap for the newest';
+      pos.style.display = 'none';
+      for (const ev of ['pointerdown', 'pointerup']) pos.addEventListener(ev, (e) => e.stopPropagation());
+      pos.addEventListener('click', (e) => { e.stopPropagation(); goScene(null); });
+      const say = document.createElement('div');
+      say.className = 'nai-il-mini-msg';
+      center.append(act, pos, say);
+      // 👆 swipe: sideways = earlier / later scenes, up or down = hide the picture
+      let from = null;
+      let swiped = 0;
+      center.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.nai-il-cedit, .nai-il-errmark, .nai-il-errpop')) { from = null; return; }
+        from = { x: e.clientX, y: e.clientY, t: Date.now() };
+      });
+      const endSwipe = (e) => {
+        if (!from || !lb) return;
+        const dx = e.clientX - from.x, dy = e.clientY - from.y;
+        const quick = Date.now() - from.t < 900;
+        from = null;
+        if (!quick) return;
+        if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          swiped = Date.now();
+          const before = lb.sceneIdx;
+          sceneStep(dx > 0 ? -1 : 1); // like a photo album: swipe right for the one before
+          if (lb.sceneIdx === before) miniSay(dx > 0 ? 'This is the first scene.' : before === null ? 'This is the newest scene.' : '');
+          updateMiniPos();
+        } else if (Math.abs(dy) >= 45 && Math.abs(dy) > Math.abs(dx) * 1.4 && !lb.miniSide) {
+          swiped = Date.now();
+          setMini({ min: true });
+        }
+      };
+      center.addEventListener('dragstart', (e) => e.preventDefault()); // a picture must not be dragged away mid-swipe
+      center.addEventListener('pointerup', endSwipe);
+      center.addEventListener('pointercancel', () => { from = null; });
       center.addEventListener('click', (e) => { // tap the picture: full screen with everything
+        if (Date.now() - swiped < 500) return;
         if (e.target.closest('.nai-il-cedit, .nai-il-errmark, .nai-il-errpop')) return;
         const v = lb && lb.viewer;
         const cur = lb && lb.id;
@@ -4159,10 +4365,11 @@
     doc.body.appendChild(el);
     lb = { el, viewer, id: null, sig: null, frame: null, link, badge, onKey, tools, doc, win: win || null, watch: null, mini: !!mini, miniCtl,
       center, cast, castSig: null, castList: [], editor: null, editing: null, castTimer: null,
+      miniPos: mini ? center.querySelector('.nai-il-mini-pos') : null, miniMsg: mini ? center.querySelector('.nai-il-mini-msg') : null,
       sceneBar, sceneBarSig: null, sceneIdx: null };
     lb.castTimer = setInterval(() => {
       renderCast(false);
-      if (lb.mini) { tuckPanel(); renderLightbox(); return; }
+      if (lb.mini) { tuckPanel(); updateMiniPos(); renderLightbox(); return; }
       updateSceneBar();
       if (lb.sceneIdx !== null) { renderLightbox(); return; }
       const vn = activeVn();

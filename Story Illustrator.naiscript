@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796991467288
-version: 3.10.0
+updatedAt: 1796995138686
+version: 3.11.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -775,7 +775,7 @@ async function castLine(): Promise<string> {
   for (let i = 0; i < n; i++) {
     const m = await readSlot(i);
     if (!m.name && !m.prompt) continue;
-    list.push({ i, n: m.name, l: m.prompt, o: m.outfit, a: m.action, x: m.interaction, lb: inLorebook(m.name) });
+    list.push({ i, n: m.name, l: m.prompt, o: m.outfit, a: m.action, x: m.interaction, lb: inLorebook(m.name), ol: (await outfitRuleOf(m.name)).l });
   }
   return '[[illustration-cast]] ' + JSON.stringify({
     loc: String((await setting('il-location')) || ''),
@@ -808,6 +808,26 @@ async function applyCastEdit() {
     // 👎 Fix & redraw from the full-screen view
     if (typeof req.fix === 'string') {
       await fixAndRedraw(req.fix, !!req.remember);
+      return;
+    }
+    // 🔒 Lock / unlock one character's outfit (hold the character in the viewer)
+    if (req.olock) {
+      const who = String(req.olock.who || '').trim();
+      if (!who) { await status('Give this character a name first.'); return; }
+      await syncOutfitRules(); // keep what was typed in the cards
+      const map = await outfitRuleMap();
+      const key = who.toLowerCase();
+      const note = map[key] ? String(map[key].n || '') : '';
+      const lock = !!req.olock.lock;
+      if (!note && !lock) delete map[key]; else map[key] = { n: note, l: lock };
+      await api.v1.storage.set('il-outfitRules', map);
+      const n = await slotCount();
+      for (let i = 0; i < n; i++) {
+        if (String((await api.v1.storage.getOrDefault(sk(i, 'name'), '')) || '').trim().toLowerCase() === key) await api.v1.storage.set(sk(i, 'olock'), lock);
+      }
+      await status(lock ? '🔒 The outfit of ' + who + ' is locked.' : '🔓 The outfit of ' + who + ' follows the story again.');
+      await refreshCast();
+      await refreshReviewWindow();
       return;
     }
     // 🧹 Clear saved outfits (one character's, or all)
@@ -1934,7 +1954,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.10.0';
+const SCRIPT_VERSION = '3.11.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
