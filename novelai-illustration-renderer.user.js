@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.36.0
+// @version      4.37.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -720,14 +720,29 @@
     .nai-il-map input[type=text]{font:13px sans-serif;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
       background:#0e111b;color:#fff;min-width:0}
     .nai-il-map-hint{opacity:.75;font-size:12px;text-align:center;min-height:16px}
-    .nai-il-map-board{position:relative;flex:1 1 auto;width:100%;max-width:980px;min-height:0;border-radius:12px;overflow:hidden;
+    .nai-il-map-stage{flex:1 1 auto;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
+    .nai-il-map-board{position:relative;flex:0 0 auto;border-radius:12px;overflow:hidden;
       border:2px solid #2f4a2c;touch-action:none;user-select:none;
       background-color:#3f6b3a;
       background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px),
         radial-gradient(circle at 20% 30%,rgba(255,255,255,.07),transparent 40%),radial-gradient(circle at 80% 75%,rgba(0,0,0,.18),transparent 45%);
       background-size:40px 40px,40px 40px,100% 100%,100% 100%}
-    .nai-il-map-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;
-      color:#e8f3e4;font-size:14px;line-height:1.5;pointer-events:none}
+    .nai-il-map-cv{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;display:none}
+    .nai-il-map-board.look-tiles{background:#5aa63c;border-color:#2c6e27}
+    .nai-il-map-board.look-tiles .nai-il-map-cv{display:block}
+    .nai-il-map-board.look-picture{background-color:#10141c;background-size:cover;background-position:center;border-color:#3a3a55}
+    .look-tiles .nai-il-map-tile{background:none;border-color:transparent;box-shadow:none;justify-content:flex-end;overflow:visible;padding:0}
+    .look-tiles .nai-il-map-tile .ic{display:none}
+    .look-tiles .nai-il-map-tile .nm,.look-picture .nai-il-map-tile .nm{background:rgba(12,14,24,.78);border-radius:6px;padding:1px 6px;margin-bottom:-4px;
+      -webkit-line-clamp:1;white-space:nowrap;text-overflow:ellipsis;max-width:130%}
+    .look-tiles .nai-il-map-tile:hover{filter:none;outline:2px dashed rgba(255,255,255,.85);outline-offset:1px}
+    .look-tiles .nai-il-map-tile.here{border-color:transparent;box-shadow:none;outline:3px solid #ffe36e;outline-offset:1px}
+    .look-tiles .nai-il-map-tile.drag{box-shadow:none;outline:2px dashed #fff}
+    .look-tiles .nai-il-map-tile .pin{top:-6px;right:-4px;font-size:16px}
+    .look-picture .nai-il-map-tile{background:rgba(12,14,24,.3);border:2px solid rgba(255,255,255,.75);box-shadow:0 2px 8px rgba(0,0,0,.5);justify-content:flex-end;overflow:visible;padding:0}
+    .look-picture .nai-il-map-tile .ic{display:none}
+    .nai-il-map-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px 40px;
+      text-shadow:0 1px 3px rgba(0,0,0,.85);color:#fff;font-size:14px;line-height:1.5;pointer-events:none}
     .nai-il-map-tile{position:absolute;aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
       padding:4px;box-sizing:border-box;border-radius:8px;cursor:pointer;text-align:center;color:#fff;overflow:hidden;
       border:2px solid rgba(0,0,0,.45);box-shadow:inset 0 0 0 3px rgba(255,255,255,.16),0 4px 10px rgba(0,0,0,.45);
@@ -4154,7 +4169,7 @@
   // One map per story, kept in this browser.
   // ---------------------------------------------------------------
   const MAP_COLORS = ['#8a5a3c', '#a8443c', '#3f6fb0', '#5c8a3a', '#7a55a6', '#b08a2e', '#4a8f8f', '#6b6f7a'];
-  const MAP_SIZES = { s: 12, m: 17, l: 24 }; // side of the square, in % of the board's width
+  const MAP_SIZES = { s: 11, m: 15, l: 21 }; // side of the square, in % of the board's width
   const MAP_ICONS = [[/house|home|cottage|hut|cabin/i, '🏠'], [/smith|forge/i, '⚒️'], [/tavern|inn|bar|pub/i, '🍺'], [/shop|store|market|merchant/i, '🛒'],
     [/castle|palace|keep|fort/i, '🏰'], [/temple|church|shrine|chapel/i, '⛪'], [/forest|wood|grove/i, '🌲'], [/cave|mine|dungeon/i, '🕳️'],
     [/lake|river|sea|beach|port|dock|harbor/i, '🌊'], [/mountain|hill|peak/i, '⛰️'], [/farm|field|barn/i, '🌾'], [/school|academy|library/i, '📚'],
@@ -4202,6 +4217,18 @@
     rec.here = m.here || '';
     useMap(st, rec.id);
   }
+  // Things kept with the map besides its places: how it is drawn, the town's description, a painted background.
+  function mapMeta() {
+    const rec = mapRec(mapStore());
+    return { id: rec ? rec.id : 'new', look: (rec && rec.look) || 'tiles', desc: (rec && rec.desc) || '', bg: (rec && rec.bg) || '' };
+  }
+  function setMapMeta(change) {
+    const st = mapStore();
+    let rec = mapRec(st);
+    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (st.list.length + 1), tiles: [], here: '' }; st.list.push(rec); }
+    Object.assign(rec, change);
+    useMap(st, rec.id);
+  }
   // This story uses this map from now on.
   function useMap(st, id) {
     const k = storyKey();
@@ -4210,6 +4237,311 @@
     GM_setValue('maps', st);
   }
   const mapSay = (name, text) => String(text || '').trim().replace(/\{name\}/gi, name) || '';
+  // ---------------------------------------------------------------
+  // 🗺 The map drawn as a little top-view town: grass, trees, stone roads, and each place as a building, a market,
+  // a yard, a plaza… Everything is painted with plain shapes on a small canvas that is shown enlarged with hard
+  // pixels, so it reads like a tile map. What a place looks like comes from its name, its kind and its description.
+  // ---------------------------------------------------------------
+  const MAP_LW = 480; // the drawing is this many pixels wide, whatever the size on screen
+  const MAP_KINDS = [
+    ['plaza', /plaza|square|well\b|fountain|cent(er|re)\b/i], ['market', /market|bazaar|stalls?\b/i],
+    ['yard', /training|yard|arena|barracks|practice|dojo/i], ['forest', /forest|\bwoods\b|grove|jungle|thicket/i],
+    ['water', /lake|pond|river|\bsea\b|beach|ocean|swamp|dock|harbou?r|\bport\b|spring/i], ['farm', /farm|field|orchard|ranch|garden|vineyard/i],
+    ['cave', /cave|\bmine\b|dungeon|cavern|lair|crypt|ruins?\b/i], ['camp', /camp|hideout|tents?\b/i], ['tower', /tower|lighthouse|spire/i],
+    ['hall', /castle|palace|temple|church|shrine|cathedral|guild|hall\b|academy|school|library|manor|mansion|\bkeep\b|fort|hospital|office/i],
+    ['smith', /smith|forge/i], ['tavern', /tavern|\binn\b|\bbar\b|\bpub\b/i], ['shop', /shop|store|merchant|apothecary|bakery|butcher|tailor/i],
+    ['house', /house|home|cottage|hut|cabin|residence/i],
+  ];
+  const MAP_KIND_NAMES = { house: 'House', hall: 'Hall / temple / castle', smith: 'Blacksmith', tavern: 'Tavern / inn', shop: 'Shop', market: 'Market',
+    yard: 'Training yard', plaza: 'Plaza with a well', forest: 'Forest', water: 'Lake / water', farm: 'Farm', cave: 'Cave / mine', camp: 'Camp', tower: 'Tower' };
+  const mapKindOf = (t) => {
+    if (t.k && MAP_KIND_NAMES[t.k]) return t.k;
+    const hit = MAP_KINDS.find(([, re]) => re.test(t.n || ''));
+    return hit ? hit[0] : 'house';
+  };
+  const MAP_WORD_COLORS = [[/\bred\b|crimson|scarlet/i, '#b0403a'], [/\bblue\b|azure|navy/i, '#3f5fb0'], [/purple|violet|indigo/i, '#5a3f9a'],
+    [/\bgreen\b|emerald|moss/i, '#4f8a3a'], [/orange|terracotta|clay/i, '#cf6b2e'], [/yellow|gold(en)?\b|straw|thatch/i, '#c9a53a'],
+    [/white|marble|pale/i, '#d9d9d9'], [/\bgr[ae]y\b|slate|silver/i, '#8d9299'], [/black|dark|charred/i, '#3b3b44'], [/brown|wooden|timber/i, '#8a5a3c'], [/pink|rose\b/i, '#c9708f']];
+  // Looks taken from the words of the name and the description.
+  function mapStyleOf(t) {
+    const text = (t.n || '') + ' ' + (t.d || '');
+    const kind = mapKindOf(t);
+    const word = MAP_WORD_COLORS.find(([re]) => re.test(t.d || ''));
+    const roof = word ? word[1] : kind === 'hall' ? '#d9d9d9' : t.c || '#cf6b2e';
+    const wall = /stone|marble|granite|rock/i.test(text) || kind === 'hall' || kind === 'tower' ? 'stone'
+      : /brick/i.test(text) || kind === 'tavern' ? 'brick' : /wood|timber|log|plank/i.test(text) || kind === 'smith' ? 'wood' : 'plaster';
+    return { kind, roof, wall };
+  }
+  function shadeHex(hex, f) {
+    const n = parseInt(String(hex).replace('#', ''), 16) || 0;
+    const ch = (v) => Math.max(0, Math.min(255, Math.round(f < 0 ? v * (1 + f) : v + (255 - v) * f)));
+    return 'rgb(' + ch((n >> 16) & 255) + ',' + ch((n >> 8) & 255) + ',' + ch(n & 255) + ')';
+  }
+  function seeded(seed) {
+    let a = 0;
+    for (const c of String(seed)) a = (Math.imul(a, 31) + c.charCodeAt(0)) | 0;
+    return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  const MAP_WALLS = { stone: ['#b9bcc2', '#9a9da4'], brick: ['#a8573f', '#8a4432'], wood: ['#a9713c', '#8a5a2e'], plaster: ['#e2c9a4', '#c9ad86'] };
+
+  function mapDrawTree(g, x, y, s) {
+    s = s || 1;
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.ellipse(x + 1, y + 1, 7 * s, 3 * s, 0, 0, 7); g.fill();
+    g.fillStyle = '#6b4423'; g.fillRect(Math.round(x - 1.5 * s), Math.round(y - 5 * s), Math.round(3 * s), Math.round(6 * s));
+    g.fillStyle = '#2c6e27'; g.beginPath(); g.arc(x, y - 11 * s, 8 * s, 0, 7); g.fill();
+    g.fillStyle = '#3d8f33'; g.beginPath(); g.arc(x - 1 * s, y - 12.5 * s, 6 * s, 0, 7); g.fill();
+    g.fillStyle = '#5ab446'; g.beginPath(); g.arc(x - 2.5 * s, y - 14 * s, 3 * s, 0, 7); g.fill();
+  }
+  function mapDrawBush(g, x, y) {
+    g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(x, y + 2, 5, 2, 0, 0, 7); g.fill();
+    g.fillStyle = '#2f7a2a'; g.beginPath(); g.arc(x, y - 2, 5, 0, 7); g.fill();
+    g.fillStyle = '#4da53e'; g.beginPath(); g.arc(x - 1, y - 3, 3, 0, 7); g.fill();
+  }
+  function mapCobble(g, x, y, w, h, rnd, light) {
+    x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+    g.fillStyle = light ? '#b8b8b8' : '#9c9c9c'; g.fillRect(x, y, w, h);
+    const n = Math.round((w * h) / 22);
+    for (let i = 0; i < n; i++) {
+      g.fillStyle = rnd() < 0.5 ? (light ? '#a6a6a6' : '#8a8a8a') : (light ? '#c9c9c9' : '#adadad');
+      g.fillRect(x + Math.floor(rnd() * Math.max(1, w - 2)), y + Math.floor(rnd() * Math.max(1, h - 1)), 3, 2);
+    }
+  }
+  function mapSand(g, x, y, w, h, rnd) {
+    g.fillStyle = '#c9b46a'; g.fillRect(x - 1, y - 1, w + 2, h + 2);
+    g.fillStyle = '#e8d690'; g.fillRect(x, y, w, h);
+    for (let i = 0; i < (w * h) / 40; i++) { g.fillStyle = rnd() < 0.5 ? '#dcc77c' : '#f2e3a6'; g.fillRect(x + Math.floor(rnd() * (w - 1)), y + Math.floor(rnd() * (h - 1)), 2, 1); }
+  }
+  function mapFence(g, x, y, w, h, gapX) {
+    g.fillStyle = '#8a5a2e';
+    for (let i = x; i <= x + w; i += 5) { if (gapX !== undefined && Math.abs(i - gapX) < 8) continue; g.fillRect(i, y - 3, 2, 5); g.fillRect(i, y + h - 2, 2, 5); }
+    for (let j = y; j <= y + h; j += 5) { g.fillRect(x - 1, j - 2, 2, 5); g.fillRect(x + w, j - 2, 2, 5); }
+    g.fillStyle = '#a9713c';
+    g.fillRect(x, y - 1, w, 1); g.fillRect(x, y + h, w, 1); g.fillRect(x, y - 1, 1, h + 1); g.fillRect(x + w, y - 1, 1, h + 1);
+    if (gapX !== undefined) { g.fillStyle = '#e8d690'; g.fillRect(gapX - 7, y + h - 2, 14, 5); }
+  }
+  // A building seen a little from the front, as tile maps show them: roof above, wall with windows and a door below.
+  function mapDrawBuilding(g, r, st, rnd) {
+    const kind = st.kind;
+    const big = kind === 'hall';
+    const bw = Math.round(r.w - 4), bh = Math.round(r.h * (big ? 0.82 : 0.7));
+    const bx = Math.round(r.x + 2), by = Math.round(r.y + r.h - bh - r.h * 0.08);
+    const roofH = Math.round(bh * (big ? 0.5 : 0.56)), wallH = bh - roofH;
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
+    // roof
+    g.fillStyle = st.roof; g.fillRect(bx, by, bw, roofH);
+    g.fillStyle = shadeHex(st.roof, -0.22);
+    for (let yy = by + 3; yy < by + roofH; yy += 4) g.fillRect(bx, yy, bw, 1);
+    for (let yy = by, k = 0; yy < by + roofH; yy += 4, k++) for (let xx = bx + (k % 2 ? 3 : 0); xx < bx + bw; xx += 6) g.fillRect(xx, yy, 1, 3);
+    g.fillStyle = shadeHex(st.roof, 0.3); g.fillRect(bx, by, bw, 1);
+    g.fillStyle = shadeHex(st.roof, -0.45); g.fillRect(bx, by + roofH - 1, bw, 1);
+    // wall
+    const [wc, wd] = MAP_WALLS[st.wall] || MAP_WALLS.plaster;
+    const wy = by + roofH;
+    g.fillStyle = wc; g.fillRect(bx, wy, bw, wallH);
+    g.fillStyle = wd;
+    if (st.wall === 'wood') for (let xx = bx + 4; xx < bx + bw; xx += 5) g.fillRect(xx, wy, 1, wallH);
+    else if (st.wall !== 'plaster') {
+      for (let yy = wy + 3; yy < wy + wallH; yy += 4) g.fillRect(bx, yy, bw, 1);
+      for (let yy = wy, k = 0; yy < wy + wallH; yy += 4, k++) for (let xx = bx + (k % 2 ? 4 : 0); xx < bx + bw; xx += 8) g.fillRect(xx, yy, 1, 3);
+    } else g.fillRect(bx, wy + wallH - 2, bw, 2);
+    // door and windows
+    const cx = Math.round(bx + bw / 2);
+    const dh = Math.min(12, wallH - 2), dw = big ? 10 : 8;
+    g.fillStyle = '#5a3418'; g.fillRect(cx - dw / 2, wy + wallH - dh, dw, dh);
+    g.fillStyle = '#7a4a22'; g.fillRect(cx - dw / 2 + 1, wy + wallH - dh + 1, dw - 2, dh - 1);
+    g.fillStyle = '#e8c860'; g.fillRect(cx + dw / 2 - 3, wy + wallH - Math.round(dh / 2), 1, 1);
+    const win = (wx) => {
+      const s = Math.min(8, wallH - 6), y0 = wy + Math.max(2, Math.round((wallH - s) / 2) - 1);
+      g.fillStyle = '#5a3418'; g.fillRect(wx - s / 2 - 1, y0 - 1, s + 2, s + 2);
+      g.fillStyle = '#f3d98a'; g.fillRect(wx - s / 2, y0, s, s);
+      g.fillStyle = '#5a3418'; g.fillRect(wx - 0.5, y0, 1, s); g.fillRect(wx - s / 2, y0 + s / 2 - 0.5, s, 1);
+      if (big) { g.fillStyle = '#5a3418'; g.fillRect(wx - s / 2 - 1, y0 - 2, s + 2, 1); }
+    };
+    if (bw > 44) { win(Math.round(bx + bw * 0.22)); win(Math.round(bx + bw * 0.78)); } else if (bw > 30) win(Math.round(bx + bw * 0.24));
+    if (big && bw > 70) { win(Math.round(bx + bw * 0.38)); win(Math.round(bx + bw * 0.62)); }
+    // what kind of house it is
+    if (kind === 'smith') { g.fillStyle = '#3c3c44'; g.fillRect(cx + dw / 2 + 4, wy + 2, 10, 6); g.fillStyle = '#c8c8d0'; g.fillRect(cx + dw / 2 + 6, wy + 4, 6, 1); g.fillRect(cx + dw / 2 + 8, wy + 5, 2, 2);
+      g.fillStyle = '#4a4a4a'; g.fillRect(bx + bw - 9, by - 5, 6, 7); g.fillStyle = 'rgba(230,230,230,.7)'; g.fillRect(bx + bw - 8, by - 9, 3, 3); g.fillRect(bx + bw - 6, by - 13, 3, 3); }
+    if (kind === 'tavern') { g.fillStyle = '#5a3418'; g.fillRect(cx - dw / 2 - 12, wy + 1, 9, 8); g.fillStyle = '#f0c040'; g.fillRect(cx - dw / 2 - 10, wy + 3, 5, 4); g.fillStyle = '#fff'; g.fillRect(cx - dw / 2 - 10, wy + 3, 5, 1); }
+    if (kind === 'shop') { for (let xx = cx - 10, k = 0; xx < cx + 10; xx += 4, k++) { g.fillStyle = k % 2 ? '#ffffff' : '#d04a4a'; g.fillRect(xx, wy + wallH - dh - 4, 4, 4); } }
+    if (big) { g.fillStyle = '#8d9299'; for (let xx = bx; xx < bx + bw; xx += 6) g.fillRect(xx, by - 3, 3, 3);
+      g.fillStyle = '#5a3418'; g.fillRect(cx, by - 12, 1, 10); g.fillStyle = '#d04a4a'; g.fillRect(cx + 1, by - 12, 6, 4); }
+    g.strokeStyle = 'rgba(30,20,10,.75)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: cx, y: by + bh };
+  }
+  // Draws one place inside its square and returns where its road starts (null = no road goes there).
+  function mapDrawPlace(g, r, st, rnd) {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const cx = x + Math.round(w / 2);
+    switch (st.kind) {
+      case 'market': {
+        mapSand(g, x + 2, y + 6, w - 4, h - 12, rnd);
+        const tx = x + Math.round(w * 0.28), ty = y + Math.round(h * 0.5), tr = Math.round(Math.min(w, h) * 0.2);
+        g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(tx + 2, ty + tr * 0.7, tr, tr * 0.4, 0, 0, 7); g.fill();
+        g.fillStyle = '#f1ece0'; g.beginPath(); g.moveTo(tx - tr, ty + tr * 0.6); g.lineTo(tx, ty - tr); g.lineTo(tx + tr, ty + tr * 0.6); g.closePath(); g.fill();
+        g.fillStyle = st.roof; g.beginPath(); g.moveTo(tx - tr * 0.45, ty - tr * 0.3); g.lineTo(tx, ty - tr); g.lineTo(tx + tr * 0.45, ty - tr * 0.3); g.closePath(); g.fill();
+        g.fillStyle = '#4a2f1a'; g.fillRect(tx - 3, ty + Math.round(tr * 0.6) - 8, 6, 8);
+        const goods = ['#d0463c', '#e8922e', '#3f7fc8', '#6ab04c'];
+        for (let k = 0; k < 4; k++) { const sx = x + Math.round(w * 0.56) + (k % 2) * 13, sy = y + Math.round(h * 0.36) + Math.floor(k / 2) * 13;
+          g.fillStyle = '#8a5a2e'; g.fillRect(sx, sy, 12, 11); g.fillStyle = '#c99a5a'; g.fillRect(sx + 1, sy + 1, 10, 4); g.fillStyle = goods[k]; g.fillRect(sx + 2, sy + 2, 8, 2); }
+        g.fillStyle = '#7a4a22'; g.beginPath(); g.arc(x + 9, y + h - 12, 4, 0, 7); g.fill(); g.beginPath(); g.arc(x + w - 9, y + h - 12, 4, 0, 7); g.fill();
+        return { x: cx, y: y + h - 5 };
+      }
+      case 'yard': {
+        mapSand(g, x + 4, y + 8, w - 8, h - 16, rnd);
+        mapFence(g, x + 4, y + 8, w - 8, h - 16, cx);
+        for (const dx of [0.33, 0.67]) { const px = x + Math.round(w * dx), py = y + Math.round(h * 0.45);
+          g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(px - 3, py + 7, 7, 2); g.fillStyle = '#8d9299'; g.fillRect(px - 1, py - 4, 2, 11); g.fillRect(px - 5, py - 1, 10, 2);
+          g.fillStyle = '#c8c8d0'; g.beginPath(); g.arc(px, py - 6, 3, 0, 7); g.fill(); }
+        g.fillStyle = '#7a4a22'; g.fillRect(x + Math.round(w * 0.2), y + Math.round(h * 0.7), 10, 4);
+        return { x: cx, y: y + h - 5 };
+      }
+      case 'plaza': {
+        mapCobble(g, x + 2, y + 2, w - 4, h - 4, rnd, true);
+        g.fillStyle = 'rgba(255,255,255,.18)'; for (let i = x + 2; i < x + w - 2; i += 8) g.fillRect(i, y + 2, 1, h - 4); for (let j = y + 2; j < y + h - 2; j += 8) g.fillRect(x + 2, j, w - 4, 1);
+        g.strokeStyle = '#7d7d7d'; g.lineWidth = 1; g.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+        const wy = y + Math.round(h * 0.55);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(cx + 1, wy + 2, 8, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#7a5a3a'; g.beginPath(); g.arc(cx, wy, 7, 0, 7); g.fill(); g.fillStyle = '#2a4a6a'; g.beginPath(); g.arc(cx, wy, 4, 0, 7); g.fill();
+        for (const [lx, ly] of [[x + 7, y + 9], [x + w - 8, y + 9], [x + 7, y + h - 8], [x + w - 8, y + h - 8]]) {
+          g.fillStyle = '#2f3a4a'; g.fillRect(lx - 1, ly - 9, 2, 10); g.fillRect(lx - 3, ly, 6, 2); g.fillStyle = '#ffe9a0'; g.fillRect(lx - 2, ly - 12, 4, 4); }
+        return null; // roads run up to its edge anyway
+      }
+      case 'forest': {
+        const n = Math.max(5, Math.round((w * h) / 520));
+        const pts = [];
+        for (let k = 0; k < n; k++) pts.push([x + 8 + rnd() * (w - 16), y + 18 + rnd() * (h - 22)]);
+        pts.sort((a, b) => a[1] - b[1]).forEach(([px, py]) => mapDrawTree(g, Math.round(px), Math.round(py), 0.9 + rnd() * 0.5));
+        return null;
+      }
+      case 'water': {
+        g.fillStyle = '#e8d690'; g.beginPath(); g.ellipse(cx, y + h / 2, w / 2 - 2, h / 2 - 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#3f8fd8'; g.beginPath(); g.ellipse(cx, y + h / 2, w / 2 - 5, h / 2 - 9, 0, 0, 7); g.fill();
+        g.fillStyle = '#5aa8ea'; g.beginPath(); g.ellipse(cx - 3, y + h / 2 - 3, w / 2 - 13, h / 2 - 16, 0, 0, 7); g.fill();
+        g.fillStyle = 'rgba(255,255,255,.55)'; for (let k = 0; k < 6; k++) g.fillRect(x + 14 + Math.floor(rnd() * (w - 30)), y + 16 + Math.floor(rnd() * (h - 32)), 5, 1);
+        return null;
+      }
+      case 'farm': {
+        g.fillStyle = '#7a5230'; g.fillRect(x + 4, y + 8, w - 8, h - 16);
+        for (let j = y + 10; j < y + h - 10; j += 6) { g.fillStyle = '#5f3f24'; g.fillRect(x + 4, j + 3, w - 8, 1); for (let i = x + 7; i < x + w - 7; i += 6) { g.fillStyle = (i + j) % 4 ? '#5ab446' : '#e8c040'; g.fillRect(i, j, 2, 2); } }
+        mapFence(g, x + 4, y + 8, w - 8, h - 16, cx);
+        return { x: cx, y: y + h - 5 };
+      }
+      case 'cave': {
+        g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.ellipse(cx + 2, y + h * 0.8, w * 0.42, h * 0.12, 0, 0, 7); g.fill();
+        g.fillStyle = '#7f8086'; g.beginPath(); g.moveTo(x + 4, y + h * 0.82); g.lineTo(x + w * 0.2, y + h * 0.38); g.lineTo(x + w * 0.42, y + h * 0.18); g.lineTo(x + w * 0.66, y + h * 0.3); g.lineTo(x + w - 4, y + h * 0.82); g.closePath(); g.fill();
+        g.fillStyle = '#a3a4aa'; g.beginPath(); g.moveTo(x + w * 0.24, y + h * 0.42); g.lineTo(x + w * 0.42, y + h * 0.2); g.lineTo(x + w * 0.5, y + h * 0.42); g.closePath(); g.fill();
+        g.fillStyle = '#15151a'; g.beginPath(); g.ellipse(cx, y + h * 0.8, w * 0.15, h * 0.26, 0, Math.PI, 0); g.fill();
+        return { x: cx, y: Math.round(y + h * 0.84) };
+      }
+      case 'camp': {
+        for (const [dx, col] of [[0.3, st.roof], [0.7, '#d9d2bd']]) { const px = x + Math.round(w * dx), py = y + Math.round(h * 0.55), s = Math.round(Math.min(w, h) * 0.17);
+          g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(px + 2, py + s * 0.7, s, s * 0.35, 0, 0, 7); g.fill();
+          g.fillStyle = col; g.beginPath(); g.moveTo(px - s, py + s * 0.6); g.lineTo(px, py - s); g.lineTo(px + s, py + s * 0.6); g.closePath(); g.fill();
+          g.fillStyle = '#2a1c10'; g.beginPath(); g.moveTo(px - 3, py + s * 0.6); g.lineTo(px, py - s * 0.1); g.lineTo(px + 3, py + s * 0.6); g.closePath(); g.fill(); }
+        g.fillStyle = '#5a3418'; g.fillRect(cx - 4, y + Math.round(h * 0.8), 8, 2); g.fillStyle = '#f08a2e'; g.fillRect(cx - 2, y + Math.round(h * 0.8) - 4, 4, 4); g.fillStyle = '#ffd24a'; g.fillRect(cx - 1, y + Math.round(h * 0.8) - 3, 2, 2);
+        return { x: cx, y: y + h - 4 };
+      }
+      case 'tower': {
+        const tw = Math.round(Math.min(w * 0.44, 40)), bx = cx - Math.round(tw / 2), top = y + Math.round(h * 0.1), bot = y + Math.round(h * 0.9);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, bot - 1, tw, 4);
+        g.fillStyle = '#b9bcc2'; g.fillRect(bx, top + 12, tw, bot - top - 12);
+        g.fillStyle = '#9a9da4'; for (let yy = top + 15; yy < bot; yy += 4) g.fillRect(bx, yy, tw, 1);
+        g.fillStyle = st.roof; g.beginPath(); g.moveTo(bx - 3, top + 14); g.lineTo(cx, top - 4); g.lineTo(bx + tw + 3, top + 14); g.closePath(); g.fill();
+        g.fillStyle = '#f3d98a'; g.fillRect(cx - 2, top + 22, 4, 6); g.fillStyle = '#5a3418'; g.fillRect(cx - 3, bot - 10, 6, 10);
+        g.strokeStyle = 'rgba(30,20,10,.7)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, top + 12.5, tw - 1, bot - top - 13);
+        return { x: cx, y: bot };
+      }
+      default: return mapDrawBuilding(g, r, st, rnd);
+    }
+  }
+  // The whole town. tiles: [{…, px, py, ps}] with the squares already in drawing pixels.
+  function mapPaintTown(cv, W, H, tiles, seed) {
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    const rnd = seeded(seed || 'map');
+    g.fillStyle = '#5aa63c'; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < (W * H) / 26; i++) { g.fillStyle = rnd() < 0.5 ? '#63b244' : '#4f9835'; g.fillRect(Math.floor(rnd() * W), Math.floor(rnd() * H), 2, 1); }
+    const squares = tiles.map((t) => ({ t, st: mapStyleOf(t), r: { x: t.px, y: t.py, w: t.ps, h: t.ps } }));
+    // roads: from every door to a main street that leaves the town at the bottom
+    const plaza = squares.find((s) => s.st.kind === 'plaza');
+    const doors = squares.filter((s) => !['forest', 'water', 'plaza'].includes(s.st.kind)).map((s) => ({ s, x: Math.round(s.r.x + s.r.w / 2), y: Math.round(s.r.y + s.r.h) }));
+    const hubX = plaza ? Math.round(plaza.r.x + plaza.r.w / 2) : doors.length ? Math.round(doors.reduce((a, d) => a + d.x, 0) / doors.length) : Math.round(W / 2);
+    const hubY = plaza ? Math.round(plaza.r.y + plaza.r.h - 4) : doors.length ? Math.min(...doors.map((d) => d.y)) : Math.round(H / 2);
+    const RW = 12;
+    const roads = [];
+    const seg = (x1, y1, x2, y2) => roads.push({ x: Math.min(x1, x2) - RW / 2, y: Math.min(y1, y2) - RW / 2, w: Math.abs(x2 - x1) + RW, h: Math.abs(y2 - y1) + RW });
+    if (squares.length) {
+      seg(hubX, hubY, hubX, H + RW);
+      for (const d of doors) {
+        const lane = Math.min(H - 10, Math.round((d.y + 12) / 26) * 26 + 6); // neighbours share a street
+        seg(d.x, d.y - 2, d.x, lane);
+        seg(d.x, lane, hubX, lane);
+      }
+    }
+    g.fillStyle = '#6f7a5c'; for (const r of roads) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+    for (const r of roads) mapCobble(g, r.x, r.y, r.w, r.h, rnd, false);
+    // greenery where nothing else is
+    const busy = (x, y, pad) => squares.some((s) => x > s.r.x - pad && x < s.r.x + s.r.w + pad && y > s.r.y - pad && y < s.r.y + s.r.h + pad + 6)
+      || roads.some((r) => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad + 8);
+    for (let i = 0; i < 26; i++) {
+      const x = 14 + Math.floor(rnd() * (W - 28)), y = 22 + Math.floor(rnd() * (H - 34));
+      if (busy(x, y, 8)) continue;
+      const k = rnd();
+      if (k < 0.4) mapDrawBush(g, x, y);
+      else { const c = ['#f2f2f2', '#ffd24a', '#e87aa8', '#7ab0ff'][Math.floor(rnd() * 4)]; g.fillStyle = '#3d8f33'; g.fillRect(x, y, 1, 2); g.fillStyle = c; g.fillRect(x - 1, y - 1, 3, 1); g.fillRect(x, y - 2, 1, 3); }
+    }
+    // the places, back to front
+    const starts = [];
+    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => starts.push(mapDrawPlace(g, s.r, s.st, seeded(s.t.id || s.t.n))));
+    for (const s of squares) if (!['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'cave', 'camp'].includes(s.st.kind) && rnd() < 0.7) {
+      const side = rnd() < 0.5 ? s.r.x - 7 : s.r.x + s.r.w + 7, ty = s.r.y + s.r.h - 6;
+      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) mapDrawTree(g, Math.round(side), Math.round(ty), 0.85);
+    }
+    // a ring of trees around the town, open where the main street leaves
+    const edge = [];
+    for (let x = 8; x < W; x += 15) { edge.push([x + rnd() * 3, 16 + rnd() * 2]); if (Math.abs(x - hubX) > 16 || !squares.length) edge.push([x + rnd() * 3, H - 2 - rnd() * 2]); }
+    for (let y = 30; y < H - 8; y += 15) { edge.push([8 + rnd() * 2, y + rnd() * 3]); edge.push([W - 8 - rnd() * 2, y + rnd() * 3]); }
+    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => mapDrawTree(g, Math.round(x), Math.round(y), 1));
+  }
+
+  // ---- ✨ a town from one description ----
+  const MAP_MARK = '[[illustration-map';
+  const mapEls = new Set(); // lines the NovelAI script wrote for the map (found by the page scan)
+  function readMapAnswer(id) {
+    const parts = [];
+    let total = 0;
+    const look = (el) => {
+      const m = /^\[\[illustration-map:([\w-]+):(\d+)\/(\d+)\]\]\s?([\s\S]*)$/.exec(el.textContent.trim());
+      if (m && m[1] === id) { parts[Number(m[2]) - 1] = m[4]; total = Number(m[3]); }
+    };
+    for (const el of [...mapEls]) { if (!el.isConnected) { mapEls.delete(el); continue; } look(el); }
+    if (!total) return null;
+    for (let k = 0; k < total; k++) if (typeof parts[k] !== 'string') return null;
+    try { return JSON.parse(parts.join('')); } catch (e) { return null; }
+  }
+  // Without the AI: the places are picked out of the description by their words ("a market to the west").
+  function mapPlacesFromWords(text) {
+    const out = [];
+    const used = new Set();
+    for (const raw of String(text || '').split(/[,.;\n]|\band\b|\bwith\b/i)) {
+      const part = raw.trim();
+      if (!part) continue;
+      const hit = MAP_KINDS.map(([k, re]) => ({ k, m: re.exec(part) })).filter((x) => x.m).sort((a, b) => a.m.index - b.m.index)[0];
+      if (!hit) continue;
+      const before = part.slice(0, hit.m.index).replace(/\b(a|an|the|there|is|are|has|have|its|some|one|two|small|big|large|little|town|village|city|of|in|at|on|to|near|by|beside|next)\b/gi, ' ')
+        .replace(/\b(north|south|east|west|cent(er|re)|middle|left|right|top|bottom)(ern)?\b/gi, ' ').trim().split(/\s+/).filter(Boolean).slice(-2).join(' ');
+      let name = (before + ' ' + hit.m[0]).trim().replace(/\s+/g, ' ');
+      name = name.charAt(0).toUpperCase() + name.slice(1);
+      if (used.has(name.toLowerCase())) continue;
+      used.add(name.toLowerCase());
+      const w = /\bwest|left\b/i.test(part), e = /\beast|right\b/i.test(part), n = /\bnorth|top\b/i.test(part), s = /\bsouth|bottom\b/i.test(part), c = /cent(er|re)|middle/i.test(part);
+      out.push([name, hit.k, w ? 1 : e ? 5 : c ? 3 : 0, n ? 1 : s ? 4 : c ? 2 : 0, /\b(big|large|huge|great|grand)\b/i.test(part) ? 'L' : /\b(small|tiny|little)\b/i.test(part) ? 'S' : 'M', part.slice(0, 80)]);
+    }
+    return out.slice(0, 12);
+  }
+
   let mapUi = null;
   function closeMap() {
     if (!mapUi) return;
@@ -4316,17 +4648,31 @@
     const fName = d.createElement('input');
     fName.type = 'text';
     fName.placeholder = 'New place, e.g. Selka\'s house';
-    fName.style.flex = '1 1 150px';
+    fName.style.flex = '1 1 110px';
     const fDesc = d.createElement('input');
     fDesc.type = 'text';
     fDesc.placeholder = 'Short description (optional) → makes or updates its 📚 Lorebook entry';
     fDesc.title = 'With a description, the place is also sent to the Lorebook: the Lorebook Builder writes the entry from it, or updates the entry the place already has';
-    fDesc.style.flex = '2 1 220px';
+    fDesc.style.flex = '2 1 150px';
     const mk = (text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip; b.addEventListener('click', fn); return b; };
     const hint = d.createElement('div');
     hint.className = 'nai-il-map-hint';
     const board = d.createElement('div');
     board.className = 'nai-il-map-board';
+    const cv = d.createElement('canvas');
+    cv.className = 'nai-il-map-cv';
+    // second row: the whole town from one description, and how the map is drawn
+    const head2 = d.createElement('div');
+    head2.className = 'nai-il-map-head';
+    const fTown = d.createElement('input');
+    fTown.type = 'text';
+    fTown.placeholder = 'Describe the whole town, e.g. a small town with a plaza in the middle, a market to the west, a training yard in the south…';
+    fTown.title = 'The AI makes the places from this description and puts them where it says. It is also what NovelAI paints for the picture look';
+    fTown.style.flex = '3 1 260px';
+    fTown.value = mapMeta().desc;
+    const look = d.createElement('select');
+    look.title = 'How the map is drawn';
+    look.style.cssText = 'font:13px sans-serif;padding:7px 6px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0e111b;color:#fff;max-width:190px';
     const editor = d.createElement('div');
     editor.className = 'nai-il-map-edit';
     editor.style.display = 'none';
@@ -4336,6 +4682,149 @@
     const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
     const say = (t) => { hint.textContent = t; };
     const save = (m) => { setMap(m); draw(); };
+    const view0 = win || (inVnWindow ? lb.win : window);
+
+    // 🎨 the town picture under the places
+    let paintQueued = false;
+    let shown = [];
+    const paint = () => {
+      paintQueued = false;
+      const meta = mapMeta();
+      board.classList.toggle('look-tiles', meta.look === 'tiles');
+      board.classList.toggle('look-picture', meta.look === 'picture');
+      if (meta.look !== 'picture') board.style.backgroundImage = '';
+      if (meta.look !== 'tiles') return;
+      const bw = board.clientWidth, bh = board.clientHeight;
+      if (!bw || !bh) return;
+      const W = MAP_LW, H = Math.max(120, Math.round((MAP_LW * bh) / bw));
+      mapPaintTown(cv, W, H, shown.map((t) => { const side = MAP_SIZES[t.s] || MAP_SIZES.m; return Object.assign({}, t, { px: (t.x / 100) * W, py: (t.y / 100) * H, ps: (side / 100) * W }); }), meta.id);
+    };
+    const queuePaint = () => { if (!paintQueued) { paintQueued = true; view0.requestAnimationFrame(paint); } };
+    try { new view0.ResizeObserver(queuePaint).observe(board); } catch (e) { view0.addEventListener('resize', queuePaint); }
+    const showPicture = async () => {
+      const meta = mapMeta();
+      if (meta.look !== 'picture' || !meta.bg) return;
+      const url = await urlFor(meta.bg);
+      if (url && mapUi && mapMeta().bg === meta.bg) board.style.backgroundImage = 'url("' + url + '")';
+    };
+    const fillLook = () => {
+      const meta = mapMeta();
+      look.textContent = '';
+      const opt = (v, t) => { const o = d.createElement('option'); o.value = v; o.textContent = t; look.appendChild(o); };
+      opt('tiles', '🏘 Look: drawn town');
+      opt('squares', '⬜ Look: plain squares');
+      if (meta.bg) opt('picture', '🖼 Look: painted picture');
+      opt('+paint', meta.bg ? '🖌 Paint a new picture (NovelAI)…' : '🖌 Paint a picture with NovelAI…');
+      look.value = meta.look === 'picture' && !meta.bg ? 'tiles' : meta.look;
+    };
+    // 🖌 NovelAI paints one top-view picture of the town; the places lie over it
+    let painting = false;
+    const paintPicture = async () => {
+      if (painting) return;
+      let desc = fTown.value.trim();
+      if (!desc) desc = String(view0.prompt('Describe the town for the picture:', getMap().tiles.map((t) => t.n).join(', ')) || '').trim();
+      if (!desc) { say('Type a description of the town first.'); return; }
+      fTown.value = desc;
+      setMapMeta({ desc });
+      painting = true;
+      say('🖌 NovelAI is painting the map… (about half a minute)');
+      try {
+        const buf = await callImageApi({
+          p: 'top-down view, from above, bird\'s-eye view, rpg game map, 16-bit pixel art, tileset, town map, ' + desc +
+            ', green grass, cobblestone paths, rooftops, trees, scenery, no humans, very aesthetic, masterpiece',
+          n: 'people, person, 1girl, 1boy, text, watermark, signature, isometric, perspective, horizon, sky, side view, blurry, lowres, worst quality, jpeg artifacts',
+          w: 1216, h: 832, st: 28, sc: 6,
+        });
+        const blob = await firstFileFromZip(buf);
+        const id = 'mapbg-' + mapMeta().id + '-' + Date.now().toString(36);
+        await dbPut(id, blob);
+        const old = mapMeta().bg;
+        setMapMeta({ bg: id, look: 'picture' });
+        if (old) dbDel(old).catch(() => {});
+        say('🖌 Painted. The places lie on top – drag them onto their buildings. The look menu switches back to the drawn town.');
+      } catch (e) {
+        say('🖌 The picture could not be made: ' + (e && e.message ? e.message : e));
+      }
+      painting = false;
+      if (mapUi) draw();
+    };
+    look.addEventListener('change', () => {
+      const v = look.value;
+      if (v === '+paint') { fillLook(); paintPicture(); return; }
+      setMapMeta({ look: v });
+      say(v === 'tiles' ? 'Drawn town: each place is drawn from its name, kind and description; roads lead to every door.' : v === 'squares' ? 'Plain squares.' : 'Painted picture: drag the places onto their buildings.');
+      draw();
+    });
+
+    // ✨ the whole town from one description
+    const sideOf = (sz) => MAP_SIZES[sz === 'S' || sz === 's' ? 's' : sz === 'L' || sz === 'l' ? 'l' : 'm'];
+    const applyPlaces = (list) => {
+      const m = getMap();
+      const ratio = (board.clientWidth || 4) / (board.clientHeight || 3);
+      const taken = m.tiles.map((t) => ({ x: t.x, y: t.y, w: MAP_SIZES[t.s] || MAP_SIZES.m, h: (MAP_SIZES[t.s] || MAP_SIZES.m) * ratio }));
+      const free = (x, y, w, h) => !taken.some((o) => x < o.x + o.w + 2 && x + w + 2 > o.x && y < o.y + o.h + 3 && y + h + 3 > o.y);
+      let added = 0;
+      let auto = 0;
+      for (const p of list) {
+        const name = String(p[0] || '').trim();
+        if (!name || m.tiles.some((t) => t.n.toLowerCase() === name.toLowerCase())) continue;
+        const kind = MAP_KIND_NAMES[String(p[1] || '').toLowerCase()] ? String(p[1]).toLowerCase() : '';
+        const size = String(p[4] || 'M').toUpperCase().charAt(0);
+        const w = sideOf(size), h = w * ratio;
+        const spot = (col, row) => ({ x: Math.max(4, Math.min(96 - w, 6 + ((col - 1) / 4) * (88 - w))), y: Math.max(6, Math.min(92 - h, 8 + ((row - 1) / 3) * (82 - h))) });
+        const col = Number(p[2]) || 0, row = Number(p[3]) || 0;
+        let at = null;
+        // the wanted spot first, then the free spot nearest to it (half steps count too)
+        const order = [];
+        for (let r = 1; r <= 4; r += 0.5) for (let c = 1; c <= 5; c += 0.5) order.push([c, r]);
+        const wantC = col || 3, wantR = row || 2.5;
+        const far = ([c, r]) => (col ? Math.abs(c - wantC) : Math.abs(c - wantC) * 0.2) + (row ? Math.abs(r - wantR) * 1.2 : Math.abs(r - wantR) * 0.2);
+        order.sort((a, b) => far(a) - far(b));
+        for (const [c, r] of order) { const s2 = spot(c, r); if (free(s2.x, s2.y, w, h)) { at = s2; break; } }
+        if (!at) at = spot(1 + (auto % 5), 1 + (Math.floor(auto / 5) % 4));
+        auto++;
+        const k = m.tiles.length;
+        const tile = { id: 't' + Date.now().toString(36) + k, n: name, ic: mapIconFor(name), c: MAP_COLORS[k % MAP_COLORS.length], s: size === 'S' ? 's' : size === 'L' ? 'l' : 'm', msg: '',
+          d: String(p[5] || '').trim(), x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 };
+        if (kind) tile.k = kind;
+        m.tiles.push(tile);
+        taken.push({ x: tile.x, y: tile.y, w, h });
+        added++;
+      }
+      if (added) save(m);
+      return added;
+    };
+    let building = null;
+    const buildTown = () => {
+      const desc = fTown.value.trim();
+      if (!desc) { fTown.focus(); say('Describe the town first, e.g. "a small town with a plaza in the middle, a market to the west and a training yard in the south".'); return; }
+      if (building) return;
+      setMapMeta({ desc });
+      const byWords = (why) => {
+        const n = applyPlaces(mapPlacesFromWords(desc));
+        say(n ? '✨ ' + why + ' Made ' + n + ' place' + (n === 1 ? '' : 's') + ' from the words of your description. Drag them to adjust.'
+          : why + ' I found no place words (house, market, tavern, forest…) in the description.');
+      };
+      const id = 'g' + Date.now().toString(36);
+      if (!sendCastRequest({ mapgen: { id, desc, have: getMap().tiles.map((t) => t.n) } })) { byWords('The NovelAI script is not reachable, so the AI was not used.'); return; }
+      say('✨ The AI is laying out the town…');
+      let n = 0;
+      building = setInterval(() => {
+        n++;
+        if (!mapUi) { clearInterval(building); building = null; return; }
+        const ans = readMapAnswer(id);
+        if (!ans && n < 60) { if (n === 12) say('✨ The AI is laying out the town… (if nothing comes, update the NovelAI script to 3.15.0)'); return; }
+        clearInterval(building);
+        building = null;
+        if (ans && Array.isArray(ans.places) && ans.places.length) {
+          const made = applyPlaces(ans.places);
+          say(made ? '✨ The AI placed ' + made + ' place' + (made === 1 ? '' : 's') + '. Drag them to adjust; ✏️ Edit changes a single one.' : 'Every place of that description is already on the map.');
+        } else byWords(ans && ans.err ? 'The AI could not do it (' + ans.err + ').' : 'The AI did not answer.');
+      }, 1000);
+    };
+    fTown.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); buildTown(); } });
+    const bTown = mk('✨ Build town', 'The AI reads the description and makes the places, each at the spot the description gives it', buildTown);
+    head2.append(fTown, bTown, look);
 
     const addPlace = () => {
       const name = fName.value.trim();
@@ -4433,7 +4922,13 @@
       const iIcon = inp(t.ic || '', '🏠', '0 0 48px');
       iIcon.maxLength = 4;
       const iMsg = inp(t.msg || '', 'What a click sends – empty = "go to ' + t.n + '"  ({name} = the name)', '2 1 220px');
-      const iDesc = inp(t.d || '', 'Short description of the place (for the Lorebook)', '2 1 220px');
+      const iDesc = inp(t.d || '', 'Short description – e.g. small stone house with a blue roof (drawn that way, and used for the Lorebook)', '2 1 220px');
+      const iKind = d.createElement('select');
+      iKind.title = 'What is drawn for this place in the "drawn town" look';
+      iKind.style.cssText = 'font:13px sans-serif;padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0e111b;color:#fff';
+      { const o = d.createElement('option'); o.value = ''; o.textContent = 'Automatic (' + MAP_KIND_NAMES[mapKindOf({ n: t.n })] + ')'; iKind.appendChild(o); }
+      for (const k of Object.keys(MAP_KIND_NAMES)) { const o = d.createElement('option'); o.value = k; o.textContent = MAP_KIND_NAMES[k]; iKind.appendChild(o); }
+      iKind.value = t.k || '';
       const sw = d.createElement('span');
       sw.style.cssText = 'display:inline-flex;gap:4px;align-items:center';
       let color = t.c;
@@ -4457,7 +4952,7 @@
         if (!tt) return;
         const name = iName.value.trim();
         if (!name) { say('The place needs a name.'); return; }
-        Object.assign(tt, { n: name, ic: iIcon.value.trim() || mapIconFor(name), msg: iMsg.value.trim(), d: iDesc.value.trim(), c: color, s: size });
+        Object.assign(tt, { n: name, ic: iIcon.value.trim() || mapIconFor(name), msg: iMsg.value.trim(), d: iDesc.value.trim(), c: color, s: size, k: iKind.value });
         selected = '';
         editor.style.display = 'none';
         save(mm);
@@ -4486,18 +4981,24 @@
         if (tt && tt.d !== desc) { tt.d = desc; setMap(mm); } // keep what was typed
         say(sendLore(name, desc));
       });
-      editor.append(lab('Name'), iName, lab('Icon'), iIcon, sw, sizes, lab('Sends'), iMsg, lab('About'), iDesc, bLore, bSave, bDel);
+      editor.append(lab('Name'), iName, lab('Drawn as'), iKind, lab('Icon'), iIcon, sw, sizes, lab('About'), iDesc, lab('Sends'), iMsg, bLore, bSave, bDel);
       draw();
     };
 
     function draw() {
       const m = getMap();
       fillPick();
+      fillLook();
+      if (d.activeElement !== fTown) fTown.value = mapMeta().desc || fTown.value;
       board.textContent = '';
+      board.appendChild(cv);
+      shown = m.tiles;
+      paint();
+      showPicture();
       if (!m.tiles.length) {
         const e = d.createElement('div');
         e.className = 'nai-il-map-empty';
-        e.textContent = 'No places yet. Type a name above (Selka\'s house, Blacksmith, Tavern…) and press ＋ Add. Then drag the squares where they belong; a click on one sends "go to …" to your story.';
+        e.textContent = 'No places yet. Describe the whole town in the second box and press ✨ Build town – or add places one by one: type a name (Selka\'s house, Blacksmith, Tavern…), optionally a short description, and press ＋ Add. Drag a place to move it; a click on it sends "go to …" to your story.';
         board.appendChild(e);
       }
       for (const t of m.tiles) {
@@ -4534,6 +5035,7 @@
           t.y = Math.max(0, Math.min(100 - (start.bh / start.h) * 100, start.y + (dy / start.h) * 100));
           b.style.left = t.x + '%';
           b.style.top = t.y + '%';
+          queuePaint(); // the building and its road follow
         });
         const end = (e) => {
           if (!start) return;
@@ -4544,6 +5046,7 @@
             const mm = getMap();
             const tt = mm.tiles.find((x) => x.id === t.id);
             if (tt) { tt.x = Math.round(t.x * 10) / 10; tt.y = Math.round(t.y * 10) / 10; setMap(mm); }
+            queuePaint();
             return;
           }
           if (e.type === 'pointercancel') return;
@@ -4560,7 +5063,20 @@
         board.appendChild(b);
       }
     }
-    el.append(head, hint, board, editor);
+    // the board keeps one shape (6 wide, 5 high) on every screen, so places stay where they were put
+    const stage = d.createElement('div');
+    stage.className = 'nai-il-map-stage';
+    stage.appendChild(board);
+    const fit = () => {
+      const aw = stage.clientWidth, ah = stage.clientHeight;
+      if (!aw || !ah) return;
+      const w = Math.floor(Math.min(aw, ah * 1.2, 1200));
+      board.style.width = w + 'px';
+      board.style.height = Math.floor(w / 1.2) + 'px';
+      queuePaint();
+    };
+    try { new view0.ResizeObserver(fit).observe(stage); } catch (e) { view0.addEventListener('resize', fit); }
+    el.append(head, head2, hint, stage, editor);
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
@@ -4573,6 +5089,7 @@
       if (slot !== mapUi.slot) { mapUi.slot = slot; selected = ''; editor.style.display = 'none'; draw(); }
     }, 1200);
     say(HINT_GO);
+    fit();
     draw();
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
@@ -5183,6 +5700,7 @@
       const el = n.parentElement;
       if (!el || el.closest('.ProseMirror, [contenteditable="true"], .nai-il-viewer, textarea, input')) continue;
       if (el.textContent.trim().startsWith(ERROR_MARK)) { el.style.display = 'none'; errorEl = el; continue; }
+      if (el.textContent.trim().startsWith(MAP_MARK)) { el.style.display = 'none'; mapEls.add(el); continue; }
       if (el.textContent.trim().startsWith(CAST_MARK)) { el.style.display = 'none'; castEl = el; continue; }
       if (el.textContent.trim().startsWith(VN_MARK)) { el.style.display = 'none'; vnEl = el; continue; }
       const match = LINE_RE.exec(el.textContent || '');

@@ -799,6 +799,11 @@ async function applyCastEdit() {
       await fixAndRedraw(req.fix, !!req.remember);
       return;
     }
+    // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
+    if (req.mapgen) {
+      await mapFromDescription(req.mapgen);
+      return;
+    }
     // 🗺 A place made on the map → a Lorebook entry (written by the Lorebook Builder when it is installed)
     if (req.lore) {
       await loreFromMap(req.lore);
@@ -1948,7 +1953,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.14.0';
+const SCRIPT_VERSION = '3.15.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2611,6 +2616,76 @@ async function characterCategoryId(): Promise<string | null> {
 }
 
 // ---------------------------------------------------------------
+// 🗺 ✨ The renderer's map can be built from one description of the town. The AI answers with the places,
+// their kind and where they stand on a 5 × 4 grid; the answer goes back in hidden lines (in pieces – long
+// lines do not reach the page).
+// ---------------------------------------------------------------
+const MAP_IDLE = '[[illustration-map]]';
+const MAP_PARTS = 4;
+const MAP_KIND_LIST = ['house', 'hall', 'smith', 'tavern', 'shop', 'market', 'yard', 'plaza', 'forest', 'water', 'farm', 'cave', 'camp', 'tower'];
+const mapLines: string[] = [];
+async function showMapAnswer(id: string, data: any) {
+  const json = JSON.stringify(data);
+  const size = 900;
+  const n = Math.min(MAP_PARTS, Math.max(1, Math.ceil(json.length / size)));
+  for (let k = 0; k < MAP_PARTS; k++) mapLines[k] = k < n ? '[[illustration-map:' + id + ':' + (k + 1) + '/' + n + ']] ' + json.slice(k * size, k === n - 1 ? undefined : (k + 1) * size) : '';
+  try { await api.v1.ui.updateParts(mapLines.map((t, k) => ({ id: 'il-map-' + k, text: t || MAP_IDLE })) as any); } catch (_) { /* panel may be closed */ }
+  await refreshReviewWindow();
+}
+async function mapFromDescription(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  const desc = String((raw && raw.desc) || '').trim().slice(0, 1200);
+  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => String(x)).slice(0, 30) : [];
+  if (!id || !desc) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  await status('🗺 Laying out the town from your description…');
+  try {
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You lay out a place for the top-view map of a role-playing game. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'Description of the place:\n"""\n' + desc + '\n"""\n\n' +
+          (have.length ? 'Already on the map (do NOT list these again): ' + have.join(', ') + '\n\n' : '') +
+          'List the buildings and spots of this place – every one the description names, and a few fitting ones if it names fewer than 4. ' +
+          'At most 10. One line each, in EXACTLY this format:\n' +
+          'Place: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 10 words>\n\n' +
+          'name: the name the description uses, or a short fitting one (e.g. Blacksmith, The Rusty Mug).\n' +
+          'kind: ONE of ' + MAP_KIND_LIST.join(', ') + ' (hall = a big building such as a temple, castle, guild; plaza = an open square with a well; ' +
+          'yard = training ground; water = lake, pond or river).\n' +
+          'column: 1 = far west, 3 = middle, 5 = far east. row: 1 = north, 4 = south. Follow where the description puts things ' +
+          '(west, north, centre, next to…); spread the rest out. Never two places in the same column and row.\n' +
+          'size: L for the biggest one or two, S for small ones, M otherwise.' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 420 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const places: any[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*[-*]?\s*\**place\**\s*:\s*(.+)$/i.exec(line);
+      if (!m) continue;
+      const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
+      const name = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
+      if (!name || places.some((p) => p[0].toLowerCase() === name.toLowerCase()) || have.some((h) => h.toLowerCase() === name.toLowerCase())) continue;
+      const kind = MAP_KIND_LIST.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
+      const col = Math.max(1, Math.min(5, Math.round(Number((/\d/.exec(c[2] || '') || ['3'])[0])) || 3));
+      const row = Math.max(1, Math.min(4, Math.round(Number((/\d/.exec(c[3] || '') || ['2'])[0])) || 2));
+      const size = /^l/i.test(c[4] || '') ? 'L' : /^s/i.test(c[4] || '') ? 'S' : 'M';
+      places.push([name, kind, col, row, size, (c[5] || '').replace(/\.$/, '').slice(0, 70)]);
+      if (places.length >= 10) break;
+    }
+    if (!places.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🗺 The AI\'s answer for the map could not be read.'); return; }
+    await showMapAnswer(id, { places });
+    await status('🗺 Town laid out: ' + places.map((p) => p[0]).join(', ') + '.');
+  } catch (e: any) {
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+    await status('🗺 The town could not be laid out: ' + msg);
+  }
+}
+
+// ---------------------------------------------------------------
 // 🗺 → 📚 A place added on the map, with a short description, becomes a Lorebook entry.
 // The request is handed to the Lorebook Builder script, which writes the entry with its own AI allowance.
 // If that script does not answer (not installed, or an older version), the entry is made here with the
@@ -2905,6 +2980,7 @@ async function reviewContent(): Promise<any[]> {
   // The image goes right under the status line, so it is visible without scrolling.
   if (currentLine) parts.splice(1, 0, { type: 'text', text: currentLine, noTemplate: true });
   parts.splice(currentLine ? 2 : 1, 0, { type: 'text', id: 'il-error', text: errorLine || ERROR_MARK, noTemplate: true }); // ❗ for the renderer
+  for (let k = 0; k < MAP_PARTS; k++) parts.push({ type: 'text', id: 'il-map-' + k, text: mapLines[k] || MAP_IDLE, noTemplate: true }); // 🗺 for the renderer's map
   return parts;
 }
 
