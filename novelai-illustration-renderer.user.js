@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.48.0
+// @version      4.49.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -741,6 +741,7 @@
     .nai-il-map input[type=text]{font:13px sans-serif;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
       background:#0e111b;color:#fff;min-width:0}
     .nai-il-map-hint{opacity:.75;font-size:12px;text-align:center;min-height:16px}
+    .nai-il-map-hint.warn{opacity:1;color:#ffb4a8;font-weight:700;font-size:13px}
     .nai-il-map-stage{flex:1 1 auto;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
     .nai-il-map-board{position:relative;flex:0 0 auto;border-radius:12px;overflow:hidden;
       border:2px solid #2f4a2c;touch-action:none;user-select:none;
@@ -795,6 +796,12 @@
     .nai-il-map-say::after{content:'';position:absolute;left:50%;top:100%;margin-left:-5px;border:5px solid transparent;border-top-color:#fff}
     .nai-il-map-npc.lore::after{color:#8fe3ff}
     .nai-il-map-npc.met::after{color:#fff}
+    .nai-il-map-npc.with::after{color:#b9ffcf}
+    .nai-il-map-portal{position:absolute;width:5%;aspect-ratio:1;transform:translate(-50%,-92%);z-index:5;cursor:pointer}
+    .nai-il-map-portal canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;pointer-events:none}
+    .nai-il-map-portal::after{content:attr(data-name);position:absolute;left:112%;top:38%;font:600 10px/1.3 sans-serif;color:#d9ccff;
+      background:rgba(12,14,24,.8);border-radius:5px;padding:0 5px;white-space:nowrap}
+    .nai-il-map-portal.near canvas,.nai-il-map-portal:hover canvas{filter:drop-shadow(0 0 3px #b79ae8) drop-shadow(0 0 4px #7fd0ff)}
     .nai-il-map-npc.near canvas{filter:drop-shadow(0 0 2px #7fd0ff) drop-shadow(0 0 3px #7fd0ff)}
     .nai-il-map-card .face{float:left;width:40px;height:50px;margin:-2px 8px 0 -2px}
     .nai-il-map-card{position:absolute;z-index:8;background:rgba(14,17,27,.96);border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:7px 9px;
@@ -802,7 +809,7 @@
     .nai-il-map-card span{color:#b9c0d4;font-size:12px}
     .nai-il-map-card .row{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
     .nai-il-map-tile.near{outline:3px solid #7fd0ff!important;outline-offset:2px}
-    .nai-il-map-enter{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);z-index:7;background:#3d5bd9!important;border-color:#cfd8ff!important;
+    .nai-il-map-enter{position:absolute;left:50%;top:8px;transform:translate(-50%,-100%);z-index:7;padding:3px 8px!important;font-size:11px!important;background:#3d5bd9!important;border-color:#cfd8ff!important;
       box-shadow:0 4px 12px rgba(0,0,0,.6);white-space:nowrap}
     .nai-il-map-tile .zoom{position:absolute;top:-5px;left:-5px;width:20px;height:20px;border-radius:50%;font-size:11px;line-height:20px;text-align:center;
       background:rgba(20,22,36,.82);border:1px solid rgba(255,255,255,.45);cursor:zoom-in;opacity:.55;z-index:2}
@@ -5665,9 +5672,21 @@
     editor.style.display = 'none';
     let editing = false;
     let selected = '';
-    const HINT_GO = 'Click a place to go there, or walk the dot with the arrow keys and press E next to it · drag a place to move it · 👥 People adds passers-by to talk to';
+    const HINT_GO = 'Click a place or a person – or walk with the arrow keys and press E next to them · the 🌀 portal at the bottom leads out to the map around this one · drag things to move them';
     const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
-    const say = (t) => { hint.textContent = t; };
+    const say = (t) => { hint.textContent = t; hint.classList.toggle('warn', /^(⚠️|Can't|The NovelAI script|Your NovelAI script)/.test(String(t))); };
+    // After a turn was handed to NovelAI: if the story has not moved a few seconds later, say so instead of leaving you guessing.
+    let reactCheck = 0;
+    const expectReaction = () => {
+      const before = storyText();
+      const mine = ++reactCheck;
+      view0.setTimeout(() => {
+        if (!mapUi || mapUi.el !== el || mine !== reactCheck) return;
+        storyDirty = true;
+        if (storyText() !== before || liveText) return;
+        say('⚠️ NovelAI did not react to that. Look at the NovelAI tab: the story must be open there, the script\'s 🎨 Illustration panel loaded, and no other generation running.');
+      }, 9000);
+    };
     const save = (m) => { setMap(m); draw(); };
     const view0 = win || (inVnWindow ? lb.win : window);
 
@@ -6076,6 +6095,7 @@
     const go = (ask) => {
       const problem = travelTo(t);
       if (problem) { say(problem); return; }
+      expectReaction();
       const told = () => {
         if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
         else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
@@ -6126,6 +6146,7 @@
       const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
       closeCard();
       if (!sendTurn(liveViewer(), text, kind)) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
+      expectReaction();
       const list = mapPeople();
       const mine = list.find((x) => x.id === q.id);
       if (mine) { mine.met = 1; savePeople(list); }
@@ -6152,12 +6173,13 @@
       card.appendChild(face);
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
-      nm.lastChild.textContent = '· ' + (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : '');
+      nm.lastChild.textContent = '· ' + (q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
       const row = d.createElement('div');
       row.className = 'row';
       row.append(
         mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
         mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
+        q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
         q.lore ? '' : mk('🎲 Other', 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
           const mine = list.find((x) => x.id === q.id);
@@ -6169,15 +6191,16 @@
           closeCard(); draw();
           say('🎲 Now it is ' + mine.n + ', ' + mine.job + '.');
         }),
-        mk('🗑', 'Remove ' + q.n + ' from the map', () => { savePeople(mapPeople().filter((x) => x.id !== q.id)); closeCard(); draw(); say(q.n + ' left the map.'); }),
-        mk('🧹 All', 'Remove everyone from this map', () => { savePeople([]); closeCard(); draw(); say('Everyone left this map. 👥 People brings new ones.'); }));
+        q.temp ? '' : mk('🗑', 'Remove ' + q.n + ' from the map', () => { savePeople(mapPeople().filter((x) => x.id !== q.id)); closeCard(); draw(); say(q.n + ' left the map.'); }),
+        q.temp ? '' : mk('🧹 All', 'Remove everyone from this map', () => { savePeople([]); closeCard(); draw(); say('Everyone left this map. 👥 People brings new ones.'); }));
       card.append(nm, row);
       board.appendChild(card);
     };
-    const addPeople = () => {
+    const pinPerson = (q, at) => { const list = mapPeople().slice(); list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: q.n, g: q.g || '', job: '', lore: 1, met: 1, c: q.c, x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 }); savePeople(list); };
+    // Puts a few new random people on this map and returns who they are (nothing is redrawn here).
+    const makePeople = () => {
       const meta = mapMeta();
       const list = mapPeople().slice();
-      if (list.filter((q) => !q.lore).length >= MAP_PEOPLE_MAX) { say('This map already has ' + list.length + ' people. Click one and use 🗑 or 🧹 All to make room.'); return; }
       const want = Math.min(MAP_PEOPLE_MAX - list.filter((q) => !q.lore).length, meta.level === 'inside' ? 2 : meta.level === 'region' ? 3 : 4);
       const taken = mapNamesTaken();
       const tiles = getMap().tiles;
@@ -6191,10 +6214,80 @@
         for (let tries = 0; tries < 60 && !ok; tries++) { q.x = Math.round((6 + Math.random() * 88) * 10) / 10; q.y = Math.round((10 + Math.random() * 82) * 10) / 10; ok = free(q.x, q.y); }
         list.push(q); added.push(q.n + ' (' + q.job + ')');
       }
+      if (added.length) savePeople(list);
+      return added;
+    };
+    const addPeople = () => {
+      const n = mapPeople().filter((q) => !q.lore).length;
+      if (n >= MAP_PEOPLE_MAX) { say('This map already has ' + n + ' people. Click one and use 🗑 or 🧹 All to make room.'); return; }
+      const added = makePeople();
       if (!added.length) { say('No free names left.'); return; }
-      savePeople(list);
       draw();
       say('👥 New here: ' + added.join(', ') + '. Click one – or walk up and press E – to talk.');
+    };
+    // 👥 Every map with places gets its people by itself, once (taking them off afterwards stays that way).
+    const autoPeople = () => {
+      const st = mapStore();
+      const rec = mapRec(st);
+      if (!rec || rec.auto || !(rec.tiles || []).length) return;
+      rec.auto = 1;
+      GM_setValue('maps', st);
+      if ((rec.people || []).some((q) => !q.lore)) return;
+      if (rec.level === 'inside' && /house|home|cottage|hut|cabin|apartment|bedroom|\broom\b|flat\b/i.test(rec.name || '')) return; // nobody strange in a private home
+      makePeople();
+    };
+    // 📚 The Lorebook's characters come onto the map by themselves the first time (each one once, on the map that is open).
+    const rememberLore = (ans) => {
+      const before = JSON.stringify(mapLooksKnown());
+      GM_setValue('mapLoreNames', ans.people.map((x) => x.n));
+      const looks = {};
+      for (const x of ans.people) if (x && x.n) looks[x.n.trim().toLowerCase()] = { a: String(x.a || ''), g: x.g || '' };
+      GM_setValue('mapLoreLooks', looks);
+      return JSON.stringify(looks) !== before;
+    };
+    const scriptTooOld = () => { // '' when fine, else the version found
+      const cd = readCastData() || (lb && lb.castData) || null;
+      const v = cd && cd.sv ? String(cd.sv) : '';
+      if (!v) return '';
+      const [a, b] = v.split('.').map(Number);
+      return a < 3 || (a === 3 && b < 19) ? v : '';
+    };
+    let castAsked = 0;
+    let oldTold = false;
+    const autoCast = () => {
+      if (!mapUi || mapUi.el !== el || busyAsking || editing || Date.now() - castAsked < 90000) return;
+      if (!getMap().tiles.length) return; // nothing to stand next to yet: asked as soon as the map has places
+      castAsked = Date.now();
+      const old = scriptTooOld();
+      if (old && oldTold) return;
+      if (old) { oldTold = true; say('Your NovelAI script is version ' + old + ' – import Story Illustrator 3.20.0 to get your Lorebook characters on the map.'); return; }
+      askLorePeople().then((ans) => {
+        if (!ans || !mapUi || mapUi.el !== el) return;
+        const changed = rememberLore(ans);
+        const st = mapStore();
+        const rec = mapRec(st);
+        const cd = readCastData() || (lb && lb.castData) || null;
+        const hero = String((cd && cd.hero) || '').trim().toLowerCase();
+        const done = new Set((st.castAuto || []).map((n) => String(n).toLowerCase()));
+        for (const r of st.list) for (const q of r.people || []) if (q.lore) done.add(String(q.n).trim().toLowerCase());
+        const added = [];
+        if (rec && (rec.tiles || []).length) {
+          const list = (rec.people || []).slice();
+          for (const x of ans.people) {
+            const key = String((x && x.n) || '').trim().toLowerCase();
+            if (!key || key === hero || done.has(key)) continue;
+            if (added.length >= 10) break;
+            const home = rec.tiles.find((t) => String(t.n).toLowerCase().includes(key)); // "Bram's forge" → Bram stands at its door
+            const at = home ? { x: Math.max(3, Math.min(97, doorOf(home).x + 4)), y: Math.max(4, Math.min(96, doorOf(home).y + 1)) } : spotFor(list);
+            list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: x.n, g: x.g || '', job: '', lore: 1, c: MAP_COLORS[list.length % MAP_COLORS.length], x: at.x, y: at.y });
+            added.push(x.n);
+            done.add(key);
+          }
+          if (added.length) { rec.people = list; st.castAuto = [...done]; GM_setValue('maps', st); }
+        }
+        if (added.length || changed) draw();
+        if (added.length) say('📚 From your Lorebook: ' + added.join(', ') + (added.length === 1 ? ' is' : ' are') + ' on this map now. Drag them where they belong – 📚 Cast picks who is on which map.');
+      });
     };
     // 📚 The Lorebook's characters: pick who stands on this map.
     const spotFor = (list) => {
@@ -6222,11 +6315,8 @@
       say('📚 Reading the characters of the Lorebook…');
       askLorePeople().then((ans) => {
         if (!mapUi || mapUi.el !== el) return;
-        if (!ans) { say('The NovelAI script did not answer – update it to 3.19.0 or newer and keep its 🎨 Illustration panel open.'); return; }
-        GM_setValue('mapLoreNames', ans.people.map((x) => x.n));
-        const looks = {};
-        for (const x of ans.people) if (x && x.n) looks[x.n.trim().toLowerCase()] = { a: String(x.a || ''), g: x.g || '' };
-        GM_setValue('mapLoreLooks', looks);
+        if (!ans) { say('The NovelAI script did not answer – import Story Illustrator 3.20.0 and keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
+        rememberLore(ans);
         draw(); // everyone already on the map (and you) now looks like their entry says
         const cd = readCastData() || (lb && lb.castData) || null;
         const hero = String((cd && cd.hero) || '').trim().toLowerCase();
@@ -6326,12 +6416,20 @@
     const stroll = () => {
       if (!alive || !mapUi || mapUi.el !== el) return;
       const tiles = getMap().tiles;
-      for (const q of mapPeople()) {
-        if (Math.random() > 0.3 || (nearNpc && nearNpc.id === q.id) || (card && card.dataset.id === q.id)) continue;
+      for (const q of peopleNow) {
+        if (card && card.dataset.id === q.id) continue;
         const b = [...board.querySelectorAll('.nai-il-map-npc')].find((x) => x.dataset.id === q.id);
         if (!b || b.classList.contains('drag')) continue;
-        const x = Math.max(3, Math.min(97, q.x + (Math.random() * 2 - 1) * 4.5)), y = Math.max(4, Math.min(96, q.y + (Math.random() * 2 - 1) * 4.5));
-        if (tiles.some((t) => { const r = rectOf(t); return x > r.x - 1 && x < r.x + r.w + 1 && y > r.y - 1 && y < r.y + r.h + 2; })) continue;
+        let x, y;
+        if (q.temp) { // with you: comes along when you walk away
+          const cur = wander.get(q.id) || q;
+          x = Math.max(3, Math.min(97, pos.x + q.ox)); y = Math.max(4, Math.min(96, pos.y + q.oy));
+          if (Math.hypot(cur.x - x, cur.y - y) < 2.5) continue;
+        } else {
+          if (Math.random() > 0.3 || (nearNpc && nearNpc.id === q.id)) continue;
+          x = Math.max(3, Math.min(97, q.x + (Math.random() * 2 - 1) * 4.5)); y = Math.max(4, Math.min(96, q.y + (Math.random() * 2 - 1) * 4.5));
+        }
+        if (!q.temp && tiles.some((t) => { const r = rectOf(t); return x > r.x - 1 && x < r.x + r.w + 1 && y > r.y - 1 && y < r.y + r.h + 2; })) continue;
         const from = wander.get(q.id) || q;
         b._dir = facing(x - from.x, y - from.y);
         b._walkUntil = Date.now() + 1500;
@@ -6381,17 +6479,104 @@
         const key = dir + (going ? ph : 0);
         if (b._drawn !== key && b._look && b.firstChild) { b._drawn = key; mapSpriteDraw(b.firstChild, b._look, dir, going ? ph : 0); }
       }
+      if (portal && portal.firstChild) { const pp = Math.floor(now / 420) % 2; if (portal._ph !== pp) { portal._ph = pp; portalPaint(portal.firstChild, pp); } }
       const going = now - (player._walkAt || 0) < 150;
       const key = (player._dir || 'down') + (going ? ph : 0);
       if (player._drawn !== key && player._look) { player._drawn = key; mapSpriteDraw(player.firstChild, player._look, player._dir || 'down', going ? ph : 0); }
     };
     const spriteTimer = view0.setInterval(spriteTick, 85);
+    // 🌀 The way out: every place and every building has a portal that leads to the map around it.
+    let portal = null;
+    let nearPortal = false;
+    const portalAt = () => ({ x: 50, y: mapThemeOf(mapMeta().theme).sea ? 76 : 94.5 });
+    const portalPaint = (cv, ph) => {
+      const g = cv.getContext('2d');
+      g.clearRect(0, 0, 16, 16);
+      const px = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w || 1, h || 1); };
+      px('#1c1a22', 2, 1, 12, 15); px('#1c1a22', 3, 0, 10, 1);
+      px('#8d9299', 3, 1, 10, 14); px('#b9bcc2', 4, 1, 8, 1); px('#6f7780', 3, 14, 10, 1);
+      px('#1b1440', 5, 3, 6, 12);
+      const swirl = ph ? ['#7fd0ff', '#b79ae8', '#5c7cff'] : ['#b79ae8', '#5c7cff', '#7fd0ff'];
+      px(swirl[0], 5, 3, 6, 4); px(swirl[1], 5, 7, 6, 4); px(swirl[2], 5, 11, 6, 4);
+      px('#ffffff', ph ? 6 : 9, ph ? 5 : 8); px('#ffffff', ph ? 9 : 6, ph ? 12 : 13);
+    };
+    const leaveText = () => {
+      const meta = mapMeta();
+      const named = !!meta.parent && meta.name;
+      return meta.level === 'inside' ? (named ? 'Leave ' + meta.name : 'Go outside') : (named ? 'Leave ' + meta.name : 'Leave this place');
+    };
+    const leave = () => {
+      if (editing) return;
+      const meta = mapMeta();
+      const named = !!meta.parent && meta.name;
+      const the = named && !/'s\b|^the /i.test(meta.name) && meta.level === 'inside' ? 'the ' : '';
+      let text = meta.level === 'inside' ? (named ? 'leave ' + the + meta.name + ' and step outside' : 'step outside') : (named ? 'leave ' + meta.name + ' and head out into the lands around it' : 'leave this place and head out into the lands around it');
+      const story = vnInputMode() === 'storyteller';
+      if (story) text = 'You ' + text + '.';
+      const ctl = findTurnControls(liveViewer());
+      const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+      closeCard();
+      if (!sendTurn(liveViewer(), text, kind)) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
+      expectReaction();
+      const problem = mapZoomOut(); // the map around it (made the first time)
+      if (problem) { say(problem); return; }
+      const m = getMap();
+      const door = m.tiles.find((t) => t.sub === meta.id);
+      if (door) { m.here = ''; setMap(m); movePlayerTo(door); } // you stand in front of where you came out
+      selected = ''; editor.style.display = 'none';
+      draw();
+      say('🌀 ' + (named ? 'You leave ' + meta.name + '.' : 'You step outside.') + ' The story continues…');
+    };
+    const drawPortal = () => {
+      portal = null;
+      nearPortal = false;
+      if (!MAP_WIDER[mapMeta().level]) return; // a region is the outermost map
+      const at = portalAt();
+      const b = d.createElement('div');
+      b.className = 'nai-il-map-portal';
+      b.style.left = at.x + '%';
+      b.style.top = at.y + '%';
+      b.dataset.name = '🌀 ' + leaveText();
+      b.title = 'The way out: ' + leaveText() + ' – it is sent as your turn and the map around this one opens.\nClick it, or walk up and press E';
+      const cv2 = d.createElement('canvas');
+      cv2.width = 16; cv2.height = 16;
+      b.appendChild(cv2);
+      portalPaint(cv2, 0);
+      for (const ev of ['pointerdown', 'pointerup']) b.addEventListener(ev, (e) => e.stopPropagation());
+      b.addEventListener('click', (e) => { e.stopPropagation(); leave(); });
+      board.appendChild(b);
+      portal = b;
+    };
+    // Who the story says is with you right now also stands on the map, next to you – on whatever map you are.
+    let peopleNow = [];
+    const presentNames = () => { const cd = readCastData() || (lb && lb.castData) || null; return cd ? (cd.c || []).map((c) => String((c && c.n) || '').trim()).filter(Boolean).join('|') + '~' + (cd.hero || '') : ''; };
+    let presentSig = presentNames();
+    const presentPeople = (residents) => {
+      const cd = readCastData() || (lb && lb.castData) || null;
+      if (!cd) return [];
+      const hero = String(cd.hero || '').trim().toLowerCase();
+      const out = [];
+      for (const c of cd.c || []) {
+        const n = String((c && c.n) || '').trim();
+        const key = n.toLowerCase();
+        if (!n || key === hero || residents.some((q) => String(q.n).trim().toLowerCase() === key) || out.some((q) => q.n.toLowerCase() === key)) continue;
+        const k = out.length, row = Math.floor(k / 2);
+        const ox = (k % 2 ? 1 : -1) * (4.5 + row * 3.5), oy = 1.5 - row * 3.5;
+        out.push({ id: 'here:' + key, n, g: mapHintFor(n).g || mapLookFromText(c.l).g, job: '', lore: 1, temp: 1, met: 1, ox, oy, c: MAP_COLORS[(k + 2) % MAP_COLORS.length],
+          x: Math.max(3, Math.min(97, pos.x + ox)), y: Math.max(4, Math.min(96, pos.y + oy)) });
+        if (out.length >= 6) break;
+      }
+      return out;
+    };
     const drawPeople = () => {
       nearNpc = null;
       closeCard();
-      for (const q of mapPeople()) {
+      const residents = mapPeople();
+      peopleNow = residents.concat(presentPeople(residents));
+      presentSig = presentNames();
+      for (const q of peopleNow) {
         const b = d.createElement('div');
-        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '');
+        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '');
         b.dataset.id = q.id;
         b.dataset.name = q.n;
         b.style.left = q.x + '%';
@@ -6400,7 +6585,7 @@
         b._look = lookOf(q);
         b._walkUntil = 0;
         b._dir = 'down';
-        b.title = q.n + ' – ' + (q.lore ? 'from the Lorebook' : q.job) + '\nClick to talk or look · drag to move';
+        b.title = q.n + ' – ' + (q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to talk or look · drag to ' + (q.temp ? 'leave them here' : 'move');
         let start = null;
         b.addEventListener('click', (e) => e.stopPropagation());
         b.addEventListener('pointerdown', (e) => {
@@ -6429,6 +6614,7 @@
           start = null;
           e.stopPropagation();
           b.classList.remove('drag');
+          if (moved && q.temp) { pinPerson(q, q); draw(); say('📌 ' + q.n + ' stays on this map now.'); return; } // dropped somewhere: lives here
           if (moved) {
             wander.delete(q.id);
             const list = mapPeople();
@@ -6542,7 +6728,10 @@
         board.appendChild(b);
       }
       wander.clear();
+      placePlayer(); // where you stand decides where the people with you stand
+      if (!editing) autoPeople();
       drawPeople();
+      drawPortal();
       board.append(sky, player, enter, badge);
       placePlayer();
       showMood();
@@ -6570,7 +6759,7 @@
         const rec = mapRec(mapStore());
         const m = getMap();
         const here = m.tiles.find((t) => t.id === m.here);
-        const at = rec && typeof rec.px === 'number' ? { x: rec.px, y: rec.py } : here ? doorOf(here) : { x: 50, y: mapThemeOf(meta.theme).sea ? 72 : 88 };
+        const at = rec && typeof rec.px === 'number' ? { x: rec.px, y: rec.py } : here ? doorOf(here) : { x: 50, y: mapThemeOf(meta.theme).sea ? 68 : 85 };
         pos.x = at.x; pos.y = at.y; pos.map = meta.id; walkTo = null;
       }
       player.style.left = pos.x + '%';
@@ -6592,26 +6781,35 @@
       }
       // a person right next to you comes before the place
       let who = null, whoD = 4.6;
-      for (const q of mapPeople()) { const at = wander.get(q.id) || q; const dist = Math.hypot(at.x - pos.x, (at.y - pos.y) / 1.2); if (dist < whoD) { whoD = dist; who = q; } }
+      for (const q of peopleNow) { if (q.temp) continue; /* someone walking with you is always close: click them instead */ const at = wander.get(q.id) || q; const dist = Math.hypot(at.x - pos.x, (at.y - pos.y) / 1.2); if (dist < whoD) { whoD = dist; who = q; } }
       if (who) best = null;
-      if ((best && best.id) !== (nearTile && nearTile.id) || (who && who.id) !== (nearNpc && nearNpc.id)) {
+      const pa = portal ? portalAt() : null;
+      const atPortal = !!pa && !who && Math.hypot(pa.x - pos.x, (pa.y - 2 - pos.y) / 1.2) < 4.2;
+      if (atPortal) best = null;
+      if ((best && best.id) !== (nearTile && nearTile.id) || (who && who.id) !== (nearNpc && nearNpc.id) || atPortal !== nearPortal) {
+        nearPortal = atPortal;
+        if (portal) portal.classList.toggle('near', atPortal);
         if (who && (!nearNpc || nearNpc.id !== who.id)) greet(who);
         nearTile = best;
         nearNpc = who;
         for (const el2 of board.querySelectorAll('.nai-il-map-tile')) el2.classList.toggle('near', !!best && el2.dataset.id === best.id);
         for (const el2 of board.querySelectorAll('.nai-il-map-npc')) el2.classList.toggle('near', !!who && el2.dataset.id === who.id);
         if (who && !editing) { enter.textContent = 'E · Talk to ' + who.n; enter.style.display = ''; }
+        else if (atPortal && !editing) { enter.textContent = 'E · ' + leaveText(); enter.style.display = ''; }
         else if (best && !editing) { enter.textContent = 'E · ' + (mapMeta().level === 'region' ? 'Travel to ' : 'Go to ') + best.n; enter.style.display = ''; } else enter.style.display = 'none';
       }
+      placeEnter();
     };
-    const savePlayer = () => { if (pos.map === mapMeta().id) { const st = mapStore(); const rec = mapRec(st); if (rec) { rec.px = Math.round(pos.x * 10) / 10; rec.py = Math.round(pos.y * 10) / 10; GM_setValue('maps', st); } } };
+    // the "E · …" prompt floats above your head (below it near the top edge), so it never hides a place or the portal
+    const placeEnter = () => { enter.style.left = Math.max(9, Math.min(91, pos.x)) + '%'; enter.style.top = (pos.y < 16 ? pos.y + 9 : pos.y - 7) + '%'; };
+    const savePlayer = () => { if (pos.map === mapMeta().id) { const st = mapStore(); const rec = mapRec(st); const x = Math.round(pos.x * 10) / 10, y = Math.round(pos.y * 10) / 10; if (rec && (rec.px !== x || rec.py !== y)) { rec.px = x; rec.py = y; GM_setValue('maps', st); } } };
     const movePlayerTo = (t) => { const at = doorOf(t); pos.x = at.x; pos.y = at.y; pos.map = mapMeta().id; walkTo = null; placePlayer(); savePlayer(); };
     const step = () => {
       const sp = 0.72; // % of the width per tick
       let dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
       if (dx || dy) walkTo = null;
       else if (walkTo) { const tx = walkTo.x - pos.x, ty = (walkTo.y - pos.y) / 1.2, dist = Math.hypot(tx, ty); if (dist < sp) { pos.x = walkTo.x; pos.y = walkTo.y; walkTo = null; } else { dx = tx / dist; dy = ty / dist; } }
-      if (!dx && !dy) { clearInterval(walking); walking = null; savePlayer(); return; }
+      if (!dx && !dy) { view0.clearInterval(walking); walking = null; savePlayer(); return; } // (the timer lives in the map's own window)
       const len = Math.hypot(dx, dy) || 1;
       pos.x = Math.max(1.5, Math.min(98.5, pos.x + (dx / len) * sp));
       pos.y = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
@@ -6635,13 +6833,13 @@
       }
       if (String(e.key).toLowerCase() === 'e') {
         e.preventDefault(); e.stopPropagation();
-        if (e.type === 'keydown' && !e.repeat && !editing) { if (nearNpc) personSend(nearNpc, 'talk'); else if (nearTile) visit(nearTile); }
+        if (e.type === 'keydown' && !e.repeat && !editing) { if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); }
       }
     };
     d.addEventListener('keydown', onWalkKey, true);
     d.addEventListener('keyup', onWalkKey, true);
     view0.addEventListener('blur', () => held.clear());
-    enter.addEventListener('click', (e) => { e.stopPropagation(); if (editing) return; if (nearNpc) personSend(nearNpc, 'talk'); else if (nearTile) visit(nearTile); });
+    enter.addEventListener('click', (e) => { e.stopPropagation(); if (editing) return; if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); });
     for (const ev of ['pointerdown', 'pointerup']) enter.addEventListener(ev, (e) => e.stopPropagation());
     board.addEventListener('click', (e) => { // a click on open ground: walk there
       if (e.target !== board && e.target !== cv) return;
@@ -6696,6 +6894,7 @@
       if (!ctl.buttons[kind]) kind = ctl.buttons.do ? 'do' : ctl.buttons.write ? 'write' : kind;
       if (!sendTurn(liveViewer(), text, kind)) { say(text.trim() ? 'The NovelAI script has no "' + kind + '" button – update it.' : 'Can\'t find NovelAI\'s Send button.'); return false; }
       say(text.trim() ? '✍️ Sent – the story continues…' : '▶ Continuing the story…');
+      expectReaction();
       return true;
     };
     const sendBox = (kind) => { const t = turnBox.value.trim(); if (!t) { turnBox.focus(); return; } if (sendStory(t, kind)) turnBox.value = ''; };
@@ -6796,6 +6995,8 @@
       if (mapUi.win && mapUi.win.closed) { closeMap(); return; }
       moodTick();
       followStory();
+      if (!editing && !card && !board.querySelector('.drag') && presentNames() !== presentSig) draw(); // someone joined or left the scene
+      autoCast();
       const slot = mapNow();
       if (slot !== mapUi.slot) { mapUi.slot = slot; selected = ''; editor.style.display = 'none'; draw(); }
     }, 1200);
@@ -6803,6 +7004,7 @@
     showStory();
     fit();
     draw();
+    view0.setTimeout(autoCast, 700);
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
