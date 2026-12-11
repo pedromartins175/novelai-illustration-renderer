@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.44.0
+// @version      4.45.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -765,6 +765,8 @@
       touch-action:none;user-select:none;box-sizing:border-box;line-height:14px}
     .nai-il-map-npc::after{content:attr(data-name);position:absolute;left:50%;top:17px;transform:translateX(-50%);font:600 10px/1.3 sans-serif;color:#ffe9a8;
       background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
+    .nai-il-map-npc.lore{border-color:#8fe3ff;border-radius:5px}
+    .nai-il-map-npc.lore::after{color:#8fe3ff}
     .nai-il-map-npc.met{border-color:#fff}
     .nai-il-map-npc.met::after{color:#fff}
     .nai-il-map-npc.near{outline:3px solid #7fd0ff;outline-offset:2px}
@@ -4407,6 +4409,7 @@
     const cd = readCastData() || (lb && lb.castData) || null;
     if (cd) { add(cd.hero); for (const c of cd.c || []) add(c && c.n); }
     for (const rec of mapStore().list) for (const q of rec.people || []) add(q.n);
+    for (const n of GM_getValue('mapLoreNames', [])) add(n); // the Lorebook's characters, as last seen
     return taken;
   }
   // A random person nobody else is called like.
@@ -5798,7 +5801,8 @@
       draw();
     });
     const bPeople = mk('👥 People', 'Puts a few random people on this map, each with a name nobody else has. Click one to talk – it is sent as your turn', () => addPeople());
-    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bEdit, bClose);
+    const bCast = mk('📚 Cast', 'Puts the characters of your Lorebook on this map: pick who stands here, then click one to talk', () => pickCast());
+    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bCast, bEdit, bClose);
 
     const openEditor = (id) => {
       const m = getMap();
@@ -5929,8 +5933,8 @@
     const personSend = (q, what) => {
       const story = vnInputMode() === 'storyteller';
       const an = /^[aeiou]/i.test(q.job) ? 'an ' : 'a ';
-      const who = q.met ? q.n : q.n + ', ' + an + q.job + placeFor(q) + ',';
-      const pron = q.g === 'f' ? 'her' : 'him';
+      const who = q.met ? q.n : q.lore ? q.n + placeFor(q) : q.n + ', ' + an + q.job + placeFor(q) + ',';
+      const pron = q.g === 'f' ? 'her' : q.g === 'm' ? 'him' : 'them';
       let text = what === 'look' ? 'take a good look at ' + who.replace(/,$/, '') : q.met ? 'talk to ' + q.n : 'walk up to ' + who + ' and talk to ' + pron;
       if (story) text = 'You ' + text + '.';
       const ctl = findTurnControls(liveViewer());
@@ -5957,13 +5961,13 @@
       const nm = d.createElement('div');
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
-      nm.lastChild.textContent = '· ' + q.job + (q.met ? ' · met' : '');
+      nm.lastChild.textContent = '· ' + (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : '');
       const row = d.createElement('div');
       row.className = 'row';
       row.append(
         mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
         mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
-        mk('🎲 Other', 'Another random person here: new name and occupation', () => {
+        q.lore ? '' : mk('🎲 Other', 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
           const mine = list.find((x) => x.id === q.id);
           const meta = mapMeta();
@@ -5982,8 +5986,8 @@
     const addPeople = () => {
       const meta = mapMeta();
       const list = mapPeople().slice();
-      if (list.length >= MAP_PEOPLE_MAX) { say('This map already has ' + list.length + ' people. Click one and use 🗑 or 🧹 All to make room.'); return; }
-      const want = Math.min(MAP_PEOPLE_MAX - list.length, meta.level === 'inside' ? 2 : meta.level === 'region' ? 3 : 4);
+      if (list.filter((q) => !q.lore).length >= MAP_PEOPLE_MAX) { say('This map already has ' + list.length + ' people. Click one and use 🗑 or 🧹 All to make room.'); return; }
+      const want = Math.min(MAP_PEOPLE_MAX - list.filter((q) => !q.lore).length, meta.level === 'inside' ? 2 : meta.level === 'region' ? 3 : 4);
       const taken = mapNamesTaken();
       const tiles = getMap().tiles;
       const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
@@ -6001,19 +6005,78 @@
       draw();
       say('👥 New here: ' + added.join(', ') + '. Click one – or walk up and press E – to talk.');
     };
+    // 📚 The Lorebook's characters: pick who stands on this map.
+    const spotFor = (list) => {
+      const tiles = getMap().tiles;
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !list.some((q) => Math.hypot(q.x - x, q.y - y) < 9) && Math.hypot(pos.x - x, pos.y - y) > 6;
+      let x = 50, y = 50;
+      for (let tries = 0; tries < 60; tries++) { x = Math.round((6 + Math.random() * 88) * 10) / 10; y = Math.round((10 + Math.random() * 82) * 10) / 10; if (free(x, y)) break; }
+      return { x, y };
+    };
+    const askLorePeople = () => new Promise((resolve) => {
+      const id = 'p' + Date.now().toString(36);
+      if (!sendCastRequest({ lorepeople: { id } })) { resolve(null); return; }
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        const ans = readMapAnswer(id);
+        if (!ans && n < 16) return;
+        clearInterval(timer);
+        resolve(ans && Array.isArray(ans.people) ? ans : null);
+      }, 250);
+    });
+    const pickCast = () => {
+      closeCard();
+      say('📚 Reading the characters of the Lorebook…');
+      askLorePeople().then((ans) => {
+        if (!mapUi || mapUi.el !== el) return;
+        if (!ans) { say('The NovelAI script did not answer – update it to 3.19.0 or newer and keep its 🎨 Illustration panel open.'); return; }
+        GM_setValue('mapLoreNames', ans.people.map((x) => x.n));
+        const cd = readCastData() || (lb && lb.castData) || null;
+        const hero = String((cd && cd.hero) || '').trim().toLowerCase();
+        const all = ans.people.filter((x) => x && x.n && x.n.trim().toLowerCase() !== hero); // the protagonist is the blue dot
+        if (!all.length) { say('The Lorebook has no character entries' + (hero ? ' besides ' + cd.hero : '') + ' yet.'); return; }
+        selected = '';
+        editor.textContent = '';
+        editor.style.display = 'flex';
+        const text = d.createElement('label');
+        text.style.cssText = 'flex:1 1 100%;text-align:center;opacity:1;font-size:13px';
+        text.textContent = '📚 Who of the Lorebook is on this map? Click a name to put it on the map or take it off.' + (ans.more ? ' (' + ans.more + ' more did not fit in the list.)' : '');
+        editor.appendChild(text);
+        const same = (q, x) => q.lore && q.n.trim().toLowerCase() === x.n.trim().toLowerCase();
+        const chips = [];
+        const paintChips = () => { const list = mapPeople(); for (const c of chips) c.b.classList.toggle('on', list.some((q) => same(q, c.x))); };
+        const put = (x, list) => { const at = spotFor(list); list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: x.n, g: x.g || '', job: '', lore: 1, c: MAP_COLORS[list.length % MAP_COLORS.length], x: at.x, y: at.y }); };
+        for (const x of all) {
+          const b = mk(x.n, 'Put ' + x.n + ' on this map, or take ' + (x.g === 'f' ? 'her' : x.g === 'm' ? 'him' : 'them') + ' off', () => {
+            let list = mapPeople().slice();
+            if (list.some((q) => same(q, x))) list = list.filter((q) => !same(q, x)); else put(x, list);
+            savePeople(list); draw(); editor.style.display = 'flex'; paintChips();
+          });
+          chips.push({ b, x });
+          editor.appendChild(b);
+        }
+        editor.append(
+          mk('＋ Everyone', 'Put all of them on this map', () => { const list = mapPeople().slice(); for (const x of all) if (!list.some((q) => same(q, x))) put(x, list); savePeople(list); draw(); editor.style.display = 'flex'; paintChips(); }),
+          mk('✓ Done', 'Close this list', () => { editor.style.display = 'none'; say(HINT_GO); }));
+        paintChips();
+        say('📚 ' + all.length + ' character' + (all.length === 1 ? '' : 's') + ' in the Lorebook. Drag them where they belong; click one on the map to talk.');
+      });
+    };
     const drawPeople = () => {
       nearNpc = null;
       closeCard();
       for (const q of mapPeople()) {
         const b = d.createElement('div');
-        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '');
+        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '');
         b.dataset.id = q.id;
         b.dataset.name = q.n;
         b.style.setProperty('--c', q.c || MAP_COLORS[0]);
         b.style.left = q.x + '%';
         b.style.top = q.y + '%';
         b.textContent = q.n.slice(0, 1);
-        b.title = q.n + ' – ' + q.job + '\nClick to talk or look · drag to move';
+        b.title = q.n + ' – ' + (q.lore ? 'from the Lorebook' : q.job) + '\nClick to talk or look · drag to move';
         let start = null;
         b.addEventListener('click', (e) => e.stopPropagation());
         b.addEventListener('pointerdown', (e) => {

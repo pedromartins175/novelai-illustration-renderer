@@ -812,6 +812,29 @@ async function applyCastEdit() {
       await showMapAnswer(id, { has });
       return;
     }
+    // 🗺 👥 The map asks who is in the Lorebook, to put those characters on the map
+    if (req.lorepeople) {
+      const id = String(req.lorepeople.id || '').replace(/[^\w-]/g, '').slice(0, 24);
+      if (!id) return;
+      const people: { n: string; g: string }[] = [];
+      let more = 0;
+      let size = 0;
+      try {
+        for (const c of await listLoreCharacters()) {
+          const n = String(c.name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+          if (!n) continue;
+          if (people.length >= 60 || size + n.length > 3000) { more++; continue; } // what fits in the hidden answer lines
+          // she or he? – counted from the entry's own words; '' when it does not say
+          const t = ' ' + c.text.toLowerCase() + ' ';
+          const f = (t.match(/\b(she|her|hers|herself|woman|girl|female|1girl)\b/g) || []).length;
+          const m = (t.match(/\b(he|him|his|himself|man|boy|male|1boy)\b/g) || []).length;
+          people.push({ n, g: f > m ? 'f' : m > f ? 'm' : '' });
+          size += n.length + 18;
+        }
+      } catch (_) { /* no lorebook */ }
+      await showMapAnswer(id, { people, more });
+      return;
+    }
     // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
     if (req.mapgen) {
       await mapFromDescription(req.mapgen);
@@ -1966,7 +1989,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.18.0';
+const SCRIPT_VERSION = '3.19.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
