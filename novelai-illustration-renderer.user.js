@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.26.4
+// @version      4.26.5
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4320,7 +4320,9 @@
           if (res.status < 200 || res.status >= 300) {
             let why = '';
             try { const j = JSON.parse(res.responseText); why = j.message || (j.error && (j.error.message || j.error)) || ''; } catch (e) { why = String(res.responseText || '').slice(0, 120); }
-            reject(new Error('NovelAI answered ' + res.status + (why ? ' – ' + String(why).slice(0, 120) : '')));
+            const err = new Error('NovelAI answered ' + res.status + (why ? ' – ' + String(why).slice(0, 120) : ''));
+            err.busy = res.status === 429 || /concurrent|locked/i.test(String(why)); // another generation of this account is still running
+            reject(err);
             return;
           }
           try {
@@ -4407,8 +4409,18 @@
       note('confirmation handed to the script');
     } catch (e) { note('could not reach the script: ' + e.message); return; } // the script falls back to its own call
     let reply;
-    try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; note('NovelAI answered (' + reply.ai.text.length + ' characters)'); }
-    catch (e) { reply = { ai: { id: q.id, error: String(e && e.message ? e.message : e) } }; note('NovelAI call failed: ' + reply.ai.error); }
+    // NovelAI allows one text generation per account at a time. Right after a story generation the account is
+    // still "busy" for a moment, so a busy answer is tried again: 10 tries, about 25 seconds in all.
+    for (let attempt = 1; ; attempt++) {
+      try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; note('NovelAI answered (' + reply.ai.text.length + ' characters)' + (attempt > 1 ? ' on try ' + attempt : '')); break; }
+      catch (e) {
+        const msg = String(e && e.message ? e.message : e);
+        if (e && e.busy && attempt < 10) { note('NovelAI is busy with another generation (' + msg + ') – trying again'); await pause(1200 + attempt * 300); continue; }
+        reply = { ai: { id: q.id, error: msg } };
+        note('NovelAI call failed: ' + msg);
+        break;
+      }
+    }
     try { await bridgeSend(reply); note('answer handed to the script'); } catch (e) { note('could not hand the answer over: ' + e.message); }
   }
   GM_registerMenuCommand('Direct AI: what happened last time', () => {

@@ -523,7 +523,7 @@ async function showAiLine(id: string, packed: string): Promise<string> {
 }
 function aiAnswer(a: any) {
   const w = a && aiWaiting[String(a.id)];
-  if (!w) { if (a && !a.ack) directNote = 'the renderer\'s answer arrived after the step had ended'; return; }
+  if (!w) return; // already handled (the answer is read both from the box and through its button)
   if (a.ack) w.ack();
   else if (typeof a.error === 'string') w.fail(a.error);
   else w.done(String(a.text || ''));
@@ -1908,7 +1908,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.4.4';
+const SCRIPT_VERSION = '3.4.5';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
