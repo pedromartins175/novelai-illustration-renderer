@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.28.0
+// @version      4.29.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -34,6 +34,9 @@
     GM_setValue('vnText', !(GM_getValue('vnText', false) === true));
     alert('Visual novel text is now ' + (GM_getValue('vnText', false) ? 'ON' : 'OFF') + '.');
     try { renderAll(); } catch (e) { /* not ready yet */ }
+  });
+  GM_registerMenuCommand('📱 Picture bar (picture + characters only) on/off', () => {
+    try { if (lb && lb.mini) closeMini(); else openMini(); } catch (e) { alert('Open a story with the 🎨 Illustration panel first.'); }
   });
   GM_registerMenuCommand('Visual novel: paragraphs to show', () => {
     const v = prompt('How many of the last story paragraphs should the visual novel text show? (1–30)',
@@ -696,6 +699,30 @@
     .nai-il-lightbox.nai-il-compact .nai-il-cast button{min-width:0}
     .nai-il-lightbox.nai-il-compact .nai-il-cast .nai-il-chip{width:38px;height:38px;font-size:17px}
     .nai-il-cast-note{font:11px sans-serif;color:#ffd38a;text-align:center}
+    /* 📱 Picture bar: only the picture and the character buttons, docked to the top or bottom of the page */
+    .nai-il-lightbox.nai-il-mini{inset:auto;left:0;right:0;top:0;height:var(--nai-il-mini-size,40vh);padding:4px 6px;gap:2px;
+      background:#0b0b12;cursor:default;flex-direction:column;z-index:2147483000;border-bottom:1px solid #3a3a55;box-shadow:0 2px 12px rgba(0,0,0,.6)}
+    .nai-il-lightbox.nai-il-mini.nai-il-mini-bottom{top:auto;bottom:0;border-bottom:0;border-top:1px solid #3a3a55}
+    .nai-il-mini .nai-il-tools-side,.nai-il-mini .nai-il-scenebar,.nai-il-mini .nai-il-vn,.nai-il-mini .nai-il-cast-title,
+    .nai-il-mini .nai-il-cast-note,.nai-il-mini .nai-il-cast button:disabled{display:none!important}
+    .nai-il-mini .nai-il-lb-center{cursor:pointer}
+    .nai-il-mini img{box-shadow:none}
+    .nai-il-mini .nai-il-lb-side.nai-il-cast{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;align-items:center;
+      align-self:stretch;width:auto;max-height:none;padding:2px 96px 2px 2px;gap:8px;background:none;border:0;border-radius:0;min-height:36px}
+    .nai-il-mini .nai-il-cast button{flex-direction:row;gap:5px;min-width:0;flex:0 0 auto}
+    .nai-il-mini .nai-il-cast .nai-il-chip{width:30px;height:30px;font-size:14px}
+    .nai-il-mini .nai-il-cast .nai-il-chip-name{font-size:12px;max-width:84px}
+    .nai-il-mini .nai-il-frame[data-empty]{padding:8px!important;font-size:13px!important}
+    .nai-il-mini-ctl{position:absolute;right:4px;bottom:4px;display:flex;gap:4px;z-index:5}
+    .nai-il-mini-ctl button{width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(30,30,55,.92);
+      color:#fff;font:14px sans-serif;padding:0;cursor:pointer;line-height:1}
+    .nai-il-mini.nai-il-mini-min{height:auto}
+    .nai-il-mini.nai-il-mini-min .nai-il-frame{display:none}
+    .nai-il-mini .nai-il-cedit{position:fixed;max-height:92vh;width:min(400px,94vw)}
+    /* optional: shrink NovelAI's page so the bar does not cover it */
+    html.nai-il-mini-push body > #__next{position:fixed!important;left:0!important;right:0!important;top:var(--nai-il-mini-top,0px)!important;
+      bottom:var(--nai-il-mini-bottom,0px)!important;height:auto!important;min-height:0!important;overflow:hidden!important}
+    html.nai-il-mini-push body > #__next > *{height:100%!important;min-height:0!important;max-height:100%!important}
     /* character editor card (over the image) */
     .nai-il-cedit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(400px,94%);max-height:92%;
       overflow:auto;box-sizing:border-box;padding:14px 16px;border-radius:12px;background:rgba(18,18,36,.97);
@@ -840,6 +867,10 @@
     count.textContent = index >= 0 ? (index + 1) + ' / ' + history.length : (history.length ? '– / ' + history.length : '');
     bar.appendChild(count);
     bar.appendChild(button('▶', 'Newer image', () => show(history[index + 1].id), !(index >= 0 && index < history.length - 1)));
+    bar.appendChild(button(lb && lb.mini ? '📱 Picture bar: on' : '📱 Picture bar', 'Only the picture and the character buttons, docked to the top of the page – read the story itself below it (good on phones)', () => {
+      if (lb && lb.mini) closeMini(); else openMini(v);
+      renderAll();
+    }));
     bar.appendChild(button(vnEnabled() ? '💬 Visual novel: on' : '💬 Visual novel: off', 'Optional: show the story text over the image like a visual novel', () => {
       GM_setValue('vnText', !vnEnabled());
       renderAll();
@@ -1528,6 +1559,9 @@
       });
       add('🪟 New window', 'Open the visual novel in its own window (e.g. on a second screen)', () => {
         openVnWindow(lb && lb.viewer);
+      });
+      add('📱 Picture bar', 'Only the picture and the character buttons, docked to the page – read the story itself (good on phones)', () => {
+        openMini(lb && lb.viewer);
       });
     }
     // 🔒 Lock / unlock the scene (clicks the NovelAI script's button and shows its new state).
@@ -3067,7 +3101,7 @@
     const GAP = 12;
     const imgW = Math.min(aspect * H, W);
     const side = Math.floor((W - imgW - 2 * GAP) / 2);
-    const horizontal = side >= 64;
+    const horizontal = !lb.mini && side >= 64;
     el.classList.toggle('nai-il-lb-h', horizontal);
     el.classList.toggle('nai-il-lb-v', !horizontal);
     if (horizontal) {
@@ -3949,10 +3983,69 @@
     lb.el.remove();
     lb.doc.removeEventListener('keydown', lb.onKey, true);
     if (lb.win) { clearInterval(lb.watch); try { if (!lb.win.closed) lb.win.close(); } catch (e) { /* already gone */ } }
+    const wasMini = lb.mini;
     lb = null;
+    if (wasMini) applyMini();
   }
 
-  function openLightbox(url, id, text, viewer, win) {
+  // ---------------------------------------------------------------
+  // 📱 Picture bar: the picture and the character buttons only, docked to the top (or bottom) of the page.
+  // No story text, no tools – the story is read in NovelAI itself. It stays on until it is closed.
+  // ---------------------------------------------------------------
+  const MINI_SIZES = { s: '28vh', m: '40vh', l: '55vh' };
+  const miniOpts = () => Object.assign({ pos: 'top', size: 'm', min: false, push: false }, GM_getValue('miniOpts', {}) || {});
+  const miniWanted = () => GM_getValue('miniOn', false) === true;
+  function applyMini() {
+    const root = document.documentElement;
+    if (!lb || !lb.mini || !lb.el.isConnected) {
+      root.classList.remove('nai-il-mini-push');
+      root.style.removeProperty('--nai-il-mini-top');
+      root.style.removeProperty('--nai-il-mini-bottom');
+      return;
+    }
+    const o = miniOpts();
+    lb.el.classList.toggle('nai-il-mini-bottom', o.pos === 'bottom');
+    lb.el.classList.toggle('nai-il-mini-min', !!o.min);
+    lb.el.style.setProperty('--nai-il-mini-size', MINI_SIZES[o.size] || MINI_SIZES.m);
+    const h = lb.el.offsetHeight + 'px';
+    root.classList.toggle('nai-il-mini-push', !!o.push);
+    root.style.setProperty('--nai-il-mini-top', o.pos === 'bottom' ? '0px' : h);
+    root.style.setProperty('--nai-il-mini-bottom', o.pos === 'bottom' ? h : '0px');
+    if (lb.miniCtl) {
+      const [bMin, bSize, bPos, bPush] = lb.miniCtl.querySelectorAll('button');
+      bMin.textContent = o.min ? '▸' : '▾';
+      bMin.title = o.min ? 'Show the picture again' : 'Hide the picture (keep the character buttons)';
+      bSize.textContent = { s: 'S', m: 'M', l: 'L' }[o.size] || 'M';
+      bPos.textContent = o.pos === 'bottom' ? '⤒' : '⤓';
+      bPos.title = o.pos === 'bottom' ? 'Move the bar to the top' : 'Move the bar to the bottom';
+      bPush.style.opacity = o.push ? '1' : '.5';
+    }
+  }
+  function setMini(change) {
+    GM_setValue('miniOpts', Object.assign(miniOpts(), change));
+    applyMini();
+    layoutLightbox();
+    setTimeout(applyMini, 60);
+  }
+  function openMini(viewer) {
+    GM_setValue('miniOn', true);
+    const v = viewer && viewer.isConnected ? viewer : liveViewer();
+    openLightbox(null, v ? v.dataset.current : null, null, v, null, true);
+  }
+  function closeMini() {
+    GM_setValue('miniOn', false);
+    if (lb && lb.mini) closeLightbox();
+    applyMini();
+    try { renderAll(); } catch (e) { /* not ready */ }
+  }
+  // Leaving the full screen goes back to the picture bar when it is switched on.
+  function leaveLightbox() {
+    const v = lb && lb.viewer;
+    closeLightbox();
+    if (miniWanted()) openMini(v);
+  }
+
+  function openLightbox(url, id, text, viewer, win, mini) {
     closeLightbox();
     const doc = win ? win.document : document;
     const el = document.createElement('div');
@@ -3966,12 +4059,17 @@
       'padding:6px 10px;border-radius:6px;display:none';
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
+      if (mini && !(lb && lb.editor)) return; // the picture bar never takes keys from the story
       e.stopPropagation();
       if (lb && lb.editor) { closeCastEditor(); return; }
-      if (win) return; // in its own window Esc only leaves full screen
-      if (drawer) closeDrawer(); else closeLightbox();
+      if (win || mini) return; // in its own window Esc only leaves full screen; the picture bar stays
+      if (drawer) closeDrawer(); else leaveLightbox();
     };
-    if (!win) el.addEventListener('click', closeLightbox); // a separate window is closed like any window
+    if (mini) {
+      el.classList.add('nai-il-mini', 'nai-il-lb-v');
+      badge.style.cssText += ';position:absolute;top:6px;left:8px;font-size:12px;padding:4px 8px;z-index:4';
+    }
+    else if (!win) el.addEventListener('click', leaveLightbox); // a separate window is closed like any window
     doc.addEventListener('keydown', onKey, true);
     if (win) doc.addEventListener('keydown', onHotkey, true); // Enter / → work in the window too
     const tools = lightboxTools(!!win, win);
@@ -3992,14 +4090,43 @@
     sceneBar.style.display = 'none';
     sceneBar.addEventListener('click', (e) => e.stopPropagation());
     center.appendChild(sceneBar);
-    el.classList.add('nai-il-lb-h');
+    if (!mini) el.classList.add('nai-il-lb-h');
     el.append(config, center, cast);
+    let miniCtl = null;
+    if (mini) {
+      miniCtl = document.createElement('div');
+      miniCtl.className = 'nai-il-mini-ctl';
+      const ctl = (title, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.title = title;
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
+        miniCtl.appendChild(b);
+        return b;
+      };
+      ctl('', () => setMini({ min: !miniOpts().min }));
+      ctl('Size of the picture: small / medium / large', () => setMini({ size: { s: 'm', m: 'l', l: 's' }[miniOpts().size] || 'm', min: false }));
+      ctl('', () => setMini({ pos: miniOpts().pos === 'bottom' ? 'top' : 'bottom' }));
+      ctl('Make room: shrink the NovelAI page so the bar does not cover it (experimental – turn it off if the page looks wrong)',
+        () => setMini({ push: !miniOpts().push })).textContent = '⇳';
+      ctl('Close the picture bar', () => closeMini()).textContent = '✕';
+      el.appendChild(miniCtl);
+      center.addEventListener('click', (e) => { // tap the picture: full screen with everything
+        if (e.target.closest('.nai-il-cedit, .nai-il-errmark, .nai-il-errpop')) return;
+        const v = lb && lb.viewer;
+        const cur = lb && lb.id;
+        closeLightbox();
+        applyMini();
+        openLightbox(null, cur, null, v);
+      });
+    }
     doc.body.appendChild(el);
-    lb = { el, viewer, id: null, sig: null, frame: null, link, badge, onKey, tools, doc, win: win || null, watch: null,
+    lb = { el, viewer, id: null, sig: null, frame: null, link, badge, onKey, tools, doc, win: win || null, watch: null, mini: !!mini, miniCtl,
       center, cast, castSig: null, castList: [], editor: null, editing: null, castTimer: null,
       sceneBar, sceneBarSig: null, sceneIdx: null };
     lb.castTimer = setInterval(() => {
       renderCast(false);
+      if (lb.mini) { renderLightbox(); return; }
       updateSceneBar();
       if (lb.sceneIdx !== null) { renderLightbox(); return; }
       const vn = activeVn();
@@ -4015,6 +4142,7 @@
         if (win.closed) { clearInterval(lb.watch); clearInterval(lb.castTimer); lb = null; }
       }, 1000);
     }
+    if (mini) applyMini();
     layoutLightbox();
     renderLightbox();
   }
@@ -4058,6 +4186,7 @@
     if (!lb.viewer || !lb.viewer.isConnected) lb.viewer = liveViewer() || lb.viewer; // the panel was redrawn
     const v = lb.viewer;
     let id = v && v.dataset.current;
+    if (lb.mini && !id) { const last = latestEntry(getHistory()); if (last) id = last.id; } // the panel is closed: the last picture
     let job = id ? jobs.get(id) : null;
     if (job && job.state === 'error') { // ❗ keep showing the last picture; the "!" tells what went wrong
       const last = latestEntry(getHistory().filter((e) => e.id !== id));
@@ -4070,8 +4199,8 @@
       if (await renderPastScene()) return;
       if (!lb) return;
     }
-    updateSceneBar();
-    const vn = activeVn();
+    if (!lb.mini) updateSceneBar();
+    const vn = lb.mini ? null : activeVn();
     if (vn) { renderVnLightbox(vn); return; } // 🎭 layered visual novel (optional)
     if (lb.vnId) { lb.vnId = null; lb.vnStage = null; lb.id = null; } // layered mode was turned off
     if (job) return; // keep showing the current picture until the new one is ready
@@ -4095,7 +4224,7 @@
     }
     const entry = getHistory().find((e) => e.id === id);
     const text = vnTextFor(entry);
-    const sig = vnEnabled() && text ? vnSig(text) : '';
+    const sig = !lb.mini && vnEnabled() && text ? vnSig(text) : ''; // the picture bar never shows the story text
     if (lb.id === id && lb.sig === sig) { refreshErrorMarks(); return; } // nothing changed
     const frame = document.createElement('div');
     frame.className = 'nai-il-frame';
@@ -4291,6 +4420,8 @@
       v = document.createElement('div');
       v.className = 'nai-il-viewer';
       el.after(v);
+      // 📱 the picture bar was left on: bring it back
+      if (miniWanted() && !lb) setTimeout(() => { if (!lb && miniWanted()) { try { openMini(); } catch (e) { /* later */ } } }, 400);
     }
     viewers.add(v);
     if (v.dataset.key === key) return; // already handled
