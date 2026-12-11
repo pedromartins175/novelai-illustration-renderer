@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.31.0
+// @version      4.32.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -34,6 +34,9 @@
     GM_setValue('vnText', !(GM_getValue('vnText', false) === true));
     alert('Visual novel text is now ' + (GM_getValue('vnText', false) ? 'ON' : 'OFF') + '.');
     try { renderAll(); } catch (e) { /* not ready yet */ }
+  });
+  GM_registerMenuCommand('🗺 Map of the story (click a place to go there)', () => {
+    try { openMap(); } catch (e) { alert('Open a story first.'); }
   });
   GM_registerMenuCommand('📱 Picture bar (picture + characters only) on/off', () => {
     try { if (lb && lb.mini) closeMini(); else openMini(); } catch (e) { alert('Open a story with the 🎨 Illustration panel first.'); }
@@ -699,6 +702,41 @@
     .nai-il-lightbox.nai-il-compact .nai-il-cast button{min-width:0}
     .nai-il-lightbox.nai-il-compact .nai-il-cast .nai-il-chip{width:38px;height:38px;font-size:17px}
     .nai-il-cast-note{font:11px sans-serif;color:#ffd38a;text-align:center}
+    /* 🗺 Map: a top view with the places of the story as squares – drag to arrange, click to go there */
+    .nai-il-map{position:fixed;inset:0;z-index:2147483646;background:rgba(6,8,14,.92);display:flex;flex-direction:column;align-items:center;
+      padding:8px;box-sizing:border-box;gap:6px;font:13px sans-serif;color:#eee}
+    .nai-il-map-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;width:100%;max-width:980px}
+    .nai-il-map-head b{font-size:15px;color:#f5f3c2;margin-right:auto}
+    .nai-il-map button{font:600 13px sans-serif;padding:7px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
+      background:rgba(40,40,70,.92);color:#fff;cursor:pointer}
+    .nai-il-map button.on{background:#3d5bd9;border-color:#9fb2ff}
+    .nai-il-map input[type=text]{font:13px sans-serif;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
+      background:#0e111b;color:#fff;min-width:0}
+    .nai-il-map-hint{opacity:.75;font-size:12px;text-align:center;min-height:16px}
+    .nai-il-map-board{position:relative;flex:1 1 auto;width:100%;max-width:980px;min-height:0;border-radius:12px;overflow:hidden;
+      border:2px solid #2f4a2c;touch-action:none;user-select:none;
+      background-color:#3f6b3a;
+      background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px),
+        radial-gradient(circle at 20% 30%,rgba(255,255,255,.07),transparent 40%),radial-gradient(circle at 80% 75%,rgba(0,0,0,.18),transparent 45%);
+      background-size:40px 40px,40px 40px,100% 100%,100% 100%}
+    .nai-il-map-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;
+      color:#e8f3e4;font-size:14px;line-height:1.5;pointer-events:none}
+    .nai-il-map-tile{position:absolute;aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+      padding:4px;box-sizing:border-box;border-radius:8px;cursor:pointer;text-align:center;color:#fff;overflow:hidden;
+      border:2px solid rgba(0,0,0,.45);box-shadow:inset 0 0 0 3px rgba(255,255,255,.16),0 4px 10px rgba(0,0,0,.45);
+      background:linear-gradient(135deg,rgba(255,255,255,.16),rgba(0,0,0,.12)),var(--c,#8a5a3c);touch-action:none}
+    .nai-il-map-tile:hover{filter:brightness(1.12)}
+    .nai-il-map-tile.drag{cursor:grabbing;z-index:5;box-shadow:inset 0 0 0 3px rgba(255,255,255,.3),0 10px 22px rgba(0,0,0,.6)}
+    .nai-il-map-tile.here{border-color:#ffe36e;box-shadow:inset 0 0 0 3px rgba(255,227,110,.55),0 0 0 3px rgba(255,227,110,.45),0 4px 10px rgba(0,0,0,.45)}
+    .nai-il-map-tile .ic{font-size:clamp(16px,4.2vmin,34px);line-height:1}
+    .nai-il-map-tile .nm{font:600 clamp(9px,1.9vmin,13px) sans-serif;line-height:1.15;max-width:100%;overflow:hidden;
+      text-shadow:0 1px 2px rgba(0,0,0,.8);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+    .nai-il-map-tile .pin{position:absolute;top:1px;right:3px;font-size:12px}
+    .nai-il-map-edit{width:100%;max-width:980px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;
+      background:rgba(18,18,36,.97);border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:8px;box-sizing:border-box}
+    .nai-il-map-edit label{opacity:.8;font-size:12px}
+    .nai-il-map-sw{width:24px;height:24px;border-radius:50%;padding:0!important;border:2px solid rgba(255,255,255,.35)!important}
+    .nai-il-map-sw.on{border-color:#fff!important;box-shadow:0 0 0 2px #3d5bd9}
     /* 📱 Picture bar: only the picture and the character buttons, docked to the top or bottom of the page */
     .nai-il-lightbox.nai-il-mini{inset:auto;left:0;right:0;top:0;height:var(--nai-il-mini-size,40vh);padding:4px 6px;gap:2px;
       background:#0b0b12;cursor:default;flex-direction:column;z-index:2147483000;border-bottom:1px solid #3a3a55;box-shadow:0 2px 12px rgba(0,0,0,.6)}
@@ -900,6 +938,7 @@
     count.textContent = index >= 0 ? (index + 1) + ' / ' + history.length : (history.length ? '– / ' + history.length : '');
     bar.appendChild(count);
     bar.appendChild(button('▶', 'Newer image', () => show(history[index + 1].id), !(index >= 0 && index < history.length - 1)));
+    bar.appendChild(button('🗺 Map', 'A top-view map of the places in your story – drag the squares to arrange them, click one to go there', () => openMap()));
     bar.appendChild(button(lb && lb.mini ? '📱 Picture bar: on' : '📱 Picture bar', 'Only the picture and the character buttons, docked to the top of the page – read the story itself below it (good on phones)', () => {
       if (lb && lb.mini) closeMini(); else openMini(v);
       renderAll();
@@ -1586,6 +1625,7 @@
         else d.documentElement.requestFullscreen().catch(() => { msg.textContent = 'Full screen was blocked – try F11.'; });
       });
       add('⚙️ Scene', 'Location and scene details', () => { openSceneEditor(); });
+      add('🗺 Map', 'A top-view map of the places in your story – click one to go there', () => openMap());
     } else {
       add('⚙️ Scene & characters', 'Location, characters, outfits, actions and the final prompt', () => {
         if (drawer) closeDrawer(); else if (!openDrawer()) notFound();
@@ -1593,6 +1633,7 @@
       add('🪟 New window', 'Open the visual novel in its own window (e.g. on a second screen)', () => {
         openVnWindow(lb && lb.viewer);
       });
+      add('🗺 Map', 'A top-view map of the places in your story – click one to go there', () => openMap());
       add('📱 Picture bar', 'Only the picture and the character buttons, docked to the page – read the story itself (good on phones)', () => {
         openMini(lb && lb.viewer);
       });
@@ -4102,6 +4143,243 @@
   }
 
   // ---------------------------------------------------------------
+  // 🗺 Map: a top view of the story's places. Each place is a square you can drag where you like; a click on it
+  // sends your move to the story through the NovelAI script's "Your turn" ("> You go to Selka's house.").
+  // One map per story, kept in this browser.
+  // ---------------------------------------------------------------
+  const MAP_COLORS = ['#8a5a3c', '#a8443c', '#3f6fb0', '#5c8a3a', '#7a55a6', '#b08a2e', '#4a8f8f', '#6b6f7a'];
+  const MAP_SIZES = { s: 12, m: 17, l: 24 }; // side of the square, in % of the board's width
+  const MAP_ICONS = [[/house|home|cottage|hut|cabin/i, '🏠'], [/smith|forge/i, '⚒️'], [/tavern|inn|bar|pub/i, '🍺'], [/shop|store|market|merchant/i, '🛒'],
+    [/castle|palace|keep|fort/i, '🏰'], [/temple|church|shrine|chapel/i, '⛪'], [/forest|wood|grove/i, '🌲'], [/cave|mine|dungeon/i, '🕳️'],
+    [/lake|river|sea|beach|port|dock|harbor/i, '🌊'], [/mountain|hill|peak/i, '⛰️'], [/farm|field|barn/i, '🌾'], [/school|academy|library/i, '📚'],
+    [/guild|hall|town|square|plaza/i, '🏛️'], [/camp|hideout|tent/i, '⛺'], [/tower/i, '🗼'], [/gate|bridge|road/i, '🚪'], [/hospital|healer|clinic/i, '⚕️']];
+  const mapIconFor = (name) => (MAP_ICONS.find(([re]) => re.test(name)) || [null, '📍'])[1];
+  const mapSlot = () => 'map:' + (storyKey() || 'default');
+  function getMap() {
+    const m = GM_getValue(mapSlot(), null);
+    return m && Array.isArray(m.tiles) ? m : { tiles: [], here: '' };
+  }
+  const setMap = (m) => GM_setValue(mapSlot(), m);
+  const mapSay = (name, text) => String(text || '').trim().replace(/\{name\}/gi, name) || '';
+  let mapUi = null;
+  function closeMap() {
+    if (!mapUi) return;
+    mapUi.el.remove();
+    mapUi.doc.removeEventListener('keydown', mapUi.onKey, true);
+    mapUi = null;
+  }
+  // Sends the move to the story; returns a message for the user.
+  function travelTo(tile) {
+    const story = vnInputMode() === 'storyteller';
+    const text = mapSay(tile.n, tile.msg) || (story ? 'You go to ' + tile.n + '.' : 'go to ' + tile.n);
+    const ctl = findTurnControls(liveViewer());
+    const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+    if (!sendTurn(liveViewer(), text, kind)) return 'Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.';
+    const m = getMap();
+    m.here = tile.id;
+    setMap(m);
+    return '';
+  }
+  function openMap() {
+    if (mapUi) { closeMap(); return; }
+    const d = lb && lb.win ? lb.win.document : document;
+    const el = d.createElement('div');
+    el.className = 'nai-il-map';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'keypress']) el.addEventListener(ev, (e) => e.stopPropagation());
+    const head = d.createElement('div');
+    head.className = 'nai-il-map-head';
+    const title = d.createElement('b');
+    title.textContent = '🗺 Map';
+    const fName = d.createElement('input');
+    fName.type = 'text';
+    fName.placeholder = 'New place, e.g. Selka\'s house';
+    fName.style.flex = '1 1 150px';
+    const mk = (text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip; b.addEventListener('click', fn); return b; };
+    const hint = d.createElement('div');
+    hint.className = 'nai-il-map-hint';
+    const board = d.createElement('div');
+    board.className = 'nai-il-map-board';
+    const editor = d.createElement('div');
+    editor.className = 'nai-il-map-edit';
+    editor.style.display = 'none';
+    let editing = false;
+    let selected = '';
+    const HINT_GO = 'Click a place to go there · drag a square to move it';
+    const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
+    const say = (t) => { hint.textContent = t; };
+    const save = (m) => { setMap(m); draw(); };
+
+    const addPlace = () => {
+      const name = fName.value.trim();
+      if (!name) { fName.focus(); say('Type the name of the place first.'); return; }
+      const m = getMap();
+      if (m.tiles.some((t) => t.n.toLowerCase() === name.toLowerCase())) { say('"' + name + '" is already on the map.'); return; }
+      const k = m.tiles.length;
+      const side = MAP_SIZES.m;
+      m.tiles.push({ id: 't' + Date.now().toString(36) + k, n: name, ic: mapIconFor(name), c: MAP_COLORS[k % MAP_COLORS.length], s: 'm', msg: '',
+        x: 6 + (k % 4) * (side + 6), y: 8 + (Math.floor(k / 4) % 3) * 30 });
+      fName.value = '';
+      save(m);
+      say('Added "' + name + '". Drag it where it belongs.');
+    };
+    fName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addPlace(); } });
+    const bAdd = mk('＋ Add', 'Add this place to the map', addPlace);
+    const bHere = mk('📍 Add where I am', 'Add the current location of the scene', () => {
+      const cd = readCastData() || (lb && lb.castData) || null;
+      const loc = String((cd && cd.loc) || '').split(',')[0].trim();
+      if (!loc) { say('The script has not found a location yet – type the name instead.'); return; }
+      fName.value = loc.charAt(0).toUpperCase() + loc.slice(1);
+      addPlace();
+    });
+    const bEdit = mk('✏️ Edit', 'Change names, icons, colors, sizes, what a click sends – or delete places', () => {
+      editing = !editing;
+      selected = '';
+      bEdit.classList.toggle('on', editing);
+      editor.style.display = 'none';
+      say(editing ? HINT_EDIT : HINT_GO);
+      draw();
+    });
+    const bClose = mk('✕', 'Close the map', () => closeMap());
+    head.append(title, fName, bAdd, bHere, bEdit, bClose);
+
+    const openEditor = (id) => {
+      const m = getMap();
+      const t = m.tiles.find((x) => x.id === id);
+      if (!t) { editor.style.display = 'none'; return; }
+      selected = id;
+      editor.textContent = '';
+      editor.style.display = 'flex';
+      const lab = (text) => { const l = d.createElement('label'); l.textContent = text; return l; };
+      const inp = (value, ph, flex) => { const i = d.createElement('input'); i.type = 'text'; i.value = value; i.placeholder = ph; i.style.flex = flex; return i; };
+      const iName = inp(t.n, 'Name', '1 1 130px');
+      const iIcon = inp(t.ic || '', '🏠', '0 0 48px');
+      iIcon.maxLength = 4;
+      const iMsg = inp(t.msg || '', 'What a click sends – empty = "go to ' + t.n + '"  ({name} = the name)', '2 1 220px');
+      const sw = d.createElement('span');
+      sw.style.cssText = 'display:inline-flex;gap:4px;align-items:center';
+      let color = t.c;
+      for (const c of MAP_COLORS) {
+        const b = mk('', 'Color', () => { color = c; [...sw.children].forEach((x) => x.classList.toggle('on', x === b)); });
+        b.className = 'nai-il-map-sw' + (c === color ? ' on' : '');
+        b.style.background = c;
+        sw.appendChild(b);
+      }
+      let size = t.s || 'm';
+      const sizes = d.createElement('span');
+      sizes.style.cssText = 'display:inline-flex;gap:4px';
+      for (const k of ['s', 'm', 'l']) {
+        const b = mk(k.toUpperCase(), 'Size', () => { size = k; [...sizes.children].forEach((x) => x.classList.toggle('on', x === b)); });
+        if (k === size) b.classList.add('on');
+        sizes.appendChild(b);
+      }
+      const apply = () => {
+        const mm = getMap();
+        const tt = mm.tiles.find((x) => x.id === id);
+        if (!tt) return;
+        const name = iName.value.trim();
+        if (!name) { say('The place needs a name.'); return; }
+        Object.assign(tt, { n: name, ic: iIcon.value.trim() || mapIconFor(name), msg: iMsg.value.trim(), c: color, s: size });
+        selected = '';
+        editor.style.display = 'none';
+        save(mm);
+        say('Saved "' + name + '".');
+      };
+      for (const i of [iName, iIcon, iMsg]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+      let sure = false;
+      const bDel = mk('🗑 Delete', 'Remove this place from the map', () => {
+        if (!sure) { sure = true; bDel.textContent = 'Delete – sure?'; return; }
+        const mm = getMap();
+        mm.tiles = mm.tiles.filter((x) => x.id !== id);
+        if (mm.here === id) mm.here = '';
+        selected = '';
+        editor.style.display = 'none';
+        save(mm);
+        say('Removed "' + t.n + '" from the map.');
+      });
+      const bSave = mk('💾 Save', 'Save the changes', apply);
+      bSave.classList.add('on');
+      editor.append(lab('Name'), iName, lab('Icon'), iIcon, sw, sizes, lab('Sends'), iMsg, bSave, bDel);
+      draw();
+    };
+
+    function draw() {
+      const m = getMap();
+      board.textContent = '';
+      if (!m.tiles.length) {
+        const e = d.createElement('div');
+        e.className = 'nai-il-map-empty';
+        e.textContent = 'No places yet. Type a name above (Selka\'s house, Blacksmith, Tavern…) and press ＋ Add. Then drag the squares where they belong; a click on one sends "go to …" to your story.';
+        board.appendChild(e);
+      }
+      for (const t of m.tiles) {
+        const side = MAP_SIZES[t.s] || MAP_SIZES.m;
+        const b = d.createElement('div');
+        b.className = 'nai-il-map-tile' + (m.here === t.id ? ' here' : '');
+        b.dataset.id = t.id;
+        b.style.setProperty('--c', t.c || MAP_COLORS[0]);
+        b.style.width = side + '%';
+        b.style.left = t.x + '%';
+        b.style.top = t.y + '%';
+        if (editing && selected === t.id) b.style.outline = '3px dashed #fff';
+        b.title = editing ? 'Click to edit · drag to move' : 'Click to go to ' + t.n + ' · drag to move';
+        const ic = d.createElement('span'); ic.className = 'ic'; ic.textContent = t.ic || '📍';
+        const nm = d.createElement('span'); nm.className = 'nm'; nm.textContent = t.n;
+        b.append(ic, nm);
+        if (m.here === t.id) { const p = d.createElement('span'); p.className = 'pin'; p.textContent = '📍'; p.title = 'You are here'; b.appendChild(p); }
+        // drag to move, click to go (or to edit)
+        let start = null;
+        b.addEventListener('pointerdown', (e) => {
+          if (e.button) return;
+          e.preventDefault();
+          const r = board.getBoundingClientRect();
+          start = { px: e.clientX, py: e.clientY, x: t.x, y: t.y, w: r.width, h: r.height, moved: false, bw: b.offsetWidth, bh: b.offsetHeight };
+          try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+        });
+        b.addEventListener('pointermove', (e) => {
+          if (!start) return;
+          const dx = e.clientX - start.px, dy = e.clientY - start.py;
+          if (!start.moved && Math.abs(dx) + Math.abs(dy) < 7) return;
+          start.moved = true;
+          b.classList.add('drag');
+          t.x = Math.max(0, Math.min(100 - (start.bw / start.w) * 100, start.x + (dx / start.w) * 100));
+          t.y = Math.max(0, Math.min(100 - (start.bh / start.h) * 100, start.y + (dy / start.h) * 100));
+          b.style.left = t.x + '%';
+          b.style.top = t.y + '%';
+        });
+        const end = (e) => {
+          if (!start) return;
+          const moved = start.moved;
+          start = null;
+          b.classList.remove('drag');
+          if (moved) {
+            const mm = getMap();
+            const tt = mm.tiles.find((x) => x.id === t.id);
+            if (tt) { tt.x = Math.round(t.x * 10) / 10; tt.y = Math.round(t.y * 10) / 10; setMap(mm); }
+            return;
+          }
+          if (e.type === 'pointercancel') return;
+          if (editing) { openEditor(t.id); return; }
+          const problem = travelTo(t);
+          if (problem) { say(problem); return; }
+          closeMap();
+          if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
+          else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
+        };
+        b.addEventListener('pointerup', end);
+        b.addEventListener('pointercancel', end);
+        board.appendChild(b);
+      }
+    }
+    el.append(head, hint, board, editor);
+    d.body.appendChild(el);
+    const onKey = (e) => { if (e.key === 'Escape' && mapUi) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
+    d.addEventListener('keydown', onKey, true);
+    mapUi = { el, doc: d, onKey };
+    say(HINT_GO);
+    draw();
+  }
+
+  // ---------------------------------------------------------------
   // 📱 Picture bar: the picture and the character buttons only, docked to the top (or bottom) of the page.
   // No story text, no tools – the story is read in NovelAI itself. It stays on until it is closed.
   // ---------------------------------------------------------------
@@ -4315,6 +4593,7 @@
         const b = scriptButton(configRoot(liveViewer()), SCRIPT_BUTTONS.generate);
         if (b) { if (lb.sceneIdx !== null) goScene(null); b.click(); miniSay('🔄 Drawing it again…'); } else miniSay(NO_PANEL, 5000);
       });
+      actBtn('🗺', 'Map: click a place to go there', () => openMap());
       actBtn('👎', 'The picture is wrong – say what, and it is redrawn', () => { if (lb.sceneIdx !== null) goScene(null); openFixCard(); });
       const pos = document.createElement('div');
       pos.className = 'nai-il-mini-pos';
