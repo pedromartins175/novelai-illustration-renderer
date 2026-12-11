@@ -90,6 +90,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-oneCall': true, // detect the scene and plan the picture in ONE AI call
   'il-framing': 'auto', // 🎥 how close the camera is: 'auto' (the AI picks, varied) or one fixed framing
   'il-autoLockRun': 0,
+  'il-outfitFollow': true,
   'il-autoLock': true, // 🔒 skip the who-and-where reading when the new text shows no change of place or people
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
@@ -868,6 +869,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     if (m.prompt) cast.push({ m, i });
   }
   const names = cast.map((x, k) => x.m.name || 'Character ' + (k + 1));
+  const follow = (await setting('il-outfitFollow')) !== false; // 👗 outfits are checked for every picture
   const givenAll = await givenNames();
   const calledAs = (nm: string) => { const g = givenAll.find((x) => x.n.toLowerCase() === nm.toLowerCase()); return g ? ' (the story calls them "' + g.a + '")' : ''; };
   const castList = cast
@@ -894,7 +896,12 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
       ' as "<action tag> -> ' + names[toIdx] + '" (e.g. "punch -> ' + names[toIdx] + '").\n\n' : '') +
     (await locationHint()) +
     (cast.length
-      ? 'These characters are in the image (fixed, in this order). Their looks and outfits are already decided – do NOT describe them again.\n' + castList + '\n\n'
+      ? 'These characters are in the image (fixed, in this order). Their looks ' + (follow ? 'are' : 'and outfits are') +
+        ' already decided – do NOT describe them again' + (follow ? ' in the Action lines' : '') + '.\n' + castList + '\n\n' +
+        (follow ? 'OUTFITS FOLLOW THE STORY: "wearing" above is what each one wore in the last picture. If, by the key moment, the passage ' +
+          'changes what a character wears (changed clothes, put something on, took something off, undressed, armor or a disguise, ' +
+          'clothes torn, soaked or bloodied), give the FULL outfit as it is in the key moment in the Outfit line. If nothing about ' +
+          'their clothes changes, write same.\n\n' : '')
       : 'There are no characters in this image.\n\n') +
     'Passage:\n"""\n' + story + '\n"""\n\n' +
     (correction ? 'THE USER SAYS THE LAST PICTURE GOT THIS WRONG – fix it in everything you write:\n"""\n' + correction + '\n"""\n\n' : '') +
@@ -931,6 +938,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
     cast.map((_, k) =>
       'In shot ' + (k + 1) + ': <yes, or no if ' + names[k] + ' is not visible in the key moment>\n' +
+      (follow ? 'Outfit ' + (k + 1) + ': <same, or the full outfit of ' + names[k] + ' in the key moment as clothing tags, e.g. white nightgown, barefoot>\n' : '') +
       'Position ' + (k + 1) + ': <far left, left, center, right or far right>\n' +
       (light ? '' :
       'Doing ' + (k + 1) + ': <ONE short sentence without the name and without commas: what ' + names[k] + ' is doing ' +
@@ -988,7 +996,14 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const actions: string[] = [];
   const interactions: { verb: string; target: string }[] = [];
   const guides: string[] = [];
+  const outfits: string[] = [];
   for (const line of raw.split(/\r?\n/)) {
+    const of = /^\s*\**outfit\s*(\d+)\**\s*:\s*(.*)$/i.exec(line);
+    if (of) {
+      const v = of[2].replace(/\*/g, '').trim();
+      outfits[Number(of[1]) - 1] = /^(same|unchanged|no change|none|nothing|-|n\/a)\b/i.test(v) ? '' : cleanTags(stripEmphasis(v));
+      continue;
+    }
     const bm = /^\s*(scene|base(\s*prompt)?)\s*:\s*(.*)$/i.exec(line);
     if (bm) { scene = cleanTags(stripEmphasis(bm[3])); continue; }
     const sh = /^\s*\**shot\**\s*:\s*(.*)$/i.exec(line);
@@ -1041,6 +1056,17 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   camera = await settleCamera(camera || '');
   await api.v1.storage.set('il-camera', camera);
   await api.v1.storage.set('il-composition', composition || '');
+  // 👗 what each one wears in this picture (only when the story changed it)
+  if (follow) {
+    const changed: string[] = [];
+    for (let k = 0; k < cast.length; k++) {
+      const now = outfits[k];
+      if (!now || now.toLowerCase() === String(cast[k].m.outfit || '').toLowerCase()) continue;
+      await api.v1.storage.set(sk(cast[k].i, 'outfit'), now);
+      changed.push(names[k] + ' → ' + now);
+    }
+    if (changed.length) await status('👗 Outfit updated: ' + changed.join(' · '));
+  }
   for (let k = 0; k < cast.length; k++) {
     const { m, i } = cast[k];
     if (!m.append) continue; // the user fills this character's action by hand
@@ -1261,6 +1287,8 @@ function castParts(): any[] {
     ...check('Detect automatically who is in the scene when illustrating', 'il-autoCast'),
     ...check('🔒 Automatic lock: when the new text shows no change of place or people, keep them and only plan the picture ' +
              '(saves AI tokens). Untick to read the whole scene for every picture', 'il-autoLock'),
+    ...check('👗 Outfits follow the story: for every picture the AI checks what each character is wearing at that moment and ' +
+             'updates the Outfit field (also for characters you keep). Untick to keep the outfits you set', 'il-outfitFollow'),
     {
       type: 'row',
       content: [
@@ -1516,6 +1544,14 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
       ' | <outfit>", never as a new character.' + (findLore(lore, hero) ? '' : ' (' + hero + ' is a known character.)') + '\n\n'
     : 'The protagonist ("you" / "I") has no known look – do NOT list them, neither as Present nor as New.\n\n';
   const given = (await givenNames()).filter((g) => !findLore(lore, g.n)).slice(-20);
+  // 👗 what the characters of the last picture wore, so a change of clothes made earlier is not lost
+  let wearing = '';
+  if ((await setting('il-outfitFollow')) !== false) {
+    const worn: string[] = [];
+    const slots = await slotCount();
+    for (let i = 0; i < slots; i++) { const m = await readSlot(i); if (m.name && m.outfit) worn.push('- ' + m.name + ': ' + m.outfit); }
+    if (worn.length) wearing = 'What they wore in the last picture:\n' + worn.join('\n') + '\n\n';
+  }
   const head =
     guide +
     lq.intro +
@@ -1523,6 +1559,7 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
     'Known characters from the lorebook:\n' + known + (hero && !findLore(lore, hero) ? '\n- ' + hero + ' (the protagonist, "you")' : '') + '\n\n' +
     (given.length ? 'Names already given to characters of this story who are not in the lorebook yet – when one of them is present, ' +
       'list them with a "New:" line using the SAME name:\n' + given.map((g) => '- ' + g.n + ' = ' + g.a).join('\n') + '\n\n' : '') +
+    wearing +
     'Passage:\n"""\n' + story + '\n"""\n\n';
   const rules =
     'The picture shows the most important moment of the NEW text (the next step picks which one), so list everyone ' +
@@ -1532,7 +1569,8 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
     '- Do NOT add unnamed background people (crowd, guards, passers-by, customers…) unless they actively do something ' +
     'or are spoken to in the new text.\n' +
     'If the story is told in first or second person ("I" / "you"), the narrator counts only if they would be visible in the picture.\n' +
-    'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use what they usually wear.\n' +
+    'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use ' +
+    (wearing ? 'what they wore in the last picture (listed above), or else ' : '') + 'what they usually wear.\n' +
     'A "New:" character ALWAYS gets a proper personal NAME (like "Bob") – never a role or a description (not "bartender", not ' +
     '"old man"). Use the name the story gives them. If the story never names them, invent a fitting first name that nobody else ' +
     'in the story or in the lists above has.\n';
@@ -1684,9 +1722,10 @@ async function detectCast(story: string, ready: DetectResult | null = null): Pro
     const m = await readSlot(i);
     if (!m.auto && (m.name || m.prompt)) kept.push(m);
   }
-  // Kept characters with an empty Outfit field get the outfit found in the story.
+  // Kept characters with an empty Outfit field get the outfit found in the story (always, when outfits follow the story).
+  const follow = (await setting('il-outfitFollow')) !== false && (await setting('il-engine')) !== 'none';
   for (const m of kept) {
-    if (m.outfit) continue;
+    if (m.outfit && !follow) continue;
     const d = result.chars.find((x) => x.name.toLowerCase() === m.name.toLowerCase());
     if (d && d.outfit) m.outfit = d.outfit;
   }
@@ -1702,7 +1741,9 @@ async function detectCast(story: string, ready: DetectResult | null = null): Pro
     added.push({
       name: d.name,
       prompt,
-      outfit: (await defaultOutfitFor(d.name)) || d.outfit || (d.lore ? usualOutfit(d.lore) : '') || '',
+      // the story's outfit wins when it differs from the usual one; otherwise the ⭐ default from the wardrobe
+      outfit: (follow && d.outfit && d.outfit.toLowerCase() !== (d.lore ? usualOutfit(d.lore) : '').toLowerCase() ? d.outfit : '') ||
+        (await defaultOutfitFor(d.name)) || d.outfit || (d.lore ? usualOutfit(d.lore) : '') || '',
       action: '',
       extra: '',
       interaction: '',
@@ -1782,7 +1823,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.6.0';
+const SCRIPT_VERSION = '3.7.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2766,6 +2807,10 @@ async function detectAndBuild(story: string) {
 
 // 🔒 Automatic lock. Looks at the NEW text (no AI, no tokens) for signs that the place or the people changed.
 // Returns '' when nothing points to a change, else the reason for a full reading.
+const CLOTHES_WORDS = new RegExp('\\b(' + [
+  'undress(es|ed|ing)?', 'strip(s|ped|ping)?', 'chang(e|es|ed|ing) (into|clothes|outfit|out of)', 'put(s|ting)? on', 'pull(s|ed)? on', 'take(s)? off',
+  'took off', 'slip(s|ped)? (into|out of|off|on)', 'dress(es|ed)? in', 'naked', 'bare',
+].join('|') + ')\\b', 'i');
 const CHANGE_WORDS = new RegExp('\\b(' + [
   // coming and going
   'enter(s|ed|ing)?', 'arriv(e|es|ed|ing)', 'leav(e|es|ing)', 'left the', 'walk(s|ed|ing)? (in|into|out|away|off|over to|through)',
@@ -2776,9 +2821,6 @@ const CHANGE_WORDS = new RegExp('\\b(' + [
   // another place or time
   'outside', 'upstairs', 'downstairs', 'meanwhile', 'elsewhere', 'later', 'next (morning|day|night|evening)', 'hours? (later|passed)', 'days? (later|passed)',
   'travel(s|ed|led|ing)?', 'rode', 'ride(s)? (to|into|out|off)', 'drove', 'drive(s)? (to|off|away)', 'flew', 'teleport(s|ed)?', 'wake(s)? up', 'woke',
-  // clothes
-  'undress(es|ed|ing)?', 'strip(s|ped|ping)?', 'chang(e|es|ed|ing) (into|clothes|outfit|out of)', 'put(s|ting)? on', 'pull(s|ed)? on', 'take(s)? off',
-  'took off', 'slip(s|ped)? (into|out of|off|on)', 'dress(es|ed)? in', 'naked', 'bare',
   // someone new without a name
   'a (man|woman|girl|boy|stranger|figure|voice|guard|soldier|child)', 'an (old|unknown|elderly) (man|woman)', 'someone', 'somebody', 'two (men|women|guards|figures)',
   'another (man|woman|girl|boy|person)', 'stranger', 'newcomer',
@@ -2818,7 +2860,8 @@ async function sceneChange(story: string): Promise<string> {
     const hint: any = JSON.parse(String((await setting('il-turnHint')) || '') || 'null');
     if (hint && hint.to && !inCast.has(String(hint.to).toLowerCase())) return hint.to + ' is the target of your turn';
   } catch (_) { /* no turn */ }
-  const m = CHANGE_WORDS.exec(fresh);
+  // a change of clothes needs the full reading only when the plan does not check the outfits itself
+  const m = CHANGE_WORDS.exec(fresh) || ((await setting('il-outfitFollow')) === false ? CLOTHES_WORDS.exec(fresh) : null);
   return m ? '"' + m[0] + '" in the new text' : '';
 }
 
