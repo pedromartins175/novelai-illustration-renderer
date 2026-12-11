@@ -865,8 +865,10 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     if (m.prompt) cast.push({ m, i });
   }
   const names = cast.map((x, k) => x.m.name || 'Character ' + (k + 1));
+  const givenAll = await givenNames();
+  const calledAs = (nm: string) => { const g = givenAll.find((x) => x.n.toLowerCase() === nm.toLowerCase()); return g ? ' (the story calls them "' + g.a + '")' : ''; };
   const castList = cast
-    .map((x, k) => (k + 1) + '. ' + names[k] + ' – looks: ' + x.m.prompt + (x.m.outfit ? ' – wearing: ' + x.m.outfit : ''))
+    .map((x, k) => (k + 1) + '. ' + names[k] + calledAs(names[k]) + ' – looks: ' + x.m.prompt + (x.m.outfit ? ' – wearing: ' + x.m.outfit : ''))
     .join('\n');
   if (rawOverride === null) await status('Writing the scene and what each character is doing…');
   const guide = await guidelinesFor([story, names.join(', '), String((await setting('il-location')) || '')].join('\n'));
@@ -1312,6 +1314,47 @@ async function cachedAppearance(c: LoreEntry): Promise<string> {
 }
 
 type Detected = { name: string; prompt: string; outfit: string; lore: LoreEntry | null };
+
+// 🪪 A new character always gets a proper, unique NAME ("Bob", not "bartender"), so the character buttons are
+// easy to tell apart and the lorebook entry has a real name. How the story refers to them ("the bartender")
+// is remembered per story: the same person gets the same name again, and it becomes a lorebook key.
+type GivenName = { n: string; a: string };
+async function givenNames(): Promise<GivenName[]> {
+  try {
+    const v: any = await api.v1.storyStorage.getOrDefault('il-givenNames', []);
+    return Array.isArray(v) ? v.filter((g) => g && g.n && g.a) : [];
+  } catch (_) { return []; }
+}
+const plainLabel = (t: string) => String(t || '').trim().toLowerCase().replace(/^(the|a|an)\s+/, '').replace(/["'.]/g, '').trim();
+async function rememberName(name: string, alias: string) {
+  if (!name || !plainLabel(alias) || plainLabel(alias) === plainLabel(name)) return;
+  const list = (await givenNames()).filter((g) => g.n.toLowerCase() !== name.toLowerCase() && plainLabel(g.a) !== plainLabel(alias));
+  list.push({ n: name, a: alias.trim() });
+  try { await api.v1.storyStorage.set('il-givenNames', list.slice(-60)); } catch (_) { /* not saved */ }
+}
+async function aliasOf(name: string): Promise<string> {
+  const g = (await givenNames()).find((x) => x.n.toLowerCase() === String(name || '').toLowerCase());
+  return g ? g.a : '';
+}
+const GENERIC_WORD = /^(man|woman|girl|boy|lady|guy|child|kid|stranger|figure|person|guard|soldier|knight|bartender|barkeep|barmaid|innkeeper|merchant|shopkeeper|waitress|waiter|maid|servant|butler|priest|priestess|nun|witch|wizard|mage|thief|bandit|pirate|captain|king|queen|prince|princess|doctor|nurse|teacher|student|clerk|cashier|receptionist|driver|officer|cop|villager|farmer|hunter|elf|dwarf|orc|goblin|demon|angel|monster|creature|narrator|customer|patron|owner|boss|leader|elder|mother|father|sister|brother|daughter|son|wife|husband|character)s?$/i;
+function looksLikeRole(name: string): boolean {
+  const t = String(name || '').trim();
+  if (!t) return true;
+  if (/^(the|a|an|some|another|unknown|unnamed|mysterious|strange|old|young|tall|short|hooded|masked)\b/i.test(t)) return true;
+  if (!/^\p{Lu}/u.test(t)) return true; // "bartender"
+  return t.split(/\s+/).every((w) => GENERIC_WORD.test(w) || /^\d+$/.test(w)); // "Guard 2", "Bartender"
+}
+const NAME_POOL = {
+  f: ['Mira', 'Lena', 'Tessa', 'Nora', 'Ivy', 'Clara', 'Elsa', 'Rhea', 'Sana', 'Dalia', 'Wren', 'Maren', 'Liora', 'Hana'],
+  m: ['Bob', 'Tomas', 'Garrick', 'Felix', 'Jonas', 'Milo', 'Rurik', 'Aldo', 'Corin', 'Hale', 'Osric', 'Dane', 'Viktor', 'Emil'],
+  x: ['Ash', 'Quinn', 'Robin', 'Sage', 'Rowan', 'Kai', 'Remy', 'Juno'],
+};
+function inventName(look: string, used: Set<string>): string {
+  const pool = /\b\d?girls?\b|\bwoman\b|\bfemale\b/i.test(look) ? NAME_POOL.f : /\b\d?boys?\b|\bman\b|\bmale\b/i.test(look) ? NAME_POOL.m : NAME_POOL.x;
+  const free = pool.filter((n) => !used.has(n.toLowerCase()));
+  if (free.length) return free[Math.floor(Math.random() * free.length)];
+  for (let k = 2; ; k++) { const n = pool[0] + ' ' + k; if (!used.has(n.toLowerCase())) return n; }
+}
 type DetectResult = { chars: Detected[]; location: string };
 
 function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
@@ -1465,11 +1508,14 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
     ? 'The protagonist – "you" / "I" in the passage – is ' + hero + '. If the protagonist is in the scene, list them as "Present: ' + hero +
       ' | <outfit>", never as a new character.' + (findLore(lore, hero) ? '' : ' (' + hero + ' is a known character.)') + '\n\n'
     : 'The protagonist ("you" / "I") has no known look – do NOT list them, neither as Present nor as New.\n\n';
+  const given = (await givenNames()).filter((g) => !findLore(lore, g.n)).slice(-20);
   const head =
     guide +
     lq.intro +
     heroNote +
     'Known characters from the lorebook:\n' + known + (hero && !findLore(lore, hero) ? '\n- ' + hero + ' (the protagonist, "you")' : '') + '\n\n' +
+    (given.length ? 'Names already given to characters of this story who are not in the lorebook yet – when one of them is present, ' +
+      'list them with a "New:" line using the SAME name:\n' + given.map((g) => '- ' + g.n + ' = ' + g.a).join('\n') + '\n\n' : '') +
     'Passage:\n"""\n' + story + '\n"""\n\n';
   const rules =
     'The picture shows the most important moment of the NEW text (the next step picks which one), so list everyone ' +
@@ -1479,12 +1525,15 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
     '- Do NOT add unnamed background people (crowd, guards, passers-by, customers…) unless they actively do something ' +
     'or are spoken to in the new text.\n' +
     'If the story is told in first or second person ("I" / "you"), the narrator counts only if they would be visible in the picture.\n' +
-    'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use what they usually wear.\n';
+    'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use what they usually wear.\n' +
+    'A "New:" character ALWAYS gets a proper personal NAME (like "Bob") – never a role or a description (not "bartender", not ' +
+    '"old man"). Use the name the story gives them. If the story never names them, invent a fitting first name that nobody else ' +
+    'in the story or in the lists above has.\n';
   const format =
     lq.line + '\n' +
     'Present: <name from the known list> | <outfit tags>\n' +
     '(one "Present:" line per known character in the scene)\n' +
-    'New: <name or short label> | <appearance tags starting with 1girl / 1boy / 1other, then body, hair, eyes – NO clothing> | <outfit tags>\n' +
+    'New: <proper NAME> | <how the story refers to them, e.g. the bartender> | <appearance tags starting with 1girl / 1boy / 1other, then body, hair, eyes – NO clothing> | <outfit tags>\n' +
     '(one "New:" line per present character who is NOT in the known list; at most ' + max + ' characters in total)';
   return { head, rules, format, guide };
 }
@@ -1534,13 +1583,29 @@ async function parseDetect(raw: string, lore: LoreEntry[]): Promise<DetectResult
     const nm = /^\s*new\s*:\s*(.*)$/i.exec(line);
     if (nm) {
       const bits = nm[1].split('|').map((b) => b.trim());
-      const name = bits[0];
+      let name = bits[0].replace(/^["']|["']$/g, '').trim();
       if (!name || /^none$/i.test(name)) continue;
-      const look = cleanTags(stripEmphasis(bits[1] || ''));
-      const outfit = cleanTags(stripEmphasis(bits[2] || ''));
-      const c = findLore(lore, name); // GLM sometimes lists a known character as "new"
-      if (c) addKnown(c, outfit);
-      else if (look) out.push({ name, prompt: look, outfit, lore: null });
+      // "name | how the story calls them | look | outfit" – the older "name | look | outfit" is read too
+      let li = bits.findIndex((b, i) => i >= 1 && /\b1(girl|boy|other)\b/i.test(b));
+      if (li < 0) li = bits.length >= 4 ? 2 : 1;
+      let alias = li >= 2 ? bits[1].replace(/^["']|["']$/g, '').trim() : '';
+      if (/^(none|-|n\/a|same)$/i.test(alias)) alias = '';
+      const look = cleanTags(stripEmphasis(bits[li] || ''));
+      const outfit = cleanTags(stripEmphasis(bits[li + 1] || ''));
+      const c = findLore(lore, name) || (alias ? findLore(lore, alias) : null); // GLM sometimes lists a known character as "new"
+      if (c) { addKnown(c, outfit); continue; }
+      if (!look) continue;
+      // 🪪 a proper, unique name – the same one as before for the same person
+      const given = await givenNames();
+      const before = given.find((g) => [alias, name].some((t) => t && plainLabel(t) === plainLabel(g.a)));
+      if (before) { if (looksLikeRole(name)) alias = alias || name; name = before.n; }
+      else if (looksLikeRole(name)) {
+        const used = new Set<string>([...lore.map((x) => x.name.toLowerCase()), ...given.map((g) => g.n.toLowerCase()), ...out.map((d) => d.name.toLowerCase()), hero.toLowerCase()]);
+        alias = alias || name;
+        name = inventName(look, used);
+      }
+      if (alias) await rememberName(name, alias);
+      if (!out.some((d) => d.name.toLowerCase() === name.toLowerCase())) out.push({ name, prompt: look, outfit, lore: null });
     }
   }
   // "Present: Selka" may not match the lorebook if Selka only exists as a saved character.
@@ -1710,7 +1775,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.1.0';
+const SCRIPT_VERSION = '3.2.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2407,6 +2472,8 @@ async function addSlotToLorebook(i: number, story: string, categoryId: string | 
   const keys = [name];
   const first = name.split(/\s+/)[0];
   if (first && first !== name && first.length > 2 && !/^(the|a|an|old|young)$/i.test(first)) keys.push(first);
+  const called = plainLabel(await aliasOf(name)); // 🪪 "the bartender" → key "bartender", so the entry triggers in the story
+  if (called.length > 2 && !keys.some((k) => k.toLowerCase() === called)) keys.push(called);
   const entry: any = { id: newEntryId(), displayName: name, text, keys, enabled: true };
   if (categoryId) entry.category = categoryId;
   try {
@@ -2770,14 +2837,15 @@ async function detectAndPlan(story: string) {
   }
   const cast = await detectCast(story, await parseDetect(raw, lore));
   const names = cast.map((m, k) => m.name || 'Character ' + (k + 1));
-  await aiFillSceneAndActions(story, '', '', renumberPlan(raw, names, lore, hero));
+  await aiFillSceneAndActions(story, '', '', renumberPlan(raw, names, lore, hero, await givenNames()));
 }
 
 // The plan lines are numbered by the AI's own list; renumber them to the character slots (by name).
-function renumberPlan(raw: string, castNames: string[], lore: LoreEntry[], hero: string): string {
+function renumberPlan(raw: string, castNames: string[], lore: LoreEntry[], hero: string, given: GivenName[]): string {
   const clean = (t: string) => String(t || '').replace(/\*/g, '').trim().replace(/^["']|["'.]$/g, '').trim();
   const who: { [n: number]: string } = {};
   const listed: string[] = [];
+  const calledAs: { [name: string]: string } = {};
   const lines = raw.split(/\r?\n/);
   for (const line of lines) {
     const w = /^\s*\**who\s*(\d+)\**\s*:\s*(.*)$/i.exec(line);
@@ -2786,6 +2854,8 @@ function renumberPlan(raw: string, castNames: string[], lore: LoreEntry[], hero:
     if (p) {
       const cells = p[1].split('|');
       for (const nm of (cells.length > 1 ? [cells[0]] : cells[0].split(','))) { const c = clean(nm); if (c && !/^none$/i.test(c)) listed.push(c); }
+      // "New: Zara | the hooded woman | …": the name may have been replaced by the one given before
+      if (cells.length >= 3 && !/\b1(girl|boy|other)\b/i.test(cells[1])) calledAs[clean(cells[0]).toLowerCase()] = clean(cells[1]);
     }
   }
   const lower = castNames.map((n) => n.toLowerCase());
@@ -2793,7 +2863,8 @@ function renumberPlan(raw: string, castNames: string[], lore: LoreEntry[], hero:
     const a = who[n] || listed[n - 1] || '';
     if (!a) return -1;
     const c = findLore(lore, a);
-    const cands = [a.toLowerCase(), c ? c.name.toLowerCase() : '', hero && isYou(a) ? hero.toLowerCase() : ''].filter(Boolean);
+    const g = given.find((x) => plainLabel(x.a) === plainLabel(a) || (calledAs[a.toLowerCase()] && plainLabel(x.a) === plainLabel(calledAs[a.toLowerCase()])));
+    const cands = [a.toLowerCase(), c ? c.name.toLowerCase() : '', g ? g.n.toLowerCase() : '', hero && isYou(a) ? hero.toLowerCase() : ''].filter(Boolean);
     return lower.findIndex((x) => cands.includes(x));
   };
   const out: string[] = [];
