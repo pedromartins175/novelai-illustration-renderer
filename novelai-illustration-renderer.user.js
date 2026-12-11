@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.26.5
+// @version      4.26.6
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4314,8 +4314,8 @@
         method: 'POST',
         url: 'https://text.novelai.net/oa/v1/chat/completions',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        data: JSON.stringify({ model: q.model || 'glm-4-6', messages: q.messages, max_tokens: q.max_tokens || 600, temperature: q.temperature || 0.4 }),
-        timeout: 100000,
+        data: JSON.stringify({ model: q.model || 'glm-4-6', messages: q.messages, max_tokens: q.max_tokens || 600, temperature: q.temperature || 0.4, stream: false }),
+        timeout: 45000,
         onload: (res) => {
           if (res.status < 200 || res.status >= 300) {
             let why = '';
@@ -4384,6 +4384,7 @@
   const aiSeenText = new Set();
   setInterval(checkAi, 300);
 
+  let aiLastEnd = 0;
   async function handleAiRequest(json) {
     let q;
     try {
@@ -4411,10 +4412,15 @@
     let reply;
     // NovelAI allows one text generation per account at a time. Right after a story generation the account is
     // still "busy" for a moment, so a busy answer is tried again: 10 tries, about 25 seconds in all.
+    // NovelAI also refuses a request that follows the previous one too closely, so leave a gap after the story
+    // generation that has just ended, and after our own last request.
+    const gap = Math.max(5000 - (Date.now() - t0), 4000 - (Date.now() - aiLastEnd), 0);
+    if (gap > 0) { note('waiting ' + (gap / 1000).toFixed(1) + 's so the request is not too close to the last generation'); await pause(gap); }
     for (let attempt = 1; ; attempt++) {
-      try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; note('NovelAI answered (' + reply.ai.text.length + ' characters)' + (attempt > 1 ? ' on try ' + attempt : '')); break; }
+      try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; aiLastEnd = Date.now(); note('NovelAI answered (' + reply.ai.text.length + ' characters)' + (attempt > 1 ? ' on try ' + attempt : '')); break; }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
+        aiLastEnd = Date.now();
         if (e && e.busy && attempt < 10) { note('NovelAI is busy with another generation (' + msg + ') – trying again'); await pause(1200 + attempt * 300); continue; }
         reply = { ai: { id: q.id, error: msg } };
         note('NovelAI call failed: ' + msg);
