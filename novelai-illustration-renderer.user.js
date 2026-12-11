@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.26.2
+// @version      4.26.3
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4335,6 +4335,34 @@
       });
     });
   }
+  // The script's question line is watched directly, several times a second (not only when the page reports a change).
+  let aiEl = null;
+  let aiLast = '';
+  let aiWalkAt = 0;
+  function checkAi() {
+    if (aiEl && !aiEl.isConnected) aiEl = null;
+    if (!aiEl && Date.now() - aiWalkAt > 2000) {
+      aiWalkAt = Date.now();
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(AI_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+      });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const el = n.parentElement;
+        if (!el || el.closest('.ProseMirror, [contenteditable="true"], textarea, input, .nai-il-lightbox, .nai-il-viewer')) continue;
+        if (el.textContent.trim().startsWith(AI_MARK)) { aiEl = el; break; }
+      }
+    }
+    if (!aiEl) return;
+    aiEl.style.display = 'none';
+    const text = aiEl.textContent.trim();
+    if (!text.startsWith(AI_MARK)) { aiEl = null; return; }
+    const q = text.slice(AI_MARK.length).trim();
+    if (q.length < 20 || q === aiLast) return; // empty between questions
+    aiLast = q;
+    handleAiRequest(q);
+  }
+  setInterval(checkAi, 300);
+
   async function handleAiRequest(json) {
     let q;
     try {
@@ -4364,9 +4392,13 @@
   GM_registerMenuCommand('Direct AI: what happened last time', () => {
     const d = GM_getValue('aiDiag', null);
     const ver = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '';
+    checkAi();
     alert(d ? 'Renderer ' + ver + ' – last direct AI question (' + d.at + '):\n\n' + d.steps.join('\n')
       : 'Renderer ' + ver + ': no direct AI question has reached the renderer yet.\n\n' +
-        'The script\'s question is a hidden line in the 🎨 Illustration panel under the story – keep that panel open, and use script 3.4 or newer.');
+        'Right now, in the 🎨 Illustration panel:\n' +
+        '- the script\'s question line: ' + (aiEl && aiEl.isConnected ? 'found' : 'NOT found (needs script 3.4.3 or newer, and the panel open)') + '\n' +
+        '- the script\'s character line: ' + (readCastData() ? 'found' : 'NOT found') + '\n' +
+        '- the 🧩 Cast edit box: ' + (findCastControls() ? 'found' : 'NOT found'));
   });
 
   const SKIP_SCAN = '.ProseMirror, [contenteditable="true"], .nai-il-viewer, .nai-il-lightbox, textarea, script, style';
@@ -4385,7 +4417,7 @@
       const el = n.parentElement;
       if (!el || el.closest('.ProseMirror, [contenteditable="true"], .nai-il-viewer, textarea, input')) continue;
       if (el.textContent.trim().startsWith(ERROR_MARK)) { el.style.display = 'none'; errorEl = el; continue; }
-      if (el.textContent.trim().startsWith(AI_MARK)) { el.style.display = 'none'; handleAiRequest(el.textContent.trim().slice(AI_MARK.length)); continue; }
+      if (el.textContent.trim().startsWith(AI_MARK)) { el.style.display = 'none'; aiEl = el; checkAi(); continue; }
       if (el.textContent.trim().startsWith(CAST_MARK)) { el.style.display = 'none'; castEl = el; continue; }
       if (el.textContent.trim().startsWith(VN_MARK)) { el.style.display = 'none'; vnEl = el; continue; }
       const match = LINE_RE.exec(el.textContent || '');
@@ -4403,8 +4435,8 @@
     }
     if (!other) return;
     storyDirty = true; // the editor itself may have been replaced (another story)
-    clearTimeout(timer);
-    timer = setTimeout(scan, 100);
+    // at most one scan every 120 ms – but never put off again and again while the page keeps changing
+    if (!timer) timer = setTimeout(() => { timer = null; scan(); }, 120);
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
   scan();
   startGenWatcher();

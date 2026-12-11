@@ -463,6 +463,7 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
   // ⚡ Direct route: the renderer asks NovelAI's text model itself, so the script's token allowance is not used.
   if (String(await setting('il-aiRoute')) !== 'script') {
     try {
+      directWhy = '';
       const text = await directGenerate(msgs, params);
       if (text !== null) {
         tokenLog.unshift({ step: '⚡ ' + (/plan$/.test(step) ? step + ' (' + String(await setting('il-plan')) + ')' : step),
@@ -472,7 +473,7 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
         await showTokens();
         return { choices: [{ text }] };
       }
-      directNote = 'the renderer did not answer (is the 🎨 Illustration panel open and Violentmonkey on?)';
+      directNote = directWhy || 'the renderer did not answer';
     } catch (e: any) {
       directNote = String(e && e.message ? e.message : e).slice(0, 140);
     }
@@ -503,11 +504,14 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
 const AI_MARK = '[[illustration-ai]]';
 let aiLine = '';
 let directDownUntil = 0;
-let directNote = ''; // why the last direct call fell back to the script's own call
+let directDownWhy = '';
+let directNote = '';
+let directWhy = ''; // which step of the direct call did not work // why the last direct call fell back to the script's own call
 const aiWaiting: { [id: string]: { ack: () => void; done: (t: string) => void; fail: (m: string) => void } } = {};
-async function showAiLine(text: string) {
+async function showAiLine(text: string): Promise<string> { // returns '' or why it could not be shown
   aiLine = text;
-  try { await api.v1.ui.updateParts([{ id: 'il-ai', text: text || '\u200b' } as any]); } catch (_) { /* panel closed */ }
+  try { await api.v1.ui.updateParts([{ id: 'il-ai', text: text || AI_MARK } as any]); return ''; }
+  catch (e: any) { return String(e && e.message ? e.message : e).slice(0, 100) || 'unknown error'; }
 }
 function aiAnswer(a: any) {
   const w = a && aiWaiting[String(a.id)];
@@ -535,8 +539,8 @@ function toBase64(text: string): string {
   return out;
 }
 async function directGenerate(msgs: any[], params: any): Promise<string | null> {
-  if ((await setting('il-display')) !== 'panel') return null; // the hidden line lives in the panel
-  if (Date.now() < directDownUntil) return null; // no renderer answered a moment ago – don't wait again each step
+  if ((await setting('il-display')) !== 'panel') { directWhy = 'the illustration display is the floating window – direct needs "Bottom of the page"'; return null; }
+  if (Date.now() < directDownUntil) { directWhy = directDownWhy + ' (trying again in a moment)'; return null; } // don't wait again each step
   const id = Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
   let acked = false;
   let finish: (v: { text?: string; error?: string }) => void = () => { /* set below */ };
@@ -563,14 +567,19 @@ async function directGenerate(msgs: any[], params: any): Promise<string | null> 
     }
   })();
   try {
-    await showAiLine(AI_MARK + ' b64:' + toBase64(JSON.stringify({
+    const shown = await showAiLine(AI_MARK + ' b64:' + toBase64(JSON.stringify({
       id,
       model: String((params && params.model) || 'glm-4-6'),
       max_tokens: Number(params && params.max_tokens) || 600,
       temperature: Number(params && params.temperature) || 0.4,
       messages: msgs.map((m) => ({ role: m.role, content: String(m.content) })),
     })));
-    if (!(await ackP) && !acked) { directDownUntil = Date.now() + 120000; return null; } // no renderer
+    if (shown) { directWhy = directDownWhy = 'the question could not be put in the 🎨 Illustration panel (' + shown + ')'; directDownUntil = Date.now() + 60000; return null; }
+    if (!(await ackP) && !acked) { // no renderer
+      directWhy = directDownWhy = 'the question was shown in the 🎨 Illustration panel, but the renderer did not pick it up within 9 seconds';
+      directDownUntil = Date.now() + 60000;
+      return null;
+    }
     const timeout = new Promise<{ error: string }>((resolve) => setTimeout(() => resolve({ error: 'NovelAI took too long to answer' }), 120000));
     const r = await Promise.race([result, timeout]);
     if (r.error !== undefined || !String(r.text || '').trim()) throw new Error('direct AI call: ' + (r.error || 'empty answer'));
@@ -925,6 +934,7 @@ async function applyCastEdit() {
 async function castBridgeParts(): Promise<any[]> {
   return [
     { type: 'text', id: 'il-cast-data', text: await castLine(), noTemplate: true },
+    { type: 'text', id: 'il-ai', text: aiLine || AI_MARK, noTemplate: true }, // ⚡ questions for the renderer (always there, so it can watch it)
     { type: 'text', text: '🧩 Cast edit', noTemplate: true },
     { type: 'multilineTextInput', storageKey: 'il-castIn' },
     { type: 'button', text: '🧩 Apply cast edit', callback: () => { applyCastEdit(); } },
@@ -1884,7 +1894,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.4.2';
+const SCRIPT_VERSION = '3.4.3';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -1913,7 +1923,7 @@ async function reportError(message: string) {
 async function clearError() {
   if (!errorLine) return;
   errorLine = '';
-  try { await api.v1.ui.updateParts([{ id: 'il-error', text: '\u200b' } as any]); } catch (_) { /* panel may be closed */ }
+  try { await api.v1.ui.updateParts([{ id: 'il-error', text: ERROR_MARK } as any]); } catch (_) { /* panel may be closed */ }
 }
 let lastStatus = 'Ready.';
 
@@ -2714,8 +2724,7 @@ async function reviewContent(): Promise<any[]> {
   );
   // The image goes right under the status line, so it is visible without scrolling.
   if (currentLine) parts.splice(1, 0, { type: 'text', text: currentLine, noTemplate: true });
-  parts.splice(currentLine ? 2 : 1, 0, { type: 'text', id: 'il-error', text: errorLine || '\u200b', noTemplate: true }); // ❗ for the renderer
-  parts.splice(currentLine ? 3 : 2, 0, { type: 'text', id: 'il-ai', text: aiLine || '\u200b', noTemplate: true }); // ⚡ for the renderer
+  parts.splice(currentLine ? 2 : 1, 0, { type: 'text', id: 'il-error', text: errorLine || ERROR_MARK, noTemplate: true }); // ❗ for the renderer
   return parts;
 }
 
