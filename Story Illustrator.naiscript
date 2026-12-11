@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796963567190
-version: 3.4.5
+updatedAt: 1796964333490
+version: 3.5.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -100,7 +100,6 @@ const DEFAULTS: { [k: string]: any } = {
   'il-aiThink': false,
   'il-oneCall': true, // detect the scene and plan the picture in ONE AI call
   'il-framing': 'auto', // 🎥 how close the camera is: 'auto' (the AI picks, varied) or one fixed framing
-  'il-aiRoute': 'direct', // AI steps: 'direct' = through the renderer (no script token limit), 'script' = this script's own allowance
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -471,24 +470,6 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
     if (last >= 0 && !/\/nothink\s*$/.test(String(msgs[last].content))) msgs[last].content = String(msgs[last].content) + '\n/nothink';
   }
   const step = stepName(String((messages[0] && messages[0].content) || ''));
-  // ⚡ Direct route: the renderer asks NovelAI's text model itself, so the script's token allowance is not used.
-  if (String(await setting('il-aiRoute')) !== 'script') {
-    try {
-      directWhy = '';
-      const text = await directGenerate(msgs, params);
-      if (text !== null) {
-        tokenLog.unshift({ step: '⚡ ' + (/plan$/.test(step) ? step + ' (' + String(await setting('il-plan')) + ')' : step),
-          used: Math.ceil(text.length / 3.6), exact: false, thinking: false });
-        tokenLog.length = Math.min(tokenLog.length, 4);
-        directNote = '';
-        await showTokens();
-        return { choices: [{ text }] };
-      }
-      directNote = directWhy || 'the renderer did not answer';
-    } catch (e: any) {
-      directNote = String(e && e.message ? e.message : e).slice(0, 140);
-    }
-  }
   const before = await allowedOutput();
   if (before !== null && before < Math.min(Number(params && params.max_tokens) || 100, 100)) {
     await showTokens();
@@ -507,112 +488,6 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
     await showTokens();
   } catch (_) { /* the meter is optional */ }
   return response;
-}
-
-// ⚡ Direct route. The question is printed as a hidden "[[illustration-ai]]" line; the renderer (Violentmonkey)
-// confirms it, asks NovelAI's text model with the user's login and hands the answer back through the
-// 🧩 Cast edit box. Returns null when no renderer confirms (→ the script's own call is used instead).
-const AI_MARK = '[[illustration-ai]]';
-const AI_PARTS = 40;   // hidden lines in the panel
-const AI_CHUNK = 1200; // characters of the question per line (long single lines did not reach the page)
-let aiLines: string[] = [];
-let directDownUntil = 0;
-let directDownWhy = '';
-let directNote = '';
-let directWhy = ''; // which step of the direct call did not work // why the last direct call fell back to the script's own call
-const aiWaiting: { [id: string]: { ack: () => void; done: (t: string) => void; fail: (m: string) => void } } = {};
-// Shows a question as lines "[[illustration-ai]] <id> <k>/<n> <piece>" ('' clears them). Returns '' or why it failed.
-async function showAiLine(id: string, packed: string): Promise<string> {
-  const n = Math.ceil(packed.length / AI_CHUNK);
-  if (n > AI_PARTS) return 'the question is too long (' + packed.length + ' characters)';
-  aiLines = [];
-  for (let k = 0; k < n; k++) aiLines.push(AI_MARK + ' ' + id + ' ' + (k + 1) + '/' + n + ' ' + packed.slice(k * AI_CHUNK, (k + 1) * AI_CHUNK));
-  try {
-    await api.v1.ui.updateParts(Array.from({ length: AI_PARTS }, (_, k) => ({ id: 'il-ai-' + k, text: aiLines[k] || AI_MARK })) as any);
-    return '';
-  } catch (e: any) { return String(e && e.message ? e.message : e).slice(0, 100) || 'unknown error'; }
-}
-function aiAnswer(a: any) {
-  const w = a && aiWaiting[String(a.id)];
-  if (!w) return; // already handled (the answer is read both from the box and through its button)
-  if (a.ack) w.ack();
-  else if (typeof a.error === 'string') w.fail(a.error);
-  else w.done(String(a.text || ''));
-}
-// The question is packed as base64 (of UTF-8), so the page cannot alter it (angle brackets, asterisks, line breaks…).
-function toBase64(text: string): string {
-  const bytes: number[] = [];
-  for (const ch of text) {
-    const c = ch.codePointAt(0) as number;
-    if (c < 0x80) bytes.push(c);
-    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
-    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-  }
-  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i], b = bytes[i + 1], c = bytes[i + 2];
-    out += A[a >> 2] + A[((a & 3) << 4) | ((b || 0) >> 4)] + (b === undefined ? '=' : A[((b & 15) << 2) | ((c || 0) >> 6)]) + (c === undefined ? '=' : A[c & 63]);
-  }
-  return out;
-}
-async function directGenerate(msgs: any[], params: any): Promise<string | null> {
-  if ((await setting('il-display')) !== 'panel') { directWhy = 'the illustration display is the floating window – direct needs "Bottom of the page"'; return null; }
-  if (Date.now() < directDownUntil) { directWhy = directDownWhy + ' (trying again in a moment)'; return null; } // don't wait again each step
-  const id = Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
-  let acked = false;
-  let finish: (v: { text?: string; error?: string }) => void = () => { /* set below */ };
-  const result = new Promise<{ text?: string; error?: string }>((resolve) => { finish = resolve; });
-  let onAck: () => void = () => { /* set below */ };
-  const ackP = new Promise<boolean>((resolve) => { onAck = () => resolve(true); setTimeout(() => resolve(false), 10000); });
-  const soon = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3500));
-  aiWaiting[id] = {
-    ack: () => { acked = true; onAck(); },
-    done: (t) => { acked = true; onAck(); finish({ text: t }); },
-    fail: (m) => { acked = true; onAck(); finish({ error: m }); },
-  };
-  // The answer is also looked for in the 🧩 Cast edit box's storage every moment: NovelAI may hold back the
-  // "Apply cast edit" button's action until the running action (this one) has finished.
-  let watching = true;
-  (async () => {
-    while (watching) {
-      await new Promise((r) => setTimeout(r, 250));
-      try {
-        const raw = String((await api.v1.storage.getOrDefault('il-castIn', '')) || '').trim();
-        if (!raw.startsWith('{"ai"')) continue;
-        const r = JSON.parse(raw);
-        if (r && r.ai && String(r.ai.id) === id) { await api.v1.storage.set('il-castIn', ''); aiAnswer(r.ai); }
-      } catch (_) { /* not ours, or half-written */ }
-    }
-  })();
-  try {
-    const packed = toBase64(JSON.stringify({
-      id,
-      model: String((params && params.model) || 'glm-4-6'),
-      max_tokens: Number(params && params.max_tokens) || 600,
-      temperature: Number(params && params.temperature) || 0.4,
-      messages: msgs.map((m) => ({ role: m.role, content: String(m.content) })),
-    }));
-    const shown = await showAiLine(id, packed);
-    // not picked up quickly → draw the whole panel again (the way the picture requests reach the page)
-    if (!shown && !(await Promise.race([ackP, soon])) && !acked) { try { await renderPanel(); } catch (_) { /* keep waiting */ } }
-    if (shown) { directWhy = directDownWhy = 'the question could not be put in the 🎨 Illustration panel (' + shown + ')'; directDownUntil = Date.now() + 60000; return null; }
-    if (!(await ackP) && !acked) { // no renderer
-      directWhy = directDownWhy = 'the question (' + packed.length + ' characters in ' + Math.ceil(packed.length / AI_CHUNK) +
-        ' lines) was put in the 🎨 Illustration panel, but the renderer did not pick it up within 10 seconds';
-      directDownUntil = Date.now() + 60000;
-      return null;
-    }
-    const timeout = new Promise<{ error: string }>((resolve) => setTimeout(() => resolve({ error: 'NovelAI took too long to answer' }), 120000));
-    const r = await Promise.race([result, timeout]);
-    if (r.error !== undefined || !String(r.text || '').trim()) throw new Error('direct AI call: ' + (r.error || 'empty answer'));
-    return String(r.text).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  } finally {
-    watching = false;
-    delete aiWaiting[id];
-    await showAiLine('', '');
-  }
 }
 
 // 🪙 Token meter: what is left of the script's AI allowance and what the last steps used.
@@ -642,9 +517,7 @@ async function tokenLine(): Promise<string> {
   const steps = tokenLog.map((t) => t.step + ' ' + (t.exact ? '' : '≈') + n(t.used) + (t.thinking ? ' 🧠' : '')).join(' · ');
   return '🪙 AI tokens: ' + (left === null ? 'unknown' : n(left) + ' of ' + n(TOKEN_LIMIT) + ' left') +
     (steps ? ' · last: ' + steps : '') +
-    (tokenLog.some((t) => t.thinking) ? ' · 🧠 = the AI wrote hidden thinking (costs extra)' : '') +
-    (tokenLog.some((t) => t.step.startsWith('⚡')) ? ' · ⚡ = asked directly (not counted in the script’s tokens)' : '') +
-    (directNote ? ' · ⚠️ direct route not used: ' + directNote : '');
+    (tokenLog.some((t) => t.thinking) ? ' · 🧠 = the AI wrote hidden thinking (costs extra)' : '');
 }
 async function showTokens() {
   const text = await tokenLine();
@@ -868,7 +741,6 @@ async function applyCastEdit() {
     await api.v1.storage.set('il-castIn', '');
     let req: any;
     try { req = JSON.parse(raw); } catch (_) { await status('Character edit: the request could not be read.'); return; }
-    if (req.ai) { aiAnswer(req.ai); return; } // ⚡ the renderer's answer to a direct AI question
     // Location / scene from the visual novel's ⚙️ Scene card
     if (typeof req.loc === 'string' || typeof req.scene === 'string') {
       if (typeof req.loc === 'string') await api.v1.storage.set('il-location', req.loc.trim());
@@ -958,8 +830,6 @@ async function applyCastEdit() {
 async function castBridgeParts(): Promise<any[]> {
   return [
     { type: 'text', id: 'il-cast-data', text: await castLine(), noTemplate: true },
-    // ⚡ questions for the renderer, in small pieces (always there, so it can watch them)
-    ...Array.from({ length: AI_PARTS }, (_, k) => ({ type: 'text', id: 'il-ai-' + k, text: aiLines[k] || AI_MARK, noTemplate: true })),
     { type: 'text', text: '🧩 Cast edit', noTemplate: true },
     { type: 'multilineTextInput', storageKey: 'il-castIn' },
     { type: 'button', text: '🧩 Apply cast edit', callback: () => { applyCastEdit(); } },
@@ -1919,7 +1789,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.4.5';
+const SCRIPT_VERSION = '3.5.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3635,15 +3505,6 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
     ],
     open: false,
   },
-  aiRoute: {
-    key: 'il-aiRoute',
-    title: 'AI steps go through',
-    options: [
-      ['direct', 'Direct – the renderer asks NovelAI (no script token limit)'],
-      ['script', 'This script – limited to 2,048 tokens every 4 minutes'],
-    ],
-    open: false,
-  },
   plan: {
     key: 'il-plan',
     title: 'Scene plan',
@@ -3771,8 +3632,6 @@ function buildPanelContent(): any[] {
   heading('Display & automation'),
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
-  ...dropdownParts('aiRoute'),
-  note('Direct needs the Violentmonkey renderer and the 🎨 Illustration panel open. If the direct call fails, the script’s own (limited) call is used for that step.'),
   ...dropdownParts('framing'),
   ...dropdownParts('plan'),
   ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls', 'il-oneCall'),

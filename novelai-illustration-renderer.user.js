@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.26.6
+// @version      4.27.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4284,163 +4284,6 @@
     }
   }
 
-  // ---------------------------------------------------------------
-  // ⚡ Direct AI route. The NovelAI script prints its question as a hidden "[[illustration-ai]]" line; this
-  // renderer confirms it, asks NovelAI's text model with the selected account, and hands the answer back
-  // through the 🧩 Cast edit box – so the script's own token allowance is not used.
-  // ---------------------------------------------------------------
-  const AI_MARK = '[[illustration-ai]]';
-  const aiSeen = new Set();
-  let bridgeQueue = Promise.resolve();
-  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  // One message at a time into the script's 🧩 Cast edit box.
-  function bridgeSend(obj) {
-    const job = bridgeQueue.then(async () => {
-      const ctl = findCastControls();
-      if (!ctl) throw new Error('The script\'s 🧩 Cast edit box was not found – keep the 🎨 Illustration panel open.');
-      setNativeValue(ctl.input, JSON.stringify(obj));
-      await pause(700); // NovelAI saves the box first (the script also reads it from there by itself)
-      ctl.button.click();
-      await pause(900); // time for the script to take it before the next message replaces it
-    });
-    bridgeQueue = job.catch(() => {});
-    return job;
-  }
-  function askTextModel(q) {
-    return new Promise((resolve, reject) => {
-      const token = authToken();
-      if (!token) { reject(new Error('no NovelAI login found')); return; }
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: 'https://text.novelai.net/oa/v1/chat/completions',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        data: JSON.stringify({ model: q.model || 'glm-4-6', messages: q.messages, max_tokens: q.max_tokens || 600, temperature: q.temperature || 0.4, stream: false }),
-        timeout: 45000,
-        onload: (res) => {
-          if (res.status < 200 || res.status >= 300) {
-            let why = '';
-            try { const j = JSON.parse(res.responseText); why = j.message || (j.error && (j.error.message || j.error)) || ''; } catch (e) { why = String(res.responseText || '').slice(0, 120); }
-            const err = new Error('NovelAI answered ' + res.status + (why ? ' – ' + String(why).slice(0, 120) : ''));
-            err.busy = res.status === 429 || /concurrent|locked/i.test(String(why)); // another generation of this account is still running
-            reject(err);
-            return;
-          }
-          try {
-            const j = JSON.parse(res.responseText);
-            const c = j.choices && j.choices[0];
-            const text = String((c && (c.message ? c.message.content : c.text)) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-            if (text) resolve(text); else reject(new Error('empty answer'));
-          } catch (e) { reject(new Error('unreadable answer')); }
-        },
-        onerror: () => reject(new Error('network error')),
-        ontimeout: () => reject(new Error('NovelAI took too long')),
-      });
-    });
-  }
-  // The script's question lines ("[[illustration-ai]] <id> <k>/<n> <piece>") are looked for directly, several times
-  // a second – not only when the page reports a change.
-  let aiEl = null; // one of the lines (shows that the script's lines are there)
-  const aiLive = { lines: 0, seenAt: '', seen: '' };
-  function checkAi() {
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => {
-        if (n.nodeType === 1) return n.matches(SKIP_SCAN) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
-        return n.nodeValue && n.nodeValue.includes(AI_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-      },
-    });
-    const groups = new Map(); // id -> { n, parts }
-    let lines = 0;
-    aiEl = null;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const el = node.parentElement;
-      if (!el) continue;
-      const text = el.textContent.trim();
-      if (!text.startsWith(AI_MARK)) continue;
-      el.style.display = 'none';
-      aiEl = el;
-      lines++;
-      const rest = text.slice(AI_MARK.length).trim();
-      if (!rest) continue; // empty between questions
-      const m = /^(\S+) (\d+)\/(\d+) (\S+)$/.exec(rest);
-      if (m) {
-        const g = groups.get(m[1]) || { n: Number(m[3]), parts: [] };
-        g.parts[Number(m[2]) - 1] = m[4];
-        groups.set(m[1], g);
-      } else if (rest.length >= 20) groups.set('one:' + rest.length, { n: 1, parts: [rest], whole: true }); // the older single-line form
-    }
-    aiLive.lines = lines;
-    for (const [id, g] of groups) {
-      const have = g.parts.filter(Boolean).length;
-      aiLive.seenAt = new Date().toLocaleTimeString();
-      aiLive.seen = have + ' of ' + g.n + ' pieces';
-      if (have < g.n) continue; // still arriving
-      const packed = g.whole ? g.parts[0] : 'b64:' + g.parts.join('');
-      if (aiSeenText.has(id + ':' + packed.length)) continue;
-      aiSeenText.add(id + ':' + packed.length);
-      if (aiSeenText.size > 50) aiSeenText.delete(aiSeenText.values().next().value);
-      handleAiRequest(packed);
-    }
-  }
-  const aiSeenText = new Set();
-  setInterval(checkAi, 300);
-
-  let aiLastEnd = 0;
-  async function handleAiRequest(json) {
-    let q;
-    try {
-      let text = String(json).trim();
-      if (text.startsWith('b64:')) { // packed, so nothing on the page can change the text on its way here
-        const bin = atob(text.slice(4).replace(/\s+/g, ''));
-        text = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-      }
-      q = JSON.parse(text);
-    } catch (e) {
-      GM_setValue('aiDiag', { at: new Date().toLocaleTimeString(), steps: ['a question arrived but could not be read (' + String(json).length + ' characters): ' + e.message] });
-      return;
-    }
-    if (!q || !q.id || !Array.isArray(q.messages) || aiSeen.has(q.id)) return;
-    aiSeen.add(q.id);
-    if (aiSeen.size > 50) aiSeen.delete(aiSeen.values().next().value);
-    const t0 = Date.now();
-    const diag = { at: new Date().toLocaleTimeString(), steps: ['question seen (' + q.max_tokens + ' tokens max)'] };
-    const note = (text) => { diag.steps.push('+' + ((Date.now() - t0) / 1000).toFixed(1) + 's ' + text); GM_setValue('aiDiag', diag); };
-    GM_setValue('aiDiag', diag);
-    try {
-      await bridgeSend({ ai: { id: q.id, ack: true } }); // "I'm here" – the script waits for the answer now
-      note('confirmation handed to the script');
-    } catch (e) { note('could not reach the script: ' + e.message); return; } // the script falls back to its own call
-    let reply;
-    // NovelAI allows one text generation per account at a time. Right after a story generation the account is
-    // still "busy" for a moment, so a busy answer is tried again: 10 tries, about 25 seconds in all.
-    // NovelAI also refuses a request that follows the previous one too closely, so leave a gap after the story
-    // generation that has just ended, and after our own last request.
-    const gap = Math.max(5000 - (Date.now() - t0), 4000 - (Date.now() - aiLastEnd), 0);
-    if (gap > 0) { note('waiting ' + (gap / 1000).toFixed(1) + 's so the request is not too close to the last generation'); await pause(gap); }
-    for (let attempt = 1; ; attempt++) {
-      try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; aiLastEnd = Date.now(); note('NovelAI answered (' + reply.ai.text.length + ' characters)' + (attempt > 1 ? ' on try ' + attempt : '')); break; }
-      catch (e) {
-        const msg = String(e && e.message ? e.message : e);
-        aiLastEnd = Date.now();
-        if (e && e.busy && attempt < 10) { note('NovelAI is busy with another generation (' + msg + ') – trying again'); await pause(1200 + attempt * 300); continue; }
-        reply = { ai: { id: q.id, error: msg } };
-        note('NovelAI call failed: ' + msg);
-        break;
-      }
-    }
-    try { await bridgeSend(reply); note('answer handed to the script'); } catch (e) { note('could not hand the answer over: ' + e.message); }
-  }
-  GM_registerMenuCommand('Direct AI: what happened last time', () => {
-    const d = GM_getValue('aiDiag', null);
-    const ver = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '';
-    checkAi();
-    const live = 'Right now, in the 🎨 Illustration panel:\n' +
-      '- the script\'s question lines: ' + (aiLive.lines ? aiLive.lines + ' found' : 'NOT found (needs script 3.4.4 or newer, and the panel open)') + '\n' +
-      '- question text seen in them: ' + (aiLive.seenAt ? 'yes, last at ' + aiLive.seenAt + ' (' + aiLive.seen + ')' : 'never') + '\n' +
-      '- the script\'s character line: ' + (readCastData() ? 'found' : 'NOT found') + '\n' +
-      '- the 🧩 Cast edit box: ' + (findCastControls() ? 'found' : 'NOT found');
-    alert('Renderer ' + ver + (d ? ' – last direct AI question (' + d.at + '):\n\n' + d.steps.join('\n') : ': no direct AI question has reached the renderer yet.') + '\n\n' + live);
-  });
-
   const SKIP_SCAN = '.ProseMirror, [contenteditable="true"], .nai-il-viewer, .nai-il-lightbox, textarea, script, style';
   function scan() {
     if (drawer && !applyDrawer() && !liveViewer()) closeDrawer();
@@ -4457,7 +4300,6 @@
       const el = n.parentElement;
       if (!el || el.closest('.ProseMirror, [contenteditable="true"], .nai-il-viewer, textarea, input')) continue;
       if (el.textContent.trim().startsWith(ERROR_MARK)) { el.style.display = 'none'; errorEl = el; continue; }
-      if (el.textContent.trim().startsWith(AI_MARK)) { el.style.display = 'none'; continue; } // read by checkAi()
       if (el.textContent.trim().startsWith(CAST_MARK)) { el.style.display = 'none'; castEl = el; continue; }
       if (el.textContent.trim().startsWith(VN_MARK)) { el.style.display = 'none'; vnEl = el; continue; }
       const match = LINE_RE.exec(el.textContent || '');
