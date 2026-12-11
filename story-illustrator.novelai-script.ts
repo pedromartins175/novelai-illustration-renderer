@@ -799,6 +799,19 @@ async function applyCastEdit() {
       await fixAndRedraw(req.fix, !!req.remember);
       return;
     }
+    // 🗺 📚 Does a place of the map have a Lorebook entry? (the map asks before it offers to make one)
+    if (req.lorecheck) {
+      const id = String(req.lorecheck.id || '').replace(/[^\w-]/g, '').slice(0, 24);
+      const name = String(req.lorecheck.name || '').trim().toLowerCase();
+      if (!id || !name) return;
+      let has = false;
+      try {
+        const entries: any[] = (await api.v1.lorebook.entries()) || [];
+        has = entries.some((e) => String(e.displayName || '').trim().toLowerCase() === name);
+      } catch (_) { /* no lorebook */ }
+      await showMapAnswer(id, { has });
+      return;
+    }
     // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
     if (req.mapgen) {
       await mapFromDescription(req.mapgen);
@@ -1953,7 +1966,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.16.0';
+const SCRIPT_VERSION = '3.17.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.39.0
+// @version      4.40.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -5216,6 +5216,7 @@
       fTown.placeholder = 'Describe the whole ' + (meta.level === 'region' ? 'region' : meta.level === 'inside' ? 'building' : 'place') + ', e.g. ' + th.eg + '…';
       fName.placeholder = meta.level === 'region' ? 'New place, e.g. Riverwood' : meta.level === 'inside' ? 'New room, e.g. Kitchen' : 'New place, e.g. Selka\'s house';
       bTown.textContent = meta.level === 'region' ? '✨ Build region' : meta.level === 'inside' ? '✨ Build rooms' : '✨ Build town';
+      fDesc.placeholder = meta.level === 'inside' ? 'Short description (optional) – how the room looks' : 'Short description (optional) → makes or updates its 📚 Lorebook entry';
     };
     preset.addEventListener('change', () => {
       const m0 = mapMeta();
@@ -5346,6 +5347,7 @@
       return added;
     };
     let building = null;
+    let busyAsking = false;
     const buildTown = () => {
       const desc = fTown.value.trim();
       if (!desc) { fTown.focus(); say('Describe the place first, e.g. "' + mapThemeOf(mapMeta().theme).eg + '".'); return; }
@@ -5394,9 +5396,64 @@
       say('Added "' + name + '". Drag it where it belongs.' + (desc ? ' ' + sendLore(name, desc) : ''));
     };
     // 📚 hands the place to the NovelAI scripts, which make the Lorebook entry
-    const sendLore = (name, desc) => (sendCastRequest({ lore: { type: 'location', name, desc, update: true } })
-      ? '📚 Sent to the Lorebook – the entry is being written, or updated if the place already has one (see the script\'s status line).'
-      : '📚 Not sent to the Lorebook: ' + CAST_MISSING);
+    // Sets a note on one place of one map (the map shown may have changed in between).
+    const noteTile = (mapId, tileId, change) => {
+      const st = mapStore();
+      const rec = st.list.find((x) => x.id === mapId);
+      const tt = rec && (rec.tiles || []).find((x) => x.id === tileId);
+      if (tt) { Object.assign(tt, change); GM_setValue('maps', st); }
+    };
+    const sendLore = (name, desc) => {
+      if (mapMeta().level === 'inside') return ''; // rooms get no Lorebook entry – the description only shapes the drawing
+      if (!sendCastRequest({ lore: { type: 'location', name, desc, update: true } })) return '📚 Not sent to the Lorebook: ' + CAST_MISSING;
+      const meta = mapMeta();
+      const tt = getMap().tiles.find((x) => x.n.toLowerCase() === name.toLowerCase());
+      if (tt) noteTile(meta.id, tt.id, { lore: 1 });
+      return '📚 Sent to the Lorebook – the entry is being written, or updated if the place already has one (see the script\'s status line).';
+    };
+    // 📚 Does this place have a Lorebook entry? Asks the NovelAI script; null = it did not say (older script).
+    const loreKnown = (name) => new Promise((resolve) => {
+      const id = 'c' + Date.now().toString(36);
+      if (!sendCastRequest({ lorecheck: { id, name } })) { resolve(true); return; } // script not reachable: nothing to ask
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        const ans = readMapAnswer(id);
+        if (!ans && n < 12) return;
+        clearInterval(timer);
+        resolve(ans ? !!ans.has : null);
+      }, 250);
+    });
+    // The box that asks for a few words about a place that has no Lorebook entry yet.
+    const askLore = (mapId, t, done) => {
+      selected = '';
+      editor.textContent = '';
+      editor.style.display = 'flex';
+      const text = d.createElement('label');
+      text.style.cssText = 'flex:1 1 100%;text-align:center;opacity:1;font-size:13px';
+      text.textContent = '📚 "' + t.n + '" has no Lorebook entry yet. Describe it in a few words – the Lorebook Builder writes the entry from your idea:';
+      const inp = d.createElement('input');
+      inp.type = 'text';
+      inp.placeholder = 'e.g. small wooden cottage at the edge of town, always smells of fish';
+      inp.value = t.d || '';
+      inp.style.flex = '3 1 260px';
+      const finish = (msg) => { editor.style.display = 'none'; editor.textContent = ''; if (msg) say(msg); if (done) done(); };
+      const create = () => {
+        const desc = inp.value.trim();
+        if (!desc) { inp.focus(); say('Type a few words first – or press Skip.'); return; }
+        if (!sendCastRequest({ lore: { type: 'location', name: t.n, desc, update: true } })) { say('📚 Not sent to the Lorebook: ' + CAST_MISSING); return; }
+        noteTile(mapId, t.id, { d: desc, lore: 1 });
+        finish('📚 Sent – the Lorebook Builder is writing the entry for "' + t.n + '".');
+        if (mapUi) draw();
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(''); } });
+      const bGo = mk('📚 Create entry', 'The Lorebook Builder writes the entry from these words', create);
+      bGo.classList.add('on');
+      const bSkip = mk('Skip', 'Not now – it asks again the next time you go there', () => finish(''));
+      const bNever = mk('Not for this place', 'Never ask again for this place', () => { noteTile(mapId, t.id, { lore: 'no' }); finish('"' + t.n + '" will not be asked about again.'); });
+      editor.append(text, inp, bGo, bSkip, bNever);
+      setTimeout(() => inp.focus(), 50);
+    };
     for (const f of [fName, fDesc]) f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addPlace(); } });
     const bAdd = mk('＋ Add', 'Add this place to the map', addPlace);
     const bHere = mk('📍 Add where I am', 'Add the current location of the scene', () => {
@@ -5568,7 +5625,9 @@
         if (tt && tt.d !== desc) { tt.d = desc; setMap(mm); } // keep what was typed
         say(sendLore(name, desc));
       });
-      editor.append(lab('Name'), iName, lab('Drawn as'), iKind, lab('Icon'), iIcon, sw, sizes, lab('About'), iDesc, lab('Sends'), iMsg, bLore, bSave, bDel);
+      editor.append(lab('Name'), iName, lab('Drawn as'), iKind, lab('Icon'), iIcon, sw, sizes, lab('About'), iDesc, lab('Sends'), iMsg);
+      if (lvl !== 'inside') editor.append(bLore); // rooms have no Lorebook entry
+      editor.append(bSave, bDel);
       draw();
     };
 
@@ -5657,12 +5716,34 @@
           }
           if (e.type === 'pointercancel') return;
           if (editing) { openEditor(t.id); return; }
-          const problem = travelTo(t);
-          if (problem) { say(problem); return; }
-          if (mapUi && mapUi.win) { say('🚶 Going to ' + t.n + '…'); draw(); return; } // its own window stays open
-          closeMap();
-          if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
-          else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
+          const meta0 = mapMeta();
+          const go = (ask) => {
+            const problem = travelTo(t);
+            if (problem) { say(problem); return; }
+            const told = () => {
+              if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
+              else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
+            };
+            if (ask) { // a place without a Lorebook entry: ask for a few words (the map stays until answered)
+              say('🚶 Going to ' + t.n + '…');
+              draw();
+              askLore(meta0.id, t, () => { if (mapUi && !mapUi.win) { closeMap(); told(); } });
+              return;
+            }
+            if (mapUi && mapUi.win) { say('🚶 Going to ' + t.n + '…'); draw(); return; } // its own window stays open
+            closeMap();
+            told();
+          };
+          // rooms never get a Lorebook entry; places already sent or switched off are not asked about
+          if (meta0.level === 'inside' || t.lore || busyAsking) { go(false); return; }
+          busyAsking = true;
+          say('📚 Looking up "' + t.n + '" in the Lorebook…');
+          loreKnown(t.n).then((has) => {
+            busyAsking = false;
+            if (!mapUi) return;
+            if (has === true) noteTile(meta0.id, t.id, { lore: 1 });
+            go(has !== true);
+          });
         };
         b.addEventListener('pointerup', end);
         b.addEventListener('pointercancel', end);
