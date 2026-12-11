@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.33.0
+// @version      4.34.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -705,6 +705,12 @@
     /* 🗺 Map: a top view with the places of the story as squares – drag to arrange, click to go there */
     .nai-il-map{position:fixed;inset:0;z-index:2147483646;background:rgba(6,8,14,.92);display:flex;flex-direction:column;align-items:center;
       padding:8px;box-sizing:border-box;gap:6px;font:13px sans-serif;color:#eee}
+    .nai-il-map.nai-il-map-win{background:#0b0d14;z-index:1}
+    .nai-il-mapbtn{position:fixed;z-index:2147483000;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
+      background:rgba(30,34,60,.92);color:#fff;font:22px sans-serif;line-height:1;padding:0;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.55);
+      touch-action:none;user-select:none}
+    .nai-il-mapbtn:hover{background:rgba(60,70,120,.96)}
+    .nai-il-mapbtn.on{border-color:#ffe36e;box-shadow:0 0 0 2px rgba(255,227,110,.5),0 4px 14px rgba(0,0,0,.55)}
     .nai-il-map-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;width:100%;max-width:980px}
     .nai-il-map-head b{font-size:15px;color:#f5f3c2;margin-right:auto}
     .nai-il-map button{font:600 13px sans-serif;padding:7px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
@@ -938,7 +944,6 @@
     count.textContent = index >= 0 ? (index + 1) + ' / ' + history.length : (history.length ? '– / ' + history.length : '');
     bar.appendChild(count);
     bar.appendChild(button('▶', 'Newer image', () => show(history[index + 1].id), !(index >= 0 && index < history.length - 1)));
-    bar.appendChild(button('🗺 Map', 'A top-view map of the places in your story – drag the squares to arrange them, click one to go there', () => openMap()));
     bar.appendChild(button(lb && lb.mini ? '📱 Picture bar: on' : '📱 Picture bar', 'Only the picture and the character buttons, docked to the top of the page – read the story itself below it (good on phones)', () => {
       if (lb && lb.mini) closeMini(); else openMini(v);
       renderAll();
@@ -4164,10 +4169,64 @@
   let mapUi = null;
   function closeMap() {
     if (!mapUi) return;
-    mapUi.el.remove();
-    mapUi.doc.removeEventListener('keydown', mapUi.onKey, true);
+    const ui = mapUi;
     mapUi = null;
+    clearInterval(ui.watch);
+    try { ui.el.remove(); ui.doc.removeEventListener('keydown', ui.onKey, true); } catch (e) { /* its window is gone */ }
+    if (ui.win) { try { if (!ui.win.closed) ui.win.close(); } catch (e) { /* already gone */ } }
+    updateMapButton();
   }
+  // 🗺 A round button at the bottom right of the page opens the map. Drag it if it is in the way; its place is remembered.
+  let mapBtn = null;
+  function updateMapButton() {
+    const story = !!document.querySelector('.ProseMirror');
+    if (!story) { if (mapBtn) { mapBtn.remove(); mapBtn = null; } return; }
+    if (!mapBtn || !mapBtn.isConnected) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'nai-il-mapbtn';
+      b.textContent = '🗺';
+      b.title = 'Map of the story – click a place to go there (drag this button to move it)';
+      const place = () => {
+        const p = Object.assign({ r: 14, b: 130 }, GM_getValue('mapBtnPos', {}) || {});
+        b.style.right = Math.max(4, Math.min(window.innerWidth - 50, p.r)) + 'px';
+        b.style.bottom = Math.max(4, Math.min(window.innerHeight - 50, p.b)) + 'px';
+      };
+      place();
+      window.addEventListener('resize', place);
+      let from = null;
+      let moved = false;
+      for (const ev of ['keydown', 'keyup', 'keypress']) b.addEventListener(ev, (e) => e.stopPropagation());
+      b.addEventListener('pointerdown', (e) => {
+        if (e.button) return;
+        const r = b.getBoundingClientRect();
+        from = { x: e.clientX, y: e.clientY, r: window.innerWidth - r.right, b: window.innerHeight - r.bottom };
+        moved = false;
+        try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+      });
+      b.addEventListener('pointermove', (e) => {
+        if (!from) return;
+        const dx = e.clientX - from.x, dy = e.clientY - from.y;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 7) return;
+        moved = true;
+        b.style.right = Math.max(4, Math.min(window.innerWidth - 50, from.r - dx)) + 'px';
+        b.style.bottom = Math.max(4, Math.min(window.innerHeight - 50, from.b - dy)) + 'px';
+      });
+      const end = () => {
+        if (!from) return;
+        from = null;
+        if (moved) GM_setValue('mapBtnPos', { r: parseFloat(b.style.right) || 14, b: parseFloat(b.style.bottom) || 130 });
+      };
+      b.addEventListener('pointerup', end);
+      b.addEventListener('pointercancel', end);
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (moved) { moved = false; return; } openMap(); });
+      document.body.appendChild(b);
+      mapBtn = b;
+    }
+    mapBtn.classList.toggle('on', !!mapUi);
+  }
+  setInterval(updateMapButton, 2000);
+  window.addEventListener('beforeunload', () => { if (mapUi && mapUi.win) { try { mapUi.win.close(); } catch (e) { /* ignore */ } } });
   // Sends the move to the story; returns a message for the user.
   function travelTo(tile) {
     const story = vnInputMode() === 'storyteller';
@@ -4181,10 +4240,30 @@
     return '';
   }
   function openMap() {
-    if (mapUi) { closeMap(); return; }
-    const d = lb && lb.win ? lb.win.document : document;
+    if (mapUi) {
+      if (mapUi.win && !mapUi.win.closed) { try { mapUi.win.focus(); } catch (e) { /* ignore */ } return; }
+      closeMap();
+      return;
+    }
+    // On a computer the map gets its own window, to keep beside the story. Phones, and the visual-novel window, show it in place.
+    let win = null;
+    const inVnWindow = !!(lb && lb.win && !lb.win.closed);
+    if (!inVnWindow && window.innerWidth >= 760) {
+      try { win = window.open('', 'nai-il-map', 'popup=yes,width=980,height=760'); } catch (e) { win = null; }
+      if (win) {
+        const wd = win.document;
+        wd.open();
+        wd.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Map – NovelAI</title></head><body style="margin:0;background:#0b0d14;overflow:hidden"></body></html>');
+        wd.close();
+        const st = wd.createElement('style');
+        st.textContent = css.textContent;
+        wd.head.appendChild(st);
+        ensureCss(st);
+      }
+    }
+    const d = win ? win.document : inVnWindow ? lb.win.document : document;
     const el = d.createElement('div');
-    el.className = 'nai-il-map';
+    el.className = 'nai-il-map' + (win ? ' nai-il-map-win' : '');
     for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'keypress']) el.addEventListener(ev, (e) => e.stopPropagation());
     const head = d.createElement('div');
     head.className = 'nai-il-map-head';
@@ -4209,7 +4288,7 @@
     editor.style.display = 'none';
     let editing = false;
     let selected = '';
-    const HINT_GO = 'Click a place to go there · drag a square to move it';
+    const HINT_GO = 'Click a place to go there · drag a square to move it' + (win ? ' · this window can stay open while you play' : '');
     const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
     const say = (t) => { hint.textContent = t; };
     const save = (m) => { setMap(m); draw(); };
@@ -4378,6 +4457,7 @@
           if (editing) { openEditor(t.id); return; }
           const problem = travelTo(t);
           if (problem) { say(problem); return; }
+          if (mapUi && mapUi.win) { say('🚶 Going to ' + t.n + '…'); draw(); return; } // its own window stays open
           closeMap();
           if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
           else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
@@ -4389,11 +4469,20 @@
     }
     el.append(head, hint, board, editor);
     d.body.appendChild(el);
-    const onKey = (e) => { if (e.key === 'Escape' && mapUi) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
+    const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
-    mapUi = { el, doc: d, onKey };
+    mapUi = { el, doc: d, onKey, win, watch: null, slot: mapSlot() };
+    // the window was closed by hand, or another story was opened
+    mapUi.watch = setInterval(() => {
+      if (!mapUi) return;
+      if (mapUi.win && mapUi.win.closed) { closeMap(); return; }
+      const slot = mapSlot();
+      if (slot !== mapUi.slot) { mapUi.slot = slot; selected = ''; editor.style.display = 'none'; draw(); }
+    }, 1200);
     say(HINT_GO);
     draw();
+    updateMapButton();
+    if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
 
   // ---------------------------------------------------------------
