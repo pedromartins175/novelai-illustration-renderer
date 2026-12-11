@@ -799,6 +799,15 @@ async function applyCastEdit() {
       await fixAndRedraw(req.fix, !!req.remember);
       return;
     }
+    // 🧹 Clear saved outfits (one character's, or all)
+    if (req.wclear) {
+      const who = req.wclear.all ? '' : String(req.wclear.who || '').trim();
+      if (!req.wclear.all && !who) { await status('Give this character a name first.'); return; }
+      const n = await clearWardrobe(who);
+      await status('🧹 Removed ' + n + ' saved outfit' + (n === 1 ? '' : 's') + (who ? ' of ' + who + ' (the ⭐ default is kept).' : ' – the wardrobe is empty.'));
+      await refreshReviewWindow();
+      return;
+    }
     // 👗 Save an outfit to the wardrobe
     if (req.wsave) {
       const r = await addToWardrobe(String(req.wsave.who || ''), String(req.wsave.n || ''), String(req.wsave.o || ''), !!req.wsave.def);
@@ -1914,7 +1923,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.9.0';
+const SCRIPT_VERSION = '3.10.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2211,6 +2220,24 @@ async function toggleDefaultOutfit(k: number) {
   await refreshReviewWindow();
 }
 
+// 🧹 Clears saved outfits. With a name: that character's outfits, except their ⭐ default. Without: the whole wardrobe.
+async function clearWardrobe(owner: string): Promise<number> {
+  const list = await getWardrobe();
+  const keep = owner ? list.filter((w) => !sameName(w.owner, owner) || w.def) : [];
+  await presetSet('il-wardrobe', keep);
+  return list.length - keep.length;
+}
+async function clearOutfits(i: number, all: boolean) {
+  const key = all ? 'wca' : 'wc:' + i;
+  if (pendingDelete !== key) { pendingDelete = key; await refreshReviewWindow(); return; }
+  pendingDelete = '';
+  const m = await readSlot(i);
+  if (!all && !m.name) { await status('Give this character a name first.'); return; }
+  const n = await clearWardrobe(all ? '' : m.name);
+  await status('🧹 Removed ' + n + ' saved outfit' + (n === 1 ? '' : 's') + (all ? ' – the wardrobe is empty.' : ' of ' + m.name + ' (the ⭐ default is kept).'));
+  await refreshReviewWindow();
+}
+
 async function deleteOutfit(k: number) {
   const key = 'wd:' + k;
   if (pendingDelete !== key) { pendingDelete = key; await refreshReviewWindow(); return; }
@@ -2311,6 +2338,14 @@ async function wardrobeParts(i: number, m: CastMember): Promise<any[]> {
   const other = list.map((w, k) => ({ w, k })).filter((x) => !(m.name && sameName(x.w.owner, m.name)));
   if (own.length) parts.push(label((m.name || 'This character') + '’s outfits (⭐ = put on automatically)'), ...own.map((x) => row(x.w, x.k)));
   if (other.length) parts.push(label(own.length ? 'Other outfits' : 'Outfits'), ...other.map((x) => row({ ...x.w, name: x.w.name + (x.w.owner ? ' (' + x.w.owner + ')' : '') }, x.k)));
+  const extra = own.filter((x) => !x.w.def).length;
+  parts.push({
+    type: 'row',
+    content: [
+      ...(extra ? [{ type: 'button', text: pendingDelete === 'wc:' + i ? 'Remove ' + extra + ' – sure?' : '🧹 Clear ' + m.name + '’s outfits (keeps ⭐)', callback: () => { clearOutfits(i, false); } }] : []),
+      { type: 'button', text: pendingDelete === 'wca' ? 'Remove all ' + list.length + ' – sure?' : '🧹 Clear the whole wardrobe', callback: () => { clearOutfits(i, true); } },
+    ],
+  });
   return parts;
 }
 

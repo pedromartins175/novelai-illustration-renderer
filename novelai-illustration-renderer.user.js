@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.27.0
+// @version      4.28.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -2211,6 +2211,37 @@
     });
     wrow.append(wname, wsave);
 
+    // 🧹 Clear saved outfits: this character's (their ⭐ default stays) or the whole wardrobe
+    const crow = d.createElement('div');
+    crow.className = 'nai-il-wardrobe-row';
+    const clearBtn = (label, title, all) => {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const who = fName.value.trim();
+        const mine = (w) => String(w.who || '').trim().toLowerCase() === who.toLowerCase();
+        const going = wardrobe.filter((w) => (all ? true : mine(w) && !w.def));
+        if (!all && !who) { msg.textContent = 'Give this character a name first.'; return; }
+        if (!going.length) { msg.textContent = all ? 'The wardrobe is already empty.' : 'No saved outfits to clear for ' + who + (wardrobe.some((w) => mine(w)) ? ' (only the ⭐ default, which is kept).' : '.'); return; }
+        const ask = all
+          ? 'Remove ALL ' + going.length + ' saved outfits of every character, including ⭐ defaults?'
+          : 'Remove the ' + going.length + ' saved outfit' + (going.length === 1 ? '' : 's') + ' of ' + who + '? Their ⭐ default outfit is kept.';
+        if (!(d.defaultView || window).confirm(ask + '\n\nThis cannot be undone.')) return;
+        if (!sendCastRequest({ wclear: all ? { all: true } : { who } })) { msg.textContent = CAST_MISSING; return; }
+        for (let k = wardrobe.length - 1; k >= 0; k--) if (going.includes(wardrobe[k])) wardrobe.splice(k, 1);
+        fillPick();
+        msg.textContent = '🧹 Removed ' + going.length + ' saved outfit' + (going.length === 1 ? '' : 's') + ' ✓';
+      });
+      return b;
+    };
+    crow.append(
+      clearBtn('🧹 Clear this character’s outfits', 'Remove the saved outfits of this character (their ⭐ default stays)', false),
+      clearBtn('🧹 Clear all', 'Empty the whole wardrobe, for every character', true)
+    );
+
     // ✨ Generate outfit: the AI makes one from the newest story text, personality (lorebook) and body
     const grow = d.createElement('div');
     grow.className = 'nai-il-wardrobe-row';
@@ -2248,7 +2279,7 @@
       }, 800);
     });
     grow.append(ghint, gen);
-    wbox.append(pick, wrow, grow);
+    wbox.append(pick, wrow, grow, crow);
     fOutfit.after(wbox);
     const cancel = d.createElement('button');
     cancel.type = 'button';
