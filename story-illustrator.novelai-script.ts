@@ -590,7 +590,49 @@ async function readSlot(i: number): Promise<CastMember> {
   };
 }
 
+// 👗 Per character: a lock on the outfit and a short note that tells the AI what they wear when
+// ("athletic – gym clothes outside"). Remembered by name, so they come back when the character does.
+type OutfitRule = { n: string; l: boolean };
+async function outfitRuleMap(): Promise<{ [name: string]: OutfitRule }> {
+  const v = await api.v1.storage.getOrDefault('il-outfitRules', {});
+  return v && typeof v === 'object' ? (v as any) : {};
+}
+async function outfitRuleOf(name: string): Promise<OutfitRule> {
+  const r = (await outfitRuleMap())[String(name || '').trim().toLowerCase()];
+  return { n: r ? String(r.n || '') : '', l: !!(r && r.l) };
+}
+// Saves what was typed / ticked in the character cards; a card whose name changed gets that character's saved rule.
+async function syncOutfitRules() {
+  const map = await outfitRuleMap();
+  let dirty = false;
+  const n = await slotCount();
+  for (let i = 0; i < n; i++) {
+    const key = String((await api.v1.storage.getOrDefault(sk(i, 'name'), '')) || '').trim().toLowerCase();
+    if (!key) continue;
+    const note = String((await api.v1.storage.getOrDefault(sk(i, 'onote'), '')) || '').trim();
+    const lock = (await api.v1.storage.getOrDefault(sk(i, 'olock'), false)) === true;
+    const loadedFor = String((await api.v1.storage.getOrDefault(sk(i, 'orFor'), '')) || '');
+    if (loadedFor !== key && map[key]) {
+      await api.v1.storage.set(sk(i, 'onote'), map[key].n || '');
+      await api.v1.storage.set(sk(i, 'olock'), !!map[key].l);
+    } else {
+      const old = map[key];
+      if (!note && !lock) { if (old) { delete map[key]; dirty = true; } }
+      else if (!old || old.n !== note || !!old.l !== lock) { map[key] = { n: note, l: lock }; dirty = true; }
+    }
+    if (loadedFor !== key) await api.v1.storage.set(sk(i, 'orFor'), key);
+  }
+  if (dirty) await api.v1.storage.set('il-outfitRules', map);
+}
+
 async function writeSlot(i: number, m: CastMember) {
+  {
+    const key = String(m.name || '').trim().toLowerCase();
+    const r = await outfitRuleOf(key);
+    await api.v1.storage.set(sk(i, 'onote'), key ? r.n : '');
+    await api.v1.storage.set(sk(i, 'olock'), key ? r.l : false);
+    await api.v1.storage.set(sk(i, 'orFor'), key);
+  }
   await api.v1.storage.set(sk(i, 'name'), m.name);
   await api.v1.storage.set(sk(i, 'prompt'), m.prompt);
   await api.v1.storage.set(sk(i, 'outfit'), m.outfit || '');
@@ -869,11 +911,25 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     if (m.prompt) cast.push({ m, i });
   }
   const names = cast.map((x, k) => x.m.name || 'Character ' + (k + 1));
-  const follow = (await setting('il-outfitFollow')) !== false; // 👗 outfits are checked for every picture
+  await syncOutfitRules();
+  const rules: OutfitRule[] = [];
+  for (const x of cast) rules.push(await outfitRuleOf(x.m.name));
+  // 👗 outfits are checked for every picture – except those of characters whose outfit is locked
+  const followOn = (await setting('il-outfitFollow')) !== false;
+  const follows = cast.map((_, k) => followOn && !rules[k].l);
+  const follow = follows.some(Boolean);
+  const usual: string[] = [];
+  for (const x of cast) {
+    const lc = follow ? findLore(loreChars, x.m.name) : null;
+    usual.push(follow ? (await defaultOutfitFor(x.m.name)) || (lc ? usualOutfit(lc) : '') : '');
+  }
   const givenAll = await givenNames();
   const calledAs = (nm: string) => { const g = givenAll.find((x) => x.n.toLowerCase() === nm.toLowerCase()); return g ? ' (the story calls them "' + g.a + '")' : ''; };
   const castList = cast
-    .map((x, k) => (k + 1) + '. ' + names[k] + calledAs(names[k]) + ' – looks: ' + x.m.prompt + (x.m.outfit ? ' – wearing: ' + x.m.outfit : ''))
+    .map((x, k) => (k + 1) + '. ' + names[k] + calledAs(names[k]) + ' – looks: ' + x.m.prompt + (x.m.outfit ? ' – wearing: ' + x.m.outfit : '') +
+      (followOn && rules[k].l ? ' (outfit FIXED)' : '') +
+      (follows[k] && usual[k] && usual[k].toLowerCase() !== String(x.m.outfit || '').toLowerCase() ? ' – usual outfit: ' + usual[k] : '') +
+      (follows[k] && rules[k].n ? ' – outfit habit: ' + rules[k].n : ''))
     .join('\n');
   if (rawOverride === null) await status('Writing the scene and what each character is doing…');
   const guide = await guidelinesFor([story, names.join(', '), String((await setting('il-location')) || '')].join('\n'));
@@ -901,7 +957,10 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
         (follow ? 'OUTFITS FOLLOW THE STORY: "wearing" above is what each one wore in the last picture. If, by the key moment, the passage ' +
           'changes what a character wears (changed clothes, put something on, took something off, undressed, armor or a disguise, ' +
           'clothes torn, soaked or bloodied), give the FULL outfit as it is in the key moment in the Outfit line. If nothing about ' +
-          'their clothes changes, write same.\n\n' : '')
+          'their clothes changes, write same.' +
+          (follows.some((f, k) => f && rules[k].n) ? ' An "outfit habit" says what that character wears in which situation: when the situation of ' +
+            'the key moment matches it (place, activity, weather, time of day), give the outfit the habit calls for, even if the passage ' +
+            'does not mention their clothes; when it no longer matches, go back to their usual outfit.' : '') + '\n\n' : '')
       : 'There are no characters in this image.\n\n') +
     'Passage:\n"""\n' + story + '\n"""\n\n' +
     (correction ? 'THE USER SAYS THE LAST PICTURE GOT THIS WRONG – fix it in everything you write:\n"""\n' + correction + '\n"""\n\n' : '') +
@@ -938,7 +997,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
     cast.map((_, k) =>
       'In shot ' + (k + 1) + ': <yes, or no if ' + names[k] + ' is not visible in the key moment>\n' +
-      (follow ? 'Outfit ' + (k + 1) + ': <same, or the full outfit of ' + names[k] + ' in the key moment as clothing tags, e.g. white nightgown, barefoot>\n' : '') +
+      (follows[k] ? 'Outfit ' + (k + 1) + ': <same, or the full outfit of ' + names[k] + ' in the key moment as clothing tags, e.g. white nightgown, barefoot>\n' : '') +
       'Position ' + (k + 1) + ': <far left, left, center, right or far right>\n' +
       (light ? '' :
       'Doing ' + (k + 1) + ': <ONE short sentence without the name and without commas: what ' + names[k] + ' is doing ' +
@@ -1060,7 +1119,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   if (follow) {
     const changed: string[] = [];
     for (let k = 0; k < cast.length; k++) {
-      const now = outfits[k];
+      const now = follows[k] ? outfits[k] : '';
       if (!now || now.toLowerCase() === String(cast[k].m.outfit || '').toLowerCase()) continue;
       await api.v1.storage.set(sk(cast[k].i, 'outfit'), now);
       changed.push(names[k] + ' → ' + now);
@@ -1326,6 +1385,9 @@ function castParts(): any[] {
         { type: 'multilineTextInput', storageKey: sk(i, 'prompt') },
         label('Outfit'),
         { type: 'textInput', storageKey: sk(i, 'outfit') },
+        { type: 'row', content: [{ type: 'checkboxInput', storageKey: sk(i, 'olock') }, label('🔒 Lock this outfit (the AI never changes it)')] },
+        label('Outfit note for the AI (optional) – e.g. athletic, wears gym clothes outside'),
+        { type: 'textInput', storageKey: sk(i, 'onote') },
         { type: 'row', content: [{ type: 'checkboxInput', storageKey: sk(i, 'append') }, label('Let the AI fill Action and Interaction from the story')] },
         label('Character UC (optional)'),
         { type: 'textInput', storageKey: sk(i, 'uc') },
@@ -1549,9 +1611,19 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
   if ((await setting('il-outfitFollow')) !== false) {
     const worn: string[] = [];
     const slots = await slotCount();
-    for (let i = 0; i < slots; i++) { const m = await readSlot(i); if (m.name && m.outfit) worn.push('- ' + m.name + ': ' + m.outfit); }
+    for (let i = 0; i < slots; i++) {
+      const m = await readSlot(i);
+      if (m.name && m.outfit) worn.push('- ' + m.name + ': ' + m.outfit + ((await outfitRuleOf(m.name)).l ? ' (FIXED – always give exactly this)' : ''));
+    }
     if (worn.length) wearing = 'What they wore in the last picture:\n' + worn.join('\n') + '\n\n';
   }
+  // 👗 notes that say what a character wears in which situation
+  const habitMap = await outfitRuleMap();
+  const habitNames = [...lore.map((c) => c.name), ...given.map((g) => g.n), hero || ''].filter(Boolean);
+  const habits = habitNames.filter((nm, k) => habitNames.indexOf(nm) === k && habitMap[nm.toLowerCase()] && habitMap[nm.toLowerCase()].n && !habitMap[nm.toLowerCase()].l)
+    .slice(0, 12).map((nm) => '- ' + nm + ': ' + habitMap[nm.toLowerCase()].n);
+  if (habits.length) wearing += 'Outfit habits (what a character wears in which situation):\n' + habits.join('\n') + '\n\n';
+  const habitRule = habits.length ? ' When the situation matches a character\'s outfit habit (place, activity, weather, time of day), give the outfit the habit calls for.' : '';
   const head =
     guide +
     lq.intro +
@@ -1570,7 +1642,7 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
     'or are spoken to in the new text.\n' +
     'If the story is told in first or second person ("I" / "you"), the narrator counts only if they would be visible in the picture.\n' +
     'For each one, give the OUTFIT they are wearing right now as tags. If the passage does not say, use ' +
-    (wearing ? 'what they wore in the last picture (listed above), or else ' : '') + 'what they usually wear.\n' +
+    (/last picture/.test(wearing) ? 'what they wore in the last picture (listed above), or else ' : '') + 'what they usually wear.' + habitRule + '\n' +
     'A "New:" character ALWAYS gets a proper personal NAME (like "Bob") – never a role or a description (not "bartender", not ' +
     '"old man"). Use the name the story gives them. If the story never names them, invent a fitting first name that nobody else ' +
     'in the story or in the lists above has.\n';
@@ -1696,6 +1768,7 @@ async function updateLocation(location: string) {
 // Fills the "Who is in it" slots with the characters present in the scene (and the location).
 // Characters you picked yourself or pinned with "Keep" stay; automatic ones are replaced.
 async function detectCast(story: string, ready: DetectResult | null = null): Promise<CastMember[]> {
+  await syncOutfitRules();
   const max = await castMax();
   const lore = await listLoreCharacters();
   loreChars = lore;
@@ -1724,8 +1797,14 @@ async function detectCast(story: string, ready: DetectResult | null = null): Pro
   }
   // Kept characters with an empty Outfit field get the outfit found in the story (always, when outfits follow the story).
   const follow = (await setting('il-outfitFollow')) !== false && (await setting('il-engine')) !== 'none';
+  // 🔒 a locked outfit stays exactly as it was in the last picture
+  const lockedOutfit: { [name: string]: string } = {};
+  for (let i = 0; i < n; i++) {
+    const m = await readSlot(i);
+    if (m.name && m.outfit && (await outfitRuleOf(m.name)).l) lockedOutfit[m.name.toLowerCase()] = m.outfit;
+  }
   for (const m of kept) {
-    if (m.outfit && !follow) continue;
+    if (m.outfit && (!follow || lockedOutfit[m.name.toLowerCase()])) continue;
     const d = result.chars.find((x) => x.name.toLowerCase() === m.name.toLowerCase());
     if (d && d.outfit) m.outfit = d.outfit;
   }
@@ -1742,7 +1821,7 @@ async function detectCast(story: string, ready: DetectResult | null = null): Pro
       name: d.name,
       prompt,
       // the story's outfit wins when it differs from the usual one; otherwise the ⭐ default from the wardrobe
-      outfit: (follow && d.outfit && d.outfit.toLowerCase() !== (d.lore ? usualOutfit(d.lore) : '').toLowerCase() ? d.outfit : '') ||
+      outfit: lockedOutfit[d.name.toLowerCase()] || (follow && d.outfit && d.outfit.toLowerCase() !== (d.lore ? usualOutfit(d.lore) : '').toLowerCase() ? d.outfit : '') ||
         (await defaultOutfitFor(d.name)) || d.outfit || (d.lore ? usualOutfit(d.lore) : '') || '',
       action: '',
       extra: '',
@@ -1823,7 +1902,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.7.0';
+const SCRIPT_VERSION = '3.8.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2788,6 +2867,7 @@ async function toggleSceneLock() {
 }
 
 async function detectAndBuild(story: string) {
+  await syncOutfitRules(); // 👗 keep what was typed / ticked in the character cards before they are refilled
   if (await sceneLocked()) {
     await status('🔒 Scene locked – keeping the same location and characters.');
   } else if (await setting('il-autoCast')) {
