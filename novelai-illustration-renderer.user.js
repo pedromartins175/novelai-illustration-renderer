@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.23.0
+// @version      4.24.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -3463,6 +3463,254 @@
     base.focus();
   }
 
+  // ---------------------------------------------------------------
+  // 🎮 Export the scenes to RPG Maker (MZ, also MV): each scene's picture goes into img/pictures and the
+  // scenes become a common event made of normal commands (Show Picture, Show Text…), editable in the editor.
+  // Written straight into the project folder (Chrome / Edge), or as a zip to unpack into it.
+  // ---------------------------------------------------------------
+  const RPG_TAG = '[Story Illustrator]'; // first comment of every exported event; re-exports replace those events
+  function rpgWrap(text, perLine) {
+    // → windows of up to 4 lines; a new paragraph starts a new window
+    const windows = [];
+    for (const para of String(text || '').replace(/\r/g, '').split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean)) {
+      const lines = [];
+      let line = '';
+      for (const word of para.split(/\s+/)) {
+        if (line && (line + ' ' + word).length > perLine) { lines.push(line); line = word; } else line = line ? line + ' ' + word : word;
+      }
+      if (line) lines.push(line);
+      for (let i = 0; i < lines.length; i += 4) windows.push(lines.slice(i, i + 4));
+    }
+    return windows;
+  }
+  const rpgEsc = (t) => String(t).replace(/\\/g, '\\\\'); // "\" starts a control code in RPG Maker
+  const rpgCmd = (code, parameters) => ({ code, indent: 0, parameters });
+  // The commands of one scene. pic = { name, w, h } or null (the picture on screen stays).
+  function rpgSceneCommands(sc, n, pic, o) {
+    const out = [rpgCmd(108, ['Scene ' + n])];
+    if (pic) {
+      const fit = o.fill ? Math.max(o.W / pic.w, o.H / pic.h) : Math.min(o.W / pic.w, o.H / pic.h);
+      const scale = Math.round(fit * 100);
+      // picture 1, centre origin, in the middle of the screen
+      out.push(rpgCmd(231, [o.pictureId, pic.name, 1, 0, Math.round(o.W / 2), Math.round(o.H / 2), scale, scale, 255, 0]));
+    }
+    for (const lines of rpgWrap(sc.t, o.perLine)) {
+      out.push(rpgCmd(101, o.mz ? ['', 0, o.background, 2, ''] : ['', 0, o.background, 2]));
+      for (const l of lines) out.push(rpgCmd(401, [rpgEsc(l)]));
+    }
+    return out;
+  }
+  // Builds the new CommonEvents array and the list of picture files. scenes: [{ sc, n, blob, w, h }]
+  function rpgBuild(common, system, scenes, o) {
+    const adv = (system && system.advanced) || {};
+    const mz = !!(system && system.advanced);
+    const W = Number(adv.screenWidth) || 816, H = Number(adv.screenHeight) || 624;
+    const fontSize = Number(adv.fontSize) || (mz ? 26 : 28);
+    const opt = { ...o, mz, W, H, perLine: Math.max(20, Math.floor((W - 60) / (fontSize * 0.54))), pictureId: 1, background: o.dim ? 1 : 0 };
+    const base = String(o.name || 'Story').trim() || 'Story';
+    const slug = base.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'Story';
+    const files = [];
+    const events = []; // { name, list }
+    let all = [rpgCmd(108, [RPG_TAG + ' ' + base])];
+    for (const s of scenes) {
+      let pic = null;
+      if (s.blob) {
+        pic = { name: 'SI_' + slug + '_' + String(s.n).padStart(3, '0'), w: s.w, h: s.h };
+        files.push({ path: 'img/pictures/' + pic.name + '.png', blob: s.blob });
+      }
+      const cmds = rpgSceneCommands(s.sc, s.n, pic, opt);
+      if (o.perScene) {
+        events.push({ name: base + ' ' + String(s.n).padStart(3, '0'), list: [rpgCmd(108, [RPG_TAG + ' ' + base]), ...cmds, rpgCmd(0, [])] });
+      } else all = all.concat(cmds);
+    }
+    if (!o.perScene) {
+      if (o.eraseAtEnd) all.push(rpgCmd(235, [opt.pictureId]));
+      all.push(rpgCmd(0, []));
+      events.push({ name: base, list: all });
+    }
+    // Events exported before under the same name are replaced (they keep their number); new ones go to the end.
+    const list = Array.isArray(common) ? common.slice() : [null];
+    if (list[0] !== null) list.unshift(null);
+    const ours = (e) => e && e.list && e.list[0] && e.list[0].code === 108 && String(e.list[0].parameters[0]).startsWith(RPG_TAG);
+    const ids = [];
+    for (const ev of events) {
+      let id = list.findIndex((e, i) => i > 0 && ours(e) && e.name === ev.name);
+      if (id < 0) { id = list.length; list.push(null); }
+      list[id] = { id, list: ev.list, name: ev.name, switchId: 1, trigger: 0 };
+      ids.push(id);
+    }
+    return { common: list, files, ids, W, H, mz };
+  }
+  // RPG Maker's own layout: one event per line.
+  const rpgJson = (list) => '[\n' + list.map((e) => JSON.stringify(e)).join(',\n') + '\n]';
+  async function rpgScenes(from, to) {
+    const out = [];
+    const list = getScenes();
+    for (let i = from - 1; i < Math.min(to, list.length); i++) {
+      const sc = list[i];
+      const imgs = sc.imgs || [];
+      const id = imgs.length ? imgs[Math.min(sc.pick || 0, imgs.length - 1)] : null;
+      let blob = id ? await dbGet(id).catch(() => null) : null;
+      let w = 0, h = 0;
+      if (blob) {
+        try { const bmp = await createImageBitmap(blob); w = bmp.width; h = bmp.height; if (bmp.close) bmp.close(); } catch (e) { blob = null; }
+        if (blob && blob.type !== 'image/png') blob = null; // RPG Maker pictures are PNG files
+      }
+      out.push({ sc, n: i + 1, blob, w, h });
+    }
+    return out;
+  }
+  // ---- a small zip writer (no compression; PNG files are compressed already) ----
+  let crcTable = null;
+  function crc32(bytes) {
+    if (!crcTable) { crcTable = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; } }
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  async function makeZip(files) { // [{ path, blob | text }]
+    const enc = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    for (const f of files) {
+      const data = f.blob ? new Uint8Array(await f.blob.arrayBuffer()) : enc.encode(f.text);
+      const name = enc.encode(f.path);
+      const crc = crc32(data);
+      const head = new DataView(new ArrayBuffer(30));
+      head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true); head.setUint16(6, 0x0800, true); head.setUint16(8, 0, true);
+      head.setUint32(14, crc, true); head.setUint32(18, data.length, true); head.setUint32(22, data.length, true); head.setUint16(26, name.length, true);
+      const cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true); cen.setUint16(8, 0x0800, true);
+      cen.setUint32(16, crc, true); cen.setUint32(20, data.length, true); cen.setUint32(24, data.length, true); cen.setUint16(28, name.length, true);
+      cen.setUint32(42, offset, true);
+      parts.push(head.buffer, name, data);
+      central.push(cen.buffer, name);
+      offset += 30 + name.length + data.length;
+    }
+    const size = central.reduce((n, p) => n + (p.byteLength || p.length), 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, size, true); end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+  }
+  async function fsRead(dir, name) { const f = await (await dir.getFileHandle(name)).getFile(); return f.text(); }
+  async function fsWrite(dir, name, data) { const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(data); await w.close(); }
+
+  function openRpgExport() {
+    if (!lb) return;
+    const d = lb.doc;
+    const win = d.defaultView || window;
+    const total = getScenes().length;
+    const saved = GM_getValue('rpgOpts', null) || {};
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    h.textContent = '🎮 Export scenes to RPG Maker';
+    card.appendChild(h);
+    const hint = d.createElement('div');
+    hint.className = 'nai-il-cedit-hint';
+    hint.textContent = 'Makes a common event with normal commands (Show Picture, Show Text) that you can edit in RPG Maker, and saves each ' +
+      'scene\'s picture in img/pictures. Close the project in RPG Maker first – if it is open, saving there overwrites the export.';
+    card.appendChild(hint);
+    const field = (labelText, el) => { const l = d.createElement('label'); l.textContent = labelText; card.append(l, el); return el; };
+    const input = (type, value) => { const i = d.createElement('input'); i.type = type; i.value = value; return i; };
+    const fName = field('Event name', input('text', saved.name || 'Story'));
+    const range = d.createElement('div');
+    range.className = 'nai-il-wardrobe-row';
+    const fFrom = input('number', 1), fTo = input('number', total);
+    for (const f of [fFrom, fTo]) { f.min = 1; f.max = total; }
+    const dash = d.createElement('span');
+    dash.textContent = 'to';
+    range.append(fFrom, dash, fTo);
+    field('Scenes (of ' + total + ')', range);
+    const select = (value, options) => { const s = d.createElement('select'); for (const [v, t] of options) { const o = d.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); } s.value = value; return s; };
+    const fMode = field('Events', select(saved.perScene ? 'each' : 'one', [['one', 'One common event with all the scenes'], ['each', 'One common event per scene']]));
+    const fFit = field('Picture on the game screen', select(saved.fill ? 'fill' : 'fit', [['fit', 'Whole picture visible (bars at the sides for tall pictures)'], ['fill', 'Fill the screen (the picture is cropped)']]));
+    const fBg = field('Text window', select(saved.dim ? 'dim' : 'window', [['window', 'Normal window'], ['dim', 'Dimmed background (the picture shows through)']]));
+    const msg = d.createElement('div');
+    msg.className = 'nai-il-cedit-hint';
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const mk = (text, cls, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; if (cls) b.className = cls; b.addEventListener('click', (e) => { e.stopPropagation(); fn(b); }); row.appendChild(b); return b; };
+    const options = () => {
+      const o = { name: fName.value.trim() || 'Story', perScene: fMode.value === 'each', fill: fFit.value === 'fill', dim: fBg.value === 'dim', eraseAtEnd: true };
+      GM_setValue('rpgOpts', o);
+      const from = Math.max(1, Math.min(total, Math.floor(Number(fFrom.value)) || 1));
+      const to = Math.max(from, Math.min(total, Math.floor(Number(fTo.value)) || total));
+      return { o, from, to };
+    };
+    const summary = (r, n, pics) => 'Done: ' + (r.ids.length === 1 ? 'common event ' + String(r.ids[0]).padStart(4, '0') : r.ids.length + ' common events (' +
+      String(r.ids[0]).padStart(4, '0') + '–' + String(r.ids[r.ids.length - 1]).padStart(4, '0') + ')') + ', ' + n + ' scene' + (n > 1 ? 's' : '') + ', ' + pics + ' picture' + (pics === 1 ? '' : 's') + '.';
+    let busy = false;
+    const run = async (fn) => {
+      if (busy) return;
+      busy = true;
+      try { await fn(); } catch (e) { msg.textContent = e && e.name === 'AbortError' ? 'Cancelled.' : '⚠️ ' + (e && e.message ? e.message : e); }
+      busy = false;
+    };
+    const fFile = input('file', '');
+    fFile.accept = '.json,application/json';
+    fFile.multiple = true;
+    fFile.style.display = 'none';
+    card.appendChild(fFile);
+    mk('Cancel', '', () => closeCastEditor());
+    // B) works in every browser: pick CommonEvents.json, get a zip to unpack into the project folder
+    mk('⬇ Download as zip…', '', () => {
+      msg.textContent = 'Choose CommonEvents.json from your project\'s data folder (and System.json too, for the screen size).';
+      fFile.click();
+    });
+    fFile.addEventListener('change', () => run(async () => {
+      const picked = [...(fFile.files || [])];
+      fFile.value = '';
+      const ce = picked.find((f) => /^CommonEvents\.json$/i.test(f.name));
+      if (!ce) throw new Error('Choose the file CommonEvents.json from the project\'s data folder.');
+      const sys = picked.find((f) => /^System\.json$/i.test(f.name));
+      const common = JSON.parse(await ce.text());
+      if (!Array.isArray(common)) throw new Error('That CommonEvents.json could not be read.');
+      const { o, from, to } = options();
+      msg.textContent = 'Collecting the scenes…';
+      const scenes = await rpgScenes(from, to);
+      const r = rpgBuild(common, sys ? JSON.parse(await sys.text()) : null, scenes, o);
+      const zip = await makeZip([{ path: 'data/CommonEvents.json', text: rpgJson(r.common) }, ...r.files]);
+      const a = d.createElement('a');
+      a.href = URL.createObjectURL(zip);
+      a.download = 'rpgmaker-export-' + o.name.replace(/[^\p{L}\p{N}]+/gu, '_') + '.zip';
+      d.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      msg.textContent = summary(r, scenes.length, r.files.length) + ' Unpack the zip into your project folder (it replaces data/CommonEvents.json – keep a copy of the old one), then open the project.' +
+        (sys ? '' : ' System.json was not chosen, so the default 816×624 screen was assumed.');
+    }));
+    // A) Chrome / Edge: write straight into the project folder
+    const direct = mk('📁 Write into my project folder…', 'primary', () => run(async () => {
+      if (typeof win.showDirectoryPicker !== 'function') throw new Error('This browser cannot write into folders – use "Download as zip" instead.');
+      const root = await win.showDirectoryPicker({ mode: 'readwrite' });
+      let data;
+      try { data = await root.getDirectoryHandle('data'); await data.getFileHandle('CommonEvents.json'); }
+      catch (e) { throw new Error('That is not an RPG Maker project folder – choose the folder that holds the "data" and "img" folders (where game.rmmzproject is).'); }
+      const oldText = await fsRead(data, 'CommonEvents.json');
+      const common = JSON.parse(oldText);
+      if (!Array.isArray(common)) throw new Error('data/CommonEvents.json could not be read.');
+      let system = null;
+      try { system = JSON.parse(await fsRead(data, 'System.json')); } catch (e) { /* default screen size */ }
+      const { o, from, to } = options();
+      msg.textContent = 'Collecting the scenes…';
+      const scenes = await rpgScenes(from, to);
+      const r = rpgBuild(common, system, scenes, o);
+      await fsWrite(data, 'CommonEvents.backup-before-story-export.json', oldText); // the file as it was
+      const pics = await (await root.getDirectoryHandle('img', { create: true })).getDirectoryHandle('pictures', { create: true });
+      let k = 0;
+      for (const f of r.files) { msg.textContent = 'Saving pictures… ' + (++k) + ' / ' + r.files.length; await fsWrite(pics, f.path.split('/').pop(), f.blob); }
+      await fsWrite(data, 'CommonEvents.json', rpgJson(r.common));
+      msg.textContent = summary(r, scenes.length, r.files.length) + ' Open the project in RPG Maker → Database → Common Events → "' + o.name + '". ' +
+        'To play it, add a "Common Event" command to any event. The old file was kept as data/CommonEvents.backup-before-story-export.json.';
+    }));
+    if (typeof win.showDirectoryPicker !== 'function') { direct.disabled = true; direct.title = 'Needs Chrome or Edge'; }
+    card.append(msg, row);
+    showCard(card, { rpg: true });
+    fName.focus();
+  }
+
   // 📚 All scenes of this story: jump to one, replay from the start, remove one.
   function openScenesCard() {
     if (!lb) return;
@@ -3522,6 +3770,7 @@
       closeCastEditor();
       goScene(Math.min(lb.sceneIdx, getScenes().length - 1));
     }, lb.sceneIdx === null);
+    mk('🎮 Export to RPG Maker', '', () => openRpgExport(), !list.length);
     mk('⏮ Replay from the start', '', () => { closeCastEditor(); goScene(0); }, !list.length);
     mk('⏭ Live', '', () => { closeCastEditor(); goScene(null); });
     mk('Close', 'primary', () => closeCastEditor());
