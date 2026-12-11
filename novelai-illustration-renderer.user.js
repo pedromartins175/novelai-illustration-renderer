@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.26.3
+// @version      4.26.4
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4335,32 +4335,51 @@
       });
     });
   }
-  // The script's question line is watched directly, several times a second (not only when the page reports a change).
-  let aiEl = null;
-  let aiLast = '';
-  let aiWalkAt = 0;
+  // The script's question lines ("[[illustration-ai]] <id> <k>/<n> <piece>") are looked for directly, several times
+  // a second – not only when the page reports a change.
+  let aiEl = null; // one of the lines (shows that the script's lines are there)
+  const aiLive = { lines: 0, seenAt: '', seen: '' };
   function checkAi() {
-    if (aiEl && !aiEl.isConnected) aiEl = null;
-    if (!aiEl && Date.now() - aiWalkAt > 2000) {
-      aiWalkAt = Date.now();
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-        acceptNode: (n) => (n.nodeValue && n.nodeValue.includes(AI_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
-      });
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const el = n.parentElement;
-        if (!el || el.closest('.ProseMirror, [contenteditable="true"], textarea, input, .nai-il-lightbox, .nai-il-viewer')) continue;
-        if (el.textContent.trim().startsWith(AI_MARK)) { aiEl = el; break; }
-      }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => {
+        if (n.nodeType === 1) return n.matches(SKIP_SCAN) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+        return n.nodeValue && n.nodeValue.includes(AI_MARK) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    const groups = new Map(); // id -> { n, parts }
+    let lines = 0;
+    aiEl = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement;
+      if (!el) continue;
+      const text = el.textContent.trim();
+      if (!text.startsWith(AI_MARK)) continue;
+      el.style.display = 'none';
+      aiEl = el;
+      lines++;
+      const rest = text.slice(AI_MARK.length).trim();
+      if (!rest) continue; // empty between questions
+      const m = /^(\S+) (\d+)\/(\d+) (\S+)$/.exec(rest);
+      if (m) {
+        const g = groups.get(m[1]) || { n: Number(m[3]), parts: [] };
+        g.parts[Number(m[2]) - 1] = m[4];
+        groups.set(m[1], g);
+      } else if (rest.length >= 20) groups.set('one:' + rest.length, { n: 1, parts: [rest], whole: true }); // the older single-line form
     }
-    if (!aiEl) return;
-    aiEl.style.display = 'none';
-    const text = aiEl.textContent.trim();
-    if (!text.startsWith(AI_MARK)) { aiEl = null; return; }
-    const q = text.slice(AI_MARK.length).trim();
-    if (q.length < 20 || q === aiLast) return; // empty between questions
-    aiLast = q;
-    handleAiRequest(q);
+    aiLive.lines = lines;
+    for (const [id, g] of groups) {
+      const have = g.parts.filter(Boolean).length;
+      aiLive.seenAt = new Date().toLocaleTimeString();
+      aiLive.seen = have + ' of ' + g.n + ' pieces';
+      if (have < g.n) continue; // still arriving
+      const packed = g.whole ? g.parts[0] : 'b64:' + g.parts.join('');
+      if (aiSeenText.has(id + ':' + packed.length)) continue;
+      aiSeenText.add(id + ':' + packed.length);
+      if (aiSeenText.size > 50) aiSeenText.delete(aiSeenText.values().next().value);
+      handleAiRequest(packed);
+    }
   }
+  const aiSeenText = new Set();
   setInterval(checkAi, 300);
 
   async function handleAiRequest(json) {
@@ -4372,7 +4391,10 @@
         text = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
       }
       q = JSON.parse(text);
-    } catch (e) { console.warn('[Illustration Renderer] the script\'s AI question could not be read:', e.message); return; }
+    } catch (e) {
+      GM_setValue('aiDiag', { at: new Date().toLocaleTimeString(), steps: ['a question arrived but could not be read (' + String(json).length + ' characters): ' + e.message] });
+      return;
+    }
     if (!q || !q.id || !Array.isArray(q.messages) || aiSeen.has(q.id)) return;
     aiSeen.add(q.id);
     if (aiSeen.size > 50) aiSeen.delete(aiSeen.values().next().value);
@@ -4393,12 +4415,12 @@
     const d = GM_getValue('aiDiag', null);
     const ver = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '';
     checkAi();
-    alert(d ? 'Renderer ' + ver + ' – last direct AI question (' + d.at + '):\n\n' + d.steps.join('\n')
-      : 'Renderer ' + ver + ': no direct AI question has reached the renderer yet.\n\n' +
-        'Right now, in the 🎨 Illustration panel:\n' +
-        '- the script\'s question line: ' + (aiEl && aiEl.isConnected ? 'found' : 'NOT found (needs script 3.4.3 or newer, and the panel open)') + '\n' +
-        '- the script\'s character line: ' + (readCastData() ? 'found' : 'NOT found') + '\n' +
-        '- the 🧩 Cast edit box: ' + (findCastControls() ? 'found' : 'NOT found'));
+    const live = 'Right now, in the 🎨 Illustration panel:\n' +
+      '- the script\'s question lines: ' + (aiLive.lines ? aiLive.lines + ' found' : 'NOT found (needs script 3.4.4 or newer, and the panel open)') + '\n' +
+      '- question text seen in them: ' + (aiLive.seenAt ? 'yes, last at ' + aiLive.seenAt + ' (' + aiLive.seen + ')' : 'never') + '\n' +
+      '- the script\'s character line: ' + (readCastData() ? 'found' : 'NOT found') + '\n' +
+      '- the 🧩 Cast edit box: ' + (findCastControls() ? 'found' : 'NOT found');
+    alert('Renderer ' + ver + (d ? ' – last direct AI question (' + d.at + '):\n\n' + d.steps.join('\n') : ': no direct AI question has reached the renderer yet.') + '\n\n' + live);
   });
 
   const SKIP_SCAN = '.ProseMirror, [contenteditable="true"], .nai-il-viewer, .nai-il-lightbox, textarea, script, style';
@@ -4417,7 +4439,7 @@
       const el = n.parentElement;
       if (!el || el.closest('.ProseMirror, [contenteditable="true"], .nai-il-viewer, textarea, input')) continue;
       if (el.textContent.trim().startsWith(ERROR_MARK)) { el.style.display = 'none'; errorEl = el; continue; }
-      if (el.textContent.trim().startsWith(AI_MARK)) { el.style.display = 'none'; aiEl = el; checkAi(); continue; }
+      if (el.textContent.trim().startsWith(AI_MARK)) { el.style.display = 'none'; continue; } // read by checkAi()
       if (el.textContent.trim().startsWith(CAST_MARK)) { el.style.display = 'none'; castEl = el; continue; }
       if (el.textContent.trim().startsWith(VN_MARK)) { el.style.display = 'none'; vnEl = el; continue; }
       const match = LINE_RE.exec(el.textContent || '');

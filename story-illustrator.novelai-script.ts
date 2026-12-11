@@ -502,16 +502,24 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
 // confirms it, asks NovelAI's text model with the user's login and hands the answer back through the
 // 🧩 Cast edit box. Returns null when no renderer confirms (→ the script's own call is used instead).
 const AI_MARK = '[[illustration-ai]]';
-let aiLine = '';
+const AI_PARTS = 40;   // hidden lines in the panel
+const AI_CHUNK = 1200; // characters of the question per line (long single lines did not reach the page)
+let aiLines: string[] = [];
 let directDownUntil = 0;
 let directDownWhy = '';
 let directNote = '';
 let directWhy = ''; // which step of the direct call did not work // why the last direct call fell back to the script's own call
 const aiWaiting: { [id: string]: { ack: () => void; done: (t: string) => void; fail: (m: string) => void } } = {};
-async function showAiLine(text: string): Promise<string> { // returns '' or why it could not be shown
-  aiLine = text;
-  try { await api.v1.ui.updateParts([{ id: 'il-ai', text: text || AI_MARK } as any]); return ''; }
-  catch (e: any) { return String(e && e.message ? e.message : e).slice(0, 100) || 'unknown error'; }
+// Shows a question as lines "[[illustration-ai]] <id> <k>/<n> <piece>" ('' clears them). Returns '' or why it failed.
+async function showAiLine(id: string, packed: string): Promise<string> {
+  const n = Math.ceil(packed.length / AI_CHUNK);
+  if (n > AI_PARTS) return 'the question is too long (' + packed.length + ' characters)';
+  aiLines = [];
+  for (let k = 0; k < n; k++) aiLines.push(AI_MARK + ' ' + id + ' ' + (k + 1) + '/' + n + ' ' + packed.slice(k * AI_CHUNK, (k + 1) * AI_CHUNK));
+  try {
+    await api.v1.ui.updateParts(Array.from({ length: AI_PARTS }, (_, k) => ({ id: 'il-ai-' + k, text: aiLines[k] || AI_MARK })) as any);
+    return '';
+  } catch (e: any) { return String(e && e.message ? e.message : e).slice(0, 100) || 'unknown error'; }
 }
 function aiAnswer(a: any) {
   const w = a && aiWaiting[String(a.id)];
@@ -546,7 +554,8 @@ async function directGenerate(msgs: any[], params: any): Promise<string | null> 
   let finish: (v: { text?: string; error?: string }) => void = () => { /* set below */ };
   const result = new Promise<{ text?: string; error?: string }>((resolve) => { finish = resolve; });
   let onAck: () => void = () => { /* set below */ };
-  const ackP = new Promise<boolean>((resolve) => { onAck = () => resolve(true); setTimeout(() => resolve(false), 9000); });
+  const ackP = new Promise<boolean>((resolve) => { onAck = () => resolve(true); setTimeout(() => resolve(false), 10000); });
+  const soon = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3500));
   aiWaiting[id] = {
     ack: () => { acked = true; onAck(); },
     done: (t) => { acked = true; onAck(); finish({ text: t }); },
@@ -567,16 +576,20 @@ async function directGenerate(msgs: any[], params: any): Promise<string | null> 
     }
   })();
   try {
-    const shown = await showAiLine(AI_MARK + ' b64:' + toBase64(JSON.stringify({
+    const packed = toBase64(JSON.stringify({
       id,
       model: String((params && params.model) || 'glm-4-6'),
       max_tokens: Number(params && params.max_tokens) || 600,
       temperature: Number(params && params.temperature) || 0.4,
       messages: msgs.map((m) => ({ role: m.role, content: String(m.content) })),
-    })));
+    }));
+    const shown = await showAiLine(id, packed);
+    // not picked up quickly → draw the whole panel again (the way the picture requests reach the page)
+    if (!shown && !(await Promise.race([ackP, soon])) && !acked) { try { await renderPanel(); } catch (_) { /* keep waiting */ } }
     if (shown) { directWhy = directDownWhy = 'the question could not be put in the 🎨 Illustration panel (' + shown + ')'; directDownUntil = Date.now() + 60000; return null; }
     if (!(await ackP) && !acked) { // no renderer
-      directWhy = directDownWhy = 'the question was shown in the 🎨 Illustration panel, but the renderer did not pick it up within 9 seconds';
+      directWhy = directDownWhy = 'the question (' + packed.length + ' characters in ' + Math.ceil(packed.length / AI_CHUNK) +
+        ' lines) was put in the 🎨 Illustration panel, but the renderer did not pick it up within 10 seconds';
       directDownUntil = Date.now() + 60000;
       return null;
     }
@@ -587,7 +600,7 @@ async function directGenerate(msgs: any[], params: any): Promise<string | null> 
   } finally {
     watching = false;
     delete aiWaiting[id];
-    await showAiLine('');
+    await showAiLine('', '');
   }
 }
 
@@ -934,7 +947,8 @@ async function applyCastEdit() {
 async function castBridgeParts(): Promise<any[]> {
   return [
     { type: 'text', id: 'il-cast-data', text: await castLine(), noTemplate: true },
-    { type: 'text', id: 'il-ai', text: aiLine || AI_MARK, noTemplate: true }, // ⚡ questions for the renderer (always there, so it can watch it)
+    // ⚡ questions for the renderer, in small pieces (always there, so it can watch them)
+    ...Array.from({ length: AI_PARTS }, (_, k) => ({ type: 'text', id: 'il-ai-' + k, text: aiLines[k] || AI_MARK, noTemplate: true })),
     { type: 'text', text: '🧩 Cast edit', noTemplate: true },
     { type: 'multilineTextInput', storageKey: 'il-castIn' },
     { type: 'button', text: '🧩 Apply cast edit', callback: () => { applyCastEdit(); } },
@@ -1894,7 +1908,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.4.3';
+const SCRIPT_VERSION = '3.4.4';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
