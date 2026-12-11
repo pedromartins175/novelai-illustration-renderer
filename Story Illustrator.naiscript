@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797004205444
-version: 3.15.0
+updatedAt: 1797014030153
+version: 3.16.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -1964,7 +1964,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.15.0';
+const SCRIPT_VERSION = '3.16.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2648,21 +2648,26 @@ async function mapFromDescription(raw: any) {
   const desc = String((raw && raw.desc) || '').trim().slice(0, 1200);
   const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => String(x)).slice(0, 30) : [];
   if (!id || !desc) return;
+  // the map can be a region, a place or the inside of a building – it says which, and which kinds it can draw
+  const what = String((raw && raw.what) || 'place: its buildings and spots').replace(/[^\w ,:'-]/g, '').slice(0, 80);
+  const kindLines: string[] = Array.isArray(raw && raw.kinds) ? raw.kinds.map((x: any) => String(x).replace(/[^\w =\/,-]/g, '').slice(0, 50)).filter(Boolean).slice(0, 20) : [];
+  const kindKeys = kindLines.length ? kindLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean) : MAP_KIND_LIST;
   if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
   await status('🗺 Laying out the town from your description…');
   try {
     const response = await glmGenerate(
       [
-        { role: 'system', content: 'You lay out a place for the top-view map of a role-playing game. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'system', content: 'You lay out a place for the top-view map of a role-playing game (a region, a town or the rooms of a building). You answer with short lines in the exact format asked, nothing else.' },
         { role: 'user', content:
           'Description of the place:\n"""\n' + desc + '\n"""\n\n' +
           (have.length ? 'Already on the map (do NOT list these again): ' + have.join(', ') + '\n\n' : '') +
-          'List the buildings and spots of this place – every one the description names, and a few fitting ones if it names fewer than 4. ' +
+          'This is the map of a ' + what + '. List them – every one the description names, and a few fitting ones if it names fewer than 4. ' +
           'At most 10. One line each, in EXACTLY this format:\n' +
           'Place: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 10 words>\n\n' +
           'name: the name the description uses, or a short fitting one (e.g. Blacksmith, The Rusty Mug).\n' +
-          'kind: ONE of ' + MAP_KIND_LIST.join(', ') + ' (hall = a big building such as a temple, castle, guild; plaza = an open square with a well; ' +
-          'yard = training ground; water = lake, pond or river).\n' +
+          (kindLines.length ? 'kind: ONE of these words (the word before the = sign): ' + kindLines.join('; ') + '.\n'
+            : 'kind: ONE of ' + MAP_KIND_LIST.join(', ') + ' (hall = a big building such as a temple, castle, guild; plaza = an open square with a well; ' +
+              'yard = training ground; water = lake, pond or river).\n') +
           'column: 1 = far west, 3 = middle, 5 = far east. row: 1 = north, 4 = south. Follow where the description puts things ' +
           '(west, north, centre, next to…); spread the rest out. Never two places in the same column and row.\n' +
           'size: L for the biggest one or two, S for small ones, M otherwise.' },
@@ -2679,7 +2684,7 @@ async function mapFromDescription(raw: any) {
       const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
       const name = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
       if (!name || places.some((p) => p[0].toLowerCase() === name.toLowerCase()) || have.some((h) => h.toLowerCase() === name.toLowerCase())) continue;
-      const kind = MAP_KIND_LIST.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
+      const kind = kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
       const col = Math.max(1, Math.min(5, Math.round(Number((/\d/.exec(c[2] || '') || ['3'])[0])) || 3));
       const row = Math.max(1, Math.min(4, Math.round(Number((/\d/.exec(c[3] || '') || ['2'])[0])) || 2));
       const size = /^l/i.test(c[4] || '') ? 'L' : /^s/i.test(c[4] || '') ? 'S' : 'M';
