@@ -816,7 +816,7 @@ async function applyCastEdit() {
     if (req.lorepeople) {
       const id = String(req.lorepeople.id || '').replace(/[^\w-]/g, '').slice(0, 24);
       if (!id) return;
-      const people: { n: string; g: string }[] = [];
+      const people: { n: string; g: string; a?: string }[] = [];
       let more = 0;
       let size = 0;
       try {
@@ -828,8 +828,9 @@ async function applyCastEdit() {
           const t = ' ' + c.text.toLowerCase() + ' ';
           const f = (t.match(/\b(she|her|hers|herself|woman|girl|female|1girl)\b/g) || []).length;
           const m = (t.match(/\b(he|him|his|himself|man|boy|male|1boy)\b/g) || []).length;
-          people.push({ n, g: f > m ? 'f' : m > f ? 'm' : '' });
-          size += n.length + 18;
+          const a = spriteHints((c.appearance || '') + ' ' + (c.prose || '') + ' ' + c.text); // 🧍 for the little figure on the map
+          people.push(a ? { n, g: f > m ? 'f' : m > f ? 'm' : '', a } : { n, g: f > m ? 'f' : m > f ? 'm' : '' } as any);
+          size += n.length + 18 + (a ? a.length + 7 : 0);
         }
       } catch (_) { /* no lorebook */ }
       await showMapAnswer(id, { people, more });
@@ -1989,7 +1990,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.19.0';
+const SCRIPT_VERSION = '3.20.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2660,6 +2661,33 @@ const MAP_IDLE = '[[illustration-map]]';
 const MAP_PARTS = 4;
 const MAP_KIND_LIST = ['house', 'hall', 'smith', 'tavern', 'shop', 'market', 'yard', 'plaza', 'forest', 'water', 'farm', 'cave', 'camp', 'tower'];
 const mapLines: string[] = [];
+// 🧍 The few words of a character entry that the map needs to draw a small figure: hair, ears, skin, beard, age.
+const SPRITE_HAIR = 'dark brown|light brown|light blue|dark blue|black|brown|brunette|blonde|blond|golden|yellow|auburn|ginger|orange|copper|red|crimson|white|silver|grey|gray|blue|cyan|aqua|teal|turquoise|pink|purple|violet|lavender|green';
+function spriteHints(text: string): string {
+  const t = ' ' + String(text || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+  const out: string[] = [];
+  const m = new RegExp('\\b(' + SPRITE_HAIR + ')(?:[ -](?!eyes?\\b)[a-z]+){0,2}[ -]hair(?:ed)?\\b').exec(t)
+    || new RegExp('\\bhair (?:is|was|are|were|of|:|colou?r:?)\\s*(?:[a-z]+ ){0,2}?(' + SPRITE_HAIR + ')\\b').exec(t)
+    || /\b(blonde|brunette)\b/.exec(t);
+  if (m) out.push(m[1] + ' hair'); else if (/\bredhead\b/.test(t)) out.push('red hair');
+  if (/\b(bald|shaved head)\b/.test(t)) out.push('bald');
+  else if (/\b(twintails?|twin tails?|pigtails?)\b/.test(t)) out.push('twintails');
+  else if (/\b(ponytail|braid|braided)\b/.test(t)) out.push('ponytail');
+  else if (/\b(bob cut|bobbed hair|bob hair)\b/.test(t)) out.push('bob cut');
+  else if (/\blong(?:[ -][a-z]+){0,2}[ -]hair\b/.test(t)) out.push('long hair');
+  else if (/\b(short(?:[ -][a-z]+){0,2}[ -]hair|cropped hair|buzz cut)\b/.test(t)) out.push('short hair');
+  if (/\b(cat[ -]?(?:girl|boy|ears|woman|man|folk)|catgirl|nekomimi|feline)\b/.test(t)) out.push('cat ears');
+  else if (/\b(fox[ -]?(?:girl|boy|ears|woman|man)|kitsune)\b/.test(t)) out.push('fox ears');
+  else if (/\b((?:wolf|dog)[ -]?(?:girl|boy|ears|woman|man)|werewolf)\b/.test(t)) out.push('wolf ears');
+  else if (/\b(?:rabbit|bunny)[ -]?(?:girl|boy|ears)\b/.test(t)) out.push('rabbit ears');
+  else if (/\b(elf|elven|pointy ears|pointed ears)\b/.test(t)) out.push('elf');
+  if (/\b(dark[ -]skin(?:ned)?|brown skin|ebony skin)\b/.test(t)) out.push('dark skin');
+  else if (/\b(tan(?:ned)?[ -]skin(?:ned)?|tanned|olive skin)\b/.test(t)) out.push('tan skin');
+  else if (/\b(?:pale|fair)[ -]skin(?:ned)?\b/.test(t)) out.push('pale skin');
+  if (/\bbeard(?:ed)?\b/.test(t)) out.push('beard');
+  if (/\b(old (?:man|woman)|elderly|wrinkled|grandmother|grandfather)\b/.test(t)) out.push('elderly');
+  return out.join(', ');
+}
 async function showMapAnswer(id: string, data: any) {
   const json = JSON.stringify(data);
   const size = 900;

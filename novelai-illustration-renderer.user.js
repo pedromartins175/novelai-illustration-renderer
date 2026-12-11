@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.46.0
+// @version      4.47.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -755,15 +755,14 @@
     .nai-il-map-tile .nm{font:600 clamp(9px,1.9vmin,13px) sans-serif;line-height:1.15;max-width:100%;overflow:hidden;
       text-shadow:0 1px 2px rgba(0,0,0,.8);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
     .nai-il-map-tile .pin{position:absolute;top:1px;right:3px;font-size:12px}
-    .nai-il-map-player{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#3d7bff;border:2px solid #fff;
-      box-shadow:0 0 0 2px rgba(20,30,60,.55),0 3px 6px rgba(0,0,0,.55);z-index:6;pointer-events:none}
-    .nai-il-map-player::after{content:attr(data-name);position:absolute;left:50%;top:15px;transform:translateX(-50%);font:600 10px sans-serif;color:#fff;
-      background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
+    .nai-il-map-player,.nai-il-map-npc{position:absolute;width:4.4%;aspect-ratio:16/20;transform:translate(-50%,-90%);box-sizing:border-box}
+    .nai-il-map-player canvas,.nai-il-map-npc canvas,.nai-il-map-card canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;pointer-events:none}
+    .nai-il-map-player{z-index:6;pointer-events:none}
+    .nai-il-map-player::after{content:attr(data-name);position:absolute;left:50%;top:100%;transform:translateX(-50%);font:600 10px sans-serif;color:#fff;
+      background:rgba(30,60,150,.85);border-radius:5px;padding:0 4px;white-space:nowrap}
     .nai-il-map-player[data-name=""]::after{display:none}
-    .nai-il-map-npc{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--c,#8a5a3c);border:2px solid #ffe9a8;
-      box-shadow:0 0 0 2px rgba(20,30,60,.55),0 3px 6px rgba(0,0,0,.55);z-index:5;cursor:pointer;font:700 10px/18px sans-serif;color:#fff;text-align:center;
-      touch-action:none;user-select:none;box-sizing:border-box;line-height:14px}
-    .nai-il-map-npc::after{content:attr(data-name);position:absolute;left:50%;top:17px;transform:translateX(-50%);font:600 10px/1.3 sans-serif;color:#ffe9a8;
+    .nai-il-map-npc{z-index:5;cursor:pointer;touch-action:none;user-select:none}
+    .nai-il-map-npc::after{content:attr(data-name);position:absolute;left:50%;top:100%;transform:translateX(-50%);font:600 10px/1.3 sans-serif;color:#ffe9a8;
       background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
     .nai-il-map-npc.stroll{transition:left 1.5s linear,top 1.5s linear}
     .nai-il-map-npc.drag{transition:none}
@@ -774,11 +773,10 @@
     .nai-il-map-say{position:absolute;z-index:7;transform:translate(-50%,-150%);margin-top:-12px;background:#fff;color:#1b1d28;font:600 11px/1.3 sans-serif;
       padding:3px 8px;border-radius:10px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,.5);pointer-events:none}
     .nai-il-map-say::after{content:'';position:absolute;left:50%;top:100%;margin-left:-5px;border:5px solid transparent;border-top-color:#fff}
-    .nai-il-map-npc.lore{border-color:#8fe3ff;border-radius:5px}
     .nai-il-map-npc.lore::after{color:#8fe3ff}
-    .nai-il-map-npc.met{border-color:#fff}
     .nai-il-map-npc.met::after{color:#fff}
-    .nai-il-map-npc.near{outline:3px solid #7fd0ff;outline-offset:2px}
+    .nai-il-map-npc.near canvas{filter:drop-shadow(0 0 2px #7fd0ff) drop-shadow(0 0 3px #7fd0ff)}
+    .nai-il-map-card .face{float:left;width:40px;height:50px;margin:-2px 8px 0 -2px}
     .nai-il-map-card{position:absolute;z-index:8;background:rgba(14,17,27,.96);border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:7px 9px;
       font:13px sans-serif;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.6);max-width:min(330px,92%)}
     .nai-il-map-card span{color:#b9c0d4;font-size:12px}
@@ -4407,6 +4405,124 @@
     region: ['traveling merchant', 'ranger', 'pilgrim', 'hunter', 'courier', 'wandering knight', 'mapmaker', 'herb gatherer', 'caravan guard', 'traveling bard', 'prospector', 'shepherd'],
     inside: ['cook', 'housekeeper', 'guest', 'caretaker', 'visitor', 'guard', 'servant', 'old friend of the house', 'repair worker', 'messenger'],
   };
+  // 🧍 Little pixel people: everyone on the map (and you) is drawn as a small sprite. Hair, ears, skin and so on come from
+  // what is known about the character (Lorebook entry or the scene's appearance tags); the rest is made up from the name, always the same.
+  const MAP_HAIR_WORDS = [['dark brown', '#4a3020'], ['light brown', '#a8703a'], ['light blue', '#7fc4f0'], ['dark blue', '#2c4a9a'], ['black', '#2b2b33'], ['brown', '#7a4a2a'],
+    ['brunette', '#6a4028'], ['blonde', '#e8c95a'], ['blond', '#e8c95a'], ['golden', '#e8c95a'], ['yellow', '#e8c95a'], ['auburn', '#8b3a1a'], ['ginger', '#d2691e'], ['orange', '#e07b28'],
+    ['copper', '#b5612a'], ['red', '#c0392b'], ['crimson', '#b02a2a'], ['white', '#f2f2f2'], ['silver', '#c4c8d2'], ['grey', '#a9adb6'], ['gray', '#a9adb6'], ['blue', '#3f7fe0'],
+    ['cyan', '#5cc8d8'], ['aqua', '#5cc8d8'], ['teal', '#3aa6a0'], ['turquoise', '#3fc0b8'], ['pink', '#f08ab8'], ['purple', '#9a6bd6'], ['violet', '#9a6bd6'], ['lavender', '#b79ae8'], ['green', '#4caf50']];
+  const MAP_HAIR_RE = MAP_HAIR_WORDS.map((w) => w[0]).join('|');
+  function mapLookFromText(text) {
+    const t = ' ' + String(text || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+    const out = { hair: '', style: '', ears: '', skin: '', beard: false, old: false, g: '' };
+    const m = new RegExp('\\b(' + MAP_HAIR_RE + ')(?:[ -](?!eyes?\\b)[a-z]+){0,2}[ -]hair(?:ed)?\\b').exec(t)
+      || new RegExp('\\bhair (?:is|was|are|were|of|:|colou?r:?)\\s*(?:[a-z]+ ){0,2}?(' + MAP_HAIR_RE + ')\\b').exec(t)
+      || /\b(blonde|brunette)\b/.exec(t) || (/\bredhead\b/.test(t) ? [0, 'red'] : null);
+    if (m) out.hair = (MAP_HAIR_WORDS.find((w) => w[0] === m[1]) || [0, ''])[1];
+    if (/\b(bald|shaved head)\b/.test(t)) out.style = 'bald';
+    else if (/\b(twintails?|twin tails?|pigtails?)\b/.test(t)) out.style = 'twin';
+    else if (/\b(ponytail|braid|braided)\b/.test(t)) out.style = 'pony';
+    else if (/\b(bob cut|bobbed hair|bob hair)\b/.test(t)) out.style = 'bob';
+    else if (/\blong(?:[ -][a-z]+){0,2}[ -]hair\b/.test(t)) out.style = 'long';
+    else if (/\b(short(?:[ -][a-z]+){0,2}[ -]hair|cropped hair|buzz cut)\b/.test(t)) out.style = 'short';
+    if (/\b(cat[ -]?(?:girl|boy|ears|woman|man|folk)|catgirl|nekomimi|feline)\b/.test(t)) out.ears = 'cat';
+    else if (/\b(fox[ -]?(?:girl|boy|ears|woman|man)|kitsune)\b/.test(t)) out.ears = 'fox';
+    else if (/\b((?:wolf|dog)[ -]?(?:girl|boy|ears|woman|man)|werewolf)\b/.test(t)) out.ears = 'wolf';
+    else if (/\b(?:rabbit|bunny)[ -]?(?:girl|boy|ears)\b/.test(t)) out.ears = 'rabbit';
+    else if (/\b(elf|elven|pointy ears|pointed ears)\b/.test(t)) out.ears = 'elf';
+    if (/\b(dark[ -]skin(?:ned)?|brown skin|ebony skin)\b/.test(t)) out.skin = 'dark';
+    else if (/\b(tan(?:ned)?[ -]skin(?:ned)?|tanned|olive skin)\b/.test(t)) out.skin = 'tan';
+    else if (/\b(?:pale|fair)[ -]skin(?:ned)?\b/.test(t)) out.skin = 'pale';
+    out.beard = /\bbeard(?:ed)?\b/.test(t);
+    out.old = /\b(old (?:man|woman)|elderly|wrinkled|grandmother|grandfather)\b/.test(t);
+    out.g = /\b(1girl|girl|woman|female)\b/.test(t) ? 'f' : /\b(1boy|boy|man|male)\b/.test(t) ? 'm' : '';
+    return out;
+  }
+  function mapSpriteLook(name, g, job, hint, color, hero) {
+    let h = 2166136261;
+    for (const ch of String(name || 'someone')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+    const rnd = () => { h += 0x6D2B79F5; let t = h; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    const t = mapLookFromText(hint);
+    const j = String(job || '').toLowerCase();
+    const sex = g || t.g || (rnd() < 0.5 ? 'f' : 'm');
+    const r = { skin: pick(['#f6d3b3', '#f6d3b3', '#eec39a', '#eec39a', '#d9a577', '#b97f55']), hair: pick(['#2b2b33', '#4a3020', '#7a4a2a', '#7a4a2a', '#e8c95a', '#c0392b', '#d2691e', '#a8703a']),
+      style: sex === 'f' ? pick(['long', 'long', 'pony', 'bob', 'twin']) : pick(['short', 'short', 'short', 'bob']), pants: pick(['#3b4a6b', '#4a3b2a', '#2f3a2f', '#5a5a66', '#6b2f3a']),
+      dress: sex === 'f' && rnd() < 0.55, beard: sex === 'm' && rnd() < 0.18, shirt: color || pick(MAP_COLORS), ears: t.ears, hat: '', hero: !!hero };
+    if (/\bold\b/.test(j) || t.old) { r.hair = '#c4c8d2'; if (sex === 'm') r.beard = true; }
+    if (t.skin) r.skin = { dark: '#8a5a3a', tan: '#d2a074', pale: '#fbe3cf' }[t.skin];
+    if (t.hair) r.hair = t.hair;
+    if (t.style) r.style = t.style;
+    if (hint) r.beard = t.beard; // known people only have a beard when it is said
+    if (/guard|knight/.test(j)) { r.hat = 'helmet'; r.dress = false; }
+    else if (/police/.test(j)) { r.hat = 'cap'; r.shirt = '#26335c'; r.pants = '#1f2847'; r.dress = false; }
+    else if (/farmer|shepherd|fisher|herb gatherer/.test(j)) r.hat = 'straw';
+    else if (/baker|cook\b/.test(j)) { r.hat = 'chef'; r.shirt = '#f4f1ea'; }
+    else if (/monk/.test(j)) { r.style = 'bald'; r.shirt = '#d9822b'; r.dress = true; r.beard = false; }
+    else if (/shrine/.test(j)) { r.shirt = '#f4f1ea'; r.pants = '#c0392b'; r.dress = false; }
+    else if (/lifeguard/.test(j)) r.shirt = '#d0352b';
+    return r;
+  }
+  // dir: down (facing you) · up (seen from behind) · left · right — frame: 0 standing, 1 and 2 walking
+  function mapSpriteDraw(cv, L, dir, frame) {
+    const g = cv.getContext('2d');
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, 16, 20);
+    const px = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w || 1, h || 1); };
+    const back = dir === 'up', sx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+    const hair = L.hair, hairL = shadeHex(hair, 0.28), shirtD = shadeHex(L.shirt, -0.28);
+    const furry = L.ears === 'cat' || L.ears === 'fox' || L.ears === 'wolf';
+    if (furry) { const tx = sx < 0 ? 3 : 12, o = sx < 0 ? -1 : 1; px(hair, tx, 15); px(hair, tx + o, 13, 1, 2); px(L.ears === 'fox' ? '#ffffff' : hair, tx + o, 12); }
+    const lf = frame === 1 ? 1 : 0, rf = frame === 2 ? 1 : 0; // the lifted foot
+    const leg = L.dress ? L.skin : L.pants;
+    px(leg, 5, 16, 2, 2 - lf); px(leg, 9, 16, 2, 2 - rf);
+    px('#3a2a20', 5, 18 - lf, 2, 1); px('#3a2a20', 9, 18 - rf, 2, 1);
+    px(L.shirt, 5, 11, 6, 5);
+    if (L.dress) { px(L.shirt, 4, 14, 8, 3); px(shirtD, 4, 16, 8, 1); } else px(shirtD, 5, 15, 6, 1);
+    px(L.shirt, 4, 11, 1, 3 - rf); px(L.skin, 4, 14 - rf, 1, 1); px(L.shirt, 11, 11, 1, 3 - lf); px(L.skin, 11, 14 - lf, 1, 1); // arms swing with the steps
+    px(L.skin, 4, 5, 8, 6);
+    g.clearRect(4, 10, 1, 1); g.clearRect(11, 10, 1, 1);
+    if (!back) {
+      px('#22222a', 6 + sx, 7, 1, 2); px('#22222a', 9 + sx, 7, 1, 2);
+      if (L.beard) px(hair, 5, 9, 6, 2);
+    }
+    if (L.style !== 'bald') {
+      px(hair, 5, 2, 6, 1); px(hair, 4, 3, 8, 2); px(hairL, 6, 3, 3, 1);
+      if (back) px(hair, 4, 5, 8, L.style === 'short' ? 4 : 5);
+      else { px(hair, 4, 5, 8, 1); px(hair, 4, 6, 1, 1); px(hair, 11, 6, 1, 1); if (sx) px(hair, sx < 0 ? 10 : 4, 6, 2, 2); }
+      if (L.style === 'long') { px(hair, 3, 4, 1, 9); px(hair, 12, 4, 1, 9); if (back) px(hair, 4, 9, 8, 4); else { px(hair, 4, 6, 1, 4); px(hair, 11, 6, 1, 4); } }
+      else if (L.style === 'bob') { px(hair, 3, 4, 1, 6); px(hair, 12, 4, 1, 6); if (back) px(hair, 4, 9, 8, 2); }
+      else if (L.style === 'twin') { px(hair, 2, 5, 2, 7); px(hair, 12, 5, 2, 7); }
+      else if (L.style === 'pony') { if (back) px(hair, 7, 9, 2, 5); else { const o = sx < 0 ? -1 : 1, bx = sx < 0 ? 2 : 12; px(hair, bx, 4, 2, 2); px(hair, bx + (o > 0 ? 1 : 0), 6, 1, 4); } }
+    }
+    if (L.ears === 'cat') { px(hair, 4, 1, 1, 2); px(hair, 5, 2); px(hair, 11, 1, 1, 2); px(hair, 10, 2); if (!back) { px('#f7a8b8', 4, 2); px('#f7a8b8', 11, 2); } }
+    else if (L.ears === 'fox' || L.ears === 'wolf') { px(hair, 4, 0, 1, 3); px(hair, 5, 1, 1, 2); px(hair, 3, 1, 1, 2); px(hair, 11, 0, 1, 3); px(hair, 10, 1, 1, 2); px(hair, 12, 1, 1, 2); if (L.ears === 'fox') { px('#ffffff', 4, 0); px('#ffffff', 11, 0); } }
+    else if (L.ears === 'rabbit') { px(hair, 5, 0, 1, 3); px(hair, 10, 0, 1, 3); if (!back) { px('#f7a8b8', 5, 1); px('#f7a8b8', 10, 1); } }
+    else if (L.ears === 'elf') { px(L.skin, 3, 7); px(L.skin, 2, 6); px(L.skin, 12, 7); px(L.skin, 13, 6); }
+    if (L.hat === 'straw') { px('#d9b55a', 2, 4, 12, 1); px('#e6c877', 5, 2, 6, 2); px('#b8923a', 5, 3, 6, 1); }
+    else if (L.hat === 'helmet') { px('#9aa3ad', 4, 2, 8, 3); px('#c9d0d8', 5, 2, 3, 1); px('#6f7780', 4, 5, 8, 1); }
+    else if (L.hat === 'cap') { px('#26335c', 4, 2, 8, 3); if (!back) { px('#1a2342', 4, 5, 8, 1); px('#e8c860', 7, 3, 2, 1); } }
+    else if (L.hat === 'chef') { px('#fafafa', 5, 0, 6, 3); px('#fafafa', 4, 3, 8, 2); px('#d4d4d4', 4, 4, 8, 1); }
+    // a dark line around the figure, so it reads on grass, stone and sand alike
+    const im = g.getImageData(0, 0, 16, 20), a = im.data, edge = [];
+    const solid = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 20 && a[(y * 16 + x) * 4 + 3] > 0;
+    for (let y = 0; y < 20; y++) for (let x = 0; x < 16; x++) if (!solid(x, y) && (solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1))) edge.push(x, y);
+    for (let k = 0; k < edge.length; k += 2) px('#1c1a22', edge[k], edge[k + 1]);
+    g.globalCompositeOperation = 'destination-over';
+    px(L.hero ? 'rgba(61,123,255,.95)' : 'rgba(0,0,0,.38)', 3, 18, 10, 2); // the ground under the feet: blue is you
+    g.globalCompositeOperation = 'source-over';
+  }
+  const mapLooksKnown = () => { const v = GM_getValue('mapLoreLooks', null); return v && typeof v === 'object' ? v : {}; };
+  // What is known about how a named character looks: the Lorebook (read by 📚 Cast), else the appearance tags of the current scene.
+  function mapHintFor(name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return { a: '', g: '' };
+    const known = mapLooksKnown()[key];
+    if (known && known.a) return { a: String(known.a), g: known.g || '' };
+    const cd = readCastData() || (lb && lb.castData) || null;
+    const c = cd && (cd.c || []).find((x) => x && String(x.n || '').trim().toLowerCase() === key);
+    return { a: c && c.l ? String(c.l) : '', g: (known && known.g) || '' };
+  }
   const MAP_PEOPLE_MAX = 12;
   // ✨ The living map reads the hour and the weather from the latest text of the story.
   const MAP_TIME_WORDS = {
@@ -6009,6 +6125,11 @@
       if (at.y > 55) card.style.bottom = (100 - at.y + 4) + '%'; else card.style.top = (at.y + 5) + '%';
       for (const ev of ['click', 'pointerdown', 'pointerup']) card.addEventListener(ev, (e) => e.stopPropagation());
       const nm = d.createElement('div');
+      const face = d.createElement('div');
+      face.className = 'face';
+      face.appendChild(spriteCanvas());
+      mapSpriteDraw(face.firstChild, lookOf(q), 'down', 0);
+      card.appendChild(face);
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
       nm.lastChild.textContent = '· ' + (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : '');
@@ -6083,6 +6204,10 @@
         if (!mapUi || mapUi.el !== el) return;
         if (!ans) { say('The NovelAI script did not answer – update it to 3.19.0 or newer and keep its 🎨 Illustration panel open.'); return; }
         GM_setValue('mapLoreNames', ans.people.map((x) => x.n));
+        const looks = {};
+        for (const x of ans.people) if (x && x.n) looks[x.n.trim().toLowerCase()] = { a: String(x.a || ''), g: x.g || '' };
+        GM_setValue('mapLoreLooks', looks);
+        draw(); // everyone already on the map (and you) now looks like their entry says
         const cd = readCastData() || (lb && lb.castData) || null;
         const hero = String((cd && cd.hero) || '').trim().toLowerCase();
         const all = ans.people.filter((x) => x && x.n && x.n.trim().toLowerCase() !== hero); // the protagonist is the blue dot
@@ -6187,6 +6312,9 @@
         if (!b || b.classList.contains('drag')) continue;
         const x = Math.max(3, Math.min(97, q.x + (Math.random() * 2 - 1) * 4.5)), y = Math.max(4, Math.min(96, q.y + (Math.random() * 2 - 1) * 4.5));
         if (tiles.some((t) => { const r = rectOf(t); return x > r.x - 1 && x < r.x + r.w + 1 && y > r.y - 1 && y < r.y + r.h + 2; })) continue;
+        const from = wander.get(q.id) || q;
+        b._dir = facing(x - from.x, y - from.y);
+        b._walkUntil = Date.now() + 1500;
         wander.set(q.id, { x, y });
         b.classList.add('stroll');
         b.style.left = x + '%';
@@ -6211,6 +6339,33 @@
       board.appendChild(mine);
       view0.setTimeout(() => { mine.remove(); if (bubble === mine) bubble = null; }, 2600);
     };
+    // 🧍 sprites
+    const spriteCanvas = () => { const c = d.createElement('canvas'); c.width = 16; c.height = 20; return c; };
+    const lookOf = (q) => { const hint = q.lore ? mapHintFor(q.n) : { a: '', g: '' }; return mapSpriteLook(q.n, q.g || hint.g, q.lore ? '' : q.job, hint.a, q.c, false); };
+    const heroLook = () => {
+      const cd = readCastData() || (lb && lb.castData) || null;
+      const name = (cd && cd.hero) || '';
+      const hint = mapHintFor(name);
+      const look = mapSpriteLook(name || 'you', hint.g, '', hint.a, '#f1ead8', true);
+      look.pants = '#2f4a8a';
+      return look;
+    };
+    const facing = (dx, dy) => (Math.abs(dx) > Math.abs(dy) * 1.2 ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down');
+    const spriteTick = () => {
+      if (!mapUi || mapUi.el !== el) return;
+      const now = Date.now(), ph = 1 + (Math.floor(now / 170) % 2);
+      for (const b of board.querySelectorAll('.nai-il-map-npc')) {
+        const going = b._walkUntil > now;
+        let dir = going ? b._dir : 'down';
+        if (!going && nearNpc && nearNpc.id === b.dataset.id) dir = facing(pos.x - parseFloat(b.style.left), pos.y - parseFloat(b.style.top)); // turns to you
+        const key = dir + (going ? ph : 0);
+        if (b._drawn !== key && b._look && b.firstChild) { b._drawn = key; mapSpriteDraw(b.firstChild, b._look, dir, going ? ph : 0); }
+      }
+      const going = now - (player._walkAt || 0) < 150;
+      const key = (player._dir || 'down') + (going ? ph : 0);
+      if (player._drawn !== key && player._look) { player._drawn = key; mapSpriteDraw(player.firstChild, player._look, player._dir || 'down', going ? ph : 0); }
+    };
+    const spriteTimer = view0.setInterval(spriteTick, 85);
     const drawPeople = () => {
       nearNpc = null;
       closeCard();
@@ -6219,10 +6374,12 @@
         b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '');
         b.dataset.id = q.id;
         b.dataset.name = q.n;
-        b.style.setProperty('--c', q.c || MAP_COLORS[0]);
         b.style.left = q.x + '%';
         b.style.top = q.y + '%';
-        b.textContent = q.n.slice(0, 1);
+        b.appendChild(spriteCanvas());
+        b._look = lookOf(q);
+        b._walkUntil = 0;
+        b._dir = 'down';
         b.title = q.n + ' – ' + (q.lore ? 'from the Lorebook' : q.job) + '\nClick to talk or look · drag to move';
         let start = null;
         b.addEventListener('click', (e) => e.stopPropagation());
@@ -6375,6 +6532,7 @@
     // next to a place, E goes to that place – the same as clicking the place.
     const player = d.createElement('div');
     player.className = 'nai-il-map-player';
+    player.appendChild(spriteCanvas());
     const enter = d.createElement('button');
     enter.type = 'button';
     enter.className = 'nai-il-map-enter';
@@ -6400,6 +6558,9 @@
       const cd = readCastData() || (lb && lb.castData) || null;
       player.title = ((cd && cd.hero) || 'You') + ' – arrow keys walk, E goes to the place next to you';
       player.dataset.name = (cd && cd.hero) || '';
+      player._look = heroLook();
+      player._drawn = '';
+      spriteTick();
     };
     const findNear = () => {
       let best = null, bestD = 4.2; // how close counts as "next to it"
@@ -6434,6 +6595,8 @@
       const len = Math.hypot(dx, dy) || 1;
       pos.x = Math.max(1.5, Math.min(98.5, pos.x + (dx / len) * sp));
       pos.y = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
+      player._dir = facing(dx, dy);
+      player._walkAt = Date.now();
       player.style.left = pos.x + '%';
       player.style.top = pos.y + '%';
       if (alive && !skyTimer && (mood.time === 'night' || mood.time === 'dusk')) paintSky(); // your lantern comes along
@@ -6485,7 +6648,7 @@
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
     mapUi = { el, doc: d, onKey, win, watch: null, slot: mapNow(), shownMap: mapMeta().id,
-      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
+      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
     // the window was closed by hand, or another story was opened
     mapUi.watch = setInterval(() => {
       if (!mapUi) return;
