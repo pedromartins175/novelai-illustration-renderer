@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.45.0
+// @version      4.46.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -765,6 +765,15 @@
       touch-action:none;user-select:none;box-sizing:border-box;line-height:14px}
     .nai-il-map-npc::after{content:attr(data-name);position:absolute;left:50%;top:17px;transform:translateX(-50%);font:600 10px/1.3 sans-serif;color:#ffe9a8;
       background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
+    .nai-il-map-npc.stroll{transition:left 1.5s linear,top 1.5s linear}
+    .nai-il-map-npc.drag{transition:none}
+    .nai-il-map-sky{position:absolute;inset:0;width:100%;height:100%;z-index:4;pointer-events:none}
+    .nai-il-map-mood{position:absolute;right:6px;top:6px;z-index:7;font:600 11px sans-serif!important;padding:3px 8px!important;border-radius:10px!important;
+      background:rgba(12,14,24,.72)!important;border:1px solid rgba(255,255,255,.3)!important;color:#fff!important;cursor:pointer}
+    .nai-il-map-mood:empty{display:none}
+    .nai-il-map-say{position:absolute;z-index:7;transform:translate(-50%,-150%);margin-top:-12px;background:#fff;color:#1b1d28;font:600 11px/1.3 sans-serif;
+      padding:3px 8px;border-radius:10px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,.5);pointer-events:none}
+    .nai-il-map-say::after{content:'';position:absolute;left:50%;top:100%;margin-left:-5px;border:5px solid transparent;border-top-color:#fff}
     .nai-il-map-npc.lore{border-color:#8fe3ff;border-radius:5px}
     .nai-il-map-npc.lore::after{color:#8fe3ff}
     .nai-il-map-npc.met{border-color:#fff}
@@ -4399,6 +4408,46 @@
     inside: ['cook', 'housekeeper', 'guest', 'caretaker', 'visitor', 'guard', 'servant', 'old friend of the house', 'repair worker', 'messenger'],
   };
   const MAP_PEOPLE_MAX = 12;
+  // ✨ The living map reads the hour and the weather from the latest text of the story.
+  const MAP_TIME_WORDS = {
+    night: /\b(night|tonight|midnight|moonlight|moonlit|the moon|starry|starlight|after dark|pitch[- ]dark)\b/g,
+    dusk: /\b(dusk|sunset|twilight|evening|nightfall|sun (?:was |is )?setting)\b/g,
+    dawn: /\b(dawn|sunrise|daybreak|first light|early morning)\b/g,
+    day: /\b(noon|midday|morning|afternoon|sunlight|sunny|daylight|broad day|the sun (?:was |is )?(?:high|shining|bright))\b/g,
+  };
+  const MAP_SKY_WORDS = {
+    rain: /\b(rain|rains|raining|rained|rainy|drizzle|drizzling|downpour|pouring)\b/g,
+    storm: /\b(storm|thunder|thunderstorm|lightning)\b/g,
+    snow: /\b(snow|snowing|snowed|snowy|snowfall|snowflakes?|blizzard)\b/g,
+    fog: /\b(fog|foggy|mist|misty)\b/g,
+    clear: /\b(clear sk(?:y|ies)|cloudless|sunshine|sunny|stopped raining|stopped snowing|the (?:rain|snow|storm|fog|mist) (?:had |has |finally |just |slowly )*(?:stopped|passed|ended|let up|lifted|cleared))\b/g,
+  };
+  function mapMoodFromStory() {
+    const t = String(storyText() || '').slice(-2500).toLowerCase();
+    const latest = (words, fallback) => {
+      let best = fallback, bestAt = -1;
+      for (const k of Object.keys(words)) {
+        const re = words[k];
+        re.lastIndex = 0;
+        let m, at = -1;
+        while ((m = re.exec(t))) at = m.index + m[0].length; // where the mention ends, so "the rain stopped" comes after "rain"
+        if (at >= 0 && at >= bestAt) { bestAt = at; best = k; } // the one mentioned last counts ("clear" is checked last and wins a tie)
+      }
+      return best;
+    };
+    return { time: latest(MAP_TIME_WORDS, 'day'), sky: latest(MAP_SKY_WORDS, 'clear') };
+  }
+  const MAP_MOOD_LABEL = { night: '🌙 Night', dusk: '🌇 Evening', dawn: '🌅 Dawn', day: '☀️ Day', rain: '🌧 Rain', storm: '⛈ Storm', snow: '🌨 Snow', fog: '🌫 Fog', clear: '' };
+  const MAP_HELLO = {
+    met: ['Good to see you again!', 'Back already?', 'Oh, it\'s you!', 'Hello again!'],
+    lore: ['There you are.', 'Hey!', 'I was hoping to see you.', '…'],
+    fresh: ['Hello there!', 'Oh! A new face.', 'Need something?', 'Good day to you.', 'Hm? Yes?'],
+    night: ['Out so late?', 'Careful in the dark.', 'Can\'t sleep either?'],
+    dusk: ['Getting late, isn\'t it?', 'Lovely evening.'],
+    dawn: ['Up early, I see.', 'Morning!'],
+    rain: ['Awful weather…', 'You\'re soaked!'], storm: ['We should get inside!', 'Did you hear that thunder?'],
+    snow: ['Cold enough for you?', 'Watch the ice.'], fog: ['Can barely see a thing…'],
+  };
   const mapNameSet = (theme) => (/japan/.test(theme) ? 'japan' : /^(city|shopping|beach|in_modern)$/.test(theme) ? 'modern' : 'fantasy');
   const mapJobSet = (theme, level) => (level === 'region' ? 'region' : level === 'inside' ? 'inside' : MAP_JOBS[theme] ? theme : 'village');
   const mapPeople = () => { const rec = mapRec(mapStore()); return rec && Array.isArray(rec.people) ? rec.people : []; };
@@ -5944,7 +5993,7 @@
       const list = mapPeople();
       const mine = list.find((x) => x.id === q.id);
       if (mine) { mine.met = 1; savePeople(list); }
-      pos.x = Math.max(1.5, Math.min(98.5, q.x + 2.6)); pos.y = q.y; pos.map = mapMeta().id; walkTo = null; savePlayer();
+      { const at = wander.get(q.id) || q; pos.x = Math.max(1.5, Math.min(98.5, at.x + 2.6)); pos.y = at.y; pos.map = mapMeta().id; walkTo = null; savePlayer(); }
       const msg = (what === 'look' ? '👀 Looking at ' : '💬 Talking to ') + q.n + '…';
       if (mapUi && mapUi.win) { say(msg); draw(); return; }
       closeMap();
@@ -5955,8 +6004,9 @@
       closeCard();
       card = d.createElement('div');
       card.className = 'nai-il-map-card';
-      card.style.left = Math.max(2, Math.min(60, q.x - 14)) + '%';
-      if (q.y > 55) card.style.bottom = (100 - q.y + 4) + '%'; else card.style.top = (q.y + 5) + '%';
+      const at = wander.get(q.id) || q;
+      card.style.left = Math.max(2, Math.min(60, at.x - 14)) + '%';
+      if (at.y > 55) card.style.bottom = (100 - at.y + 4) + '%'; else card.style.top = (at.y + 5) + '%';
       for (const ev of ['click', 'pointerdown', 'pointerup']) card.addEventListener(ev, (e) => e.stopPropagation());
       const nm = d.createElement('div');
       nm.innerHTML = '<b></b> <span></span>';
@@ -6064,6 +6114,103 @@
         say('📚 ' + all.length + ' character' + (all.length === 1 ? '' : 's') + ' in the Lorebook. Drag them where they belong; click one on the map to talk.');
       });
     };
+    // ✨ The living map: the hour and the weather of the story show on the map, people stroll about and greet you.
+    let alive = GM_getValue('mapAlive', true) !== false;
+    let mood = mapMoodFromStory();
+    const wander = new Map(); // where each person stands right now (they stroll around their spot)
+    const sky = d.createElement('canvas');
+    sky.className = 'nai-il-map-sky';
+    sky.width = 240; sky.height = 200;
+    const sctx = sky.getContext('2d');
+    const badge = d.createElement('button');
+    badge.type = 'button';
+    badge.className = 'nai-il-map-mood';
+    for (const ev of ['pointerdown', 'pointerup']) badge.addEventListener(ev, (e) => e.stopPropagation());
+    const drops = [];
+    let skyTimer = null;
+    let flash = 0;
+    const falling = () => alive && mapMeta().level !== 'inside' && /^(rain|storm|snow)$/.test(mood.sky);
+    const paintSky = () => {
+      sctx.globalCompositeOperation = 'source-over';
+      sctx.clearRect(0, 0, 240, 200);
+      if (!alive) return;
+      const inside = mapMeta().level === 'inside';
+      const fill = (c) => { if (c) { sctx.fillStyle = c; sctx.fillRect(0, 0, 240, 200); } };
+      fill({ night: 'rgba(8,12,48,.64)', dusk: 'rgba(120,50,20,.30)', dawn: 'rgba(255,150,120,.16)', day: '' }[mood.time]);
+      if (!inside) fill({ rain: 'rgba(40,50,70,.26)', storm: 'rgba(25,30,50,.40)', fog: 'rgba(214,219,228,.42)', snow: 'rgba(220,230,245,.16)', clear: '' }[mood.sky]);
+      if (mood.time === 'night' || mood.time === 'dusk') { // 🏮 lantern light at every door and around you
+        sctx.globalCompositeOperation = 'destination-out';
+        const light = (x, y, r, a) => { const g = sctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, 'rgba(0,0,0,' + a + ')'); g.addColorStop(1, 'rgba(0,0,0,0)'); sctx.fillStyle = g; sctx.beginPath(); sctx.arc(x, y, r, 0, 7); sctx.fill(); };
+        for (const t of shown || []) { const at = doorOf(t); light(at.x * 2.4, at.y * 2 - 4, 24, 0.7); }
+        light(pos.x * 2.4, pos.y * 2, 30, 0.85);
+        sctx.globalCompositeOperation = 'source-over';
+      }
+      if (falling()) {
+        const snow = mood.sky === 'snow';
+        const want = snow ? 60 : mood.sky === 'storm' ? 110 : 80;
+        while (drops.length < want) drops.push({ x: Math.random() * 260 - 10, y: Math.random() * 200, v: snow ? 0.5 + Math.random() * 0.8 : 5 + Math.random() * 3, w: Math.random() * 6 });
+        drops.length = want;
+        sctx.strokeStyle = 'rgba(200,218,255,.6)'; sctx.fillStyle = 'rgba(255,255,255,.85)'; sctx.lineWidth = 1;
+        sctx.beginPath();
+        for (const p of drops) {
+          if (snow) { p.y += p.v; p.w += 0.05; p.x += Math.sin(p.w) * 0.35; sctx.fillRect(p.x, p.y, 1.6, 1.6); }
+          else { p.y += p.v; p.x -= p.v * 0.22; sctx.moveTo(p.x, p.y); sctx.lineTo(p.x + 1.2, p.y - 5); }
+          if (p.y > 204 || p.x < -12) { p.y = -6; p.x = Math.random() * 270 - 10; }
+        }
+        if (!snow) sctx.stroke();
+        if (mood.sky === 'storm') { if (flash > 0) { flash--; sctx.fillStyle = 'rgba(255,255,255,' + (0.12 * flash) + ')'; sctx.fillRect(0, 0, 240, 200); } else if (Math.random() < 0.006) flash = 3; }
+      }
+    };
+    const showMood = () => {
+      const inside = mapMeta().level === 'inside';
+      badge.textContent = alive ? [MAP_MOOD_LABEL[mood.time], inside ? '' : MAP_MOOD_LABEL[mood.sky]].filter(Boolean).join(' · ') : '✨ off';
+      badge.title = alive ? 'The hour and the weather are read from the latest text of the story. Click to switch the living map off (no light, weather, strolling or greetings)' : 'Click to switch the living map on: the hour and weather of the story, people strolling and greeting you';
+      if (falling() && !skyTimer) skyTimer = view0.setInterval(paintSky, 50);
+      if (!falling() && skyTimer) { view0.clearInterval(skyTimer); skyTimer = null; drops.length = 0; }
+      paintSky();
+    };
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      alive = !alive;
+      GM_setValue('mapAlive', alive);
+      if (!alive) { wander.clear(); draw(); } else showMood();
+      say(alive ? '✨ The living map is on: ' + (badge.textContent || 'day') + ' – read from the story.' : 'The living map is off.');
+    });
+    const moodTick = () => { const now = mapMoodFromStory(); if (now.time !== mood.time || now.sky !== mood.sky) { mood = now; showMood(); } };
+    // people stroll a few steps around their spot (not while you stand next to them, drag them or have their card open)
+    const stroll = () => {
+      if (!alive || !mapUi || mapUi.el !== el) return;
+      const tiles = getMap().tiles;
+      for (const q of mapPeople()) {
+        if (Math.random() > 0.3 || (nearNpc && nearNpc.id === q.id) || (card && card.dataset.id === q.id)) continue;
+        const b = [...board.querySelectorAll('.nai-il-map-npc')].find((x) => x.dataset.id === q.id);
+        if (!b || b.classList.contains('drag')) continue;
+        const x = Math.max(3, Math.min(97, q.x + (Math.random() * 2 - 1) * 4.5)), y = Math.max(4, Math.min(96, q.y + (Math.random() * 2 - 1) * 4.5));
+        if (tiles.some((t) => { const r = rectOf(t); return x > r.x - 1 && x < r.x + r.w + 1 && y > r.y - 1 && y < r.y + r.h + 2; })) continue;
+        wander.set(q.id, { x, y });
+        b.classList.add('stroll');
+        b.style.left = x + '%';
+        b.style.top = y + '%';
+      }
+      findNear();
+    };
+    const strollTimer = view0.setInterval(stroll, 1700);
+    let bubble = null;
+    const greet = (q) => {
+      if (!alive || editing) return;
+      if (bubble) bubble.remove();
+      const pickOf = (a) => a[Math.floor(Math.random() * a.length)];
+      const special = mapMeta().level !== 'inside' && MAP_HELLO[mood.sky] ? MAP_HELLO[mood.sky] : MAP_HELLO[mood.time];
+      const line = special && Math.random() < 0.5 ? pickOf(special) : pickOf(q.met ? MAP_HELLO.met : q.lore ? MAP_HELLO.lore : MAP_HELLO.fresh);
+      const at = wander.get(q.id) || q;
+      const mine = bubble = d.createElement('div');
+      mine.className = 'nai-il-map-say';
+      mine.textContent = line;
+      mine.style.left = Math.max(8, Math.min(92, at.x)) + '%';
+      mine.style.top = at.y + '%';
+      board.appendChild(mine);
+      view0.setTimeout(() => { mine.remove(); if (bubble === mine) bubble = null; }, 2600);
+    };
     const drawPeople = () => {
       nearNpc = null;
       closeCard();
@@ -6083,7 +6230,8 @@
           if (e.button) return;
           e.preventDefault(); e.stopPropagation();
           const r = board.getBoundingClientRect();
-          start = { px: e.clientX, py: e.clientY, x: q.x, y: q.y, w: r.width, h: r.height, moved: false };
+          const at0 = wander.get(q.id) || q; // where they stand right now
+          start = { px: e.clientX, py: e.clientY, x: at0.x, y: at0.y, w: r.width, h: r.height, moved: false };
           try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
         });
         b.addEventListener('pointermove', (e) => {
@@ -6092,6 +6240,7 @@
           if (!start.moved && Math.abs(dx) + Math.abs(dy) < 7) return;
           start.moved = true;
           closeCard();
+          b.classList.add('drag');
           q.x = Math.max(2, Math.min(98, start.x + (dx / start.w) * 100));
           q.y = Math.max(3, Math.min(97, start.y + (dy / start.h) * 100));
           b.style.left = q.x + '%';
@@ -6102,7 +6251,9 @@
           const moved = start.moved;
           start = null;
           e.stopPropagation();
+          b.classList.remove('drag');
           if (moved) {
+            wander.delete(q.id);
             const list = mapPeople();
             const mine = list.find((x) => x.id === q.id);
             if (mine) { mine.x = Math.round(q.x * 10) / 10; mine.y = Math.round(q.y * 10) / 10; savePeople(list); }
@@ -6213,9 +6364,11 @@
         b.addEventListener('pointercancel', end);
         board.appendChild(b);
       }
+      wander.clear();
       drawPeople();
-      board.append(player, enter);
+      board.append(sky, player, enter, badge);
       placePlayer();
+      showMood();
       findNear();
     }
     // 🔵 The player: a dot for the protagonist. Arrow keys (or W A S D) walk it, a click on open ground sends it there;
@@ -6258,9 +6411,10 @@
       }
       // a person right next to you comes before the place
       let who = null, whoD = 4.6;
-      for (const q of mapPeople()) { const dist = Math.hypot(q.x - pos.x, (q.y - pos.y) / 1.2); if (dist < whoD) { whoD = dist; who = q; } }
+      for (const q of mapPeople()) { const at = wander.get(q.id) || q; const dist = Math.hypot(at.x - pos.x, (at.y - pos.y) / 1.2); if (dist < whoD) { whoD = dist; who = q; } }
       if (who) best = null;
       if ((best && best.id) !== (nearTile && nearTile.id) || (who && who.id) !== (nearNpc && nearNpc.id)) {
+        if (who && (!nearNpc || nearNpc.id !== who.id)) greet(who);
         nearTile = best;
         nearNpc = who;
         for (const el2 of board.querySelectorAll('.nai-il-map-tile')) el2.classList.toggle('near', !!best && el2.dataset.id === best.id);
@@ -6282,6 +6436,7 @@
       pos.y = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
       player.style.left = pos.x + '%';
       player.style.top = pos.y + '%';
+      if (alive && !skyTimer && (mood.time === 'night' || mood.time === 'dusk')) paintSky(); // your lantern comes along
       findNear();
     };
     const startWalking = () => { if (!walking) walking = view0.setInterval(step, 30); };
@@ -6330,11 +6485,12 @@
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
     mapUi = { el, doc: d, onKey, win, watch: null, slot: mapNow(), shownMap: mapMeta().id,
-      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); } };
+      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
     // the window was closed by hand, or another story was opened
     mapUi.watch = setInterval(() => {
       if (!mapUi) return;
       if (mapUi.win && mapUi.win.closed) { closeMap(); return; }
+      moodTick();
       const slot = mapNow();
       if (slot !== mapUi.slot) { mapUi.slot = slot; selected = ''; editor.style.display = 'none'; draw(); }
     }, 1200);
