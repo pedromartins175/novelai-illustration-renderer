@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.29.0
+// @version      4.30.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -708,12 +708,18 @@
     .nai-il-mini .nai-il-lb-center{cursor:pointer}
     .nai-il-mini img{box-shadow:none}
     .nai-il-mini .nai-il-lb-side.nai-il-cast{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;align-items:center;
-      align-self:stretch;width:auto;max-height:none;padding:2px 96px 2px 2px;gap:8px;background:none;border:0;border-radius:0;min-height:36px}
+      align-self:stretch;width:auto;max-height:none;padding:2px 134px 2px 2px;gap:8px;background:none;border:0;border-radius:0;min-height:36px}
     .nai-il-mini .nai-il-cast button{flex-direction:row;gap:5px;min-width:0;flex:0 0 auto}
     .nai-il-mini .nai-il-cast .nai-il-chip{width:30px;height:30px;font-size:14px}
     .nai-il-mini .nai-il-cast .nai-il-chip-name{font-size:12px;max-width:84px}
     .nai-il-mini .nai-il-frame[data-empty]{padding:8px!important;font-size:13px!important}
     .nai-il-mini-ctl{position:absolute;right:4px;bottom:4px;display:flex;gap:4px;z-index:5}
+    .nai-il-mini-ctl .nai-il-mini-more{display:none}
+    .nai-il-mini-ctl.nai-il-open .nai-il-mini-more{display:inline-block}
+    /* the 🎨 Illustration controls keep working, but out of sight, while the picture bar is on */
+    .nai-il-tucked{position:fixed!important;left:-10000px!important;top:0!important;width:420px!important;height:420px!important;
+      max-height:420px!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important;margin:0!important}
+    .nai-il-tucked-win{opacity:0!important;pointer-events:none!important}
     .nai-il-mini-ctl button{width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(30,30,55,.92);
       color:#fff;font:14px sans-serif;padding:0;cursor:pointer;line-height:1}
     .nai-il-mini.nai-il-mini-min{height:auto}
@@ -3995,7 +4001,32 @@
   const MINI_SIZES = { s: '28vh', m: '40vh', l: '55vh' };
   const miniOpts = () => Object.assign({ pos: 'top', size: 'm', min: false, push: false }, GM_getValue('miniOpts', {}) || {});
   const miniWanted = () => GM_getValue('miniOn', false) === true;
+  // While the picture bar is on, the NovelAI script's 🎨 Illustration controls are moved out of sight (they must stay
+  // open for pictures to be made, but would cover the story). A floating window that only holds them is hidden too.
+  const tucked = { root: null, win: null };
+  function tuckPanel() {
+    const want = !!(lb && lb.mini && lb.el.isConnected && miniOpts().tuck !== false);
+    const root = want ? configRoot(liveViewer()) : null;
+    if (tucked.root && tucked.root !== root) { tucked.root.classList.remove('nai-il-tucked'); tucked.root = null; }
+    if (tucked.win && (!root || !tucked.win.contains(root))) { tucked.win.classList.remove('nai-il-tucked-win'); tucked.win = null; }
+    if (!root) return;
+    if (!root.classList.contains('nai-il-tucked')) root.classList.add('nai-il-tucked');
+    tucked.root = root;
+    if (tucked.win) return;
+    // a floating window around the controls: a fixed / absolute box with nothing else of the page in it
+    let win = null;
+    for (let a = root.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      if (a.querySelector('.ProseMirror')) break;
+      const pos = getComputedStyle(a).position;
+      if (pos !== 'fixed' && pos !== 'absolute') continue;
+      const others = [...a.querySelectorAll('button, textarea, input, [contenteditable="true"]')].filter((x) => !root.contains(x));
+      if (others.some((x) => x.tagName !== 'BUTTON') || others.length > 5) break;
+      win = a;
+    }
+    if (win) { win.classList.add('nai-il-tucked-win'); tucked.win = win; }
+  }
   function applyMini() {
+    tuckPanel();
     const root = document.documentElement;
     if (!lb || !lb.mini || !lb.el.isConnected) {
       root.classList.remove('nai-il-mini-push');
@@ -4012,7 +4043,8 @@
     root.style.setProperty('--nai-il-mini-top', o.pos === 'bottom' ? '0px' : h);
     root.style.setProperty('--nai-il-mini-bottom', o.pos === 'bottom' ? h : '0px');
     if (lb.miniCtl) {
-      const [bMin, bSize, bPos, bPush] = lb.miniCtl.querySelectorAll('button');
+      const [bMin, bTuck, , bSize, bPos, bPush] = lb.miniCtl.querySelectorAll('button');
+      bTuck.style.opacity = o.tuck !== false ? '.5' : '1';
       bMin.textContent = o.min ? '▸' : '▾';
       bMin.title = o.min ? 'Show the picture again' : 'Hide the picture (keep the character buttons)';
       bSize.textContent = { s: 'S', m: 'M', l: 'L' }[o.size] || 'M';
@@ -4105,11 +4137,15 @@
         return b;
       };
       ctl('', () => setMini({ min: !miniOpts().min }));
+      ctl('Show / hide the 🎨 Illustration controls of the NovelAI script. Hidden, they keep working and pictures are still made',
+        () => setMini({ tuck: miniOpts().tuck === false })).textContent = '🎛';
+      ctl('More: size, position, make room', () => miniCtl.classList.toggle('nai-il-open')).textContent = '⋯';
       ctl('Size of the picture: small / medium / large', () => setMini({ size: { s: 'm', m: 'l', l: 's' }[miniOpts().size] || 'm', min: false }));
       ctl('', () => setMini({ pos: miniOpts().pos === 'bottom' ? 'top' : 'bottom' }));
       ctl('Make room: shrink the NovelAI page so the bar does not cover it (experimental – turn it off if the page looks wrong)',
         () => setMini({ push: !miniOpts().push })).textContent = '⇳';
       ctl('Close the picture bar', () => closeMini()).textContent = '✕';
+      [...miniCtl.querySelectorAll('button')].slice(3, 6).forEach((b) => b.classList.add('nai-il-mini-more'));
       el.appendChild(miniCtl);
       center.addEventListener('click', (e) => { // tap the picture: full screen with everything
         if (e.target.closest('.nai-il-cedit, .nai-il-errmark, .nai-il-errpop')) return;
@@ -4126,7 +4162,7 @@
       sceneBar, sceneBarSig: null, sceneIdx: null };
     lb.castTimer = setInterval(() => {
       renderCast(false);
-      if (lb.mini) { renderLightbox(); return; }
+      if (lb.mini) { tuckPanel(); renderLightbox(); return; }
       updateSceneBar();
       if (lb.sceneIdx !== null) { renderLightbox(); return; }
       const vn = activeVn();
