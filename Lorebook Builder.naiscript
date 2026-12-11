@@ -3,10 +3,10 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1797030000000
-version: 1.2.0
+updatedAt: 1797040000000
+version: 1.3.0
 author: Claude
-description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review.
+description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook.
 memoryLimit: 8
 ---*/
 
@@ -634,6 +634,181 @@ async function onGenerationEnded(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 📖 Story beginning
+// Writes the opening of the story from your idea and the Lorebook (world, characters,
+// locations). You can edit it, then add it to the story.
+// ---------------------------------------------------------------------------
+type Pov = "second" | "third" | "first";
+const B = { idea: "lb-begin-idea", text: "lb-begin-text", pov: "lb-begin-pov", length: "lb-begin-length" };
+const POVS: Record<Pov, { label: string; rule: string }> = {
+    second: { label: "You (second person)", rule: 'second person, present tense ("You push the door open…")' },
+    third: { label: "He / she (third person)", rule: "third person, past tense" },
+    first: { label: "I (first person)", rule: "first person, past tense" },
+};
+const LENGTHS: Record<string, { label: string; ask: string; tokens: number }> = {
+    short: { label: "Short", ask: "1 to 2 paragraphs (about 100 words)", tokens: 300 },
+    medium: { label: "Medium", ask: "3 to 4 paragraphs (about 250 words)", tokens: 600 },
+    long: { label: "Long", ask: "5 to 7 paragraphs (about 450 words)", tokens: 1000 },
+};
+let beginPov: Pov = "second";
+let beginLength = "medium";
+let beginBusy = false;
+let beginStatus = "";
+
+async function setBeginStatus(text: string): Promise<void> {
+    beginStatus = text;
+    await renderPanel();
+}
+
+async function writeBeginning(): Promise<void> {
+    if (beginBusy || aiBusy || updBusy) return;
+    beginBusy = true;
+    await setBeginStatus("✨ Writing the beginning…");
+    try {
+        const idea = await getText(B.idea);
+        const entries: any[] = (await api.v1.lorebook.entries()).filter(
+            (e: any) => e.enabled !== false && typeof e.text === "string" && e.text.trim()
+        );
+        // World first, then characters and places; Story Illustrator's tag lines are left out
+        const rank = (e: any) => (/^\s*world\s*:/i.test(e.text) ? 0 : /^\s*character\s*:/i.test(e.text) ? 1 : 2);
+        const lore = entries
+            .sort((a, b) => rank(a) - rank(b))
+            .slice(0, 14)
+            .map((e) => String(e.text).split("\n").filter((l) => !TAG_LINE.test(l)).join("\n").trim().slice(0, 500))
+            .join("\n----\n");
+        if (!idea && !lore) {
+            await setBeginStatus("Write an idea first, or add some Lorebook entries – the AI needs something to start from.");
+            return;
+        }
+        const len = LENGTHS[beginLength] || LENGTHS.medium;
+        const system =
+            "You write the opening of an interactive story. Vivid, concrete prose that shows the place and the people through " +
+            "action and the senses. No title, no summary, no commentary, no lists – only the story text.";
+        const user = [
+            lore ? "The story's Lorebook (stay consistent with it; you do not have to use everything):\n" + lore : "",
+            idea ? "The author's idea for the beginning: " + idea : "The author gave no idea – choose a strong opening situation from the Lorebook.",
+            `Write the beginning of the story: ${len.ask}, in ${POVS[beginPov].rule}.\n` +
+                "Set the scene, bring in the main character and at least one hook that makes the reader want to act or read on. " +
+                "End at a moment where something is about to happen – do not resolve it.\n/nothink",
+        ]
+            .filter(Boolean)
+            .join("\n\n");
+
+        let answer = "";
+        const params = await api.v1.generationParameters.get();
+        params.max_tokens = len.tokens;
+        const response: any = await api.v1.generate(
+            [
+                { role: "system" as const, content: system },
+                { role: "user" as const, content: user },
+            ],
+            params,
+            (data: any, final: boolean) => {
+                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
+            },
+            "background"
+        );
+        if (!answer && response && response.choices && response.choices[0]) answer = String(response.choices[0].text || "");
+        answer = answer.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+        if (!answer) {
+            await setBeginStatus("The AI returned nothing. Try again.");
+            return;
+        }
+        await api.v1.storage.set(B.text, answer);
+        await setBeginStatus("✨ Done. Edit it if you like, then add it to the story.");
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder story beginning error:", err);
+        await setBeginStatus(`Writing failed: ${err?.message || err}`);
+    } finally {
+        beginBusy = false;
+        await renderPanel();
+    }
+}
+
+async function addBeginningToStory(): Promise<void> {
+    const text = await getText(B.text);
+    if (!text) {
+        api.v1.ui.toast("There is no beginning yet – write one first.", { type: "warning" });
+        return;
+    }
+    const granted = await api.v1.permissions.request("documentEdit", "Lorebook Builder needs permission to add the beginning to your story.");
+    if (!granted) {
+        api.v1.ui.toast("Permission denied — nothing was added.", { type: "error" });
+        return;
+    }
+    try {
+        const paragraphs = text.split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean);
+        for (const p of paragraphs) await api.v1.document.appendParagraph({ text: p } as any);
+        api.v1.ui.toast("The beginning was added to the story.", { type: "success" });
+        await setBeginStatus("Added to the story.");
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder: could not add the beginning:", err);
+        await setBeginStatus(`Could not add it to the story: ${err?.message || err}`);
+    }
+}
+
+function beginningSection(): UIPart {
+    const choice = (text: string, selected: boolean, pick: () => Promise<void>): UIPart =>
+        ({
+            type: "button",
+            text: (selected ? "● " : "○ ") + text,
+            callback: pick,
+            style: { fontWeight: selected ? "bold" : "normal", marginRight: "6px", fontSize: "12px" },
+        } as UIPart);
+    const content: UIPart[] = [
+        {
+            type: "text",
+            text: "Writes the opening of the story from your idea and your Lorebook (world, characters, locations).",
+            noTemplate: true,
+            style: { fontSize: "12px", marginBottom: "6px" },
+        } as UIPart,
+        field("Idea for the beginning (optional)", B.idea, 'e.g. "a storm forces the heroine into a tavern where someone is waiting for her"', true),
+        { type: "text", text: "Told as", noTemplate: true, style: { fontSize: "12px", marginTop: "6px" } } as UIPart,
+        {
+            type: "row",
+            spacing: "start",
+            content: (Object.keys(POVS) as Pov[]).map((p) =>
+                choice(POVS[p].label, p === beginPov, async () => { beginPov = p; await api.v1.storage.set(B.pov, p); await renderPanel(); })
+            ),
+        } as UIPart,
+        { type: "text", text: "Length", noTemplate: true, style: { fontSize: "12px", marginTop: "6px" } } as UIPart,
+        {
+            type: "row",
+            spacing: "start",
+            content: Object.keys(LENGTHS).map((l) =>
+                choice(LENGTHS[l].label, l === beginLength, async () => { beginLength = l; await api.v1.storage.set(B.length, l); await renderPanel(); })
+            ),
+        } as UIPart,
+        {
+            type: "button",
+            text: beginBusy ? "✨ Writing…" : "✨ Write the beginning with AI",
+            callback: writeBeginning,
+            disabled: beginBusy || aiBusy || updBusy,
+            disabledWhileCallbackRunning: true,
+            style: { marginTop: "8px", fontWeight: "bold" },
+        } as UIPart,
+        field("Beginning (you can edit it, or write your own)", B.text, "The opening of your story…", true),
+        {
+            type: "button",
+            text: "Add to the story",
+            iconId: "plus",
+            callback: addBeginningToStory,
+            disabled: beginBusy,
+            disabledWhileCallbackRunning: true,
+            style: { marginTop: "6px" },
+        } as UIPart,
+    ];
+    if (beginStatus) content.push({ type: "text", text: beginStatus, noTemplate: true, style: { marginTop: "6px", fontStyle: "italic" } } as UIPart);
+    return {
+        type: "collapsibleSection",
+        title: "📖 Story beginning",
+        initialCollapsed: !beginStatus,
+        content,
+        style: { marginBottom: "12px" },
+    } as UIPart;
+}
+
+// ---------------------------------------------------------------------------
 // UI
 // ---------------------------------------------------------------------------
 function typeOption(type: EntryType): UIPart {
@@ -694,6 +869,7 @@ async function renderPanel(): Promise<void> {
               ];
 
     const content: UIPart[] = [
+        beginningSection(),
         updateSection(),
         {
             // NovelAI's script UI has no native <select>, so this collapsible
@@ -790,6 +966,10 @@ async function renderPanel(): Promise<void> {
     const saved = await api.v1.storage.get(K.type);
     if (saved === "world" || saved === "character" || saved === "location") currentType = saved;
     await api.v1.storage.setIfAbsent(U.every, 10);
+    const pov = await api.v1.storage.get(B.pov);
+    if (pov === "second" || pov === "third" || pov === "first") beginPov = pov;
+    const len = await api.v1.storage.get(B.length);
+    if (typeof len === "string" && LENGTHS[len]) beginLength = len;
     await renderPanel();
     try {
         api.v1.hooks.register("onGenerationEnd", () => { onGenerationEnded(); });
