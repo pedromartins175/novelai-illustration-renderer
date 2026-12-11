@@ -1948,7 +1948,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.12.0';
+const SCRIPT_VERSION = '3.13.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2648,12 +2648,16 @@ async function loreFromMap(raw: any) {
   const name = String((raw && raw.name) || '').trim();
   const desc = String((raw && raw.desc) || '').trim();
   if (!name) { await status('🗺 The place needs a name.'); return; }
+  const update = !!(raw && raw.update);
+  let existing: any = null;
   try {
     const entries: any[] = (await api.v1.lorebook.entries()) || [];
-    if (entries.some((e) => String(e.displayName || '').trim().toLowerCase() === name.toLowerCase())) {
+    existing = entries.find((e) => String(e.displayName || '').trim().toLowerCase() === name.toLowerCase()) || null;
+    if (existing && !update) {
       await status('📚 "' + name + '" is already in the Lorebook – nothing was added.');
       return;
     }
+    if (existing && !desc) { await status('📚 "' + name + '" already has a Lorebook entry – type a description to update it.'); return; }
   } catch (_) { /* the builder checks again */ }
   // 1) ask the Lorebook Builder
   listenForLorebookBuilder();
@@ -2662,7 +2666,7 @@ async function loreFromMap(raw: any) {
   if (loreListening) {
     loreWaiting[id] = { ack: false, done: null };
     try {
-      await (api.v1 as any).messaging.broadcast({ type: LB_MSG.create, id, entry: { type: 'location', name, desc } });
+      await (api.v1 as any).messaging.broadcast({ type: LB_MSG.create, id, entry: { type: 'location', name, desc, update } });
       for (let k = 0; k < 16 && !loreWaiting[id].ack; k++) await waitMs(250); // it answers at once when it is there
       handed = loreWaiting[id].ack;
     } catch (e) {
@@ -2670,7 +2674,7 @@ async function loreFromMap(raw: any) {
     }
   }
   if (handed) {
-    await status('📚 Lorebook Builder is writing the entry for "' + name + '"…');
+    await status('📚 Lorebook Builder is ' + (existing ? 'updating' : 'writing') + ' the entry for "' + name + '"…');
     for (let k = 0; k < 180 && !loreWaiting[id].done; k++) await waitMs(500);
     const d = loreWaiting[id].done;
     delete loreWaiting[id];
@@ -2683,6 +2687,16 @@ async function loreFromMap(raw: any) {
   try {
     if (!(await api.v1.permissions.request('lorebookEdit', 'Story Illustrator adds the places of your map to the lorebook.'))) {
       await status('Permission denied – no Lorebook entry was made for "' + name + '".');
+      return;
+    }
+    if (existing) { // the place has an entry: add the description as a new line
+      const old = String(existing.text || '');
+      if (old.toLowerCase().replace(/\s+/g, ' ').includes(desc.toLowerCase().replace(/\s+/g, ' '))) {
+        await status('📚 The Lorebook entry of "' + name + '" already says that – nothing changed.');
+        return;
+      }
+      await api.v1.lorebook.updateEntry(existing.id, { text: old.replace(/\s+$/, '') + '\n' + desc } as any);
+      await status('📚 Added your description to the Lorebook entry of "' + name + '" as typed (install or update the Lorebook Builder to 1.7.0 and the AI works it into the text).');
       return;
     }
     const entry: any = { id: newEntryId(), displayName: name, text: 'Location: ' + name + (desc ? '\n' + desc : ''), keys: [name], enabled: true };

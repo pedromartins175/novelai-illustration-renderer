@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.35.0
+// @version      4.36.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4319,8 +4319,8 @@
     fName.style.flex = '1 1 150px';
     const fDesc = d.createElement('input');
     fDesc.type = 'text';
-    fDesc.placeholder = 'Short description (optional) → makes a 📚 Lorebook entry';
-    fDesc.title = 'With a description, the place is also sent to the Lorebook: the Lorebook Builder writes the entry from it';
+    fDesc.placeholder = 'Short description (optional) → makes or updates its 📚 Lorebook entry';
+    fDesc.title = 'With a description, the place is also sent to the Lorebook: the Lorebook Builder writes the entry from it, or updates the entry the place already has';
     fDesc.style.flex = '2 1 220px';
     const mk = (text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip; b.addEventListener('click', fn); return b; };
     const hint = d.createElement('div');
@@ -4353,8 +4353,8 @@
       say('Added "' + name + '". Drag it where it belongs.' + (desc ? ' ' + sendLore(name, desc) : ''));
     };
     // 📚 hands the place to the NovelAI scripts, which make the Lorebook entry
-    const sendLore = (name, desc) => (sendCastRequest({ lore: { type: 'location', name, desc } })
-      ? '📚 Sent to the Lorebook – the entry is being written (see the script\'s status line).'
+    const sendLore = (name, desc) => (sendCastRequest({ lore: { type: 'location', name, desc, update: true } })
+      ? '📚 Sent to the Lorebook – the entry is being written, or updated if the place already has one (see the script\'s status line).'
       : '📚 Not sent to the Lorebook: ' + CAST_MISSING);
     for (const f of [fName, fDesc]) f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addPlace(); } });
     const bAdd = mk('＋ Add', 'Add this place to the map', addPlace);
@@ -4477,10 +4477,14 @@
       });
       const bSave = mk('💾 Save', 'Save the changes', apply);
       bSave.classList.add('on');
-      const bLore = mk('📚 Make Lorebook entry', 'Send this place and its description to the Lorebook (nothing happens if it already has an entry with this name)', () => {
+      const bLore = mk('📚 Update Lorebook', 'Send this place and its description to the Lorebook: a new entry is made, or the existing entry of this place is updated with the description', () => {
         const name = iName.value.trim();
         if (!name) { say('The place needs a name.'); return; }
-        say(sendLore(name, iDesc.value.trim()));
+        const desc = iDesc.value.trim();
+        const mm = getMap();
+        const tt = mm.tiles.find((x) => x.id === id);
+        if (tt && tt.d !== desc) { tt.d = desc; setMap(mm); } // keep what was typed
+        say(sendLore(name, desc));
       });
       editor.append(lab('Name'), iName, lab('Icon'), iIcon, sw, sizes, lab('Sends'), iMsg, lab('About'), iDesc, bLore, bSave, bDel);
       draw();

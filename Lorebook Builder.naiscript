@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1797070000000
-version: 1.6.0
+updatedAt: 1797080000000
+version: 1.7.0
 author: Claude
 description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook.
 memoryLimit: 8
@@ -1404,6 +1404,50 @@ async function writeFromBrief(type: EntryType, name: string, brief: string): Pro
     }
 }
 
+// Works a new short description into an existing entry. Lines Story Illustrator relies on are kept as they are;
+// if the AI cannot do it, the description is added as a new line.
+async function mergeBrief(name: string, old: string, brief: string): Promise<string> {
+    const appended = keepTagLines(old, old.split("\n").filter((l) => !TAG_LINE.test(l)).join("\n").trim() + "\n" + brief);
+    try {
+        let answer = "";
+        const params = await api.v1.generationParameters.get();
+        params.max_tokens = 380;
+        await api.v1.generate(
+            [
+                {
+                    role: "system" as const,
+                    content:
+                        "You keep a NovelAI Lorebook up to date. Concise, concrete prose in third person, present tense. No lists, no markdown, " +
+                        "no commentary. Answer only with the full new text of the entry. /nothink",
+                },
+                {
+                    role: "user" as const,
+                    content:
+                        `Lorebook entry "${name}" as it is now:\n"""\n${old}\n"""\n\n` +
+                        `New information from the author (it is true now):\n"""\n${brief}\n"""\n\n` +
+                        "Write the entry's FULL new text: keep its first line and its labels exactly, keep everything that is still true, work the " +
+                        "new information into the right place and replace what it contradicts. About the same length. Copy any line starting with " +
+                        '"Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.',
+                },
+            ],
+            params,
+            (data: any, final: boolean) => {
+                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
+            },
+            "background"
+        );
+        const text = answer.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*"""\s*|\s*"""\s*$/g, "").trim();
+        const first = old.split("\n")[0].trim();
+        if (!text || text.length < 12) return appended;
+        // the first line ("Location: name") must survive
+        const fixed = first && /^\s*(Character|Location|World)\s*:/i.test(first) && !text.startsWith(first) ? first + "\n" + text.replace(/^\s*(Character|Location|World)\s*:.*\n?/i, "") : text;
+        return keepTagLines(old, fixed);
+    } catch (err) {
+        api.v1.error("Lorebook Builder: the AI could not update the entry, adding the description as a line:", err);
+        return appended;
+    }
+}
+
 async function createFromRequest(id: string, raw: any): Promise<void> {
     const name = String((raw && raw.name) || "").trim();
     const brief = String((raw && raw.desc) || "").trim();
@@ -1417,12 +1461,26 @@ async function createFromRequest(id: string, raw: any): Promise<void> {
     if (!name) { await done(false, "The request had no name."); return; }
     try {
         const entries: any[] = await api.v1.lorebook.entries();
-        if (entries.some((e) => String(e.displayName || "").trim().toLowerCase() === name.toLowerCase())) {
+        const existing = entries.find((e) => String(e.displayName || "").trim().toLowerCase() === name.toLowerCase());
+        if (existing && !(raw && raw.update)) {
             await done(true, `"${name}" is already in the Lorebook - nothing was added.`);
             return;
         }
         const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to add entries to this story's Lorebook.");
         if (!granted) { await done(false, "Permission denied - no entry was created."); return; }
+        if (existing) {
+            // the place already has an entry: work the new description into it
+            const old = String(existing.text || "");
+            if (!brief) { await done(true, `"${name}" already has a Lorebook entry - type a description to update it.`); return; }
+            if (squash(old).toLowerCase().includes(squash(brief).toLowerCase())) { await done(true, `The Lorebook entry of "${name}" already says that - nothing changed.`); return; }
+            await setStatus(`📨 Updating the Lorebook entry of "${name}"…`);
+            const next = await mergeBrief(name, old, brief);
+            await api.v1.lorebook.updateEntry(existing.id, { text: next });
+            try { await api.v1.storyStorage.set(UPD_UNDO, [{ id: existing.id, name: existing.displayName, text: old }]); } catch { /* no undo then */ }
+            await refreshEntryList();
+            await done(true, `📚 Updated "${name}" in the Lorebook (↩ Undo the last update brings the old text back).`);
+            return;
+        }
         await setStatus(`📨 Writing the Lorebook entry for "${name}"…`);
         const made = await writeFromBrief(type, name, brief);
         await api.v1.lorebook.createEntry({
