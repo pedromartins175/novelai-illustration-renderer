@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.42.0
+// @version      4.43.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -703,6 +703,7 @@
     .nai-il-lightbox.nai-il-compact .nai-il-cast button{min-width:0}
     .nai-il-lightbox.nai-il-compact .nai-il-cast .nai-il-chip{width:38px;height:38px;font-size:17px}
     .nai-il-cast-note{font:11px sans-serif;color:#ffd38a;text-align:center}
+    .nai-il-older{position:absolute;left:8px;top:8px;z-index:3;font:11px/1.3 sans-serif;color:#fff;background:rgba(12,14,24,.72);border-radius:9px;padding:3px 8px;pointer-events:none}
     /* 🗺 Map: a top view with the places of the story as squares – drag to arrange, click to go there */
     .nai-il-map{position:fixed;inset:0;z-index:2147483646;background:rgba(6,8,14,.92);display:flex;flex-direction:column;align-items:center;
       padding:8px;box-sizing:border-box;gap:6px;font:13px sans-serif;color:#eee}
@@ -954,9 +955,17 @@
       const vt = entry ? vnTextFor(entry) : data && data.t;
       if (vt && vnEnabled()) {
         const old = v.querySelector('.nai-il-vn');
-        frame.appendChild(old && old._sig === vnSig(vt) ? old : makeVnBox(vt, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn,
-          (newText) => editStoryText(v, id, vt, newText)));
+        const live = !!entry && vnIsLive(entry); // still being written: no "continue", no edit yet
+        const want = vnSig(vt) + (live ? '~live' : '');
+        let box = old && old._sig === want ? old : null;
+        if (!box) {
+          box = live ? makeVnBox(vt, VN_PAGE_CHARS, null, null, null)
+            : makeVnBox(vt, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn, (newText) => editStoryText(v, id, vt, newText));
+          box._sig = want;
+        }
+        frame.appendChild(box);
       }
+      if (entry && vnEnabled() && vnPictureOlder(entry)) { const chip = document.createElement('div'); chip.className = 'nai-il-older'; chip.textContent = '🖼 picture of the scene before'; chip.title = 'The text is newer than this picture – the picture for it has not arrived (yet)'; frame.appendChild(chip); }
       stage.appendChild(frame);
       setErrorMark(frame, v);
     } else {
@@ -1126,43 +1135,173 @@
   // ---- 📖 Text per story generation ----
   // Watches the story: when it grows and then stays still for a moment, the new part is one generation.
   // The visual novel shows that text (not everything since the last picture).
-  let genMark = null;
+  let genMark = null;      // where the story ended when the last generation was taken
+  let genBaseMark = null;  // where that last generation began (to follow edits of it, and to join its parts)
   let genLastText = null;
   let genChangedAt = 0;
-  let genPrevText = null; // the story when it last stood still
+  let genPrevText = null;  // the story when it last stood still
   let genKey = null;
-  function startGenWatcher() {
-    setInterval(() => {
-      const now = storyText();
-      if (!now) return;
-      if (genLastText === null) { genLastText = now; genPrevText = now; genMark = makeMark(); genKey = storyKey(); seedScenes(); return; }
-      if (now !== genLastText) { genLastText = now; genChangedAt = Date.now(); return; }
-      if (!genChangedAt || Date.now() - genChangedAt < 1800) return;
-      genChangedAt = 0; // settled
-      let fresh = textSince(genMark);
-      if (fresh === null && genPrevText) fresh = appendedSince(genPrevText, now); // a retry replaced the last text
-      genMark = makeMark();
-      genPrevText = now;
-      const k = storyKey();
-      if (k !== genKey) { genKey = k; seedScenes(); fresh = ''; } // another story was opened
-      pruneScenes();
-      if (!fresh) { if (lb) { updateSceneBar(); if (lb.sceneIdx !== null) renderLightbox(); } return; } // an edit or undo
-      GM_setValue('vnGen', { t: fresh, at: Date.now() });
-      addScene(fresh);
-      markShownText();
-      renderAll();
-      if (lb) renderLightbox();
-    }, 700);
+  let genCont = false;     // the text now arriving continues the scene just taken (NovelAI paused in the middle)
+  let lastCommit = null;   // { text, at, final }
+  let liveText = '';       // 👀 the text of the generation being written right now
+  let liveShownAt = 0;
+  let genTickAt = 0;
+  // how long the story must stand still to count as finished: short after a full sentence, longer in the middle of one
+  const genSettle = (t) => (ENDS_SENTENCE.test(t.slice(-12)) ? 1500 : 3500);
+  const ENDS_SENTENCE = /[.!?…"”’'\])*»—–-]\s*$/;
+  // Live text is not used with read-aloud: half sentences would be spoken again and again.
+  const liveAllowed = () => !ttsOn();
+  let liveShownText = '';
+  // Puts the right text box on a picture that is already shown, without touching the picture itself.
+  function swapVnBox(frame, entry, v, id) {
+    const vt = vnTextFor(entry);
+    if (!vt || !vnEnabled()) return '';
+    const live = vnIsLive(entry);
+    const older = vnPictureOlder(entry);
+    const want = vnSig(vt) + (live ? '~live' : '');
+    const old = [...frame.children].find((c) => c.classList.contains('nai-il-vn'));
+    if (!old || old._sig !== want) {
+      const turn = vnInputMode() !== 'off' ? { mode: vnInputMode(), viewer: v, send: (t, kind) => sendTurn(v, t, kind) } : null;
+      const box = live ? makeVnBox(vt, VN_PAGE_CHARS, null, null, null)
+        : makeVnBox(vt, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn, (newText) => editStoryText(v, id, vt, newText));
+      box._sig = want;
+      if (old) old.replaceWith(box); else frame.appendChild(box);
+    }
+    const chip = [...frame.children].find((c) => c.classList.contains('nai-il-older'));
+    if (older && !chip) { const c = document.createElement('div'); c.className = 'nai-il-older'; c.textContent = '🖼 picture of the scene before'; c.title = 'The text is newer than this picture – the picture for it has not arrived (yet)'; frame.appendChild(c); }
+    if (!older && chip) chip.remove();
+    return want + (older ? '~old' : '');
   }
-  // Text for a picture's visual-novel box: the latest generation if it came after the picture.
+  // 👀 Shows the text being written on the newest picture, wherever that picture is on screen.
+  function showLive(force) {
+    if (!force && Date.now() - liveShownAt < 300) return;
+    liveShownAt = Date.now();
+    liveShownText = liveText;
+    const newest = latestEntry(getHistory());
+    if (!newest) return;
+    for (const v of [...viewers]) {
+      if (!v.isConnected || v.dataset.current !== newest.id || jobs.get(newest.id)) continue;
+      const frame = v.querySelector('.nai-il-stage .nai-il-frame');
+      if (frame && [...frame.children].some((c) => c.tagName === 'IMG')) swapVnBox(frame, newest, v, newest.id);
+    }
+    if (lb && !lb.mini && (lb.sceneIdx === null || lb.sceneIdx === undefined) && lb.id === newest.id && lb.frame && lb.frame.isConnected
+      && [...lb.frame.children].some((c) => c.tagName === 'IMG') && !activeVn()) {
+      const sig = swapVnBox(lb.frame, newest, lb.viewer, newest.id);
+      if (sig) lb.sig = sig;
+    }
+  }
+  function updateLastScene(text) {
+    const k = storyKey();
+    if (!k || !text) return false;
+    const list = getScenes(k);
+    const last = list[list.length - 1];
+    if (!last) return false;
+    if (squash(last.t) === squash(text)) return true;
+    last.t = text;
+    setScenes(list, k);
+    return true;
+  }
+  // The story stood still (or a picture was asked for): the text since the last time is one generation = one scene.
+  function genCommit() {
+    const now = storyText();
+    if (!now) return;
+    genChangedAt = 0;
+    const hadLive = !!liveText;
+    liveText = '';
+    const k = storyKey();
+    if (k !== genKey) { // another story was opened
+      genKey = k; seedScenes(); genMark = makeMark(); genBaseMark = null; genPrevText = now; genCont = false; lastCommit = null;
+      renderAll(); if (lb) renderLightbox();
+      return;
+    }
+    let fresh = textSince(genCont && genBaseMark ? genBaseMark : genMark);
+    const lost = fresh === null; // the old ending is gone
+    if (lost && genPrevText) fresh = appendedSince(genPrevText, now); // a retry replaced the last text
+    if (fresh) {
+      if (genCont && genBaseMark && updateLastScene(fresh)) { /* the second half of the same scene */ }
+      else { pruneScenes(); if (!lost || !genBaseMark || textSince(genBaseMark) === null) genBaseMark = genMark; addScene(fresh); }
+      GM_setValue('vnGen', { t: fresh, at: Date.now() });
+      lastCommit = { text: fresh, at: Date.now(), final: false };
+    } else {
+      // ✏️ an edit, an undo or a retry without new text at the end: the newest scene says what the story says now
+      const list = getScenes();
+      const last = list[list.length - 1];
+      const mine = genBaseMark ? textSince(genBaseMark) : null;
+      if (mine && last && !inStory(last.t, squash(now))) {
+        updateLastScene(mine);
+        GM_setValue('vnGen', { t: mine, at: Date.now() });
+        lastCommit = { text: mine, at: Date.now(), final: true };
+      } else if (mine && last && squash(mine) !== squash(last.t) && squash(mine).length < squash(last.t).length * 3 + 200) {
+        updateLastScene(mine); // a small change inside it
+        GM_setValue('vnGen', { t: mine, at: Date.now() });
+      } else {
+        pruneScenes(); // an undo took the scene away: show the one before
+        const left = getScenes();
+        const prev = left[left.length - 1];
+        const gen = GM_getValue('vnGen', null);
+        if (left.length < list.length && prev && gen && squash(gen.t) !== squash(prev.t)) GM_setValue('vnGen', { t: prev.t, at: Date.now() });
+      }
+    }
+    genMark = makeMark();
+    genPrevText = now;
+    genCont = false;
+    if (fresh || hadLive) markShownText();
+    renderAll();
+    if (lb) { updateSceneBar(); renderLightbox(); }
+  }
+  // Called whenever the story may have changed (by the page itself, so a covered or background tab keeps up) and by a slow clock.
+  function genTick() {
+    genTickAt = Date.now();
+    const now = storyText();
+    if (!now) return;
+    if (genLastText === null) { genLastText = now; genPrevText = now; genMark = makeMark(); genKey = storyKey(); seedScenes(); return; }
+    if (now !== genLastText) {
+      const starting = !genChangedAt;
+      genLastText = now;
+      genChangedAt = Date.now();
+      if (storyKey() !== genKey) return; // sorted out when it stands still
+      if (starting) genCont = !!(lastCommit && !lastCommit.final && Date.now() - lastCommit.at < 6000 && !ENDS_SENTENCE.test(lastCommit.text));
+      const fresh = textSince(genCont && genBaseMark ? genBaseMark : genMark);
+      if (fresh && liveAllowed()) { if (fresh !== liveText) { liveText = fresh; showLive(); } }
+      else if (liveText && fresh === '') { liveText = ''; showLive(); }
+      return;
+    }
+    if (liveText && liveShownText !== liveText) showLive(true); // the last words of a burst
+    if (!genChangedAt || Date.now() - genChangedAt < genSettle(now)) return;
+    genCommit();
+  }
+  // A picture was asked for: the generation is over, whatever the clock says.
+  function genFinishNow() {
+    if (genLastText === null) return;
+    storyDirty = true;
+    const now = storyText();
+    if (now && (now !== genLastText || genChangedAt || liveText)) { genLastText = now; genCommit(); }
+    if (lastCommit) lastCommit.final = true;
+  }
+  function startGenWatcher() {
+    setInterval(genTick, 700);
+  }
+  // Text for a picture's visual-novel box: the generation being written, or the latest one if it came after the picture.
   function vnTextFor(entry) {
     const own = entry && entry.data ? entry.data.t || '' : '';
     if (vnSource() !== 'since') return own;
     const h = getHistory();
     const newest = latestEntry(h);
     if (entry && newest && entry.id !== newest.id) return own; // older picture: its own text
+    if (liveText) return liveText;
     const gen = GM_getValue('vnGen', null);
     return gen && gen.t && (!entry || gen.at > entry.t) ? gen.t : own;
+  }
+  // Is the text shown with this picture still being written?
+  const vnIsLive = (entry) => { if (!liveText || vnSource() !== 'since') return false; const newest = latestEntry(getHistory()); return !entry || !newest || entry.id === newest.id; };
+  // Is the text newer than the picture (its own picture has not arrived yet)?
+  function vnPictureOlder(entry) {
+    if (!entry || vnSource() !== 'since') return false;
+    const newest = latestEntry(getHistory());
+    if (newest && entry.id !== newest.id) return false;
+    if (liveText) return true;
+    const gen = GM_getValue('vnGen', null);
+    return !!(gen && gen.t && gen.at > entry.t && squash(gen.t) !== squash((entry.data && entry.data.t) || ''));
   }
   function watchForNewStory() { /* the generation watcher picks the new text up by itself */ }
 
@@ -1428,11 +1567,13 @@
   // Same text + same options = keep the running text box instead of restarting it.
   const vnSig = (text) => String(text) + '|' + vnInputMode() + '|' + vnContinue();
 
+  let vnLast = { text: '', page: 0 };
   function makeVnBox(text, maxLen, onFinished, turn, onEdit, onPage) {
     const prepared = text && typeof text === 'object' && Array.isArray(text.pages) ? text : null; // 🎭 layered: pages + speakers
     const box = document.createElement('div');
     box.className = 'nai-il-vn';
     box._sig = vnSig(prepared ? prepared.sig : text);
+    box._text = text;
     if (prepared) text = prepared.full;
     box.title = 'Click or press ' + vnKeys().join(' / ') + ' to continue';
     const body = document.createElement('span');
@@ -1457,6 +1598,12 @@
     let page = 0;
     let shown = 0;
     let timer = null;
+    // the same text, grown or simply shown again: stay on the page the reader is on
+    let resume = false;
+    if (!prepared && vnLast.text && text.length >= vnLast.text.length - 2 && text.startsWith(vnLast.text.slice(0, Math.max(1, vnLast.text.length - 2)))) {
+      page = Math.min(vnLast.page, pages.length - 1);
+      resume = true;
+    }
     const done = () => shown >= pages[page].length;
     const paint = () => {
       body.textContent = pages[page].slice(0, shown);
@@ -1469,6 +1616,8 @@
     const type = () => {
       clearInterval(timer);
       if (onPage) onPage(page);
+      if (!prepared) vnLast = { text, page };
+      if (resume) { resume = false; shown = pages[page].length; paint(); return; } // no typing effect or reading aloud again
       if (ttsOn()) {
         const at = page;
         // wait until the box is on screen (the first page is set up before it is added)
@@ -3422,6 +3571,7 @@
     const n = Math.min(prev.length, now.length);
     let p = 0;
     while (p < n && prev[p] === now[p]) p++;
+    if (p >= now.trimEnd().length) return ''; // text was only taken away (an undo): nothing new
     // the replaced generation started where the newest scene started
     const list = getScenes();
     const last = list[list.length - 1];
@@ -6288,7 +6438,9 @@
     }
     const entry = getHistory().find((e) => e.id === id);
     const text = vnTextFor(entry);
-    const sig = !lb.mini && vnEnabled() && text ? vnSig(text) : ''; // the picture bar never shows the story text
+    const live = vnIsLive(entry);
+    const older = !lb.mini && vnEnabled() && vnPictureOlder(entry);
+    const sig = !lb.mini && vnEnabled() && text ? vnSig(text) + (live ? '~live' : '') + (older ? '~old' : '') : ''; // the picture bar never shows the story text
     if (lb.id === id && lb.sig === sig) { refreshErrorMarks(); return; } // nothing changed
     const frame = document.createElement('div');
     frame.className = 'nai-il-frame';
@@ -6298,8 +6450,14 @@
     if (sig) {
       const old = lb.frame && lb.frame.querySelector('.nai-il-vn');
       const turn = vnInputMode() !== 'off' ? { mode: vnInputMode(), viewer: v, send: (t, kind) => sendTurn(v, t, kind) } : null;
-      frame.appendChild(old && old._sig === sig ? old : makeVnBox(text, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn,
-        (newText) => editStoryText(v, id, text, newText)));
+      let box = old && old._sig === sig ? old : null;
+      if (!box) {
+        box = live ? makeVnBox(text, VN_PAGE_CHARS, null, null, null)
+          : makeVnBox(text, VN_PAGE_CHARS, vnContinue() ? continueStory : null, turn, (newText) => editStoryText(v, id, text, newText));
+        box._sig = sig;
+      }
+      frame.appendChild(box);
+      if (older) { const chip = document.createElement('div'); chip.className = 'nai-il-older'; chip.textContent = '🖼 picture of the scene before'; chip.title = 'The text is newer than this picture – the picture for it has not arrived (yet)'; frame.appendChild(chip); }
     }
     if (lb.frame) lb.frame.replaceWith(frame); else lb.center.insertBefore(frame, lb.center.firstChild);
     lb.frame = frame;
@@ -6445,6 +6603,7 @@
 
   // Text for a NEW image: the latest story generation (or what was written after the text you saw last).
   function textForNewImage() {
+    genFinishNow();
     let text = '';
     if (vnSource() === 'since') {
       const gen = GM_getValue('vnGen', null);
@@ -6535,17 +6694,22 @@
   }
 
   let timer = null;
+  let scannedAt = 0;
   new MutationObserver((records) => {
     let other = false;
+    let story = false;
     for (const r of records) {
       const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
-      if (el && el.closest('.ProseMirror')) storyDirty = true; // typing / generating: no page scan needed
-      else if (!(el && el.closest('.nai-il-viewer, .nai-il-lightbox'))) other = true;
+      if (el && el.closest('.ProseMirror')) { storyDirty = true; story = true; } // typing / generating: no page scan needed
+      else if (!(el && el.closest('.nai-il-viewer, .nai-il-lightbox, .nai-il-map'))) other = true;
     }
+    // the story changed: follow it right here – timers are slowed down in a covered or background tab, this is not
+    if (story && Date.now() - genTickAt > 250) { try { genTick(); } catch (e) { console.warn('[NovelAI Illustration Renderer]', e); } }
     if (!other) return;
     storyDirty = true; // the editor itself may have been replaced (another story)
-    // at most one scan every 120 ms – but never put off again and again while the page keeps changing
-    if (!timer) timer = setTimeout(() => { timer = null; scan(); }, 120);
+    // at most one scan every 120 ms – measured by the clock, so it also runs when the tab's timers are slowed down
+    if (Date.now() - scannedAt >= 120) { scannedAt = Date.now(); scan(); return; }
+    if (!timer) timer = setTimeout(() => { timer = null; scannedAt = Date.now(); scan(); }, 120);
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
   scan();
   startGenWatcher();
