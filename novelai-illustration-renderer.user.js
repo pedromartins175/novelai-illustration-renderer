@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.34.0
+// @version      4.35.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -11,6 +11,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
+// @grant        GM_listValues
 // @grant        GM_registerMenuCommand
 // @connect      image.novelai.net
 // @connect      api.novelai.net
@@ -4159,12 +4160,55 @@
     [/lake|river|sea|beach|port|dock|harbor/i, '🌊'], [/mountain|hill|peak/i, '⛰️'], [/farm|field|barn/i, '🌾'], [/school|academy|library/i, '📚'],
     [/guild|hall|town|square|plaza/i, '🏛️'], [/camp|hideout|tent/i, '⛺'], [/tower/i, '🗼'], [/gate|bridge|road/i, '🚪'], [/hospital|healer|clinic/i, '⚕️']];
   const mapIconFor = (name) => (MAP_ICONS.find(([re]) => re.test(name)) || [null, '📍'])[1];
-  const mapSlot = () => 'map:' + (storyKey() || 'default');
-  function getMap() {
-    const m = GM_getValue(mapSlot(), null);
-    return m && Array.isArray(m.tiles) ? m : { tiles: [], here: '' };
+  // Maps are kept in one list, each with a name. A story remembers which map it uses; a story that has none yet
+  // (or that the page identifies differently after a reload) gets the map used last, so a map never "disappears".
+  // Another map can be picked, or a new one started, in the map's own menu.
+  function mapStore() {
+    let st = GM_getValue('maps', null);
+    if (st && Array.isArray(st.list)) return st;
+    st = { list: [], link: {}, last: '' };
+    // maps saved by 4.32–4.34 were kept one per story key – collect them
+    try {
+      const keys = typeof GM_listValues === 'function' ? GM_listValues() : ['map:default', 'map:' + (storyKey() || 'default')];
+      for (const k of keys) {
+        if (String(k).indexOf('map:') !== 0) continue;
+        const m = GM_getValue(k, null);
+        if (!m || !Array.isArray(m.tiles) || !m.tiles.length) continue;
+        const id = 'm' + Date.now().toString(36) + st.list.length;
+        st.list.push({ id, name: 'Map ' + (st.list.length + 1), tiles: m.tiles, here: m.here || '' });
+        st.link[String(k).slice(4)] = id;
+        st.last = id;
+      }
+    } catch (e) { /* start empty */ }
+    GM_setValue('maps', st);
+    return st;
   }
-  const setMap = (m) => GM_setValue(mapSlot(), m);
+  function mapRec(st) {
+    const k = storyKey();
+    let rec = (k && st.list.find((x) => x.id === st.link[k])) || null;
+    if (!rec) rec = st.list.find((x) => x.id === st.last) || st.list[0] || null;
+    return rec;
+  }
+  const mapNow = () => { const r = mapRec(mapStore()); return r ? r.id : ''; };
+  function getMap() {
+    const rec = mapRec(mapStore());
+    return rec ? { tiles: rec.tiles || [], here: rec.here || '' } : { tiles: [], here: '' };
+  }
+  function setMap(m) {
+    const st = mapStore();
+    let rec = mapRec(st);
+    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (st.list.length + 1), tiles: [], here: '' }; st.list.push(rec); }
+    rec.tiles = m.tiles || [];
+    rec.here = m.here || '';
+    useMap(st, rec.id);
+  }
+  // This story uses this map from now on.
+  function useMap(st, id) {
+    const k = storyKey();
+    if (k) st.link[k] = id;
+    st.last = id;
+    GM_setValue('maps', st);
+  }
   const mapSay = (name, text) => String(text || '').trim().replace(/\{name\}/gi, name) || '';
   let mapUi = null;
   function closeMap() {
@@ -4330,7 +4374,51 @@
       draw();
     });
     const bClose = mk('✕', 'Close the map', () => closeMap());
-    head.append(title, fName, fDesc, bAdd, bHere, bEdit, bClose);
+    // which map: pick another, start a new one, rename or delete
+    const pick = d.createElement('select');
+    pick.title = 'Which map this story uses';
+    pick.style.cssText = 'font:13px sans-serif;padding:7px 6px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0e111b;color:#fff;max-width:170px';
+    const view = win || (inVnWindow ? lb.win : window);
+    const fillPick = () => {
+      const st = mapStore();
+      const cur = mapRec(st);
+      pick.textContent = '';
+      const opt = (v, t) => { const o = d.createElement('option'); o.value = v; o.textContent = t; pick.appendChild(o); return o; };
+      if (!st.list.length) opt('', 'Map 1 (new)');
+      for (const r of st.list) opt(r.id, r.name + ' (' + (r.tiles || []).length + ')');
+      opt('+new', '＋ New empty map');
+      if (cur) { opt('+rename', '✏️ Rename this map…'); opt('+delete', '🗑 Delete this map…'); }
+      pick.value = cur ? cur.id : '';
+    };
+    pick.addEventListener('change', () => {
+      const st = mapStore();
+      const cur = mapRec(st);
+      const v = pick.value;
+      if (v === '+new') {
+        const rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (st.list.length + 1), tiles: [], here: '' };
+        st.list.push(rec);
+        useMap(st, rec.id);
+        say('New empty map "' + rec.name + '" for this story. The other maps are kept in the list.');
+      } else if (v === '+rename' && cur) {
+        const name = String(view.prompt('Name of this map:', cur.name) || '').trim();
+        if (name) { cur.name = name; GM_setValue('maps', st); }
+      } else if (v === '+delete' && cur) {
+        if (view.confirm('Delete the map "' + cur.name + '" with its ' + (cur.tiles || []).length + ' places? This cannot be undone.')) {
+          st.list = st.list.filter((x) => x.id !== cur.id);
+          for (const k of Object.keys(st.link)) if (st.link[k] === cur.id) delete st.link[k];
+          st.last = st.list.length ? st.list[st.list.length - 1].id : '';
+          GM_setValue('maps', st);
+          say('Deleted "' + cur.name + '".');
+        }
+      } else if (v && st.list.some((x) => x.id === v)) {
+        useMap(st, v);
+        say('This story now uses "' + st.list.find((x) => x.id === v).name + '".');
+      }
+      selected = '';
+      editor.style.display = 'none';
+      draw();
+    });
+    head.append(title, pick, fName, fDesc, bAdd, bHere, bEdit, bClose);
 
     const openEditor = (id) => {
       const m = getMap();
@@ -4400,6 +4488,7 @@
 
     function draw() {
       const m = getMap();
+      fillPick();
       board.textContent = '';
       if (!m.tiles.length) {
         const e = d.createElement('div');
@@ -4471,12 +4560,12 @@
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
-    mapUi = { el, doc: d, onKey, win, watch: null, slot: mapSlot() };
+    mapUi = { el, doc: d, onKey, win, watch: null, slot: mapNow() };
     // the window was closed by hand, or another story was opened
     mapUi.watch = setInterval(() => {
       if (!mapUi) return;
       if (mapUi.win && mapUi.win.closed) { closeMap(); return; }
-      const slot = mapSlot();
+      const slot = mapNow();
       if (slot !== mapUi.slot) { mapUi.slot = slot; selected = ''; editor.style.display = 'none'; draw(); }
     }, 1200);
     say(HINT_GO);
