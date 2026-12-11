@@ -601,6 +601,16 @@ async function outfitRuleOf(name: string): Promise<OutfitRule> {
   const r = (await outfitRuleMap())[String(name || '').trim().toLowerCase()];
   return { n: r ? String(r.n || '') : '', l: !!(r && r.l) };
 }
+// The note the AI gets: the one typed in the character card, or else the "Outfit note:" line of the lorebook entry
+// (Lorebook Builder writes that line).
+function loreOutfitNote(name: string): string {
+  const c = findLore(loreChars, name);
+  const m = c ? /^\s*outfit note\s*:\s*(.+)$/im.exec(c.text || '') : null;
+  return m ? m[1].trim() : '';
+}
+async function outfitNoteFor(name: string): Promise<string> {
+  return (await outfitRuleOf(name)).n || loreOutfitNote(name);
+}
 // Saves what was typed / ticked in the character cards; a card whose name changed gets that character's saved rule.
 async function syncOutfitRules() {
   const map = await outfitRuleMap();
@@ -912,8 +922,9 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   }
   const names = cast.map((x, k) => x.m.name || 'Character ' + (k + 1));
   await syncOutfitRules();
+  if (!loreChars.length) { try { loreChars = await listLoreCharacters(); } catch (_) { /* no lorebook */ } }
   const rules: OutfitRule[] = [];
-  for (const x of cast) rules.push(await outfitRuleOf(x.m.name));
+  for (const x of cast) rules.push({ n: await outfitNoteFor(x.m.name), l: (await outfitRuleOf(x.m.name)).l });
   // 👗 outfits are checked for every picture – except those of characters whose outfit is locked
   const followOn = (await setting('il-outfitFollow')) !== false;
   const follows = cast.map((_, k) => followOn && !rules[k].l);
@@ -1386,7 +1397,7 @@ function castParts(): any[] {
         label('Outfit'),
         { type: 'textInput', storageKey: sk(i, 'outfit') },
         { type: 'row', content: [{ type: 'checkboxInput', storageKey: sk(i, 'olock') }, label('🔒 Lock this outfit (the AI never changes it)')] },
-        label('Outfit note for the AI (optional) – e.g. athletic, wears gym clothes outside'),
+        label('Outfit note for the AI (optional) – e.g. athletic, wears gym clothes outside. Empty = the "Outfit note:" line of the lorebook entry'),
         { type: 'textInput', storageKey: sk(i, 'onote') },
         { type: 'row', content: [{ type: 'checkboxInput', storageKey: sk(i, 'append') }, label('Let the AI fill Action and Interaction from the story')] },
         label('Character UC (optional)'),
@@ -1620,8 +1631,9 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
   // 👗 notes that say what a character wears in which situation
   const habitMap = await outfitRuleMap();
   const habitNames = [...lore.map((c) => c.name), ...given.map((g) => g.n), hero || ''].filter(Boolean);
-  const habits = habitNames.filter((nm, k) => habitNames.indexOf(nm) === k && habitMap[nm.toLowerCase()] && habitMap[nm.toLowerCase()].n && !habitMap[nm.toLowerCase()].l)
-    .slice(0, 12).map((nm) => '- ' + nm + ': ' + habitMap[nm.toLowerCase()].n);
+  const noteOf = (nm: string) => (habitMap[nm.toLowerCase()] && habitMap[nm.toLowerCase()].n) || loreOutfitNote(nm);
+  const habits = habitNames.filter((nm, k) => habitNames.indexOf(nm) === k && noteOf(nm) && !(habitMap[nm.toLowerCase()] && habitMap[nm.toLowerCase()].l))
+    .slice(0, 12).map((nm) => '- ' + nm + ': ' + noteOf(nm));
   if (habits.length) wearing += 'Outfit habits (what a character wears in which situation):\n' + habits.join('\n') + '\n\n';
   const habitRule = habits.length ? ' When the situation matches a character\'s outfit habit (place, activity, weather, time of day), give the outfit the habit calls for.' : '';
   const head =
@@ -1902,7 +1914,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.8.0';
+const SCRIPT_VERSION = '3.9.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {

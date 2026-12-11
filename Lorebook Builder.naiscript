@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1797040000000
-version: 1.3.0
+updatedAt: 1797050000000
+version: 1.4.0
 author: Claude
 description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook.
 memoryLimit: 8
@@ -14,7 +14,7 @@ memoryLimit: 8
 // Entry types and the Lorebook category each one is filed under
 // ---------------------------------------------------------------------------
 type EntryType = "world" | "character" | "location";
-type FieldName = "name" | "keys" | "personality" | "appearance" | "desc";
+type FieldName = "name" | "keys" | "personality" | "appearance" | "outfitnote" | "desc";
 
 const TYPES: Record<EntryType, { label: string; category: string }> = {
     world: { label: "World", category: "World" },
@@ -29,6 +29,7 @@ const K = {
     keys: "lb-keys",
     personality: "lb-personality",
     appearance: "lb-appearance",
+    outfitnote: "lb-outfitnote",
     desc: "lb-desc",
     always: "lb-always",
     idea: "lb-idea",
@@ -40,6 +41,7 @@ const AI_LABEL: Record<FieldName, string> = {
     keys: "Keys",
     personality: "Personality",
     appearance: "Physical appearance",
+    outfitnote: "Outfit note",
     desc: "Description",
 };
 
@@ -56,15 +58,24 @@ async function getText(key: string): Promise<string> {
     return typeof v === "string" ? v.trim() : "";
 }
 
-function fieldsFor(type: EntryType): FieldName[] {
-    return type === "character" ? ["name", "keys", "personality", "appearance"] : ["name", "keys", "desc"];
+// The outfit note is one line: Story Illustrator reads it to decide what the character wears in which situation.
+const OUTFIT_NOTE_GUIDE =
+    'ONE short line (max 18 words, no full sentences needed) telling an illustrator what this character wears in which situation, ' +
+    'fitting their personality, role and world - e.g. "athletic - gym clothes outdoors, simple dress in town, oversized shirt at home"';
+function oneLine(t: string): string {
+    return String(t || "").replace(/\s*\n+\s*/g, " ").replace(/^["']|["']$/g, "").trim();
 }
 
-function buildText(type: EntryType, name: string, f: { personality: string; appearance: string; desc: string }): string {
+function fieldsFor(type: EntryType): FieldName[] {
+    return type === "character" ? ["name", "keys", "personality", "appearance", "outfitnote"] : ["name", "keys", "desc"];
+}
+
+function buildText(type: EntryType, name: string, f: { personality: string; appearance: string; desc: string; outfitnote?: string }): string {
     if (type === "character") {
         const lines = [`Character: ${name}`];
         if (f.personality) lines.push(`Personality: ${f.personality}`);
         if (f.appearance) lines.push(`Physical appearance: ${f.appearance}`);
+        if (f.outfitnote) lines.push(`Outfit note: ${oneLine(f.outfitnote)}`);
         return lines.join("\n");
     }
     return `${TYPES[type].label}: ${name}` + (f.desc ? `\n${f.desc}` : "");
@@ -134,6 +145,7 @@ async function aiWrite(targets: FieldName[], onlyEmpty: boolean): Promise<void> 
         keys: await getText(K.keys),
         personality: await getText(K.personality),
         appearance: await getText(K.appearance),
+        outfitnote: await getText(K.outfitnote),
         desc: await getText(K.desc),
     };
     const idea = await getText(K.idea);
@@ -163,6 +175,7 @@ async function aiWrite(targets: FieldName[], onlyEmpty: boolean): Promise<void> 
         keys: "3 to 6 comma-separated words or short phrases that would appear in a story when this comes up (the name, nicknames, titles)",
         personality: "2 to 4 sentences: temperament, values, quirks, how they speak and treat others",
         appearance: "2 to 4 sentences: age, build, face, hair, eyes, clothing and any distinguishing marks",
+        outfitnote: OUTFIT_NOTE_GUIDE,
         desc:
             currentType === "world"
                 ? "3 to 5 sentences: setting, history, rules or magic, powers and factions, tone"
@@ -202,7 +215,7 @@ async function aiWrite(targets: FieldName[], onlyEmpty: boolean): Promise<void> 
 
         const result = parseAnswer(answer, todo);
         const filled = Object.keys(result) as FieldName[];
-        for (const f of filled) await api.v1.storage.set(K[f], result[f]!);
+        for (const f of filled) await api.v1.storage.set(K[f], f === "outfitnote" ? oneLine(result[f]!) : result[f]!);
 
         aiBusy = false;
         if (filled.length) {
@@ -228,7 +241,7 @@ async function setType(type: EntryType): Promise<void> {
 }
 
 async function clearForm(): Promise<void> {
-    for (const key of [K.name, K.keys, K.personality, K.appearance, K.desc, K.idea]) {
+    for (const key of [K.name, K.keys, K.personality, K.appearance, K.outfitnote, K.desc, K.idea]) {
         await api.v1.storage.set(key, "");
     }
     await api.v1.storage.set(K.always, false);
@@ -253,6 +266,7 @@ async function createEntry(): Promise<void> {
     const fields = {
         personality: await getText(K.personality),
         appearance: await getText(K.appearance),
+        outfitnote: await getText(K.outfitnote),
         desc: await getText(K.desc),
     };
     const keyText = await getText(K.keys);
@@ -301,7 +315,7 @@ const UPD_MARK = "lb-upd-mark"; // per story: where the last check ended
 const UPD_UNDO = "lb-upd-undo"; // per story: what the last applied update changed
 const UPD_STORY_CHARS = 6000;
 const UPD_MAX_ENTRIES = 10;
-const TAG_LINE = /^\s*(Image tags|Appearance|Outfit)\s*:/i; // lines Story Illustrator relies on – never rewritten
+const TAG_LINE = /^\s*(Image tags|Appearance|Outfit note|Outfit)\s*:/i; // lines Story Illustrator relies on – never rewritten
 
 let proposals: Proposal[] = [];
 let updBusy = false;
@@ -387,10 +401,10 @@ async function checkStory(automatic: boolean): Promise<void> {
                 "- For an update, write the entry's FULL new text: keep its first line and its labels (such as Personality: and " +
                 "Physical appearance:) exactly, merge the new facts into the right place, and replace facts that are no longer " +
                 "true. Keep it compact – about the same length, never a list of events. Copy any line starting with " +
-                '"Image tags:", "Appearance:" or "Outfit:" unchanged.\n' +
+                '"Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.\n' +
                 "- NEW entries only for a named character or place that is clearly important from now on and has no entry. " +
                 'A character entry is "Character: <name>", then "Personality: …" and "Physical appearance: …" lines (2 to 3 ' +
-                'sentences each). A location or world entry is "Location: <name>" or "World: <name>", then 2 to 4 sentences.\n' +
+                'sentences each) and an "Outfit note: …" line (one short line: what they wear in which situation). A location or world entry is "Location: <name>" or "World: <name>", then 2 to 4 sentences.\n' +
                 "- At most 4 updates and 2 new entries – the most important ones. Most of the time little or nothing changes.",
             "Answer in EXACTLY this format, nothing else:\n" +
                 "### UPDATE | <entry name, exactly as given>\nWhy: <what changed, max 12 words>\n<the full new text of the entry>\n" +
@@ -809,6 +823,132 @@ function beginningSection(): UIPart {
 }
 
 // ---------------------------------------------------------------------------
+// 👗 Outfit notes for the characters that are already in the Lorebook
+// One AI call writes a note for up to 8 characters that have none; each note is added as an
+// "Outfit note:" line at the end of the entry. Nothing else in the entry is touched.
+// ---------------------------------------------------------------------------
+const NOTE_LINE = /^\s*Outfit note\s*:/im;
+const NOTES_PER_RUN = 8;
+let notesBusy = false;
+let notesStatus = "";
+
+async function charactersWithoutNote(): Promise<any[]> {
+    const entries: any[] = await api.v1.lorebook.entries();
+    let charCat = "";
+    try {
+        const cats: any[] = await api.v1.lorebook.categories();
+        const c = cats.find((x: any) => String(x.name || "").trim().toLowerCase() === TYPES.character.category.toLowerCase());
+        if (c) charCat = c.id;
+    } catch { /* no categories */ }
+    return entries.filter((e) => {
+        const text = String(e.text || "");
+        if (!text.trim() || NOTE_LINE.test(text)) return false;
+        return /^\s*Character\s*:/i.test(text) || (charCat && e.category === charCat);
+    });
+}
+
+async function writeOutfitNotes(): Promise<void> {
+    if (notesBusy) return;
+    notesBusy = true;
+    notesStatus = "👗 Looking for characters without an outfit note…";
+    await renderPanel();
+    try {
+        const missing = await charactersWithoutNote();
+        if (!missing.length) {
+            notesStatus = "👗 Every character entry already has an outfit note.";
+            return;
+        }
+        const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to add the outfit notes to the character entries.");
+        if (!granted) {
+            notesStatus = "Permission denied - nothing was changed.";
+            return;
+        }
+        const batch = missing.slice(0, NOTES_PER_RUN);
+        notesStatus = "👗 The AI is writing notes for " + batch.map((e) => e.displayName).join(", ") + "…";
+        await renderPanel();
+        const world = (await api.v1.lorebook.entries())
+            .filter((e: any) => /^\s*World\s*:/i.test(String(e.text || "")))
+            .slice(0, 2)
+            .map((e: any) => String(e.text).trim().slice(0, 500))
+            .join("\n");
+        const user = [
+            world ? "The world:\n" + world : "",
+            "Characters:\n" + batch.map((e, i) => i + 1 + ". " + e.displayName + "\n" + String(e.text).trim().slice(0, 700)).join("\n\n"),
+            "For EACH character write an outfit note: " + OUTFIT_NOTE_GUIDE + ". Use what the entry says about their clothes, job, habits and personality; " +
+                "do not repeat their body, hair or eyes.",
+            "Answer in EXACTLY this format, one line per character, nothing else:\n" + batch.map((_, i) => i + 1 + ": <outfit note>").join("\n"),
+        ]
+            .filter(Boolean)
+            .join("\n\n");
+        let answer = "";
+        const params = await api.v1.generationParameters.get();
+        params.max_tokens = 60 + 45 * batch.length;
+        await api.v1.generate(
+            [
+                { role: "system" as const, content: "You help an illustrator dress the characters of a story. Short, concrete, no commentary. /nothink" },
+                { role: "user" as const, content: user },
+            ],
+            params,
+            (data: any, final: boolean) => {
+                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
+            },
+            "background"
+        );
+        answer = answer.replace(/<think>[\s\S]*?<\/think>/g, "");
+        const done: string[] = [];
+        for (const line of answer.split("\n")) {
+            const m = /^\s*\**(\d+)\**\s*[:.)]\s*(.+)$/.exec(line);
+            if (!m) continue;
+            const entry = batch[Number(m[1]) - 1];
+            const note = oneLine(m[2].replace(/\*/g, "").replace(/^outfit note\s*:\s*/i, ""));
+            if (!entry || !note || done.includes(entry.displayName)) continue;
+            await api.v1.lorebook.updateEntry(entry.id, { text: String(entry.text).replace(/\s+$/, "") + "\nOutfit note: " + note });
+            done.push(entry.displayName);
+        }
+        const left = missing.length - done.length;
+        notesStatus = done.length
+            ? "👗 Added an outfit note to " + done.join(", ") + "." + (left > 0 ? " " + left + " more to go - press the button again." : "") +
+              " You can edit the line in each Lorebook entry."
+            : "The AI's answer couldn't be read. Try again.";
+        if (!done.length) api.v1.log("Lorebook Builder: outfit notes answer:", answer);
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder outfit notes error:", err);
+        notesStatus = "Writing the outfit notes failed: " + (err?.message || err);
+    } finally {
+        notesBusy = false;
+        await renderPanel();
+    }
+}
+
+function outfitNotesSection(): UIPart {
+    const content: UIPart[] = [
+        {
+            type: "text",
+            text: "Adds an \"Outfit note:\" line to every character entry that has none - one short line on what they wear in which situation. " +
+                "Story Illustrator reads it to choose the clothes for each picture.",
+            noTemplate: true,
+            style: { fontSize: "12px", opacity: "0.8", marginBottom: "6px" },
+        } as UIPart,
+        {
+            type: "button",
+            text: notesBusy ? "👗 Writing…" : "👗 Write outfit notes for my characters",
+            callback: writeOutfitNotes,
+            disabled: notesBusy,
+            disabledWhileCallbackRunning: true,
+            style: { fontWeight: "bold" },
+        } as UIPart,
+    ];
+    if (notesStatus) content.push({ type: "text", text: notesStatus, noTemplate: true, style: { marginTop: "6px", fontStyle: "italic" } } as UIPart);
+    return {
+        type: "collapsibleSection",
+        title: "👗 Outfit notes",
+        initialCollapsed: !notesStatus,
+        content,
+        style: { marginBottom: "12px" },
+    } as UIPart;
+}
+
+// ---------------------------------------------------------------------------
 // UI
 // ---------------------------------------------------------------------------
 function typeOption(type: EntryType): UIPart {
@@ -856,6 +996,13 @@ async function renderPanel(): Promise<void> {
             ? [
                   aiField("Personality", "personality", "Temperament, values, quirks, how they speak…", true),
                   aiField("Physical appearance", "appearance", "Build, hair, eyes, clothing, distinguishing marks…", true),
+                  aiField("Outfit note", "outfitnote", "What they wear in which situation, e.g. athletic - gym clothes outdoors, dress in town"),
+                  {
+                      type: "text",
+                      text: "The outfit note is saved as an \"Outfit note:\" line. Story Illustrator uses it to pick the character's clothes for each picture.",
+                      noTemplate: true,
+                      style: { fontSize: "12px", opacity: "0.75", marginBottom: "10px" },
+                  } as UIPart,
               ]
             : [
                   aiField(
@@ -871,6 +1018,7 @@ async function renderPanel(): Promise<void> {
     const content: UIPart[] = [
         beginningSection(),
         updateSection(),
+        outfitNotesSection(),
         {
             // NovelAI's script UI has no native <select>, so this collapsible
             // section works as the dropdown: open it and pick a type.
