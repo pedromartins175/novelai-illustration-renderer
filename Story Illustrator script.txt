@@ -89,6 +89,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-aiThink': false,
   'il-oneCall': true, // detect the scene and plan the picture in ONE AI call
   'il-framing': 'auto', // 🎥 how close the camera is: 'auto' (the AI picks, varied) or one fixed framing
+  'il-aiRoute': 'direct', // AI steps: 'direct' = through the renderer (no script token limit), 'script' = this script's own allowance
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -459,6 +460,23 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
     if (last >= 0 && !/\/nothink\s*$/.test(String(msgs[last].content))) msgs[last].content = String(msgs[last].content) + '\n/nothink';
   }
   const step = stepName(String((messages[0] && messages[0].content) || ''));
+  // ⚡ Direct route: the renderer asks NovelAI's text model itself, so the script's token allowance is not used.
+  if (String(await setting('il-aiRoute')) !== 'script') {
+    try {
+      const text = await directGenerate(msgs, params);
+      if (text !== null) {
+        tokenLog.unshift({ step: '⚡ ' + (/plan$/.test(step) ? step + ' (' + String(await setting('il-plan')) + ')' : step),
+          used: Math.ceil(text.length / 3.6), exact: false, thinking: false });
+        tokenLog.length = Math.min(tokenLog.length, 4);
+        directNote = '';
+        await showTokens();
+        return { choices: [{ text }] };
+      }
+      directNote = 'the renderer did not answer (is the 🎨 Illustration panel open and Violentmonkey on?)';
+    } catch (e: any) {
+      directNote = String(e && e.message ? e.message : e).slice(0, 140);
+    }
+  }
   const before = await allowedOutput();
   if (before !== null && before < Math.min(Number(params && params.max_tokens) || 100, 100)) {
     await showTokens();
@@ -477,6 +495,58 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
     await showTokens();
   } catch (_) { /* the meter is optional */ }
   return response;
+}
+
+// ⚡ Direct route. The question is printed as a hidden "[[illustration-ai]]" line; the renderer (Violentmonkey)
+// confirms it, asks NovelAI's text model with the user's login and hands the answer back through the
+// 🧩 Cast edit box. Returns null when no renderer confirms (→ the script's own call is used instead).
+const AI_MARK = '[[illustration-ai]]';
+let aiLine = '';
+let directDownUntil = 0;
+let directNote = ''; // why the last direct call fell back to the script's own call
+const aiWaiting: { [id: string]: { ack: () => void; done: (t: string) => void; fail: (m: string) => void } } = {};
+async function showAiLine(text: string) {
+  aiLine = text;
+  try { await api.v1.ui.updateParts([{ id: 'il-ai', text: text || '\u200b' } as any]); } catch (_) { /* panel closed */ }
+}
+function aiAnswer(a: any) {
+  const w = a && aiWaiting[String(a.id)];
+  if (!w) return;
+  if (a.ack) w.ack();
+  else if (typeof a.error === 'string') w.fail(a.error);
+  else w.done(String(a.text || ''));
+}
+async function directGenerate(msgs: any[], params: any): Promise<string | null> {
+  if ((await setting('il-display')) !== 'panel') return null; // the hidden line lives in the panel
+  if (Date.now() < directDownUntil) return null; // no renderer answered a moment ago – don't wait again each step
+  const id = Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
+  let acked = false;
+  let finish: (v: { text?: string; error?: string }) => void = () => { /* set below */ };
+  const result = new Promise<{ text?: string; error?: string }>((resolve) => { finish = resolve; });
+  let onAck: () => void = () => { /* set below */ };
+  const ackP = new Promise<boolean>((resolve) => { onAck = () => resolve(true); setTimeout(() => resolve(false), 9000); });
+  aiWaiting[id] = {
+    ack: () => { acked = true; onAck(); },
+    done: (t) => { acked = true; onAck(); finish({ text: t }); },
+    fail: (m) => { acked = true; onAck(); finish({ error: m }); },
+  };
+  try {
+    await showAiLine(AI_MARK + ' ' + JSON.stringify({
+      id,
+      model: String((params && params.model) || 'glm-4-6'),
+      max_tokens: Number(params && params.max_tokens) || 600,
+      temperature: Number(params && params.temperature) || 0.4,
+      messages: msgs.map((m) => ({ role: m.role, content: String(m.content) })),
+    }));
+    if (!(await ackP) && !acked) { directDownUntil = Date.now() + 120000; return null; } // no renderer
+    const timeout = new Promise<{ error: string }>((resolve) => setTimeout(() => resolve({ error: 'NovelAI took too long to answer' }), 120000));
+    const r = await Promise.race([result, timeout]);
+    if (r.error !== undefined || !String(r.text || '').trim()) throw new Error('direct AI call: ' + (r.error || 'empty answer'));
+    return String(r.text).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  } finally {
+    delete aiWaiting[id];
+    await showAiLine('');
+  }
 }
 
 // 🪙 Token meter: what is left of the script's AI allowance and what the last steps used.
@@ -506,7 +576,9 @@ async function tokenLine(): Promise<string> {
   const steps = tokenLog.map((t) => t.step + ' ' + (t.exact ? '' : '≈') + n(t.used) + (t.thinking ? ' 🧠' : '')).join(' · ');
   return '🪙 AI tokens: ' + (left === null ? 'unknown' : n(left) + ' of ' + n(TOKEN_LIMIT) + ' left') +
     (steps ? ' · last: ' + steps : '') +
-    (tokenLog.some((t) => t.thinking) ? ' · 🧠 = the AI wrote hidden thinking (costs extra)' : '');
+    (tokenLog.some((t) => t.thinking) ? ' · 🧠 = the AI wrote hidden thinking (costs extra)' : '') +
+    (tokenLog.some((t) => t.step.startsWith('⚡')) ? ' · ⚡ = asked directly (not counted in the script’s tokens)' : '') +
+    (directNote ? ' · ⚠️ direct route not used: ' + directNote : '');
 }
 async function showTokens() {
   const text = await tokenLine();
@@ -730,6 +802,7 @@ async function applyCastEdit() {
     await api.v1.storage.set('il-castIn', '');
     let req: any;
     try { req = JSON.parse(raw); } catch (_) { await status('Character edit: the request could not be read.'); return; }
+    if (req.ai) { aiAnswer(req.ai); return; } // ⚡ the renderer's answer to a direct AI question
     // Location / scene from the visual novel's ⚙️ Scene card
     if (typeof req.loc === 'string' || typeof req.scene === 'string') {
       if (typeof req.loc === 'string') await api.v1.storage.set('il-location', req.loc.trim());
@@ -1778,7 +1851,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.3.0';
+const SCRIPT_VERSION = '3.4.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2609,6 +2682,7 @@ async function reviewContent(): Promise<any[]> {
   // The image goes right under the status line, so it is visible without scrolling.
   if (currentLine) parts.splice(1, 0, { type: 'text', text: currentLine, noTemplate: true });
   parts.splice(currentLine ? 2 : 1, 0, { type: 'text', id: 'il-error', text: errorLine || '\u200b', noTemplate: true }); // ❗ for the renderer
+  parts.splice(currentLine ? 3 : 2, 0, { type: 'text', id: 'il-ai', text: aiLine || '\u200b', noTemplate: true }); // ⚡ for the renderer
   return parts;
 }
 
@@ -3494,6 +3568,15 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
     ],
     open: false,
   },
+  aiRoute: {
+    key: 'il-aiRoute',
+    title: 'AI steps go through',
+    options: [
+      ['direct', 'Direct – the renderer asks NovelAI (no script token limit)'],
+      ['script', 'This script – limited to 2,048 tokens every 4 minutes'],
+    ],
+    open: false,
+  },
   plan: {
     key: 'il-plan',
     title: 'Scene plan',
@@ -3621,6 +3704,8 @@ function buildPanelContent(): any[] {
   heading('Display & automation'),
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
+  ...dropdownParts('aiRoute'),
+  note('Direct needs the Violentmonkey renderer and the 🎨 Illustration panel open. If the direct call fails, the script’s own (limited) call is used for that step.'),
   ...dropdownParts('framing'),
   ...dropdownParts('plan'),
   ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls', 'il-oneCall'),

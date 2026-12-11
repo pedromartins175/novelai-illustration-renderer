@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.25.0
+// @version      4.26.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4284,6 +4284,72 @@
     }
   }
 
+  // ---------------------------------------------------------------
+  // ⚡ Direct AI route. The NovelAI script prints its question as a hidden "[[illustration-ai]]" line; this
+  // renderer confirms it, asks NovelAI's text model with the selected account, and hands the answer back
+  // through the 🧩 Cast edit box – so the script's own token allowance is not used.
+  // ---------------------------------------------------------------
+  const AI_MARK = '[[illustration-ai]]';
+  const aiSeen = new Set();
+  let bridgeQueue = Promise.resolve();
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  // One message at a time into the script's 🧩 Cast edit box.
+  function bridgeSend(obj) {
+    const job = bridgeQueue.then(async () => {
+      const ctl = findCastControls();
+      if (!ctl) throw new Error('The script\'s 🧩 Cast edit box was not found – keep the 🎨 Illustration panel open.');
+      setNativeValue(ctl.input, JSON.stringify(obj));
+      await pause(700); // NovelAI saves the box first
+      ctl.button.click();
+      await pause(350);
+    });
+    bridgeQueue = job.catch(() => {});
+    return job;
+  }
+  function askTextModel(q) {
+    return new Promise((resolve, reject) => {
+      const token = authToken();
+      if (!token) { reject(new Error('no NovelAI login found')); return; }
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: 'https://text.novelai.net/oa/v1/chat/completions',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        data: JSON.stringify({ model: q.model || 'glm-4-6', messages: q.messages, max_tokens: q.max_tokens || 600, temperature: q.temperature || 0.4 }),
+        timeout: 100000,
+        onload: (res) => {
+          if (res.status < 200 || res.status >= 300) {
+            let why = '';
+            try { const j = JSON.parse(res.responseText); why = j.message || (j.error && (j.error.message || j.error)) || ''; } catch (e) { why = String(res.responseText || '').slice(0, 120); }
+            reject(new Error('NovelAI answered ' + res.status + (why ? ' – ' + String(why).slice(0, 120) : '')));
+            return;
+          }
+          try {
+            const j = JSON.parse(res.responseText);
+            const c = j.choices && j.choices[0];
+            const text = String((c && (c.message ? c.message.content : c.text)) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+            if (text) resolve(text); else reject(new Error('empty answer'));
+          } catch (e) { reject(new Error('unreadable answer')); }
+        },
+        onerror: () => reject(new Error('network error')),
+        ontimeout: () => reject(new Error('NovelAI took too long')),
+      });
+    });
+  }
+  async function handleAiRequest(json) {
+    let q;
+    try { q = JSON.parse(json); } catch (e) { return; }
+    if (!q || !q.id || !Array.isArray(q.messages) || aiSeen.has(q.id)) return;
+    aiSeen.add(q.id);
+    if (aiSeen.size > 50) aiSeen.delete(aiSeen.values().next().value);
+    try {
+      await bridgeSend({ ai: { id: q.id, ack: true } }); // "I'm here" – the script waits for the answer now
+    } catch (e) { return; } // the script falls back to its own call
+    let reply;
+    try { reply = { ai: { id: q.id, text: await askTextModel(q) } }; }
+    catch (e) { reply = { ai: { id: q.id, error: String(e && e.message ? e.message : e) } }; }
+    try { await bridgeSend(reply); } catch (e) { /* the script gives up after its timeout */ }
+  }
+
   const SKIP_SCAN = '.ProseMirror, [contenteditable="true"], .nai-il-viewer, .nai-il-lightbox, textarea, script, style';
   function scan() {
     if (drawer && !applyDrawer() && !liveViewer()) closeDrawer();
@@ -4300,6 +4366,7 @@
       const el = n.parentElement;
       if (!el || el.closest('.ProseMirror, [contenteditable="true"], .nai-il-viewer, textarea, input')) continue;
       if (el.textContent.trim().startsWith(ERROR_MARK)) { el.style.display = 'none'; errorEl = el; continue; }
+      if (el.textContent.trim().startsWith(AI_MARK)) { el.style.display = 'none'; handleAiRequest(el.textContent.trim().slice(AI_MARK.length)); continue; }
       if (el.textContent.trim().startsWith(CAST_MARK)) { el.style.display = 'none'; castEl = el; continue; }
       if (el.textContent.trim().startsWith(VN_MARK)) { el.style.display = 'none'; vnEl = el; continue; }
       const match = LINE_RE.exec(el.textContent || '');
