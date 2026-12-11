@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796995138686
-version: 3.11.0
+updatedAt: 1797000509379
+version: 3.12.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -808,6 +808,11 @@ async function applyCastEdit() {
     // 👎 Fix & redraw from the full-screen view
     if (typeof req.fix === 'string') {
       await fixAndRedraw(req.fix, !!req.remember);
+      return;
+    }
+    // 🗺 A place made on the map → a Lorebook entry (written by the Lorebook Builder when it is installed)
+    if (req.lore) {
+      await loreFromMap(req.lore);
       return;
     }
     // 🔒 Lock / unlock one character's outfit (hold the character in the viewer)
@@ -1954,7 +1959,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.11.0';
+const SCRIPT_VERSION = '3.12.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2613,6 +2618,92 @@ async function characterCategoryId(): Promise<string | null> {
   } catch (e) {
     logError('finding the lorebook category', e);
     return null;
+  }
+}
+
+// ---------------------------------------------------------------
+// 🗺 → 📚 A place added on the map, with a short description, becomes a Lorebook entry.
+// The request is handed to the Lorebook Builder script, which writes the entry with its own AI allowance.
+// If that script does not answer (not installed, or an older version), the entry is made here with the
+// description as typed, so a place is never lost.
+// ---------------------------------------------------------------
+const LB_MSG = { create: 'lorebook-builder:create', ack: 'lorebook-builder:ack', done: 'lorebook-builder:done' };
+const loreWaiting: { [id: string]: { ack: boolean; done: any | null } } = {};
+let loreListening = false;
+function listenForLorebookBuilder() {
+  if (loreListening) return;
+  try {
+    (api.v1 as any).messaging.onMessage((message: any) => {
+      const d = message && message.data;
+      if (!d || !d.id || !loreWaiting[d.id]) return;
+      if (d.type === LB_MSG.ack) loreWaiting[d.id].ack = true;
+      if (d.type === LB_MSG.done) { loreWaiting[d.id].ack = true; loreWaiting[d.id].done = d; }
+    });
+    loreListening = true;
+  } catch (_) { /* no messaging in this NovelAI version */ }
+}
+const waitMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function categoryIdByName(wanted: string): Promise<string | null> {
+  try {
+    const cats = (await api.v1.lorebook.categories()) || [];
+    const found = cats.find((c: any) => String(c.name || '').trim().toLowerCase() === wanted.toLowerCase());
+    if (found) return found.id;
+    const created: any = await api.v1.lorebook.createCategory({ id: newEntryId(), name: wanted, enabled: true } as any);
+    return created && (created.id || created);
+  } catch (e) {
+    logError('finding the lorebook category', e);
+    return null;
+  }
+}
+async function loreFromMap(raw: any) {
+  const name = String((raw && raw.name) || '').trim();
+  const desc = String((raw && raw.desc) || '').trim();
+  if (!name) { await status('🗺 The place needs a name.'); return; }
+  try {
+    const entries: any[] = (await api.v1.lorebook.entries()) || [];
+    if (entries.some((e) => String(e.displayName || '').trim().toLowerCase() === name.toLowerCase())) {
+      await status('📚 "' + name + '" is already in the Lorebook – nothing was added.');
+      return;
+    }
+  } catch (_) { /* the builder checks again */ }
+  // 1) ask the Lorebook Builder
+  listenForLorebookBuilder();
+  const id = newId();
+  let handed = false;
+  if (loreListening) {
+    loreWaiting[id] = { ack: false, done: null };
+    try {
+      await (api.v1 as any).messaging.broadcast({ type: LB_MSG.create, id, entry: { type: 'location', name, desc } });
+      for (let k = 0; k < 16 && !loreWaiting[id].ack; k++) await waitMs(250); // it answers at once when it is there
+      handed = loreWaiting[id].ack;
+    } catch (e) {
+      logError('asking the Lorebook Builder', e);
+    }
+  }
+  if (handed) {
+    await status('📚 Lorebook Builder is writing the entry for "' + name + '"…');
+    for (let k = 0; k < 180 && !loreWaiting[id].done; k++) await waitMs(500);
+    const d = loreWaiting[id].done;
+    delete loreWaiting[id];
+    await status(d ? String(d.note || (d.ok ? '📚 Added "' + name + '" to the Lorebook.' : 'The Lorebook Builder could not add "' + name + '".'))
+      : '📚 The Lorebook Builder is still working on "' + name + '" – check the Lorebook in a moment.');
+    return;
+  }
+  delete loreWaiting[id];
+  // 2) no answer: make the entry here, with the description as typed
+  try {
+    if (!(await api.v1.permissions.request('lorebookEdit', 'Story Illustrator adds the places of your map to the lorebook.'))) {
+      await status('Permission denied – no Lorebook entry was made for "' + name + '".');
+      return;
+    }
+    const entry: any = { id: newEntryId(), displayName: name, text: 'Location: ' + name + (desc ? '\n' + desc : ''), keys: [name], enabled: true };
+    const cat = await categoryIdByName('Locations');
+    if (cat) entry.category = cat;
+    await api.v1.lorebook.createEntry(entry);
+    await status('📚 Added "' + name + '" to the Lorebook with your description as typed (install or update the Lorebook Builder to 1.6.0 and the AI writes it out).');
+  } catch (e: any) {
+    logError('adding the place to the lorebook', e);
+    await status('Could not add "' + name + '" to the Lorebook: ' + (e && e.message ? e.message : String(e)));
   }
 }
 

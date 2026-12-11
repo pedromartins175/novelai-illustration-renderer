@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.32.0
+// @version      4.33.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4194,6 +4194,11 @@
     fName.type = 'text';
     fName.placeholder = 'New place, e.g. Selka\'s house';
     fName.style.flex = '1 1 150px';
+    const fDesc = d.createElement('input');
+    fDesc.type = 'text';
+    fDesc.placeholder = 'Short description (optional) → makes a 📚 Lorebook entry';
+    fDesc.title = 'With a description, the place is also sent to the Lorebook: the Lorebook Builder writes the entry from it';
+    fDesc.style.flex = '2 1 220px';
     const mk = (text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip; b.addEventListener('click', fn); return b; };
     const hint = d.createElement('div');
     hint.className = 'nai-il-map-hint';
@@ -4216,13 +4221,19 @@
       if (m.tiles.some((t) => t.n.toLowerCase() === name.toLowerCase())) { say('"' + name + '" is already on the map.'); return; }
       const k = m.tiles.length;
       const side = MAP_SIZES.m;
-      m.tiles.push({ id: 't' + Date.now().toString(36) + k, n: name, ic: mapIconFor(name), c: MAP_COLORS[k % MAP_COLORS.length], s: 'm', msg: '',
+      const desc = fDesc.value.trim();
+      m.tiles.push({ id: 't' + Date.now().toString(36) + k, n: name, ic: mapIconFor(name), c: MAP_COLORS[k % MAP_COLORS.length], s: 'm', msg: '', d: desc,
         x: 6 + (k % 4) * (side + 6), y: 8 + (Math.floor(k / 4) % 3) * 30 });
       fName.value = '';
+      fDesc.value = '';
       save(m);
-      say('Added "' + name + '". Drag it where it belongs.');
+      say('Added "' + name + '". Drag it where it belongs.' + (desc ? ' ' + sendLore(name, desc) : ''));
     };
-    fName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addPlace(); } });
+    // 📚 hands the place to the NovelAI scripts, which make the Lorebook entry
+    const sendLore = (name, desc) => (sendCastRequest({ lore: { type: 'location', name, desc } })
+      ? '📚 Sent to the Lorebook – the entry is being written (see the script\'s status line).'
+      : '📚 Not sent to the Lorebook: ' + CAST_MISSING);
+    for (const f of [fName, fDesc]) f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addPlace(); } });
     const bAdd = mk('＋ Add', 'Add this place to the map', addPlace);
     const bHere = mk('📍 Add where I am', 'Add the current location of the scene', () => {
       const cd = readCastData() || (lb && lb.castData) || null;
@@ -4240,7 +4251,7 @@
       draw();
     });
     const bClose = mk('✕', 'Close the map', () => closeMap());
-    head.append(title, fName, bAdd, bHere, bEdit, bClose);
+    head.append(title, fName, fDesc, bAdd, bHere, bEdit, bClose);
 
     const openEditor = (id) => {
       const m = getMap();
@@ -4255,6 +4266,7 @@
       const iIcon = inp(t.ic || '', '🏠', '0 0 48px');
       iIcon.maxLength = 4;
       const iMsg = inp(t.msg || '', 'What a click sends – empty = "go to ' + t.n + '"  ({name} = the name)', '2 1 220px');
+      const iDesc = inp(t.d || '', 'Short description of the place (for the Lorebook)', '2 1 220px');
       const sw = d.createElement('span');
       sw.style.cssText = 'display:inline-flex;gap:4px;align-items:center';
       let color = t.c;
@@ -4278,13 +4290,13 @@
         if (!tt) return;
         const name = iName.value.trim();
         if (!name) { say('The place needs a name.'); return; }
-        Object.assign(tt, { n: name, ic: iIcon.value.trim() || mapIconFor(name), msg: iMsg.value.trim(), c: color, s: size });
+        Object.assign(tt, { n: name, ic: iIcon.value.trim() || mapIconFor(name), msg: iMsg.value.trim(), d: iDesc.value.trim(), c: color, s: size });
         selected = '';
         editor.style.display = 'none';
         save(mm);
         say('Saved "' + name + '".');
       };
-      for (const i of [iName, iIcon, iMsg]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+      for (const i of [iName, iIcon, iMsg, iDesc]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
       let sure = false;
       const bDel = mk('🗑 Delete', 'Remove this place from the map', () => {
         if (!sure) { sure = true; bDel.textContent = 'Delete – sure?'; return; }
@@ -4298,7 +4310,12 @@
       });
       const bSave = mk('💾 Save', 'Save the changes', apply);
       bSave.classList.add('on');
-      editor.append(lab('Name'), iName, lab('Icon'), iIcon, sw, sizes, lab('Sends'), iMsg, bSave, bDel);
+      const bLore = mk('📚 Make Lorebook entry', 'Send this place and its description to the Lorebook (nothing happens if it already has an entry with this name)', () => {
+        const name = iName.value.trim();
+        if (!name) { say('The place needs a name.'); return; }
+        say(sendLore(name, iDesc.value.trim()));
+      });
+      editor.append(lab('Name'), iName, lab('Icon'), iIcon, sw, sizes, lab('Sends'), iMsg, lab('About'), iDesc, bLore, bSave, bDel);
       draw();
     };
 
@@ -4321,7 +4338,7 @@
         b.style.left = t.x + '%';
         b.style.top = t.y + '%';
         if (editing && selected === t.id) b.style.outline = '3px dashed #fff';
-        b.title = editing ? 'Click to edit · drag to move' : 'Click to go to ' + t.n + ' · drag to move';
+        b.title = (editing ? 'Click to edit · drag to move' : 'Click to go to ' + t.n + ' · drag to move') + (t.d ? '\n' + t.d : '');
         const ic = d.createElement('span'); ic.className = 'ic'; ic.textContent = t.ic || '📍';
         const nm = d.createElement('span'); nm.className = 'nm'; nm.textContent = t.n;
         b.append(ic, nm);
