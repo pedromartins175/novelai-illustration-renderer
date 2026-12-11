@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1796964333490
-version: 3.5.0
+updatedAt: 1796964831236
+version: 3.6.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -100,6 +100,8 @@ const DEFAULTS: { [k: string]: any } = {
   'il-aiThink': false,
   'il-oneCall': true, // detect the scene and plan the picture in ONE AI call
   'il-framing': 'auto', // 🎥 how close the camera is: 'auto' (the AI picks, varied) or one fixed framing
+  'il-autoLockRun': 0,
+  'il-autoLock': true, // 🔒 skip the who-and-where reading when the new text shows no change of place or people
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -1268,6 +1270,8 @@ function castParts(): any[] {
          '(marked "auto"). Characters you pick yourself, or pin with **Keep**, stay. Anything you change here is only used for ' +
          'illustrations and is never written back to the lorebook.'),
     ...check('Detect automatically who is in the scene when illustrating', 'il-autoCast'),
+    ...check('🔒 Automatic lock: when the new text shows no change of place or people, keep them and only plan the picture ' +
+             '(saves AI tokens). Untick to read the whole scene for every picture', 'il-autoLock'),
     {
       type: 'row',
       content: [
@@ -1789,7 +1793,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.5.0';
+const SCRIPT_VERSION = '3.6.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2757,10 +2761,76 @@ async function detectAndBuild(story: string) {
   if (await sceneLocked()) {
     await status('🔒 Scene locked – keeping the same location and characters.');
   } else if (await setting('il-autoCast')) {
-    if ((await setting('il-oneCall')) !== false && (await setting('il-engine')) !== 'none') { await detectAndPlan(story); return; }
-    await detectCast(story);
+    const why = (await setting('il-autoLock')) !== false && (await setting('il-engine')) !== 'none' ? await sceneChange(story) : 'off';
+    if (!why) {
+      // 🔒 nothing points to a change: keep the place and the characters, only plan the picture
+      await api.v1.storage.set('il-autoLockRun', (Number(await setting('il-autoLockRun')) || 0) + 1);
+      await status('🔒 Same place and people as before – only the picture is planned (automatic lock).');
+    } else {
+      await api.v1.storage.set('il-autoLockRun', 0);
+      if ((await setting('il-oneCall')) !== false && (await setting('il-engine')) !== 'none') { await detectAndPlan(story); return; }
+      await detectCast(story);
+    }
   } else await detectLocationOnly(story);
   await buildPrompt(story); // actions and scene details still follow the story
+}
+
+// 🔒 Automatic lock. Looks at the NEW text (no AI, no tokens) for signs that the place or the people changed.
+// Returns '' when nothing points to a change, else the reason for a full reading.
+const CHANGE_WORDS = new RegExp('\\b(' + [
+  // coming and going
+  'enter(s|ed|ing)?', 'arriv(e|es|ed|ing)', 'leav(e|es|ing)', 'left the', 'walk(s|ed|ing)? (in|into|out|away|off|over to|through)',
+  'step(s|ped|ping)? (in|into|inside|out|outside|through)', 'c(o|a)me(s)? (in|inside|out|back|through)', 'go(es)? (to|into|inside|outside|out|back)',
+  'went (to|into|inside|outside|out|back)', 'head(s|ed|ing)? (to|for|toward|towards|back|out|home|inside|outside)', 'return(s|ed|ing)?',
+  'approach(es|ed|ing)?', 'appear(s|ed|ing)?', 'join(s|ed|ing)?', 'burst(s)? (in|into|through)', 'storm(s|ed)? (in|into|out)',
+  'door (opens|opened|swings|swung|bursts|burst|creaks|creaked)', 'follow(s|ed|ing)? (him|her|them|you) (to|into|out)',
+  // another place or time
+  'outside', 'upstairs', 'downstairs', 'meanwhile', 'elsewhere', 'later', 'next (morning|day|night|evening)', 'hours? (later|passed)', 'days? (later|passed)',
+  'travel(s|ed|led|ing)?', 'rode', 'ride(s)? (to|into|out|off)', 'drove', 'drive(s)? (to|off|away)', 'flew', 'teleport(s|ed)?', 'wake(s)? up', 'woke',
+  // clothes
+  'undress(es|ed|ing)?', 'strip(s|ped|ping)?', 'chang(e|es|ed|ing) (into|clothes|outfit|out of)', 'put(s|ting)? on', 'pull(s|ed)? on', 'take(s)? off',
+  'took off', 'slip(s|ped)? (into|out of|off|on)', 'dress(es|ed)? in', 'naked', 'bare',
+  // someone new without a name
+  'a (man|woman|girl|boy|stranger|figure|voice|guard|soldier|child)', 'an (old|unknown|elderly) (man|woman)', 'someone', 'somebody', 'two (men|women|guards|figures)',
+  'another (man|woman|girl|boy|person)', 'stranger', 'newcomer',
+].join('|') + ')\\b', 'i');
+async function sceneChange(story: string): Promise<string> {
+  // a full reading at the start, and every 5th picture as a safety net
+  const cast = (await readCast()).filter((m) => m.prompt);
+  if (!cast.length) return 'no characters yet';
+  if (!String((await setting('il-location')) || '').trim() && (await setting('il-autoLocation')) !== false) return 'no location yet';
+  if ((Number(await setting('il-autoLockRun')) || 0) >= 4) return 'regular check';
+  const marker = '[NEW SINCE THE LAST IMAGE – illustrate this]';
+  if (!story.includes(marker)) return 'first picture';
+  const fresh = story.slice(story.indexOf(marker) + marker.length);
+  if (fresh.trim().length > 3500) return 'a lot of new text';
+  const inCast = new Set(cast.map((m) => String(m.name || '').toLowerCase()));
+  // a known character who is not in the picture is named
+  const lore = await listLoreCharacters();
+  loreChars = lore;
+  for (const c of lore) {
+    if (inCast.has(c.name.toLowerCase())) continue;
+    const words = [c.name, ...(c.keys || [])].filter((k) => k && k.length >= 3 && !/[\\^$*+?()[\]{}|]/.test(k));
+    if (words.some((k) => mentions(fresh, k))) return c.name + ' is mentioned';
+  }
+  for (const g of await givenNames()) {
+    if (!inCast.has(g.n.toLowerCase()) && (mentions(fresh, g.n) || mentions(fresh, plainLabel(g.a)))) return g.n + ' is mentioned';
+  }
+  // another saved place is named
+  const here = String((await setting('il-location')) || '').toLowerCase();
+  try {
+    for (const p of (await getLocationPresets()) || []) {
+      const nm = String((p as any).name || '').trim();
+      if (nm.length >= 3 && !here.includes(nm.toLowerCase()) && mentions(fresh, nm)) return 'the place "' + nm + '" is mentioned';
+    }
+  } catch (_) { /* no saved places */ }
+  // the player's turn is aimed at someone outside the picture
+  try {
+    const hint: any = JSON.parse(String((await setting('il-turnHint')) || '') || 'null');
+    if (hint && hint.to && !inCast.has(String(hint.to).toLowerCase())) return hint.to + ' is the target of your turn';
+  } catch (_) { /* no turn */ }
+  const m = CHANGE_WORDS.exec(fresh);
+  return m ? '"' + m[0] + '" in the new text' : '';
 }
 
 // 🎥 Framing: how close the camera is. Left alone, the AI settles on "cowboy shot" for nearly everything, so it gets
