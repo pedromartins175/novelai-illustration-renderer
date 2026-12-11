@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.47.0
+// @version      4.48.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -713,7 +713,27 @@
       touch-action:none;user-select:none}
     .nai-il-mapbtn:hover{background:rgba(60,70,120,.96)}
     .nai-il-mapbtn.on{border-color:#ffe36e;box-shadow:0 0 0 2px rgba(255,227,110,.5),0 4px 14px rgba(0,0,0,.55)}
-    .nai-il-map-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;width:100%;max-width:980px}
+    .nai-il-map-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;width:100%;max-width:1320px}
+    .nai-il-map-main{flex:1 1 auto;min-height:0;width:100%;display:flex;gap:8px;align-items:stretch;justify-content:center}
+    .nai-il-map-main .nai-il-map-stage{flex:1 1 0;min-width:0;width:auto}
+    .nai-il-map-story{flex:0 0 min(400px,38%);display:flex;flex-direction:column;gap:6px;min-height:0;background:#0e111b;border:1px solid rgba(255,255,255,.18);
+      border-radius:12px;padding:8px;box-sizing:border-box;color:#e9ecf5}
+    .nai-il-map-story .pic{position:relative;flex:0 0 auto;display:flex;justify-content:center;background:#05070c;border-radius:8px;overflow:hidden}
+    .nai-il-map-story .pic img{display:block;max-width:100%;max-height:34vh;object-fit:contain;cursor:zoom-in}
+    .nai-il-map-story .pic.big img{max-height:68vh;cursor:zoom-out}
+    .nai-il-map-story .pic .chip{position:absolute;left:6px;top:6px;font:11px sans-serif;background:rgba(12,14,24,.8);border-radius:9px;padding:2px 8px;color:#fff}
+    .nai-il-map-story .pic .chip:empty{display:none}
+    .nai-il-map-story .log{flex:1 1 auto;min-height:48px;overflow-y:auto;padding:2px 4px;font:14px/1.55 Georgia,serif;white-space:pre-wrap;overflow-wrap:anywhere}
+    .nai-il-map-story .log div{margin:0 0 .8em}
+    .nai-il-map-story .log .old{opacity:.48}
+    .nai-il-map-story .log .live{color:#bfe3ff}
+    .nai-il-map-story .log .none{opacity:.6;font:13px sans-serif;text-align:center;padding:14px 6px}
+    .nai-il-map-story textarea{flex:0 0 auto;font:14px sans-serif;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0a0c14;color:#fff;
+      resize:none;height:54px;box-sizing:border-box;width:100%}
+    .nai-il-map-story .row{display:flex;flex-wrap:wrap;gap:5px;flex:0 0 auto}
+    .nai-il-map-story .row button{padding:6px 9px}
+    .nai-il-map-story .row .primary{background:#3d5bd9;border-color:#9fb2ff}
+    @media (max-width:760px){.nai-il-map-main{flex-direction:column}.nai-il-map-story{flex:0 0 48%}.nai-il-map-story .pic img{max-height:20vh}}
     .nai-il-map-head b{font-size:15px;color:#f5f3c2;margin-right:auto}
     .nai-il-map button{font:600 13px sans-serif;padding:7px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
       background:rgba(40,40,70,.92);color:#fff;cursor:pointer}
@@ -5572,7 +5592,7 @@
     let win = null;
     const inVnWindow = !!(lb && lb.win && !lb.win.closed);
     if (!inVnWindow && window.innerWidth >= 760) {
-      try { win = window.open('', 'nai-il-map', 'popup=yes,width=980,height=760'); } catch (e) { win = null; }
+      try { win = window.open('', 'nai-il-map', 'popup=yes,width=1360,height=820'); } catch (e) { win = null; }
       if (win) {
         const wd = win.document;
         wd.open();
@@ -6063,10 +6083,10 @@
       if (ask) { // a place without a Lorebook entry: ask for a few words (the map stays until answered)
         say('🚶 Going to ' + t.n + '…');
         draw();
-        askLore(meta0.id, t, () => { if (mapUi && !mapUi.win) { closeMap(); told(); } });
+        askLore(meta0.id, t, () => { if (mapUi && !mapUi.win && !storyOn) { closeMap(); told(); } });
         return;
       }
-      if (mapUi && mapUi.win) { say('🚶 Going to ' + t.n + '…'); draw(); return; } // its own window stays open
+      if (mapUi && (mapUi.win || storyOn)) { say('🚶 Going to ' + t.n + '…'); draw(); return; } // its own window – or the map with the story beside it – stays open
       closeMap();
       told();
     };
@@ -6111,7 +6131,7 @@
       if (mine) { mine.met = 1; savePeople(list); }
       { const at = wander.get(q.id) || q; pos.x = Math.max(1.5, Math.min(98.5, at.x + 2.6)); pos.y = at.y; pos.map = mapMeta().id; walkTo = null; savePlayer(); }
       const msg = (what === 'look' ? '👀 Looking at ' : '💬 Talking to ') + q.n + '…';
-      if (mapUi && mapUi.win) { say(msg); draw(); return; }
+      if (mapUi && (mapUi.win || storyOn)) { say(msg); draw(); return; }
       closeMap();
       if (lb && lb.mini) miniSay(msg, 3500);
       else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = msg; }
@@ -6643,21 +6663,144 @@
       queuePaint();
     };
     try { new view0.ResizeObserver(fit).observe(stage); } catch (e) { view0.addEventListener('resize', fit); }
-    el.append(head, head2, hint, stage, editor);
+    // 📖 Story: the picture, the story text and your turn right beside the map – no need to go back to the NovelAI page.
+    let storyOn = GM_getValue('mapStory', null);
+    if (storyOn === null) storyOn = !!win || view0.innerWidth >= 760;
+    const main = d.createElement('div');
+    main.className = 'nai-il-map-main';
+    const side = d.createElement('div');
+    side.className = 'nai-il-map-story';
+    for (const ev of ['keydown', 'keyup', 'keypress']) side.addEventListener(ev, (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+    const picBox = d.createElement('div');
+    picBox.className = 'pic';
+    const picImg = d.createElement('img');
+    picImg.alt = '';
+    picImg.title = 'Click to make the picture larger or smaller';
+    picImg.style.display = 'none';
+    picImg.addEventListener('click', () => picBox.classList.toggle('big'));
+    const picChip = d.createElement('div');
+    picChip.className = 'chip';
+    picBox.append(picImg, picChip);
+    const logBox = d.createElement('div');
+    logBox.className = 'log';
+    const turnBox = d.createElement('textarea');
+    turnBox.placeholder = 'What do you do? Enter sends · Shift+Enter makes a new line';
+    const turnRow = d.createElement('div');
+    turnRow.className = 'row';
+    const quickRow = d.createElement('div');
+    quickRow.className = 'row';
+    const storyMode = () => vnInputMode() === 'storyteller';
+    const sendStory = (text, kind) => {
+      const ctl = findTurnControls(liveViewer());
+      if (!ctl) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open on the NovelAI page.'); return false; }
+      if (!ctl.buttons[kind]) kind = ctl.buttons.do ? 'do' : ctl.buttons.write ? 'write' : kind;
+      if (!sendTurn(liveViewer(), text, kind)) { say(text.trim() ? 'The NovelAI script has no "' + kind + '" button – update it.' : 'Can\'t find NovelAI\'s Send button.'); return false; }
+      say(text.trim() ? '✍️ Sent – the story continues…' : '▶ Continuing the story…');
+      return true;
+    };
+    const sendBox = (kind) => { const t = turnBox.value.trim(); if (!t) { turnBox.focus(); return; } if (sendStory(t, kind)) turnBox.value = ''; };
+    const kindBtns = {};
+    for (const [kind, label, tip] of [['do', 'Do', 'Something you do: "open the door"'], ['say', 'Say', 'Something you say: "Hello, who are you?"'], ['story', 'Story', 'Something that happens in the story'], ['write', 'Write', 'Write what happens next']]) {
+      kindBtns[kind] = mk(label, tip, () => sendBox(kind));
+      turnRow.appendChild(kindBtns[kind]);
+    }
+    kindBtns.do.classList.add('primary'); kindBtns.write.classList.add('primary');
+    turnRow.append(
+      mk('▶ Continue', 'Let the story go on without a turn of yours', () => sendStory('', 'do')),
+      mk('🔄 Picture', 'Draw the picture of this scene again', () => {
+        const b = scriptButton(configRoot(liveViewer()), SCRIPT_BUTTONS.generate);
+        if (b) { b.click(); say('🔄 Drawing it again…'); } else say('Can\'t find the 🎨 Illustration controls on the NovelAI page – open that panel once.');
+      }));
+    for (const [label, doText, tellText] of [['👀 Look around', 'look around', 'You look around.'], ['👂 Listen', 'stop and listen', 'You stop and listen.'], ['⏳ Wait', 'wait a moment', 'You wait a moment.']])
+      quickRow.appendChild(mk(label, 'Sends "' + doText + '" as your turn', () => sendStory(storyMode() ? tellText : doText, storyMode() ? 'write' : 'do')));
+    turnBox.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBox(storyMode() ? 'write' : 'do'); }
+    });
+    side.append(picBox, logBox, quickRow, turnBox, turnRow);
+    let shownPic = '', shownLog = '', shownBlocks = -1;
+    const storyRefresh = () => {
+      if (!storyOn || !mapUi || mapUi.el !== el) return;
+      const story = storyMode();
+      kindBtns.do.style.display = kindBtns.say.style.display = kindBtns.story.style.display = story ? 'none' : '';
+      kindBtns.write.style.display = story ? '' : 'none';
+      turnBox.placeholder = (story ? 'What happens next?' : 'What do you do?') + ' Enter sends · Shift+Enter makes a new line';
+      // the picture: the newest one that is finished
+      const h = getHistory();
+      const newest = latestEntry(h);
+      let have = null;
+      for (let i = h.length - 1; i >= 0 && !have; i--) if (!jobs.get(h[i].id) && !(h[i].data && h[i].data.redraw)) have = h[i];
+      const drawing = [...jobs.values()].some((j) => j && j.state === 'loading');
+      picChip.textContent = drawing ? '🎨 Drawing the new picture…' : have && newest && have.id === newest.id && vnPictureOlder(newest) ? '🖼 picture of the scene before' : '';
+      const pid = have ? have.id : '';
+      if (pid !== shownPic) {
+        shownPic = pid;
+        if (!pid) picImg.style.display = 'none';
+        else urlFor(pid).then((url) => { if (shownPic !== pid || !url) return; picImg.src = url; picImg.style.display = ''; });
+      }
+      // the text: the last scenes, the newest one bright, and what is being written right now
+      let scenes = getScenes().slice(-8).map((x) => String(x.t || ''));
+      const live = liveText;
+      if (live && scenes.length && squash(live).startsWith(squash(scenes[scenes.length - 1]).slice(0, 40))) scenes = scenes.slice(0, -1); // the same scene, still growing
+      if (!scenes.length && !live && newest) { const t = vnTextFor(newest); if (t) scenes = [t]; }
+      const sig = scenes.length + '|' + scenes.map((t) => t.length + t.slice(-12)).join('|') + '~' + live.length + live.slice(-12);
+      if (sig === shownLog) return;
+      shownLog = sig;
+      const atEnd = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
+      logBox.textContent = '';
+      scenes.forEach((t, i) => { const b = d.createElement('div'); b.className = i < scenes.length - 1 || live ? 'old' : 'now'; b.textContent = t; logBox.appendChild(b); });
+      if (live) { const b = d.createElement('div'); b.className = 'live'; b.textContent = live + ' ▌'; logBox.appendChild(b); }
+      if (!logBox.firstChild) { const b = d.createElement('div'); b.className = 'none'; b.textContent = 'The story appears here as it is written. Click a place or a person on the map, or type what you do in the box below.'; logBox.appendChild(b); }
+      const blocks = scenes.length + (live ? 1 : 0);
+      if (blocks !== shownBlocks) { shownBlocks = blocks; const last = logBox.lastChild; logBox.scrollTop = last ? Math.max(0, last.offsetTop - logBox.offsetTop - 6) : 0; } // a new scene: show where it begins
+      else if (atEnd) logBox.scrollTop = logBox.scrollHeight; // reading along at the end: stay there
+    };
+    const storyTimer = view0.setInterval(storyRefresh, 350);
+    const showStory = () => { side.style.display = storyOn ? '' : 'none'; bStory.classList.toggle('on', storyOn); shownLog = ''; storyRefresh(); };
+    const bStory = mk('📖 Story', 'Shows the picture, the story text and your turn beside the map, so you can play from here', () => {
+      storyOn = !storyOn;
+      GM_setValue('mapStory', storyOn);
+      showStory();
+      say(storyOn ? '📖 The story is beside the map: read, type your turn, click places and people – all from here.' : 'The story panel is hidden. The map closes again after a click, as before.');
+    });
+    head.insertBefore(bStory, bClose);
+    // 📍 The map follows the story: when the scene moves to a place that is on this map, you are put there.
+    let lastLoc = null;
+    const followStory = () => {
+      const cd = readCastData();
+      const loc = cd ? String(cd.loc || '').trim().toLowerCase() : '';
+      if (!loc || loc === lastLoc) return;
+      const first = lastLoc === null;
+      lastLoc = loc;
+      if (first || editing) return;
+      const norm = (x) => String(x).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(the|a|an|of|at|in|inside|outside)\b/g, ' ').replace(/\s+/g, ' ').trim();
+      const L = norm(loc);
+      const m = getMap();
+      const hit = m.tiles.find((t) => { const n = norm(t.n); return n.length >= 4 && L.length >= 4 && (L.includes(n) || n.includes(L)); });
+      if (!hit || hit.id === m.here) return;
+      m.here = hit.id;
+      setMap(m);
+      movePlayerTo(hit);
+      draw();
+      say('📍 The story moved to ' + hit.n + '.');
+    };
+    main.append(stage, side);
+    el.append(head, head2, hint, main, editor);
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
     mapUi = { el, doc: d, onKey, win, watch: null, slot: mapNow(), shownMap: mapMeta().id,
-      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
+      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); view0.clearInterval(storyTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
     // the window was closed by hand, or another story was opened
     mapUi.watch = setInterval(() => {
       if (!mapUi) return;
       if (mapUi.win && mapUi.win.closed) { closeMap(); return; }
       moodTick();
+      followStory();
       const slot = mapNow();
       if (slot !== mapUi.slot) { mapUi.slot = slot; selected = ''; editor.style.display = 'none'; draw(); }
     }, 1200);
     say(HINT_GO);
+    showStory();
     fit();
     draw();
     updateMapButton();
