@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1797080000000
-version: 1.7.0
+updatedAt: 1797090000000
+version: 1.8.0
 author: Claude
 description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook.
 memoryLimit: 8
@@ -1404,11 +1404,22 @@ async function writeFromBrief(type: EntryType, name: string, brief: string): Pro
     }
 }
 
-// Works a new short description into an existing entry. Lines Story Illustrator relies on are kept as they are;
-// if the AI cannot do it, the description is added as a new line.
+// The short description from the map is an IDEA: the AI writes the entry's description out from it (as the panel's
+// "Idea for the AI" does), keeping the facts of the old text that still fit. Lines Story Illustrator relies on are
+// kept as they are. If the AI cannot do it, the idea is added to the entry as a line (unless it is already there).
 async function mergeBrief(name: string, old: string, brief: string): Promise<string> {
-    const appended = keepTagLines(old, old.split("\n").filter((l) => !TAG_LINE.test(l)).join("\n").trim() + "\n" + brief);
+    const has = squash(old).toLowerCase().includes(squash(brief).toLowerCase());
+    const appended = has ? old : keepTagLines(old, old.split("\n").filter((l) => !TAG_LINE.test(l)).join("\n").trim() + "\n" + brief);
+    const first = old.split("\n")[0].trim();
+    const kind = /^\s*Character\s*:/i.test(first) ? "character" : /^\s*World\s*:/i.test(first) ? "world" : "location";
+    const shape =
+        kind === "character"
+            ? 'Keep the labels the entry uses ("Personality:", "Physical appearance:"), 2 to 3 sentences each.'
+            : kind === "world"
+              ? "After the first line write 3 to 5 sentences: setting, history, rules or magic, powers and factions, tone."
+              : "After the first line write 2 to 4 sentences: what the place looks and sounds like, its atmosphere, who is found there, why it matters.";
     try {
+        const lore = await loreContext();
         let answer = "";
         const params = await api.v1.generationParameters.get();
         params.max_tokens = 380;
@@ -1417,17 +1428,17 @@ async function mergeBrief(name: string, old: string, brief: string): Promise<str
                 {
                     role: "system" as const,
                     content:
-                        "You keep a NovelAI Lorebook up to date. Concise, concrete prose in third person, present tense. No lists, no markdown, " +
+                        "You write entries for a NovelAI Lorebook. Concise, concrete, vivid prose in third person, present tense. No lists, no markdown, " +
                         "no commentary. Answer only with the full new text of the entry. /nothink",
                 },
                 {
                     role: "user" as const,
                     content:
-                        `Lorebook entry "${name}" as it is now:\n"""\n${old}\n"""\n\n` +
-                        `New information from the author (it is true now):\n"""\n${brief}\n"""\n\n` +
-                        "Write the entry's FULL new text: keep its first line and its labels exactly, keep everything that is still true, work the " +
-                        "new information into the right place and replace what it contradicts. About the same length. Copy any line starting with " +
-                        '"Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.',
+                        `The author's idea for "${name}" (develop it - keep every fact of it and add fitting detail):\n"""\n${brief}\n"""\n\n` +
+                        `The entry as it is now (keep its facts that still fit the idea; where they disagree, the idea wins):\n"""\n${old}\n"""\n\n` +
+                        (lore ? `Other Lorebook entries of this story (stay consistent with them):\n${lore}\n\n` : "") +
+                        `Write the entry's FULL new text. Its first line stays exactly "${first}". ${shape} Do not just repeat the idea - write it out as a ` +
+                        'proper description. Copy any line starting with "Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.',
                 },
             ],
             params,
@@ -1437,13 +1448,12 @@ async function mergeBrief(name: string, old: string, brief: string): Promise<str
             "background"
         );
         const text = answer.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*"""\s*|\s*"""\s*$/g, "").trim();
-        const first = old.split("\n")[0].trim();
         if (!text || text.length < 12) return appended;
         // the first line ("Location: name") must survive
         const fixed = first && /^\s*(Character|Location|World)\s*:/i.test(first) && !text.startsWith(first) ? first + "\n" + text.replace(/^\s*(Character|Location|World)\s*:.*\n?/i, "") : text;
         return keepTagLines(old, fixed);
     } catch (err) {
-        api.v1.error("Lorebook Builder: the AI could not update the entry, adding the description as a line:", err);
+        api.v1.error("Lorebook Builder: the AI could not rewrite the entry, adding the idea as a line:", err);
         return appended;
     }
 }
@@ -1472,13 +1482,13 @@ async function createFromRequest(id: string, raw: any): Promise<void> {
             // the place already has an entry: work the new description into it
             const old = String(existing.text || "");
             if (!brief) { await done(true, `"${name}" already has a Lorebook entry - type a description to update it.`); return; }
-            if (squash(old).toLowerCase().includes(squash(brief).toLowerCase())) { await done(true, `The Lorebook entry of "${name}" already says that - nothing changed.`); return; }
-            await setStatus(`📨 Updating the Lorebook entry of "${name}"…`);
+            await setStatus(`📨 Rewriting the Lorebook entry of "${name}" from your idea…`);
             const next = await mergeBrief(name, old, brief);
+            if (squash(next) === squash(old)) { await done(true, `The Lorebook entry of "${name}" already says that - nothing changed.`); return; }
             await api.v1.lorebook.updateEntry(existing.id, { text: next });
             try { await api.v1.storyStorage.set(UPD_UNDO, [{ id: existing.id, name: existing.displayName, text: old }]); } catch { /* no undo then */ }
             await refreshEntryList();
-            await done(true, `📚 Updated "${name}" in the Lorebook (↩ Undo the last update brings the old text back).`);
+            await done(true, `📚 Rewrote "${name}" in the Lorebook from your idea (↩ Undo the last update brings the old text back).`);
             return;
         }
         await setStatus(`📨 Writing the Lorebook entry for "${name}"…`);

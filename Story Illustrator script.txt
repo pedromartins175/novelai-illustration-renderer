@@ -1948,7 +1948,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.13.0';
+const SCRIPT_VERSION = '3.14.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2674,7 +2674,7 @@ async function loreFromMap(raw: any) {
     }
   }
   if (handed) {
-    await status('📚 Lorebook Builder is ' + (existing ? 'updating' : 'writing') + ' the entry for "' + name + '"…');
+    await status('📚 Lorebook Builder is ' + (existing ? 'rewriting' : 'writing') + ' the entry for "' + name + '" from your idea…');
     for (let k = 0; k < 180 && !loreWaiting[id].done; k++) await waitMs(500);
     const d = loreWaiting[id].done;
     delete loreWaiting[id];
@@ -2696,14 +2696,14 @@ async function loreFromMap(raw: any) {
         return;
       }
       await api.v1.lorebook.updateEntry(existing.id, { text: old.replace(/\s+$/, '') + '\n' + desc } as any);
-      await status('📚 Added your description to the Lorebook entry of "' + name + '" as typed (install or update the Lorebook Builder to 1.7.0 and the AI works it into the text).');
+      await status('📚 Added your description to the Lorebook entry of "' + name + '" as typed – the Lorebook Builder did not answer, so the AI could not write it out (install or update it to 1.8.0).');
       return;
     }
     const entry: any = { id: newEntryId(), displayName: name, text: 'Location: ' + name + (desc ? '\n' + desc : ''), keys: [name], enabled: true };
     const cat = await categoryIdByName('Locations');
     if (cat) entry.category = cat;
     await api.v1.lorebook.createEntry(entry);
-    await status('📚 Added "' + name + '" to the Lorebook with your description as typed (install or update the Lorebook Builder to 1.6.0 and the AI writes it out).');
+    await status('📚 Added "' + name + '" to the Lorebook with your description as typed – the Lorebook Builder did not answer, so the AI could not write it out (install or update it to 1.8.0).');
   } catch (e: any) {
     logError('adding the place to the lorebook', e);
     await status('Could not add "' + name + '" to the Lorebook: ' + (e && e.message ? e.message : String(e)));
