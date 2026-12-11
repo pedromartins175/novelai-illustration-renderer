@@ -516,6 +516,24 @@ function aiAnswer(a: any) {
   else if (typeof a.error === 'string') w.fail(a.error);
   else w.done(String(a.text || ''));
 }
+// The question is packed as base64 (of UTF-8), so the page cannot alter it (angle brackets, asterisks, line breaks…).
+function toBase64(text: string): string {
+  const bytes: number[] = [];
+  for (const ch of text) {
+    const c = ch.codePointAt(0) as number;
+    if (c < 0x80) bytes.push(c);
+    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i], b = bytes[i + 1], c = bytes[i + 2];
+    out += A[a >> 2] + A[((a & 3) << 4) | ((b || 0) >> 4)] + (b === undefined ? '=' : A[((b & 15) << 2) | ((c || 0) >> 6)]) + (c === undefined ? '=' : A[c & 63]);
+  }
+  return out;
+}
 async function directGenerate(msgs: any[], params: any): Promise<string | null> {
   if ((await setting('il-display')) !== 'panel') return null; // the hidden line lives in the panel
   if (Date.now() < directDownUntil) return null; // no renderer answered a moment ago – don't wait again each step
@@ -531,13 +549,13 @@ async function directGenerate(msgs: any[], params: any): Promise<string | null> 
     fail: (m) => { acked = true; onAck(); finish({ error: m }); },
   };
   try {
-    await showAiLine(AI_MARK + ' ' + JSON.stringify({
+    await showAiLine(AI_MARK + ' b64:' + toBase64(JSON.stringify({
       id,
       model: String((params && params.model) || 'glm-4-6'),
       max_tokens: Number(params && params.max_tokens) || 600,
       temperature: Number(params && params.temperature) || 0.4,
       messages: msgs.map((m) => ({ role: m.role, content: String(m.content) })),
-    }));
+    })));
     if (!(await ackP) && !acked) { directDownUntil = Date.now() + 120000; return null; } // no renderer
     const timeout = new Promise<{ error: string }>((resolve) => setTimeout(() => resolve({ error: 'NovelAI took too long to answer' }), 120000));
     const r = await Promise.race([result, timeout]);
@@ -1851,7 +1869,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.4.0';
+const SCRIPT_VERSION = '3.4.1';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {

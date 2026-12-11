@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.26.0
+// @version      4.26.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4337,7 +4337,14 @@
   }
   async function handleAiRequest(json) {
     let q;
-    try { q = JSON.parse(json); } catch (e) { return; }
+    try {
+      let text = String(json).trim();
+      if (text.startsWith('b64:')) { // packed, so nothing on the page can change the text on its way here
+        const bin = atob(text.slice(4).replace(/\s+/g, ''));
+        text = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+      }
+      q = JSON.parse(text);
+    } catch (e) { console.warn('[Illustration Renderer] the script\'s AI question could not be read:', e.message); return; }
     if (!q || !q.id || !Array.isArray(q.messages) || aiSeen.has(q.id)) return;
     aiSeen.add(q.id);
     if (aiSeen.size > 50) aiSeen.delete(aiSeen.values().next().value);
