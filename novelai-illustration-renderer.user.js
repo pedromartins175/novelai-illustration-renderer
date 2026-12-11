@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.40.0
+// @version      4.41.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -754,6 +754,14 @@
     .nai-il-map-tile .nm{font:600 clamp(9px,1.9vmin,13px) sans-serif;line-height:1.15;max-width:100%;overflow:hidden;
       text-shadow:0 1px 2px rgba(0,0,0,.8);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
     .nai-il-map-tile .pin{position:absolute;top:1px;right:3px;font-size:12px}
+    .nai-il-map-player{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#3d7bff;border:2px solid #fff;
+      box-shadow:0 0 0 2px rgba(20,30,60,.55),0 3px 6px rgba(0,0,0,.55);z-index:6;pointer-events:none}
+    .nai-il-map-player::after{content:attr(data-name);position:absolute;left:50%;top:15px;transform:translateX(-50%);font:600 10px sans-serif;color:#fff;
+      background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
+    .nai-il-map-player[data-name=""]::after{display:none}
+    .nai-il-map-tile.near{outline:3px solid #7fd0ff!important;outline-offset:2px}
+    .nai-il-map-enter{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);z-index:7;background:#3d5bd9!important;border-color:#cfd8ff!important;
+      box-shadow:0 4px 12px rgba(0,0,0,.6);white-space:nowrap}
     .nai-il-map-tile .zoom{position:absolute;top:-5px;left:-5px;width:20px;height:20px;border-radius:50%;font-size:11px;line-height:20px;text-align:center;
       background:rgba(20,22,36,.82);border:1px solid rgba(255,255,255,.45);cursor:zoom-in;opacity:.55;z-index:2}
     .nai-il-map-tile:hover .zoom,.nai-il-map-tile .zoom.has{opacity:1}
@@ -5077,7 +5085,7 @@
     const ui = mapUi;
     mapUi = null;
     clearInterval(ui.watch);
-    try { ui.el.remove(); ui.doc.removeEventListener('keydown', ui.onKey, true); } catch (e) { /* its window is gone */ }
+    try { ui.el.remove(); ui.doc.removeEventListener('keydown', ui.onKey, true); if (ui.stop) ui.stop(); } catch (e) { /* its window is gone */ }
     if (ui.win) { try { if (!ui.win.closed) ui.win.close(); } catch (e) { /* already gone */ } }
     updateMapButton();
   }
@@ -5229,7 +5237,7 @@
     editor.style.display = 'none';
     let editing = false;
     let selected = '';
-    const HINT_GO = 'Click a place to go there · drag a square to move it' + (win ? ' · this window can stay open while you play' : '');
+    const HINT_GO = 'Click a place to go there, or walk the dot with the arrow keys and press E next to it · drag a place to move it';
     const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
     const say = (t) => { hint.textContent = t; };
     const save = (m) => { setMap(m); draw(); };
@@ -5631,6 +5639,39 @@
       draw();
     };
 
+    // Going to a place: by a click on it, or by walking the dot next to it and pressing E.
+    const visit = (t) => {
+      movePlayerTo(t);
+    const meta0 = mapMeta();
+    const go = (ask) => {
+      const problem = travelTo(t);
+      if (problem) { say(problem); return; }
+      const told = () => {
+        if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
+        else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
+      };
+      if (ask) { // a place without a Lorebook entry: ask for a few words (the map stays until answered)
+        say('🚶 Going to ' + t.n + '…');
+        draw();
+        askLore(meta0.id, t, () => { if (mapUi && !mapUi.win) { closeMap(); told(); } });
+        return;
+      }
+      if (mapUi && mapUi.win) { say('🚶 Going to ' + t.n + '…'); draw(); return; } // its own window stays open
+      closeMap();
+      told();
+    };
+    // rooms never get a Lorebook entry; places already sent or switched off are not asked about
+    if (meta0.level === 'inside' || t.lore || busyAsking) { go(false); return; }
+    busyAsking = true;
+    say('📚 Looking up "' + t.n + '" in the Lorebook…');
+    loreKnown(t.n).then((has) => {
+      busyAsking = false;
+      if (!mapUi) return;
+      if (has === true) noteTile(meta0.id, t.id, { lore: 1 });
+      go(has !== true);
+    });
+    };
+
     function draw() {
       const m = getMap();
       fillPick();
@@ -5641,6 +5682,8 @@
       board.textContent = '';
       board.appendChild(cv);
       shown = m.tiles;
+      nearTile = null;
+      enter.style.display = 'none';
       paint();
       showPicture();
       if (!m.tiles.length) {
@@ -5716,40 +5759,102 @@
           }
           if (e.type === 'pointercancel') return;
           if (editing) { openEditor(t.id); return; }
-          const meta0 = mapMeta();
-          const go = (ask) => {
-            const problem = travelTo(t);
-            if (problem) { say(problem); return; }
-            const told = () => {
-              if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
-              else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
-            };
-            if (ask) { // a place without a Lorebook entry: ask for a few words (the map stays until answered)
-              say('🚶 Going to ' + t.n + '…');
-              draw();
-              askLore(meta0.id, t, () => { if (mapUi && !mapUi.win) { closeMap(); told(); } });
-              return;
-            }
-            if (mapUi && mapUi.win) { say('🚶 Going to ' + t.n + '…'); draw(); return; } // its own window stays open
-            closeMap();
-            told();
-          };
-          // rooms never get a Lorebook entry; places already sent or switched off are not asked about
-          if (meta0.level === 'inside' || t.lore || busyAsking) { go(false); return; }
-          busyAsking = true;
-          say('📚 Looking up "' + t.n + '" in the Lorebook…');
-          loreKnown(t.n).then((has) => {
-            busyAsking = false;
-            if (!mapUi) return;
-            if (has === true) noteTile(meta0.id, t.id, { lore: 1 });
-            go(has !== true);
-          });
+          visit(t);
         };
         b.addEventListener('pointerup', end);
         b.addEventListener('pointercancel', end);
         board.appendChild(b);
       }
+      board.append(player, enter);
+      placePlayer();
+      findNear();
     }
+    // 🔵 The player: a dot for the protagonist. Arrow keys (or W A S D) walk it, a click on open ground sends it there;
+    // next to a place, E goes to that place – the same as clicking the place.
+    const player = d.createElement('div');
+    player.className = 'nai-il-map-player';
+    const enter = d.createElement('button');
+    enter.type = 'button';
+    enter.className = 'nai-il-map-enter';
+    enter.style.display = 'none';
+    const pos = { x: 50, y: 86, map: '' };
+    let nearTile = null;
+    let walkTo = null;
+    const held = new Set();
+    let walking = null;
+    const rectOf = (t) => { const w = MAP_SIZES[t.s] || MAP_SIZES.m; return { x: t.x, y: t.y, w, h: w * 1.2 }; };
+    const doorOf = (t) => { const r = rectOf(t); return { x: Math.max(2, Math.min(98, r.x + r.w / 2)), y: Math.max(3, Math.min(97, r.y + r.h + 2.5)) }; };
+    const placePlayer = () => {
+      const meta = mapMeta();
+      if (pos.map !== meta.id) { // another map: stand where this map remembers, or at the place you are in, or at the entrance
+        const rec = mapRec(mapStore());
+        const m = getMap();
+        const here = m.tiles.find((t) => t.id === m.here);
+        const at = rec && typeof rec.px === 'number' ? { x: rec.px, y: rec.py } : here ? doorOf(here) : { x: 50, y: mapThemeOf(meta.theme).sea ? 72 : 88 };
+        pos.x = at.x; pos.y = at.y; pos.map = meta.id; walkTo = null;
+      }
+      player.style.left = pos.x + '%';
+      player.style.top = pos.y + '%';
+      const cd = readCastData() || (lb && lb.castData) || null;
+      player.title = ((cd && cd.hero) || 'You') + ' – arrow keys walk, E goes to the place next to you';
+      player.dataset.name = (cd && cd.hero) || '';
+    };
+    const findNear = () => {
+      let best = null, bestD = 4.2; // how close counts as "next to it"
+      for (const t of shown) {
+        const r = rectOf(t);
+        const dx = Math.max(r.x - pos.x, 0, pos.x - (r.x + r.w)), dy = Math.max(r.y - pos.y, 0, pos.y - (r.y + r.h)) / 1.2;
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestD) { bestD = dist; best = t; }
+      }
+      if ((best && best.id) !== (nearTile && nearTile.id)) {
+        nearTile = best;
+        for (const el2 of board.querySelectorAll('.nai-il-map-tile')) el2.classList.toggle('near', !!best && el2.dataset.id === best.id);
+        if (best && !editing) { enter.textContent = 'E · ' + (mapMeta().level === 'region' ? 'Travel to ' : 'Go to ') + best.n; enter.style.display = ''; } else enter.style.display = 'none';
+      }
+    };
+    const savePlayer = () => { if (pos.map === mapMeta().id) { const st = mapStore(); const rec = mapRec(st); if (rec) { rec.px = Math.round(pos.x * 10) / 10; rec.py = Math.round(pos.y * 10) / 10; GM_setValue('maps', st); } } };
+    const movePlayerTo = (t) => { const at = doorOf(t); pos.x = at.x; pos.y = at.y; pos.map = mapMeta().id; walkTo = null; placePlayer(); savePlayer(); };
+    const step = () => {
+      const sp = 0.72; // % of the width per tick
+      let dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
+      if (dx || dy) walkTo = null;
+      else if (walkTo) { const tx = walkTo.x - pos.x, ty = (walkTo.y - pos.y) / 1.2, dist = Math.hypot(tx, ty); if (dist < sp) { pos.x = walkTo.x; pos.y = walkTo.y; walkTo = null; } else { dx = tx / dist; dy = ty / dist; } }
+      if (!dx && !dy) { clearInterval(walking); walking = null; savePlayer(); return; }
+      const len = Math.hypot(dx, dy) || 1;
+      pos.x = Math.max(1.5, Math.min(98.5, pos.x + (dx / len) * sp));
+      pos.y = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
+      player.style.left = pos.x + '%';
+      player.style.top = pos.y + '%';
+      findNear();
+    };
+    const startWalking = () => { if (!walking) walking = view0.setInterval(step, 30); };
+    const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', a: 'left', d: 'right', w: 'up', s: 'down' };
+    const typing = (e) => { const t = e.target; return !!(t && t.closest && el.contains(t) && t.closest('input, textarea, select, [contenteditable="true"]')); };
+    const onWalkKey = (e) => {
+      if (!mapUi || mapUi.el !== el || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+      const dir = KEYS[e.key] || KEYS[String(e.key).toLowerCase()];
+      if (dir) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.type === 'keydown') { held.add(dir); startWalking(); } else held.delete(dir);
+        return;
+      }
+      if (String(e.key).toLowerCase() === 'e') {
+        e.preventDefault(); e.stopPropagation();
+        if (e.type === 'keydown' && !e.repeat && nearTile && !editing) visit(nearTile);
+      }
+    };
+    d.addEventListener('keydown', onWalkKey, true);
+    d.addEventListener('keyup', onWalkKey, true);
+    view0.addEventListener('blur', () => held.clear());
+    enter.addEventListener('click', (e) => { e.stopPropagation(); if (nearTile && !editing) visit(nearTile); });
+    for (const ev of ['pointerdown', 'pointerup']) enter.addEventListener(ev, (e) => e.stopPropagation());
+    board.addEventListener('click', (e) => { // a click on open ground: walk there
+      if (e.target !== board && e.target !== cv) return;
+      const r = board.getBoundingClientRect();
+      walkTo = { x: Math.max(1.5, Math.min(98.5, ((e.clientX - r.left) / r.width) * 100)), y: Math.max(2, Math.min(98, ((e.clientY - r.top) / r.height) * 100)) };
+      startWalking();
+    });
     // the board keeps one shape (6 wide, 5 high) on every screen, so places stay where they were put
     const stage = d.createElement('div');
     stage.className = 'nai-il-map-stage';
@@ -5767,7 +5872,8 @@
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
-    mapUi = { el, doc: d, onKey, win, watch: null, slot: mapNow(), shownMap: mapMeta().id };
+    mapUi = { el, doc: d, onKey, win, watch: null, slot: mapNow(), shownMap: mapMeta().id,
+      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); } };
     // the window was closed by hand, or another story was opened
     mapUi.watch = setInterval(() => {
       if (!mapUi) return;
