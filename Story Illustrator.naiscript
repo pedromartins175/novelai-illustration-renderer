@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797041629648
-version: 3.26.0
+updatedAt: 1797109711538
+version: 3.27.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -105,6 +105,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-autoLock': true, // 🔒 skip the who-and-where reading when the new text shows no change of place or people
   'il-sameLight': true, // 🪶 when place and people are unchanged, the short plan is enough (about half the AI tokens)
   'il-placeMemory': true, // 📍 the background of a place is written once and reused on every later picture there
+  'il-taMark': true, // 🎮 turns sent from the viewer / map are added like your own Text Adventure inputs
   'il-autoChange': false, // ⏭ automatic pictures only when the scene changes (at most 3 turns without one)
   'il-skipRun': 0,
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
@@ -2135,7 +2136,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.26.0';
+const SCRIPT_VERSION = '3.27.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4064,6 +4065,25 @@ async function fixTurnText(text: string, mode: string, target = ''): Promise<str
   }
 }
 
+// 🎮 Text Adventure: NovelAI marks the actions you type in its own adventure box as a special kind of paragraph
+// ("source"), and with Xialong those are sent to the AI as instructions. A line this script adds is plain text unless it
+// carries the same mark – so the mark is learned from your own story: the newest paragraph that has one and starts like
+// an action ("> …"). Stories without such a paragraph get plain lines, as before.
+async function adventureSource(): Promise<string> {
+  try {
+    const all: any[] = await api.v1.document.scan();
+    for (let i = all.length - 1; i >= 0 && i >= all.length - 400; i--) {
+      const sec = all[i] && (all[i].section || all[i]);
+      if (!sec || typeof sec.text !== 'string') continue;
+      const src = typeof sec.source === 'string' ? sec.source : '';
+      if (src && /^\s*>/.test(sec.text)) { await api.v1.storyStorage.set('il-taSource', src); return src; }
+    }
+  } catch (e) {
+    logError('reading the adventure inputs of the story', e);
+  }
+  try { return String((await api.v1.storyStorage.get('il-taSource')) || ''); } catch (e) { return ''; }
+}
+
 async function sendTurn(mode: string) {
   try {
     let text = String((await setting('il-userInput')) || '').trim();
@@ -4077,7 +4097,14 @@ async function sendTurn(mode: string) {
       if (me && me !== (await protagonist())) await presetSetValue('il-protagonist', me); // 🎯 "You are"
       text = said.trim() ? await fixTurnText(said.trim(), mode, target) : '';
       const line = text ? formatTurn(text, mode, target) : '';
-      if (line) await api.v1.document.appendParagraph({ text: line } as any);
+      if (line) {
+        // an action ("> You …") is added the way NovelAI adds your own adventure inputs, when the story has any
+        const src = /^>/.test(line) && (await setting('il-taMark')) !== false ? await adventureSource() : '';
+        if (src) {
+          try { await api.v1.document.appendParagraph({ text: line, origin: [], formatting: [], source: src } as any); }
+          catch (e) { logError('adding the turn as an adventure input', e); await api.v1.document.appendParagraph({ text: line } as any); }
+        } else await api.v1.document.appendParagraph({ text: line } as any);
+      }
       const hero = await protagonist();
       await api.v1.storage.set('il-turnHint', line && mode === 'do' && target && hero && target.toLowerCase() !== hero.toLowerCase()
         ? JSON.stringify({ line, me: hero, to: target, verb: guessVerb(text, target) } as TurnHint) : '');
@@ -4440,6 +4467,8 @@ function buildPanelContent(): any[] {
   ...num('…only every N generations (1 = every time)', 'il-autoEvery'),
   ...check('⏭ …and only when the scene changes: while the place and the people stay the same no picture is made and no AI tokens ' +
            'are used (at most 3 turns in a row, then one is drawn anyway). 🎨 Generate image still draws any moment', 'il-autoChange'),
+  ...check('🎮 Text Adventure: add the turns sent from the viewer and the map the same way as the actions you type in NovelAI\'s own ' +
+           'adventure box (with Xialong those are sent to the AI as instructions). Learned from your story – type one action in NovelAI first', 'il-taMark'),
   note('Automatic mode detects the scene, builds the prompt and generates the image by itself. ' +
        'Each image can cost Anlas, depending on your subscription, model and image size.'),
 
