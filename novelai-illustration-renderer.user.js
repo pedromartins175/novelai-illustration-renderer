@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.3.0
+// @version      6.3.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -40,12 +40,100 @@
   const LINE_RE = /^\s*\[\[illustration-(request:([a-z0-9]+)|viewer)\]\]\s*(\{[\s\S]*\})?\s*$/;
   const HISTORY_LIMIT = 200;
 
+  // 🔗 The bridge to the NovelAI script. Its picture requests carry "bv" (bridge version); when the two sides differ,
+  // the picture panel says which one to update. The texts below are the script's own buttons and labels that this
+  // renderer looks for – they must match the script's SCRIPT_UI word for word.
+  const BRIDGE_VERSION = 2;
+  const SCRIPT_UI = {
+    continue: '▶ Continue story',
+    turnLabel: '✍️ Your turn',
+    turn: { do: '▶ Do', say: '▶ Say', story: '▶ Story', write: '▶ Write' },
+    editLabel: '✏️ Text edit',
+    editButton: '✏️ Apply text edit',
+    castLabel: '🧩 Cast edit',
+    castButton: '🧩 Apply cast edit',
+    layeredToggle: /^🎭 Layered VN: (ON|OFF)$/,
+    layeredUpdate: '🎭 Update VN scene',
+  };
+  function bridgeNote(data) {
+    if (!data || typeof data !== 'object') return '';
+    const bv = Number(data.bv) || 1;
+    if (bv < BRIDGE_VERSION) return 'ℹ The NovelAI script "Story Illustrator" is older than this renderer. Import its newest version (Story Illustrator.naiscript) so everything works together.';
+    if (bv > BRIDGE_VERSION) return 'ℹ This renderer is older than the NovelAI script. Open Violentmonkey and check for updates (or reinstall the renderer).';
+    return '';
+  }
+
+
+  // 💬 Messages and questions inside the page instead of the browser's alert/confirm boxes, which stop the page and
+  // look out of place on a phone. A message closes by itself after a few seconds, or with a tap.
+  function msgLayer(d) {
+    d = d || document;
+    let box = d.getElementById('nai-il-msglayer');
+    if (!box) {
+      box = d.createElement('div');
+      box.id = 'nai-il-msglayer';
+      box.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;display:flex;' +
+        'flex-direction:column;gap:8px;align-items:center;width:min(520px,calc(100vw - 24px));pointer-events:none';
+      (d.body || d.documentElement).appendChild(box);
+    }
+    return box;
+  }
+  function msgCard(d, text) {
+    const c = d.createElement('div');
+    c.setAttribute('role', 'alert');
+    c.style.cssText = 'pointer-events:auto;box-sizing:border-box;width:100%;padding:12px 14px;border-radius:10px;background:#1f1d2b;' +
+      'color:#f2f0ff;border:1px solid rgba(255,255,255,.22);box-shadow:0 8px 28px rgba(0,0,0,.55);font:14px/1.45 sans-serif;white-space:pre-wrap';
+    const t = d.createElement('div');
+    t.textContent = text;
+    c.appendChild(t);
+    for (const ev of ['keydown', 'keyup', 'keypress', 'mousedown', 'click']) c.addEventListener(ev, (e) => e.stopPropagation());
+    return c;
+  }
+  function notice(text, d) {
+    d = d || document;
+    try {
+      const c = msgCard(d, String(text));
+      c.style.cursor = 'pointer';
+      c.addEventListener('click', () => c.remove());
+      msgLayer(d).appendChild(c);
+      setTimeout(() => c.remove(), Math.min(12000, 4000 + String(text).length * 40));
+    } catch (e) { console.info('[NovelAI Illustration Renderer] ' + text); }
+  }
+  // Resolves true for the yes button, false for Cancel / Escape.
+  function askYes(text, yesLabel, d) {
+    d = d || document;
+    return new Promise((resolve) => {
+      let c;
+      try { c = msgCard(d, String(text)); } catch (e) { resolve(false); return; }
+      const row = d.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap';
+      const done = (v) => { c.remove(); d.removeEventListener('keydown', onKey, true); resolve(v); };
+      const mk = (label, v, main) => {
+        const b = d.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.style.cssText = 'font:600 14px sans-serif;padding:9px 16px;border-radius:8px;cursor:pointer;min-height:40px;' +
+          (main ? 'background:#c8553d;color:#fff;border:1px solid #c8553d' : 'background:rgba(255,255,255,.08);color:inherit;border:1px solid rgba(255,255,255,.3)');
+        b.addEventListener('click', (e) => { e.stopPropagation(); done(v); });
+        row.appendChild(b);
+        return b;
+      };
+      const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+      mk('Cancel', false, false);
+      const yes = mk(yesLabel || 'OK', true, true);
+      c.appendChild(row);
+      d.addEventListener('keydown', onKey, true);
+      msgLayer(d).appendChild(c);
+      try { yes.focus(); } catch (e) { /* ignore */ }
+    });
+  }
+
   // ---------------------------------------------------------------
   // Settings (Violentmonkey menu)
   // ---------------------------------------------------------------
   GM_registerMenuCommand('Visual novel text on/off', () => {
     GM_setValue('vnText', !(GM_getValue('vnText', false) === true));
-    alert('Visual novel text is now ' + (GM_getValue('vnText', false) ? 'ON' : 'OFF') + '.');
+    notice('Visual novel text is now ' + (GM_getValue('vnText', false) ? 'ON' : 'OFF') + '.');
     try { renderAll(); } catch (e) { /* not ready yet */ }
   });
   // 🗺 every map button goes through here: it says so when the Living Map add-on is missing or the map cannot open
@@ -67,7 +155,7 @@
       String(GM_getValue('vnParagraphs', 3)));
     if (v === null) return;
     const n = parseInt(v, 10);
-    if (!n || n < 1) { alert('Please type a number from 1 to 30.'); return; }
+    if (!n || n < 1) { notice('Please type a number from 1 to 30.'); return; }
     try { setVnParagraphs(n); } catch (e) { GM_setValue('vnParagraphs', Math.min(30, n)); }
   });
   GM_registerMenuCommand('Visual novel: your turn (off / text adventure / storyteller)', () => {
@@ -75,7 +163,7 @@
     const cur = GM_getValue('vnInput', 'off');
     const next = order[(Math.max(0, order.indexOf(cur)) + 1) % order.length];
     GM_setValue('vnInput', next);
-    alert('Your turn is now: ' + { off: 'off', adventure: 'Text adventure', storyteller: 'Storyteller' }[next]);
+    notice('Your turn is now: ' + { off: 'off', adventure: 'Text adventure', storyteller: 'Storyteller' }[next]);
     try { renderAll(); } catch (e) { /* not ready yet */ }
   });
   GM_registerMenuCommand('Visual novel: keys to advance the text', () => {
@@ -86,7 +174,7 @@
     );
     if (v === null) return;
     GM_setValue('vnKeys', v.trim() || DEFAULT_VN_KEYS);
-    alert('Keys to advance the text: ' + (v.trim() || DEFAULT_VN_KEYS));
+    notice('Keys to advance the text: ' + (v.trim() || DEFAULT_VN_KEYS));
   });
   // ---------------------------------------------------------------
   // Which NovelAI account to use
@@ -214,7 +302,7 @@
       '(Log in to that account on novelai.net → User Settings → Account → Get Persistent API Token.)\n' +
       'It stays in this browser only.', '') || '').trim();
     if (!token) return null;
-    if (!/^pst-/.test(token) && !looksLikeToken(token)) { w.alert('That does not look like a NovelAI token (it usually starts with "pst-").'); return null; }
+    if (!/^pst-/.test(token) && !looksLikeToken(token)) { notice('That does not look like a NovelAI token (it usually starts with "pst-").', w.document); return null; }
     const accs = getAccounts();
     const same = accs.find((x) => x.token === token);
     if (same) { GM_setValue('account', same.id); return same; }
@@ -240,10 +328,10 @@
         const n = (askText(w, 'New name for "' + cur.name + '":', cur.name) || '').trim();
         if (n) GM_setValue('accounts', getAccounts().map((x) => (x.id === cur.id ? { ...x, name: n.slice(0, 40) } : x)));
       } else if (v === '+remove' && cur) {
-        if (w.confirm('Remove the account "' + cur.name + '" from this list? (The account itself is not touched.)')) {
-          GM_setValue('accounts', getAccounts().filter((x) => x.id !== cur.id));
-          GM_setValue('account', '');
-        }
+        askYes('Remove the account "' + cur.name + '" from this list? (The account itself is not touched.)', 'Remove', w.document).then((yes) => {
+          if (yes) { GM_setValue('accounts', getAccounts().filter((x) => x.id !== cur.id)); GM_setValue('account', ''); }
+          refreshAccountSelects();
+        });
       } else if (!v.startsWith('+')) GM_setValue('account', v);
       refreshAccountSelects();
     });
@@ -254,43 +342,44 @@
 
   GM_registerMenuCommand('Account: check which login is used', () => {
     const a = currentAccount();
-    if (a) alert('Pictures use the saved account "' + a.name + '".\n(Change it in the 🔑 menu next to the picture.)');
-    else if (sessionToken()) alert('Using the NovelAI account you are logged in with in this browser. No token needed.');
-    else alert('No NovelAI login found. Log in to novelai.net in this browser, or add an account in the 🔑 menu next to the picture.');
+    if (a) notice('Pictures use the saved account "' + a.name + '".\n(Change it in the 🔑 menu next to the picture.)');
+    else if (sessionToken()) notice('Using the NovelAI account you are logged in with in this browser. No token needed.');
+    else notice('No NovelAI login found. Log in to novelai.net in this browser, or add an account in the 🔑 menu next to the picture.');
   });
   GM_registerMenuCommand('Account: use my logged-in account', () => {
     GM_setValue('account', '');
     refreshAccountSelects();
-    alert(sessionToken() ? 'OK – your logged-in NovelAI account will be used.' : 'No NovelAI login was found in this browser. Log in to novelai.net first.');
+    notice(sessionToken() ? 'OK – your logged-in NovelAI account will be used.' : 'No NovelAI login was found in this browser. Log in to novelai.net first.');
   });
   GM_registerMenuCommand('Visual novel: letter-by-letter text on/off', () => {
     GM_setValue('vnTypewriter', GM_getValue('vnTypewriter', false) !== true);
-    alert('Letter-by-letter text is now ' + (GM_getValue('vnTypewriter', false) ? 'ON' : 'OFF (text appears instantly)') + '.');
+    notice('Letter-by-letter text is now ' + (GM_getValue('vnTypewriter', false) ? 'ON' : 'OFF (text appears instantly)') + '.');
   });
   GM_registerMenuCommand('🎭 Layered VN: automatic backgrounds on/off', () => {
     GM_setValue('vnAutoBg', !vnAutoBg());
-    alert('Automatic backgrounds: ' + (vnAutoBg() ? 'on' : 'off'));
+    notice('Automatic backgrounds: ' + (vnAutoBg() ? 'on' : 'off'));
   });
   GM_registerMenuCommand('🎭 Layered VN: automatic character sprites on/off', () => {
     GM_setValue('vnAutoSprites', !vnAutoSprites());
-    alert('Automatic character sprites: ' + (vnAutoSprites() ? 'on' : 'off'));
+    notice('Automatic character sprites: ' + (vnAutoSprites() ? 'on' : 'off'));
   });
   GM_registerMenuCommand('🎭 Layered VN: prepare emotions in advance on/off', () => {
     GM_setValue('vnPrefetch', !vnPrefetch());
-    alert('Prepare the emotions a scene needs before they appear: ' + (vnPrefetch() ? 'on' : 'off') +
+    notice('Prepare the emotions a scene needs before they appear: ' + (vnPrefetch() ? 'on' : 'off') +
       '\n(Off = an emotion is only made when it is on screen – fewer Anlas, more waiting.)');
   });
   GM_registerMenuCommand('🎭 Layered VN: delete all saved backgrounds and sprites', () => {
-    if (!confirm('Delete every saved background and character sprite in this browser? They will be made again when needed (this costs Anlas). Your full pictures are not touched.')) return;
-    clearAssets().then(() => alert('Deleted. New ones will be made as the story needs them.'));
+    askYes('Delete every saved background and character sprite in this browser? They will be made again when needed (this costs Anlas). Your full pictures are not touched.', 'Delete').then((yes) => {
+      if (yes) clearAssets().then(() => notice('Deleted. New ones will be made as the story needs them.'));
+    });
   });
   GM_registerMenuCommand('Open the visual novel window', () => {
-    try { openVnWindow(null); } catch (e) { alert('Open NovelAI with an illustration first.'); }
+    try { openVnWindow(null); } catch (e) { notice('Open NovelAI with an illustration first.'); }
   });
   GM_registerMenuCommand('Account: add another NovelAI account (API token)', () => {
     const acc = addAccountFlow(window);
     refreshAccountSelects();
-    if (acc) alert('Saved – "' + acc.name + '" is now used for pictures. Switch accounts in the 🔑 menu next to the picture.');
+    if (acc) notice('Saved – "' + acc.name + '" is now used for pictures. Switch accounts in the 🔑 menu next to the picture.');
   });
 
   // ---------------------------------------------------------------
@@ -355,10 +444,75 @@
   const vnGenGet = () => { const g = GM_getValue('vnGen', null); const k = storySure(); return g && g.k && k && g.k !== k ? null : g; };
   const vnGenSet = (g) => GM_setValue('vnGen', g ? { ...g, k: storyKey() || '' } : g);
   function setHistory(h) {
-    while (h.length > HISTORY_LIMIT) dbDel(h.shift().id).catch(() => {});
+    const dropped = [];
+    while (h.length > HISTORY_LIMIT) dropped.push(h.shift().id);
     GM_setValue('history', h);
     historyCache = h.slice();
     historyAt = Date.now();
+    if (dropped.length) freeImages(dropped);
+  }
+  // 🖼 A picture is deleted only when nothing uses it any more: not the history, not a 📚 scene of any story, not a map.
+  // (The history keeps the newest 200 pictures; older ones stay as long as a scene shows them.)
+  function imagesInUse() {
+    historyAt = 0; // read again: another tab may have changed it
+    const used = new Set(getHistory().map((e) => e.id));
+    const idx = GM_getValue('sceneStories', {}) || {};
+    for (const k of Object.keys(idx)) {
+      for (const s of GM_getValue('scenes:' + k, []) || []) for (const id of (s && s.imgs) || []) used.add(id);
+    }
+    for (const j of jobs.keys()) used.add(j);
+    let maps = '';
+    try { maps = JSON.stringify(GM_getValue('maps', null) || ''); } catch (e) { maps = ''; }
+    return { has: (id) => used.has(id) || (!!id && maps.includes(JSON.stringify(String(id)))) };
+  }
+  function freeImages(ids) {
+    const inUse = imagesInUse();
+    for (const id of new Set(ids)) {
+      if (!id || inUse.has(id)) continue;
+      dbDel(id).catch(() => {});
+      forgetUrl(id);
+    }
+  }
+  // Once per version: pictures that nothing uses any more (left behind by older versions, which deleted only by the
+  // history) are removed. Pictures of the add-ons (map, business) are never touched here.
+  function sweepImages() {
+    const SWEEP = 'images-v1';
+    if (GM_getValue('imgSweep', '') === SWEEP) return;
+    if ([...jobs.values()].some((j) => j && j.state === 'loading')) { setTimeout(sweepImages, 60000); return; }
+    dbDo('readonly', (s) => s.getAllKeys()).then((keys) => {
+      const inUse = imagesInUse();
+      const gone = (keys || []).filter((k) => typeof k === 'string' && /^[a-z0-9]+$/.test(k) && !inUse.has(k)); // only the renderer's own picture ids: add-on pictures (🗺 mapbg-…, 🏯 bizart-…) are theirs
+      for (const k of gone) dbDel(k).catch(() => {});
+      GM_setValue('imgSweep', SWEEP);
+      if (gone.length) console.info('[NovelAI Illustration Renderer] removed ' + gone.length + ' pictures that no scene, map or history used');
+    }).catch(() => { /* try again next time */ });
+  }
+  setTimeout(sweepImages, 20000);
+  // 📱 Ask the browser once to keep this site's storage (phones may clear it when space runs low).
+  function keepStorage() {
+    if (GM_getValue('persistAsked', false)) return;
+    GM_setValue('persistAsked', true);
+    try {
+      const st = navigator.storage;
+      if (st && st.persisted && st.persist) st.persisted().then((on) => (on ? on : st.persist())).catch(() => {});
+    } catch (e) { /* not supported */ }
+  }
+  const mb = (n) => (n / 1048576 < 10 ? (n / 1048576).toFixed(1) : String(Math.round(n / 1048576))) + ' MB';
+  // 💾 "Pictures of this story: 34 · 52 MB · all saved data of novelai.net in this browser: 310 MB"
+  async function storySpace(list) {
+    const ids = new Set();
+    for (const s of list) for (const id of (s && s.imgs) || []) ids.add(id);
+    let bytes = 0, found = 0;
+    for (const id of ids) {
+      const b = await dbGet(id).catch(() => null);
+      if (b) { bytes += b.size || 0; found++; }
+    }
+    let total = '';
+    try {
+      const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+      if (est && est.usage) total = ' · everything novelai.net keeps in this browser: ' + mb(est.usage) + (est.quota ? ' of ' + mb(est.quota) : '');
+    } catch (e) { /* not supported */ }
+    return '💾 Pictures of this story: ' + found + ' · ' + mb(bytes) + total + (found < ids.size ? ' · ' + (ids.size - found) + ' missing' : '');
   }
   function addToHistory(id, data, asked) {
     const h = getHistory().filter((e) => e.id !== id);
@@ -421,7 +575,64 @@
   }
   function splitTagsLower(s) { return String(s || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean); }
 
-  function callImageApi(m) {
+  // ---- one queue for every picture: NovelAI makes one image at a time per account ----
+  // The scene picture, 🎭 backgrounds/sprites and the 🗺 map all wait their turn here. A busy answer (429), a server
+  // error (5xx), a time-out or a lost connection is tried again a few times; a login (401/403), Anlas (402) or bad
+  // request (400) error is not – trying again would not help.
+  const IMG_RETRY_WAITS = [4000, 10000, 25000];
+  const imgQueue = [];
+  let imgRunning = null;
+  // opt: { priority: 0 = the picture you are waiting for, 1 = 🎭 layered view, 2 = 🗺 map; onWait(text) }
+  function callImageApi(m, opt) {
+    const o = opt || {};
+    return new Promise((resolve, reject) => {
+      imgQueue.push({ m, priority: o.priority ?? 1, onWait: o.onWait || null, resolve, reject, added: Date.now() });
+      if (o.onWait && imgRunning) { try { o.onWait('Waiting for the picture before it…'); } catch (e) { /* ignore */ } }
+      runImgQueue();
+    });
+  }
+  const imgQueueBusy = () => !!imgRunning || imgQueue.length > 0;
+  async function runImgQueue() {
+    if (imgRunning || !imgQueue.length) return;
+    imgQueue.sort((a, b) => a.priority - b.priority || a.added - b.added);
+    const job = imgQueue.shift();
+    imgRunning = job;
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          job.resolve(await callImageApiOnce(job.m));
+          break;
+        } catch (e) {
+          if (!e || !e.retry || attempt >= IMG_RETRY_WAITS.length) {
+            if (e && e.retry && attempt) e.message += ' (tried ' + (attempt + 1) + ' times)';
+            job.reject(e);
+            break;
+          }
+          const wait = Math.min(60000, Math.max(IMG_RETRY_WAITS[attempt], e.after || 0));
+          if (job.onWait) { try { job.onWait((e.status === 429 ? 'NovelAI is busy' : 'NovelAI did not answer') + ' – trying again in ' + Math.round(wait / 1000) + ' s (' + (attempt + 2) + ' of ' + (IMG_RETRY_WAITS.length + 1) + ')…'); } catch (x) { /* ignore */ } }
+          console.info('[NovelAI Illustration Renderer] picture: ' + e.message + ' – trying again in ' + wait + ' ms');
+          await new Promise((r) => setTimeout(r, wait));
+          if (job.onWait) { try { job.onWait(''); } catch (x) { /* ignore */ } }
+        }
+      }
+    } finally {
+      imgRunning = null;
+      setTimeout(runImgQueue, 400); // a short pause between pictures
+    }
+  }
+  function apiError(message, status, retry, after) {
+    const e = new Error(message);
+    e.status = status;
+    e.retry = !!retry;
+    if (after) e.after = after;
+    return e;
+  }
+  function retryAfterMs(res) {
+    const m = /^retry-after:\s*(\d+)/im.exec(String((res && res.responseHeaders) || ''));
+    return m ? Number(m[1]) * 1000 : 0;
+  }
+
+  function callImageApiOnce(m) {
     const model = m.m || 'nai-diffusion-4-5-full';
     const pre = imgPreset(model);
     const ucKey = ['heavy', 'light', 'none'].includes(m.uc) ? m.uc : 'heavy';
@@ -496,24 +707,24 @@
           let msg = '';
           try { msg = new TextDecoder().decode(res.response); } catch (e) { /* ignore */ }
           if (res.status === 401 || res.status === 403) {
-            reject(new Error(savedToken()
+            reject(apiError(savedToken()
               ? 'NovelAI did not accept the account "' + accountName() + '" – its token may be old: remove it in the 🔑 menu and add it again, or pick another account.'
-              : 'NovelAI did not accept your login – reload novelai.net (log in again if needed) and press Regenerate.'));
+              : 'NovelAI did not accept your login – reload novelai.net (log in again if needed) and press Regenerate.', res.status));
             return;
           }
           if (res.status === 402) {
-            reject(new Error('Not enough Anlas on ' + (savedToken() ? 'the account "' + accountName() + '"' : 'your account') +
-              ' for this picture – pick another account in the 🔑 menu, or use settings that are free on Opus (normal size, 28 steps or less). (' + msg.slice(0, 160) + ')'));
+            reject(apiError('Not enough Anlas on ' + (savedToken() ? 'the account "' + accountName() + '"' : 'your account') +
+              ' for this picture – pick another account in the 🔑 menu, or use settings that are free on Opus (normal size, 28 steps or less). (' + msg.slice(0, 160) + ')', 402));
             return;
           }
           if (res.status === 429) {
-            reject(new Error('NovelAI is busy or this account is making pictures too fast – wait a moment and press 🔄 Try again. (' + msg.slice(0, 160) + ')'));
+            reject(apiError('NovelAI is busy or this account is making pictures too fast – wait a moment and press 🔄 Try again. (' + msg.slice(0, 160) + ')', 429, true, retryAfterMs(res)));
             return;
           }
-          reject(new Error('HTTP ' + res.status + ' ' + msg.slice(0, 200)));
+          reject(apiError('HTTP ' + res.status + ' ' + msg.slice(0, 200), res.status, res.status >= 500 || res.status === 408));
         },
-        onerror: () => reject(new Error('Network error')),
-        ontimeout: () => reject(new Error('Timed out')),
+        onerror: () => reject(apiError('Network error', 0, true)),
+        ontimeout: () => reject(apiError('Timed out', 0, true)),
       });
     });
   }
@@ -620,7 +831,8 @@
     document.querySelectorAll('.nai-il-viewer').forEach((v) => setErrorMark(v.querySelector('.nai-il-stage > .nai-il-frame'), v));
     if (S.lb && S.lb.frame && S.lb.sceneIdx === null && !S.lb.vnStage && S.lb.frame.querySelector('img')) setErrorMark(S.lb.frame, S.lb.viewer);
   }
-  setInterval(refreshErrorMarks, 1500); // the script's errors arrive on their own
+  setInterval(() => { if (!document.hidden) refreshErrorMarks(); }, 1500); // the script's errors arrive on their own (📱 not while the tab is hidden)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { refreshErrorMarks(); } catch (e) { /* not ready */ } } });
 
   async function generate(id, data, sceneId) {
     if (jobs.get(id) && jobs.get(id).state === 'loading') return;
@@ -630,16 +842,22 @@
       renderAll();
       return;
     }
-    jobs.set(id, { state: 'loading' });
+    // 📌 The story and the scene are noted now, at the request – not when the picture arrives (another story may be open by then).
+    let story = null, scene = sceneId || null;
+    try { story = storyKey(); if (!scene) scene = sceneForPicture(story, data); } catch (e) { /* scenes are optional */ }
+    const job = { state: 'loading', wait: '' };
+    jobs.set(id, job);
     renderAll();
     try {
-      const blob = await firstFileFromZip(await callImageApi(data));
+      const onWait = (text) => { if (jobs.get(id) === job) { job.wait = text; renderAll(); } };
+      const blob = await firstFileFromZip(await callImageApi(data, { priority: 0, onWait }));
       await dbPut(id, blob);
       addToHistory(id, data, asked);
-      try { attachImage(id, data, sceneId); } catch (e) { /* scenes are optional */ }
+      keepStorage();
+      try { attachImage(id, data, scene, story); } catch (e) { /* scenes are optional */ }
       jobs.delete(id);
     } catch (e) {
-      jobs.set(id, { state: 'error', data, sceneId, msg: e.message });
+      jobs.set(id, { state: 'error', data, sceneId: scene, msg: e.message });
     }
     renderAll();
   }
@@ -1241,22 +1459,46 @@
   ensureCss(css);
 
   const viewers = new Set(); // viewer elements currently on the page
-  const blobUrls = new Map(); // id -> object URL
+  const blobUrls = new Map(); // id -> object URL, the most recently used last
+  const BLOB_URLS_KEEP = 40; // 📱 each URL holds a whole picture in memory: older ones are let go when nothing shows them
 
   async function urlFor(id) {
-    if (blobUrls.has(id)) return blobUrls.get(id);
+    if (blobUrls.has(id)) { const u = blobUrls.get(id); blobUrls.delete(id); blobUrls.set(id, u); return u; }
     const blob = await dbGet(id).catch(() => null);
     if (!blob) return null;
+    if (blobUrls.has(id)) return blobUrls.get(id); // made meanwhile
     const url = URL.createObjectURL(blob);
     blobUrls.set(id, url);
+    if (blobUrls.size > BLOB_URLS_KEEP) trimBlobUrls();
     return url;
+  }
+  function forgetUrl(id) {
+    if (blobUrls.has(id)) { URL.revokeObjectURL(blobUrls.get(id)); blobUrls.delete(id); }
+  }
+  function trimBlobUrls() {
+    const shown = new Set();
+    const docs = [document];
+    try { if (S.lb && S.lb.doc && S.lb.doc !== document) docs.push(S.lb.doc); } catch (e) { /* closed window */ }
+    try { if (S.mapUi && S.mapUi.win && !S.mapUi.win.closed) docs.push(S.mapUi.win.document); } catch (e) { /* closed window */ }
+    for (const d of docs) {
+      try {
+        d.querySelectorAll('img[src^="blob:"]').forEach((el) => shown.add(el.getAttribute('src')));
+        d.querySelectorAll('[style*="blob:"]').forEach((el) => { for (const m of el.getAttribute('style').matchAll(/blob:[^"')\s]+/g)) shown.add(m[0]); });
+      } catch (e) { /* not reachable */ }
+    }
+    for (const [id, url] of blobUrls) {
+      if (blobUrls.size <= BLOB_URLS_KEEP) break;
+      if (shown.has(url)) continue;
+      URL.revokeObjectURL(url);
+      blobUrls.delete(id);
+    }
   }
 
   // 🎭 Open the layered view straight away: choose it, switch the NovelAI script's layered mode on, open full screen.
   function openLayered(v, id) {
     GM_setValue('vnView', 'layered');
     const toggle = [...document.querySelectorAll('button')]
-      .find((b) => !isOurs(b) && /^🎭 Layered VN: (ON|OFF)$/.test(b.textContent.trim()));
+      .find((b) => !isOurs(b) && SCRIPT_UI.layeredToggle.test(b.textContent.trim()));
     if (toggle && /: OFF$/.test(toggle.textContent.trim())) toggle.click();
     openLightbox(null, id, null, v);
     if (!toggle && S.lb) S.lb.tools.querySelector('.nai-il-tool-msg').textContent =
@@ -1289,7 +1531,10 @@
     stage.className = 'nai-il-stage';
     const url = job ? null : await urlFor(id);
     if (job && job.state === 'loading') {
-      stage.innerHTML = '<div class="nai-il-msg">🎨 Generating illustration…</div>';
+      const m = document.createElement('div');
+      m.className = 'nai-il-msg';
+      m.textContent = '🎨 Generating illustration…' + (job.wait ? '\n' + job.wait : '');
+      stage.appendChild(m);
     } else if (job && job.state === 'error') {
       const m = document.createElement('div');
       m.className = 'nai-il-msg';
@@ -1383,9 +1628,9 @@
       generate(newId, data);
     }, !data || (job && job.state === 'loading')));
     bar.appendChild(button('🗑 Delete', 'Delete this image', async () => {
-      if (!confirm('Delete this image? This cannot be undone.')) return;
+      if (!(await askYes('Delete this image? This cannot be undone.', 'Delete'))) return;
       await dbDel(id).catch(() => {});
-      if (blobUrls.has(id)) { URL.revokeObjectURL(blobUrls.get(id)); blobUrls.delete(id); }
+      forgetUrl(id);
       const h = getHistory().filter((e) => e.id !== id);
       setHistory(h);
       const next = h[Math.min(index, h.length - 1)];
@@ -1409,6 +1654,14 @@
     }
 
     const extra = [];
+    const bn = bridgeNote(v._requestData);
+    if (bn) {
+      const note = document.createElement('div');
+      note.className = 'nai-il-bridge';
+      note.style.cssText = 'font-size:12px;padding:6px 8px;border-radius:6px;background:rgba(255,200,80,.12);border:1px solid rgba(255,200,80,.35)';
+      note.textContent = bn;
+      extra.push(note);
+    }
     if (vnEnabled() && url && !(data && data.t)) {
       const hint = document.createElement('div');
       hint.style.cssText = 'font-size:11px;opacity:.7';
@@ -1470,7 +1723,7 @@
 
   // ---- Continue the story when the visual-novel text is finished ----
   const vnContinue = () => GM_getValue('vnContinue', true) !== false;
-  const CONTINUE_LABEL = '▶ Continue story';
+  const CONTINUE_LABEL = SCRIPT_UI.continue;
 
   function findContinueButton() {
     return [...document.querySelectorAll('button')]
@@ -1664,8 +1917,8 @@
   const vnInputMode = () => { const m = GM_getValue('vnInput', 'off'); return m === 'adventure' || m === 'storyteller' ? m : 'off'; };
   S.vnInputMode = vnInputMode;
   const INPUT_MODE_NAMES = { off: 'off', adventure: 'Text adventure', storyteller: 'Storyteller' };
-  const TURN_LABEL = '✍️ Your turn';
-  const TURN_BUTTONS = { do: '▶ Do', say: '▶ Say', story: '▶ Story', write: '▶ Write' };
+  const TURN_LABEL = SCRIPT_UI.turnLabel;
+  const TURN_BUTTONS = SCRIPT_UI.turn;
 
   function cycleInputMode() {
     const order = ['off', 'adventure', 'storyteller'];
@@ -1793,8 +2046,8 @@
   }
 
   // ---- ✏️ Edit the visual-novel text → the NovelAI script changes the story to match ----
-  const EDIT_LABEL = '✏️ Text edit';
-  const EDIT_BUTTON = '✏️ Apply text edit';
+  const EDIT_LABEL = SCRIPT_UI.editLabel;
+  const EDIT_BUTTON = SCRIPT_UI.editButton;
 
   function findEditControls(fromEl) {
     const isLabel = (e) => e.children.length === 0 && e.textContent.trim() === EDIT_LABEL && !e.closest('.nai-il-viewer, .nai-il-lightbox');
@@ -1832,7 +2085,7 @@
         const e2 = h2.find((e) => e.id === id);
         if (e2) { e2.data = { ...e2.data, t: oldText }; setHistory(h2); }
         renderAll();
-        alert('The story could not be updated with your edit (the text may have changed in the story meanwhile). The text box shows the story text again.');
+        notice('The story could not be updated with your edit (the text may have changed in the story meanwhile). The text box shows the story text again.');
         return;
       }
       const hist = getHistory();
@@ -2341,7 +2594,7 @@
     const vnBtn = document.createElement('button');
     vnBtn.type = 'button';
     const findVnToggle = () => [...document.querySelectorAll('button')]
-      .find((b) => !isOurs(b) && /^🎭 Layered VN: (ON|OFF)$/.test(b.textContent.trim())) || null;
+      .find((b) => !isOurs(b) && SCRIPT_UI.layeredToggle.test(b.textContent.trim())) || null;
     const showVn = () => {
       const layered = layeredView();
       setBtnText(vnBtn, layered ? '🖼 Scene view' : '🎭 Layered view');
@@ -2372,7 +2625,7 @@
     refreshBtn.title = 'Read the newest story text again: location, characters, speakers and emotions';
     refreshBtn.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
-      const b = [...document.querySelectorAll('button')].find((x) => !isOurs(x) && x.textContent.trim() === '🎭 Update VN scene');
+      const b = [...document.querySelectorAll('button')].find((x) => !isOurs(x) && x.textContent.trim() === SCRIPT_UI.layeredUpdate);
       if (b) { b.click(); msg.textContent = 'Reading the story…'; setTimeout(() => { if (msg.textContent === 'Reading the story…') msg.textContent = ''; }, 8000); }
       else notFound();
     });
@@ -2426,8 +2679,8 @@
   // edited through its "🧩 Cast edit" box.
   // ---------------------------------------------------------------
   const CAST_MARK = '[[illustration-cast]]';
-  const CAST_LABEL = '🧩 Cast edit';
-  const CAST_BUTTON = '🧩 Apply cast edit';
+  const CAST_LABEL = SCRIPT_UI.castLabel;
+  const CAST_BUTTON = SCRIPT_UI.castButton;
   const CAST_SLOTS = 6;
   const CAST_COLORS = ['#c0504d', '#3f7fbf', '#4f9a52', '#d08a2e', '#8a5bb0', '#2f9ea8'];
   let castEl = null;
@@ -3108,12 +3361,18 @@
         const ask = all
           ? 'Remove ALL ' + going.length + ' saved outfits of every character, including ⭐ defaults?'
           : 'Remove the ' + going.length + ' saved outfit' + (going.length === 1 ? '' : 's') + ' of ' + who + '? Their ⭐ default outfit is kept.';
-        if (!(d.defaultView || window).confirm(ask + '\n\nThis cannot be undone.')) return;
+        askYes(ask + '\n\nThis cannot be undone.', 'Remove', d).then((yes) => { if (yes) clearNow(); });
+      });
+      const clearNow = () => {
+        const who = fName.value.trim();
+        const mine = (w) => String(w.who || '').trim().toLowerCase() === who.toLowerCase();
+        const going = wardrobe.filter((w) => (all ? true : mine(w) && !w.def));
+        if (!going.length) return;
         if (!sendCastRequest({ wclear: all ? { all: true } : { who } })) { msg.textContent = CAST_MISSING; return; }
         for (let k = wardrobe.length - 1; k >= 0; k--) if (going.includes(wardrobe[k])) wardrobe.splice(k, 1);
         fillPick();
         msg.textContent = '🧹 Removed ' + going.length + ' saved outfit' + (going.length === 1 ? '' : 's') + ' ✓';
-      });
+      };
       return b;
     };
     crow.append(
@@ -3432,7 +3691,7 @@
     if (!authToken()) { vnRunning = null; vnLastError = 'No NovelAI login found – log in to novelai.net to make backgrounds and sprites.'; vnQueue.length = 0; refreshStage(); return; }
     refreshStage();
     try {
-      let blob = await firstFileFromZip(await callImageApi(job.req));
+      let blob = await firstFileFromZip(await callImageApi(job.req, { priority: 1 }));
       if (job.kind === 'sprite') blob = await finishSprite(blob);
       await assetPut(job.key, blob);
       if (job.kind === 'sprite') await assetPut('cutv|' + job.key, CUT_VERSION);
@@ -4175,14 +4434,24 @@
   function setScenes(list, k) {
     k = k === undefined ? storyKey() : k;
     if (!k) return;
+    const before = GM_getValue(scenesSlot(k), []) || [];
     while (list.length > SCENES_LIMIT) list.shift();
     GM_setValue(scenesSlot(k), list);
     scenesCache.k = k; scenesCache.list = list.slice(); scenesCache.at = Date.now();
     const idx = GM_getValue('sceneStories', {});
     idx[k] = Date.now();
     const keys = Object.keys(idx).sort((a, b) => idx[b] - idx[a]);
-    for (const old of keys.slice(40)) { GM_deleteValue(scenesSlot(old)); delete idx[old]; } // keep the 40 latest stories
+    const freed = [];
+    for (const old of keys.slice(40)) { // keep the 40 latest stories
+      for (const s of GM_getValue(scenesSlot(old), []) || []) freed.push(...((s && s.imgs) || []));
+      GM_deleteValue(scenesSlot(old)); delete idx[old];
+    }
     GM_setValue('sceneStories', idx);
+    // pictures of scenes that left the list go too – unless the history or another scene still uses them
+    const now = new Set();
+    for (const s of list) for (const id of (s && s.imgs) || []) now.add(id);
+    for (const s of before) for (const id of (s && s.imgs) || []) if (!now.has(id)) freed.push(id);
+    if (freed.length) freeImages(freed);
     if (k === storyKey()) saveSoon(); // 💾 also into the folder on this computer, when that is switched on
   }
   function updateScene(id, patch) {
@@ -4270,8 +4539,18 @@
     if (list.length) setScenes(list, k);
   }
   // A finished picture joins its scene (the one with the same text, else the newest scene).
-  function attachImage(imgId, data, sceneId) {
-    const k = storyKey();
+  // The scene a new picture belongs to, decided when it is asked for: the one with the same text, else the newest.
+  function sceneForPicture(k, data) {
+    if (!k) return null;
+    const list = getScenes(k);
+    if (data && data.t) {
+      const q = squash(data.t);
+      for (let i = list.length - 1; i >= 0; i--) if (squash(list[i].t) === q) return list[i].id;
+    }
+    return list.length ? list[list.length - 1].id : null;
+  }
+  function attachImage(imgId, data, sceneId, storyK) {
+    const k = storyK || storyKey();
     if (!k) return;
     const list = getScenes(k);
     let s = sceneId ? list.find((x) => x.id === sceneId) : null;
@@ -4818,6 +5097,13 @@
     const h = d.createElement('h3');
     h.textContent = '📚 Scenes of this story – ' + list.length;
     card.appendChild(h);
+    if (list.length) {
+      const space = d.createElement('div');
+      space.className = 'nai-il-cedit-hint nai-il-space';
+      space.textContent = '💾 Counting the space the pictures use…';
+      card.appendChild(space);
+      storySpace(list).then((t) => { space.textContent = t; }).catch(() => space.remove());
+    }
     if (!list.length) {
       const p = d.createElement('div');
       p.className = 'nai-il-cedit-hint';
@@ -4861,10 +5147,14 @@
     mk('🗑 Remove this scene', 'danger', () => {
       const cur = getScenes();
       const sc = cur[S.lb.sceneIdx];
-      if (!sc || !confirm('Remove scene ' + (S.lb.sceneIdx + 1) + ' from the list? The story text and pictures stay.')) return;
-      setScenes(cur.filter((x) => x.id !== sc.id));
-      closeCastEditor();
-      goScene(Math.min(S.lb.sceneIdx, getScenes().length - 1));
+      if (!sc) return;
+      const at = S.lb.sceneIdx;
+      askYes('Remove scene ' + (at + 1) + ' from the list? The story text stays. Its pictures stay in the picture history; a picture that only this scene still used is deleted.', 'Remove', d).then((yes) => {
+        if (!yes || !S.lb) return;
+        setScenes(getScenes().filter((x) => x.id !== sc.id));
+        closeCastEditor();
+        goScene(Math.min(at, getScenes().length - 1));
+      });
     }, S.lb.sceneIdx === null);
     mk(saveOn() ? '💾 Saving on this computer: on' : '💾 Save on this computer', '', () => openSaveCard());
     mk('🎮 Export to RPG Maker', '', () => openRpgExport(), !list.length);
@@ -5232,12 +5522,12 @@
   // ---------------------------------------------------------------
   function openVnWindow(viewer) {
     const v = viewer && viewer.isConnected ? viewer : liveViewer();
-    if (!v) { alert('Make an image first – the visual novel window shows the 🎨 Illustration images.'); return; }
+    if (!v) { notice('Make an image first – the visual novel window shows the 🎨 Illustration images.'); return; }
     const id = v.dataset.current;
     if (S.lb && S.lb.win && !S.lb.win.closed) { try { S.lb.win.focus(); } catch (e) { /* ignore */ } return; }
     GM_setValue('vnText', true); // the window is a visual novel – show the story text
     const win = window.open('', 'nai-il-visual-novel', 'popup=yes,width=1280,height=800');
-    if (!win) { alert('The browser blocked the new window. Allow pop-ups for novelai.net and try again.'); return; }
+    if (!win) { notice('The browser blocked the new window. Allow pop-ups for novelai.net and try again.'); return; }
     const d = win.document;
     d.open();
     d.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Visual novel – NovelAI</title></head>' +
@@ -5597,5 +5887,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.3.0';
+  S.parts.base = '6.3.1';
 })();
