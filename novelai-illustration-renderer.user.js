@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.61.0
+// @version      4.62.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.61.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.62.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -861,6 +861,8 @@
       border:1px solid rgba(255,227,110,.7);border-radius:14px;padding:14px 16px;font:14px sans-serif;box-shadow:0 10px 34px rgba(0,0,0,.7);text-align:center}
     .nai-il-map-fight b{display:block;font-size:17px;margin-bottom:8px}
     .nai-il-map-fight .hp{display:flex;justify-content:space-between;gap:10px;padding:3px 4px;text-align:left}
+    .nai-il-map-fight .hp.ally{color:#bfe3ff;font-size:13px}
+    .nai-il-map-fight .hp.out{opacity:.45;text-decoration:line-through}
     .nai-il-map-fight .hearts{color:#ff6b7d;letter-spacing:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:70%}
     .nai-il-map-fight .log{margin:10px 0 4px;min-height:2.6em;color:#dfe4f5;line-height:1.35}
     .nai-il-map-fight .row{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px}
@@ -6680,7 +6682,8 @@
       row.append(
         mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
         mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
-        q.temp ? '' : mk('⚔️ Fight (💪 ' + foeStr(q) + ')', 'Rock–paper–scissors against ' + q.n + ': ' + foeStr(q) + ' life points against your ' + rpgGet().str + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFight(q)),
+        q.temp ? '' : mk('⚔️ Fight (💪 ' + foeStr(q) + ')', 'Rock–paper–scissors against ' + q.n + ': ' + foeStr(q) + ' life points against your ' + rpgGet().str +
+          (partyNow(q).length ? ' (+' + partyNow(q).length + ' from your party: ' + partyNow(q).map((a) => a.n).join(', ') + ')' : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFight(q)),
         q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
         q.lore ? '' : mk('🎲 Other', 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
@@ -6701,7 +6704,23 @@
     // ⚔️ Fights: rock–paper–scissors against a person on the map. Two numbers only, kept per story:
     //   💪 Strength – also your life points in a fight (each lost round costs one; they are back after the fight)
     //   💰 Money    – won in fights, spent on training (+1 Strength)
-    const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe };
+    const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, ally: 1, party: 4 };
+    // 🛡 Your party: the characters who are in the scene with you (the story's cast, as the script reads it). Each has
+    // 1 life point and takes one lost round in your place.
+    const partyNow = (foe) => {
+      const cd = readCastData() || (lb && lb.castData) || null;
+      if (!cd) return [];
+      const hero = String(cd.hero || '').trim().toLowerCase();
+      const out = [];
+      for (const c of cd.c || []) {
+        const n = String((c && c.n) || '').trim();
+        const key = n.toLowerCase();
+        if (!n || key === hero || key === String(foe.n).trim().toLowerCase() || out.some((a) => a.n.toLowerCase() === key)) continue;
+        out.push({ n, hp: RPG.ally, max: RPG.ally });
+        if (out.length >= RPG.party) break;
+      }
+      return out;
+    };
     const rpgSlot = () => 'rpg:' + (storyKey() || 'none');
     const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; return { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {} }; };
     const rpgSet = (v) => { GM_setValue(rpgSlot(), v); showStats(); };
@@ -6743,9 +6762,12 @@
       if (!fight || fight.over) return;
       const theirs = Math.floor(Math.random() * 3);
       const res = (mine - theirs + 3) % 3; // 0 draw, 1 you win, 2 you lose
-      if (res === 1) fight.foe--; else if (res === 2) fight.me--;
+      let took = null; // the party member who takes this hit for you
+      if (res === 1) fight.foe--;
+      else if (res === 2) { took = fight.party.find((a) => a.hp > 0) || null; if (took) took.hp--; else fight.me--; }
       fight.rounds++;
-      fight.log = 'You ' + RPS[mine][1] + '  ·  ' + fight.q.n + ' ' + RPS[theirs][1] + '  →  ' + (res === 0 ? 'a draw' : res === 1 ? 'you win the round' : fight.q.n + ' wins the round');
+      fight.log = 'You ' + RPS[mine][1] + '  ·  ' + fight.q.n + ' ' + RPS[theirs][1] + '  →  ' + (res === 0 ? 'a draw' : res === 1 ? 'you win the round'
+        : fight.q.n + ' wins the round' + (took ? ' – ' + took.n + ' takes the hit for you' : ''));
       if (fight.me <= 0 || fight.foe <= 0) fightEnd(fight.foe <= 0);
       else drawFight();
     };
@@ -6764,7 +6786,9 @@
       const f = fight;
       const q = f.q;
       const story = vnInputMode() === 'storyteller';
-      let text = 'fight ' + q.n + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
+      const names = f.party.map((a) => a.n);
+      const withWho = names.length ? ' together with ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]) : '';
+      let text = 'fight ' + q.n + withWho + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
       if (story) text = 'You ' + text + '.';
       const ctl = findTurnControls(liveViewer());
       const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
@@ -6788,7 +6812,8 @@
       const btns = d.createElement('div');
       btns.className = 'row';
       if (!f.over) {
-        log.textContent = f.log || 'Choose: rock beats scissors, scissors beat paper, paper beats rock. Losing a round costs one ❤.';
+        log.textContent = f.log || 'Choose: rock beats scissors, scissors beat paper, paper beats rock. Losing a round costs one ❤' +
+          (f.party.length ? ' – your party (🛡) takes the first hits for you.' : '.');
         RPS.forEach(([name, icon], i) => { const b = mk(icon + ' ' + name[0].toUpperCase() + name.slice(1), 'Key ' + (i + 1), () => fightRound(i)); b.className = 'rps'; btns.appendChild(b); });
         btns.appendChild(mk('🏳 Give up', 'Ends the fight as lost', () => { f.gaveUp = true; fightEnd(false); }));
       } else {
@@ -6798,7 +6823,9 @@
         go.className = 'rps';
         btns.append(go, mk('Close', 'Keep the result, but do not put the fight into the story', () => { closeFight(); draw(); }));
       }
-      box.append(h, row('You', f.me, f.meMax), row(f.q.n, f.foe, f.foeMax), log, btns);
+      const rows = [row('You', f.me, f.meMax)];
+      for (const a of f.party) { const r = row('🛡 ' + a.n, a.hp, a.max); r.classList.add('ally'); if (a.hp <= 0) r.classList.add('out'); rows.push(r); }
+      box.append(h, ...rows, row(f.q.n, f.foe, f.foeMax), log, btns);
     };
     const startFight = (q) => {
       closeCard(); closeFight();
@@ -6806,7 +6833,7 @@
       const box = d.createElement('div');
       box.className = 'nai-il-map-fight';
       for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
-      fight = { q, me, foe, meMax: me, foeMax: foe, rounds: 0, log: '', over: false, el: box };
+      fight = { q, me, foe, meMax: me, foeMax: foe, party: partyNow(q), rounds: 0, log: '', over: false, el: box };
       board.appendChild(box);
       drawFight();
     };
