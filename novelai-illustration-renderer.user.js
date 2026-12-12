@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.57.0
+// @version      4.58.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.57.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.58.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -3677,10 +3677,13 @@
     const names = GM_getValue('saveNames', {}) || {};
     if (wanted === undefined && names[k]) return names[k];
     let base = cleanName(wanted !== undefined ? wanted : String(document.title || '').replace(/\s*[-–|·]\s*NovelAI.*$/i, '').replace(/^NovelAI$/i, ''));
-    if (!base) base = 'Story';
-    const taken = new Set(Object.keys(names).filter((x) => x !== k).map((x) => String(names[x]).toLowerCase()));
-    let name = base;
-    for (let n = 2; taken.has(name.toLowerCase()); n++) name = base + ' ' + n;
+    // A story found again under another key (after a reload, say) goes on in the folder of its title, and so does a name you
+    // typed yourself: numbering continues after what is there, so nothing is overwritten. Only untitled stories are kept apart.
+    let name = base || 'Story';
+    if (!base) {
+      const taken = new Set(Object.keys(names).filter((x) => x !== k).map((x) => String(names[x]).toLowerCase()));
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = 'Story ' + n;
+    }
     names[k] = name;
     GM_setValue('saveNames', names);
     return name;
@@ -3719,11 +3722,34 @@
         }
       }
       if (list.length) for (const id of gone) delete st.ids[id]; // older scenes that left the list keep their files
+      // What is already in the folder (from before a reload, or an earlier session): a scene whose text is there keeps that
+      // number, and new scenes are numbered after the highest one – the numbering goes on where it stopped.
+      let seen = null;
+      const inFolder = async () => {
+        if (seen) return seen;
+        seen = { max: 0, byText: new Map() };
+        const d = await folder();
+        for await (const [name, h] of d.entries()) {
+          const m = /^(\d{1,6})\.(png|txt)$/i.exec(name);
+          if (!m || h.kind !== 'file') continue;
+          const n = parseInt(m[1], 10);
+          seen.max = Math.max(seen.max, n);
+          if (/txt$/i.test(m[2])) { try { const q = squash(await (await h.getFile()).text()); if (q && !seen.byText.has(q)) seen.byText.set(q, n); } catch (e) { /* unreadable: just a number */ } }
+        }
+        return seen;
+      };
+      const used = new Set(Object.keys(st.ids).map((id) => st.ids[id].n));
       for (const s of list) {
         const sig = sceneSig(s);
         let rec = st.ids[s.id];
         if (rec && rec.sig === sig) continue;
-        if (!rec) rec = st.ids[s.id] = { n: ++top, sig: '' };
+        if (!rec) {
+          const f = await inFolder();
+          const old = f.byText.get(squash(s.t || ''));
+          const n = old && !used.has(old) ? old : (top = Math.max(top, f.max) + 1);
+          used.add(n);
+          rec = st.ids[s.id] = { n, sig: '' };
+        }
         const n = pad3(rec.n);
         const d = await folder();
         await fsWrite(d, n + '.txt', String(s.t || ''));
