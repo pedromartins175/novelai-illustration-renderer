@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.59.0
+// @version      4.60.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.59.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.60.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -854,6 +854,8 @@
     .nai-il-map-card .row{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
     .nai-il-map-stats{position:absolute;left:6px;top:6px;z-index:7;display:flex;align-items:center;gap:8px;font:600 13px sans-serif;color:#fff;background:rgba(14,17,27,.86);
       border:1px solid rgba(255,255,255,.28);border-radius:10px;padding:4px 6px 4px 10px;white-space:pre}
+    .nai-il-map-lore{position:absolute;right:6px;top:34px;z-index:7;font:600 12px sans-serif!important;padding:5px 9px!important;border-radius:10px!important}
+    .nai-il-loreback{left:auto;right:12px}
     .nai-il-map-stats button{font:600 11px sans-serif!important;padding:3px 8px!important;border-radius:8px!important}
     .nai-il-map-fight{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(420px,92%);background:rgba(14,17,27,.97);color:#fff;
       border:1px solid rgba(255,227,110,.7);border-radius:14px;padding:14px 16px;font:14px sans-serif;box-shadow:0 10px 34px rgba(0,0,0,.7);text-align:center}
@@ -6323,6 +6325,49 @@
     if (!lb) { const v = liveViewer(); openLightbox(null, v ? v.dataset.current : null, null, v); } // the picture bar, when it is on, counts as the illustrator
     tellViewer(msg);
   }
+  // 📖 NovelAI's own Lorebook window, opened from the map: the renderer presses NovelAI's "Lorebook" button on the page and
+  // steps aside (the map and the viewer lie over the page); a "Back to the map" button brings them back.
+  function naiLorebookButton() {
+    const mine = (el) => !!el.closest('[class*="nai-il-"]');
+    const seen = (el) => !!(el.offsetParent || el.getClientRects().length);
+    let best = null, bestSize = Infinity;
+    for (const el of document.querySelectorAll('button, [role="button"], a, div, span')) {
+      if (mine(el) || !seen(el)) continue;
+      const label = String(el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+      const text = String(el.textContent || '').trim();
+      if (!/^lorebook$/i.test(text) && !/^(open )?lorebook$/i.test(label)) continue;
+      const size = el.querySelectorAll('*').length; // the innermost match is the button itself
+      if (size < bestSize) { best = el; bestSize = size; }
+    }
+    return best ? best.closest('button, [role="button"], a') || best : null;
+  }
+  let loreBack = null;
+  function openNaiLorebook() {
+    const b = naiLorebookButton();
+    if (!b) return false;
+    const hadMap = !!mapUi && !mapUi.win;
+    const inPage = !!lb && !lb.win && !lb.mini;
+    if (hadMap) closeMap();
+    if (inPage) lb.el.style.display = 'none';
+    b.click();
+    if (loreBack) loreBack.remove();
+    if (hadMap || inPage) {
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'nai-il-savebar nai-il-loreback';
+      back.textContent = hadMap ? '🗺 Back to the map' : '🖼 Back to the picture';
+      back.title = 'Close the Lorebook first if you like – this brings the ' + (hadMap ? 'map' : 'viewer') + ' back';
+      back.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        back.remove(); loreBack = null;
+        if (lb && inPage) lb.el.style.display = '';
+        if (hadMap && !mapUi) openMap();
+      });
+      document.body.appendChild(back);
+      loreBack = back;
+    }
+    return true;
+  }
   function closeMap() {
     if (!mapUi) return;
     const ui = mapUi;
@@ -7121,6 +7166,14 @@
       b.disabled = v.money < cost;
       stats.append(a, b);
     };
+    const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
+      e.stopPropagation();
+      const inWindow = !!(mapUi && mapUi.win);
+      if (!openNaiLorebook()) { say('Can\'t find NovelAI\'s Lorebook button on the page – open the story\'s right-hand panel in the NovelAI tab (where the Lorebook button is) and press this again.'); return; }
+      if (inWindow) { say('📖 The Lorebook is open in the NovelAI tab – switch to that tab.'); try { window.focus(); } catch (err) { /* the browser decides */ } }
+    });
+    loreBtn.className = 'nai-il-map-lore';
+    for (const ev of ['pointerdown', 'pointerup']) loreBtn.addEventListener(ev, (e) => e.stopPropagation());
     let fight = null; // { q, me, foe, meMax, foeMax, over }
     const RPS = [['rock', '✊'], ['paper', '✋'], ['scissors', '✌️']];
     const closeFight = () => { if (fight) { fight.el.remove(); fight = null; } };
@@ -7756,7 +7809,7 @@
       if (!editing) autoPeople();
       drawPeople();
       drawPortal();
-      board.append(sky, player, enter, badge, stats);
+      board.append(sky, player, enter, badge, stats, loreBtn);
       showStats();
       placePlayer();
       showMood();
