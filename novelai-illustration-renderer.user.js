@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.52.0
+// @version      4.53.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -6066,6 +6066,14 @@
     const HINT_GO = 'Click a place or a person – or walk with the arrow keys and press E next to them · the 🌀 portal at the bottom leads out to the map around this one · drag things to move them';
     const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
     const say = (t) => { hint.textContent = t; hint.classList.toggle('warn', /^(⚠️|Can't|The NovelAI script|Your NovelAI script)/.test(String(t))); };
+    // 📍 Tells the NovelAI script which place of the map you are at now: it remembers each place's background and reuses it
+    // (fewer AI tokens). Older scripts do not know this request, so it is only sent to 3.24 and newer.
+    const tellPlace = (name, desc) => {
+      const cd = readCastData() || (lb && lb.castData) || null;
+      const v = cd && cd.sv ? String(cd.sv).split('.').map(Number) : [0, 0];
+      if (!(v[0] > 3 || (v[0] === 3 && v[1] >= 24)) || !name || /^(map \d+|town|region)$/i.test(String(name).trim())) return;
+      view0.setTimeout(() => { if (mapUi && mapUi.el === el && !busyAsking) sendCastRequest({ place: { name: String(name).slice(0, 70), d: String(desc || '').slice(0, 160) } }); }, 900); // after the turn itself went out
+    };
     // After a turn was handed to NovelAI: if the story has not moved a few seconds later, say so instead of leaving you guessing.
     let reactCheck = 0;
     const expectReaction = () => {
@@ -6501,6 +6509,7 @@
       const problem = travelTo(t);
       if (problem) { say(problem); return; }
       expectReaction();
+      tellPlace((meta0.level === 'inside' && meta0.name ? meta0.name + ' – ' : '') + t.n, t.d);
       const told = () => {
         if (lb && lb.mini) miniSay('🚶 Going to ' + t.n + '…', 3500);
         else if (lb) { const mg = lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = '🚶 Going to ' + t.n + '…'; }
@@ -6928,6 +6937,7 @@
       const m = getMap();
       const door = m.tiles.find((t) => t.sub === meta.id);
       if (door) { m.here = ''; setMap(m); movePlayerTo(door); } // you stand in front of where you came out
+      { const out = mapMeta(); tellPlace(out.name, out.desc); } // outside again: the place around it
       selected = ''; editor.style.display = 'none';
       draw();
       say('🌀 ' + (named ? 'You leave ' + meta.name + '.' : 'You step outside.') + ' The story continues…');

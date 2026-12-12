@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797036838696
-version: 3.23.0
+updatedAt: 1797037822097
+version: 3.24.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -103,6 +103,10 @@ const DEFAULTS: { [k: string]: any } = {
   'il-autoLockRun': 0,
   'il-outfitFollow': true,
   'il-autoLock': true, // 🔒 skip the who-and-where reading when the new text shows no change of place or people
+  'il-sameLight': true, // 🪶 when place and people are unchanged, the short plan is enough (about half the AI tokens)
+  'il-placeMemory': true, // 📍 the background of a place is written once and reused on every later picture there
+  'il-autoChange': false, // ⏭ automatic pictures only when the scene changes (at most 3 turns without one)
+  'il-skipRun': 0,
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -559,6 +563,78 @@ function mergeTags(parts: string[]): string {
   return out.join(', ');
 }
 
+// ---------------------------------------------------------------
+// 📍 Place memory. The background of a place (the Base tags without time of day, weather and light) is kept per story
+// under the place's name – the map's place when you went there on the map, else the Location text. On later pictures
+// there the AI is given that background and only writes what differs. Saves the Base line on most pictures.
+// ---------------------------------------------------------------
+type PlaceMem = { n: string; loc: string; base: string; now: string; at: number };
+const NOW_TAG = new RegExp('\\b(night|midnight|evening|dusk|sunset|twilight|dawn|sunrise|morning|noon|midday|afternoon|day|daytime|daylight|sun|sunlight|sunny|sunbeams?|' +
+  'moon|moonlight|moonlit|stars?|starry|starlight|dark|darkness|dim|dimly|bright|candlelight|firelight|torchlight|lamplight|lantern light|lighting|lit|backlighting|' +
+  'shadows?|light|rain|raining|rainy|storm|stormy|thunder|lightning|snow|snowing|snowy|snowfall|fog|foggy|mist|misty|clouds?|cloudy|overcast|clear sky|' +
+  'wind|windy|golden hour|blue hour|atmosphere|mood|tense|cozy|peaceful|eerie|ominous|romantic|chaotic|quiet|crowded|empty)\\b', 'i');
+const placeKeyOf = (t: any) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80);
+async function placeMemAll(): Promise<{ [k: string]: PlaceMem }> {
+  const v = await presetGetValue('il-places', {});
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+async function currentPlaceKey(): Promise<string> {
+  return placeKeyOf(String((await presetGetValue('il-mapPlace', '')) || '') || String((await setting('il-location')) || ''));
+}
+async function placeKnown(): Promise<PlaceMem | null> {
+  if ((await setting('il-placeMemory')) === false) return null;
+  const k = await currentPlaceKey();
+  if (!k) return null;
+  const m = (await placeMemAll())[k];
+  return m && m.base ? m : null;
+}
+const tagList = (t: string) => String(t || '').split(',').map((x) => x.trim()).filter(Boolean);
+// After a picture was planned: keep what the place looks like. `full` is a whole Base; `now` only what differs today.
+async function rememberPlace(full: string | null, now: string | null) {
+  try {
+    await presetSetValue('il-placeHint', null);
+    await presetSetValue('il-mapPlaceFresh', false);
+    if ((await setting('il-placeMemory')) === false) return;
+    const k = await currentPlaceKey();
+    if (!k) return;
+    const all = await placeMemAll();
+    const old = all[k];
+    const loc = String((await setting('il-location')) || '').trim();
+    const name = String((await presetGetValue('il-mapPlace', '')) || '') || loc;
+    if (full !== null) {
+      const tags = tagList(full);
+      const stay = tags.filter((t) => !NOW_TAG.test(t)), pass = tags.filter((t) => NOW_TAG.test(t));
+      if (!stay.length) return; // nothing lasting to remember
+      all[k] = { n: name, loc, base: stay.join(', '), now: pass.join(', '), at: Date.now() };
+    } else if (old) {
+      all[k] = { ...old, loc: loc || old.loc, now: now !== null ? now : old.now, at: Date.now() };
+    } else return;
+    const keys = Object.keys(all);
+    if (keys.length > 60) for (const dead of keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).slice(0, keys.length - 60)) delete all[dead];
+    await presetSetValue('il-places', all);
+  } catch (e) { logError('remembering the place', e); }
+}
+// 🗺 You went to a place on the map. A place seen before brings its location and background back at once;
+// a new one is learned with the next picture.
+async function arriveAt(raw: any) {
+  const name = String((raw && raw.name) || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+  if (!name) return;
+  const d = String((raw && raw.d) || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  await presetSetValue('il-mapPlace', name);
+  await presetSetValue('il-mapPlaceFresh', true);
+  const mem = (await setting('il-placeMemory')) === false ? null : (await placeMemAll())[placeKeyOf(name)];
+  if (mem && mem.loc && mem.base) {
+    if ((await setting('il-autoLocation')) !== false) await api.v1.storage.set('il-location', mem.loc);
+    await api.v1.storage.set('il-scene', [mem.base, mem.now].filter(Boolean).join(', '));
+    await presetSetValue('il-placeHint', { name, d, known: true });
+    await status('📍 ' + name + ' – its background is remembered from your last visit (fewer AI tokens).');
+  } else {
+    await presetSetValue('il-placeHint', { name, d, known: false });
+    await status('📍 ' + name + ' – its background is learned with the next picture and remembered.');
+  }
+  await refreshReviewWindow();
+}
+
 async function locationHint(): Promise<string> {
   const loc = String((await setting('il-location')) || '').trim();
   return loc ? 'Location (already decided – do not repeat it in the Base Prompt): ' + loc + '\n\n' : '';
@@ -823,6 +899,11 @@ async function applyCastEdit() {
       await showMapAnswer(id, { has });
       return;
     }
+    // 🗺 📍 You went to a place on the map
+    if (req.place && typeof req.place === 'object') {
+      await arriveAt(req.place);
+      return;
+    }
     // 🗺 👥 The map asks who is in the Lorebook, to put those characters on the map
     if (req.lorepeople) {
       const id = String(req.lorepeople.id || '').replace(/[^\w-]/g, '').slice(0, 24);
@@ -1033,7 +1114,12 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const guide = await guidelinesFor([story, names.join(', '), String((await setting('il-location')) || '')].join('\n'));
   const hero = await protagonist();
   const heroIndex = hero ? names.findIndex((nm) => nm.toLowerCase() === hero.toLowerCase()) : -1;
-  const light = String(await setting('il-plan')) === 'light'; // 🪶 a shorter plan: about half the AI tokens
+  const light = String(await setting('il-plan')) === 'light' || (sameSceneNow && rawOverride === null && !forcedMoment && !correction); // 🪶 a shorter plan: about half the AI tokens
+  // 📍 a place seen before: its background is given to the AI, which only writes what is different now
+  const mem = correction ? null : await placeKnown();
+  const baseAsk = mem
+    ? 'Base: <the word same, or ONLY what differs in the key moment from the known background as 2-5 tags (time of day, weather, lighting, mood, a changed object)>\n'
+    : 'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n';
   const cam = await cameraAsk();
   // 🎯 The player's last turn was aimed at someone ("> You punch Bram.") – that is the interaction, if it is in this passage.
   let hint: TurnHint | null = null;
@@ -1049,6 +1135,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
       ' (character ' + (toIdx + 1) + '). Unless the passage after it clearly moves on, that is the key moment: write Interaction ' + (meIdx + 1) +
       ' as "<action tag> -> ' + names[toIdx] + '" (e.g. "punch -> ' + names[toIdx] + '").\n\n' : '') +
     (await locationHint()) +
+    (mem ? 'Background of this place (already decided – do NOT describe it again): ' + mem.base + (mem.now ? '. Last seen: ' + mem.now : '') + '\n\n' : '') +
     (cast.length
       ? 'These characters are in the image (fixed, in this order). Their looks ' + (follow ? 'are' : 'and outfits are') +
         ' already decided – do NOT describe them again' + (follow ? ' in the Action lines' : '') + '.\n' + castList + '\n\n' +
@@ -1092,7 +1179,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     cam.line +
     'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
     'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
-    'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
+    baseAsk +
     cast.map((_, k) =>
       'In shot ' + (k + 1) + ': <yes, or no if ' + names[k] + ' is not visible in the key moment>\n' +
       (follows[k] ? 'Outfit ' + (k + 1) + ': <same, or the full outfit of ' + names[k] + ' in the key moment as clothing tags, e.g. white nightgown, barefoot>\n' : '') +
@@ -1207,7 +1294,17 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     if (interactions[toIdx] && interactions[toIdx].target === 'to:' + names[meIdx]) interactions[toIdx] = { verb: '', target: '' }; // not both ways
     await api.v1.storage.set('il-turnHint', ''); // used once
   }
+  // 📍 at a remembered place the Base line holds only what differs (or "same"); a long one is a whole new background
+  let nowOnly: string | null = null, fullBase: string | null = null;
+  if (mem) {
+    const v = scene === null ? '' : baseOnly(scene, names);
+    const tags = tagList(v);
+    if (scene === null || !tags.length || /^(same|unchanged|no change|none|nothing)$/i.test(v.trim())) { scene = [mem.base, mem.now].filter(Boolean).join(', '); }
+    else if (tags.length <= 6) { nowOnly = tags.join(', '); scene = mem.base + ', ' + nowOnly; }
+    else fullBase = v;
+  } else if (scene !== null) fullBase = baseOnly(scene, names);
   if (scene !== null) await api.v1.storage.set('il-scene', baseOnly(scene, names));
+  await rememberPlace(fullBase, nowOnly);
   // 🎬 the director's shot (shown in the panel) + camera tags + one-sentence composition for the Base Prompt
   await api.v1.storage.set('il-shot', shot || '');
   camera = await settleCamera(camera || '');
@@ -1436,6 +1533,8 @@ function castParts(): any[] {
     { type: 'text', text: '### Location', markdown: true, noTemplate: true },
     { type: 'textInput', storageKey: 'il-location' },
     ...check('Detect the location automatically from the story', 'il-autoLocation'),
+    ...check('📍 Remember the background of each place: it is written once and reused for every later picture there, so the AI ' +
+             'only adds what is different (time of day, weather, light). Saves AI tokens. A 👎 correction rewrites it', 'il-placeMemory'),
     note('Goes first in the Base Prompt, e.g. `white modern convenience store`. Turn detection off to keep your own text.'),
     { type: 'text', id: 'il-cast-header', text: '### Who is in it', markdown: true, noTemplate: true },
     note('When **Detect automatically** is on, every Illustrate finds who is physically in the scene and fills these slots ' +
@@ -1444,6 +1543,8 @@ function castParts(): any[] {
     ...check('Detect automatically who is in the scene when illustrating', 'il-autoCast'),
     ...check('🔒 Automatic lock: when the new text shows no change of place or people, keep them and only plan the picture ' +
              '(saves AI tokens). Untick to read the whole scene for every picture', 'il-autoLock'),
+    ...check('🪶 Same scene, short plan: when place and people are unchanged, plan the picture the short way (key moment, actions, ' +
+             'interactions) even if the Scene plan is set to Standard – about half the AI tokens on those turns', 'il-sameLight'),
     ...check('👗 Outfits follow the story: for every picture the AI checks what each character is wearing at that moment and ' +
              'updates the Outfit field (also for characters you keep). Untick to keep the outfits you set', 'il-outfitFollow'),
     {
@@ -1664,6 +1765,13 @@ async function locationQuestion(): Promise<{ intro: string; line: string }> {
   let presets: LocationPreset[] = [];
   try { presets = await getLocationPresets(); } catch (_) { /* no presets */ }
   let intro = '';
+  try {
+    const ph: any = await presetGetValue('il-placeHint', null);
+    if (ph && ph.name) intro += ph.known && current
+      ? 'The player has just gone to "' + ph.name + '" – that IS the current location given below. Answer SAME unless the passage clearly ends somewhere else.\n'
+      : 'The player has just gone to "' + ph.name + '"' + (ph.d ? ' (' + ph.d + ')' : '') + '. Unless the passage clearly ends somewhere else, the Location is that place: ' +
+        'start with its name and describe it.\n';
+  } catch (_) { /* no map */ }
   if (current) {
     intro += 'Current location: "' + current + '". Keep it unless the passage CLEARLY shows the scene is now somewhere else ' +
       '(the characters went into another room, building or area, travelled, or the story cut to a different place). ' +
@@ -1860,6 +1968,12 @@ async function updateLocation(location: string) {
     if (preset) location = preset.value;
   } catch (_) { /* no presets */ }
   if (location === current) return;
+  // the story moved on by itself: this is no longer the place you went to on the map (the move right after arriving IS that place)
+  try {
+    const ph: any = await presetGetValue('il-placeHint', null);
+    const arriving = (await presetGetValue('il-mapPlaceFresh', false)) === true && !(ph && ph.known); // a remembered place has its location already
+    if (!arriving) await presetSetValue('il-mapPlace', '');
+  } catch (_) { /* no map */ }
   await api.v1.storage.set('il-location', location);
   await status('The scene moved – new location: ' + location);
 }
@@ -2001,7 +2115,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.23.0';
+const SCRIPT_VERSION = '3.24.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3212,14 +3326,17 @@ async function detectAndBuild(story: string) {
       // 🔒 nothing points to a change: keep the place and the characters, only plan the picture
       await api.v1.storage.set('il-autoLockRun', (Number(await setting('il-autoLockRun')) || 0) + 1);
       await status('🔒 Same place and people as before – only the picture is planned (automatic lock).');
+      sameSceneNow = (await setting('il-sameLight')) !== false;
     } else {
       await api.v1.storage.set('il-autoLockRun', 0);
       if ((await setting('il-oneCall')) !== false && (await setting('il-engine')) !== 'none') { await detectAndPlan(story); return; }
       await detectCast(story);
     }
   } else await detectLocationOnly(story);
-  await buildPrompt(story); // actions and scene details still follow the story
+  try { await buildPrompt(story); } // actions and scene details still follow the story
+  finally { sameSceneNow = false; }
 }
+let sameSceneNow = false; // 🪶 set for the one plan made right after the automatic lock found nothing changed
 
 // 🔒 Automatic lock. Looks at the NEW text (no AI, no tokens) for signs that the place or the people changed.
 // Returns '' when nothing points to a change, else the reason for a full reading.
@@ -3335,6 +3452,7 @@ async function detectAndPlan(story: string) {
   const light = String(await setting('il-plan')) === 'light';
   const cam = await cameraAsk();
   const hero = await protagonist();
+  const mem = await placeKnown(); // 📍 the background of the current place, if it was seen before
   await status('Reading the scene: where it is, who is in it and what they are doing…');
   const q = await detectQuestion(story, lore, max);
   // characters the user picked by hand stay in the picture
@@ -3381,7 +3499,10 @@ async function detectAndPlan(story: string) {
     cam.line +
     'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
     'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
-    'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n' +
+    (mem
+      ? 'Base: <if your Location is SAME: the word same, or ONLY what differs in the key moment from the known background "' + mem.base + '" as 2-5 tags ' +
+        '(time of day, weather, lighting, mood, a changed object). If the Location changed: ' + BASE_RULE + ' – as it looks in the key moment>\n'
+      : 'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n') +
     'Then, for EVERY character of your Present and New lines, numbered 1, 2, 3… in the order you listed them (N = that number):\n' +
     'Who N: <the character\'s name, exactly as in your Present / New line>\n' +
     'In shot N: <yes, or no if this character is not visible in the key moment>\n' +
@@ -4158,6 +4279,8 @@ function buildPanelContent(): any[] {
   ...check('🧠 Let the AI think before answering (better on hard scenes, but uses much more of the script’s AI budget)', 'il-aiThink'),
   ...check('🎭 Layered view (optional) – backgrounds + character sprites made automatically, instead of the standard scene view', 'il-vnLayers'),
   ...num('…only every N generations (1 = every time)', 'il-autoEvery'),
+  ...check('⏭ …and only when the scene changes: while the place and the people stay the same no picture is made and no AI tokens ' +
+           'are used (at most 3 turns in a row, then one is drawn anyway). 🎨 Generate image still draws any moment', 'il-autoChange'),
   note('Automatic mode detects the scene, builds the prompt and generates the image by itself. ' +
        'Each image can cost Anlas, depending on your subscription, model and image size.'),
 
@@ -4256,6 +4379,17 @@ async function autoIllustrate() {
     if (!story || story === lastAutoStory) return; // nothing new (e.g. a cancelled generation)
     lastAutoStory = story;
     lastStoryText = story;
+    if ((await setting('il-autoChange')) === true && (await setting('il-engine')) !== 'none') {
+      const run = Number(await setting('il-skipRun')) || 0;
+      let why = 'check failed';
+      try { why = await sceneChange(story); } catch (e) { logError('checking for a scene change', e); }
+      if (!why && run < 3) {
+        await api.v1.storage.set('il-skipRun', run + 1);
+        await status('⏭ Same place and people – no new picture this turn (' + (run + 1) + ' of 3 at most, no AI tokens used). 🎨 Generate image draws it anyway.');
+        return;
+      }
+      await api.v1.storage.set('il-skipRun', 0);
+    }
     await runBusy(async () => {
       await status('New story text – illustrating automatically…');
       await detectAndBuild(story);
