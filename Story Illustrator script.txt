@@ -1990,7 +1990,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.20.0';
+const SCRIPT_VERSION = '3.22.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2705,6 +2705,9 @@ async function mapFromDescription(raw: any) {
   const what = String((raw && raw.what) || 'place: its buildings and spots').replace(/[^\w ,:'-]/g, '').slice(0, 80);
   const kindLines: string[] = Array.isArray(raw && raw.kinds) ? raw.kinds.map((x: any) => String(x).replace(/[^\w =\/,-]/g, '').slice(0, 50)).filter(Boolean).slice(0, 20) : [];
   const kindKeys = kindLines.length ? kindLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean) : MAP_KIND_LIST;
+  // 🎨 the map can also ask which of its looks fits the description (a "ninja village" → the Japanese village look)
+  const lookLines: string[] = Array.isArray(raw && raw.looks) ? raw.looks.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, 12) : [];
+  const lookKeys = lookLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
   if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
   await status('🗺 Laying out the town from your description…');
   try {
@@ -2714,6 +2717,8 @@ async function mapFromDescription(raw: any) {
         { role: 'user', content:
           'Description of the place:\n"""\n' + desc + '\n"""\n\n' +
           (have.length ? 'Already on the map (do NOT list these again): ' + have.join(', ') + '\n\n' : '') +
+          (lookLines.length ? 'First read what kind of place this is (its culture, era and landscape) and write ONE line:\nLook: <word>\n' +
+            'word: the ONE word before the = sign whose look fits the description best: ' + lookLines.join('; ') + '.\n\nThen the places. ' : '') +
           'This is the map of a ' + what + '. List them – every one the description names, and a few fitting ones if it names fewer than 4. ' +
           'At most 10. One line each, in EXACTLY this format:\n' +
           'Place: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 10 words>\n\n' +
@@ -2731,7 +2736,10 @@ async function mapFromDescription(raw: any) {
     );
     const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     const places: any[] = [];
+    let look = '';
     for (const line of text.split(/\r?\n/)) {
+      const lk = /^\s*[-*]?\s*\**look\**\s*:\s*\**\s*([a-z_0-9]+)/i.exec(line);
+      if (lk) { if (!look && lookKeys.includes(lk[1].toLowerCase())) look = lk[1].toLowerCase(); continue; }
       const m = /^\s*[-*]?\s*\**place\**\s*:\s*(.+)$/i.exec(line);
       if (!m) continue;
       const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
@@ -2744,9 +2752,9 @@ async function mapFromDescription(raw: any) {
       places.push([name, kind, col, row, size, (c[5] || '').replace(/\.$/, '').slice(0, 70)]);
       if (places.length >= 10) break;
     }
-    if (!places.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🗺 The AI\'s answer for the map could not be read.'); return; }
-    await showMapAnswer(id, { places });
-    await status('🗺 Town laid out: ' + places.map((p) => p[0]).join(', ') + '.');
+    if (!places.length && !look) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🗺 The AI\'s answer for the map could not be read.'); return; }
+    await showMapAnswer(id, look ? { places, look } : { places });
+    await status('🗺 ' + (look ? 'Look: ' + look + '. ' : '') + (places.length ? 'Laid out: ' + places.map((p) => p[0]).join(', ') + '.' : 'No new places.'));
   } catch (e: any) {
     const msg = String(e && e.message ? e.message : e);
     await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });

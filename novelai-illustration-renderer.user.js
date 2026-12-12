@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.49.0
+// @version      4.51.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4672,6 +4672,7 @@
     const level = rec && MAP_LEVELS[rec.level] ? rec.level : 'town';
     return { id: rec ? rec.id : 'new', look: (rec && rec.look) || 'tiles', desc: (rec && rec.desc) || '', bg: (rec && rec.bg) || '', level,
       name: rec ? rec.name : '', parent: (rec && rec.parent) || '',
+      auto: rec ? rec.themeAuto === true || (rec.themeAuto === undefined && !rec.theme) : true, // ✨ the AI picks the look from the description
       theme: rec && MAP_THEMES[rec.theme] && MAP_THEMES[rec.theme].level === level ? rec.theme : MAP_LEVEL_THEME[level] };
   }
   function setMapMeta(change) {
@@ -4706,7 +4707,7 @@
       const ct = MAP_THEMES[cur.theme] || MAP_THEMES.village;
       const theme = deeper === 'town' ? (cur.theme === 'r_desert' ? 'beach' : 'village')
         : ct.build === 'japanese' ? 'in_japan' : ct.build === 'modern' || ct.build === 'store' ? 'in_modern' : kind === 'hall' || kind === 'tower' || kind === 'cave' ? 'in_stone' : 'in_wood';
-      child = { id: 'm' + Date.now().toString(36) + 'c', name: t.n, tiles: [], here: '', level: deeper, parent: cur.id, ptile: t.id, theme, desc: t.d || '' };
+      child = { id: 'm' + Date.now().toString(36) + 'c', name: t.n, tiles: [], here: '', level: deeper, parent: cur.id, ptile: t.id, theme, themeAuto: true, desc: t.d || '' };
       st.list.push(child);
       t.sub = child.id;
     }
@@ -4724,7 +4725,7 @@
       if (!wider) return 'The region is the outermost level.';
       const tid = 't' + Date.now().toString(36) + 'p';
       const ct = MAP_THEMES[cur.theme] || MAP_THEMES.village;
-      parent = { id: 'm' + Date.now().toString(36) + 'p', name: wider === 'region' ? 'Region' : 'Town', here: tid, level: wider,
+      parent = { id: 'm' + Date.now().toString(36) + 'p', name: wider === 'region' ? 'Region' : 'Town', here: tid, level: wider, themeAuto: true,
         theme: wider === 'region' ? (ct.sea ? 'r_desert' : 'r_green') : ct.floor === 'tatami' ? 'japan' : ct.floor === 'tile' ? 'city' : 'village',
         tiles: [{ id: tid, n: cur.name, ic: mapIconFor(cur.name), c: MAP_COLORS[0], s: 'm', msg: '', d: cur.desc || '', x: 42, y: 40, sub: cur.id,
           k: wider === 'region' ? 'r_town' : '' }] };
@@ -4979,6 +4980,20 @@
   });
   const MAP_LEVEL_THEME = { town: 'village', region: 'r_green', inside: 'in_wood' };
   const mapThemeOf = (key) => MAP_THEMES[key] || MAP_THEMES.village;
+  // A quick guess at the look from the words of a description – used until (or when) the AI does not say which look fits.
+  function mapThemeGuess(desc, level) {
+    const t = String(desc || '').toLowerCase();
+    if (level === 'region') return /desert|dunes?\b|\bsand|oasis|wasteland|savanna/.test(t) ? 'r_desert' : /snow|\bice\b|frozen|tundra|glacier|winter|arctic/.test(t) ? 'r_snow' : '';
+    if (level === 'inside') return /japan|ninja|dojo|shrine|tatami|samurai|shinobi|ryokan/.test(t) ? 'in_japan' : /modern|office|apartment|\blab\b|laboratory|hospital|school|mall|\bshop|station|hotel/.test(t) ? 'in_modern'
+      : /castle|dungeon|cave|temple|tower|stone|crypt|fortress|cathedral|ruin/.test(t) ? 'in_stone' : '';
+    return /japan|ninja|samurai|shinobi|kunoichi|shrine|dojo|pagoda|torii|sakura|\bedo\b|hidden village|onsen/.test(t) ? 'japan'
+      : /beach|island|coast|seaside|tropical|\bsurf|lagoon|\bshore/.test(t) ? 'beach'
+      : /\bmall\b|shopping|boutique|storefront|market street|arcade/.test(t) ? 'shopping'
+      : /\bcity\b|modern|skyscraper|office|apartment|neon|cyber|subway|downtown|metropolis|suburb/.test(t) ? 'city' : '';
+  }
+  // What the AI is offered to choose from: the looks of one level, each with a few words on what it shows.
+  const mapLookChoices = (level) => Object.keys(MAP_THEMES).filter((k) => MAP_THEMES[k].level === level)
+    .map((k) => k + ' = ' + MAP_THEMES[k].name.replace(/^\S+\s/, '') + ' (' + String(MAP_THEMES[k].paint || '').slice(0, 70) + ')');
 
   function mapDrawTree(g, x, y, s, type) {
     s = s || 1;
@@ -5654,8 +5669,11 @@
       const meta = mapMeta();
       const th = mapThemeOf(meta.theme);
       preset.textContent = '';
+      { const o = d.createElement('option'); o.value = 'auto'; o.textContent = meta.auto ? '✨ AI picks: ' + th.name.replace(/^\S+\s/, '') : '✨ Let the AI pick'; preset.appendChild(o); }
       for (const k of Object.keys(MAP_THEMES)) if (MAP_THEMES[k].level === meta.level) { const o = d.createElement('option'); o.value = k; o.textContent = MAP_THEMES[k].name; preset.appendChild(o); }
-      preset.value = meta.theme;
+      preset.value = meta.auto ? 'auto' : meta.theme;
+      preset.title = meta.auto ? 'The AI reads your description and picks the ground, roads, plants and buildings that fit it (press ✨ Build). Choose a look here to fix it yourself'
+        : 'You fixed this look. Choose "✨ Let the AI pick" to have the AI choose it from your description';
       fTown.placeholder = 'Describe the whole ' + (meta.level === 'region' ? 'region' : meta.level === 'inside' ? 'building' : 'place') + ', e.g. ' + th.eg + '…';
       fName.placeholder = meta.level === 'region' ? 'New place, e.g. Riverwood' : meta.level === 'inside' ? 'New room, e.g. Kitchen' : 'New place, e.g. Selka\'s house';
       bTown.textContent = meta.level === 'region' ? '✨ Build region' : meta.level === 'inside' ? '✨ Build rooms' : '✨ Build town';
@@ -5663,7 +5681,15 @@
     };
     preset.addEventListener('change', () => {
       const m0 = mapMeta();
-      setMapMeta({ theme: preset.value, look: m0.look === 'squares' ? 'tiles' : m0.look });
+      if (preset.value === 'auto') { // ✨ the AI decides: a quick guess from the words now, the AI's own choice with the next ✨ Build
+        const guess = mapThemeGuess(fTown.value || m0.desc, m0.level);
+        setMapMeta(guess ? { themeAuto: true, theme: guess } : { themeAuto: true });
+        draw();
+        if (fTown.value.trim()) buildTown();
+        else say('✨ The AI will pick the look. Describe the place in the box (e.g. "a hidden ninja village in the mountains") and press ✨ Build.');
+        return;
+      }
+      setMapMeta({ theme: preset.value, themeAuto: false, look: m0.look === 'squares' ? 'tiles' : m0.look });
       say(mapThemeOf(preset.value).name + ': same places, new look. ' + (getMap().tiles.length ? '' : 'Describe the place in the box and press ✨ Build town.'));
       draw();
     });
@@ -5816,10 +5842,20 @@
       const id = 'g' + Date.now().toString(36);
       const meta = mapMeta();
       const setting = mapThemeOf(meta.theme).name.replace(/^\S+\s/, '');
+      const looks = meta.auto ? mapLookChoices(meta.level) : []; // ✨ the AI also picks the look
+      const lead = (meta.auto ? '' : 'Setting: ' + setting + '. ') + (meta.level === 'inside' ? 'This is the inside of ' + meta.name + '. ' : '');
+      const pickLook = (aiLook) => { // returns the name of the look now used, when it changed
+        const now = mapMeta();
+        if (!now.auto) return '';
+        const key = aiLook && MAP_THEMES[aiLook] && MAP_THEMES[aiLook].level === now.level ? aiLook : mapThemeGuess(desc, now.level);
+        if (!key || key === now.theme) { if (key) setMapMeta({ themeAuto: true, theme: key }); return ''; }
+        setMapMeta({ themeAuto: true, theme: key, look: now.look === 'squares' ? 'tiles' : now.look });
+        return MAP_THEMES[key].name;
+      };
       const names = mapKindNames(meta.level);
       const what = meta.level === 'region' ? 'region: its towns, villages and landmarks' : meta.level === 'inside' ? 'building: its rooms' : 'place: its buildings and spots';
       const kinds = Object.keys(names).map((k) => k + ' = ' + names[k]);
-      if (!sendCastRequest({ mapgen: { id, desc: 'Setting: ' + setting + (meta.level === 'inside' ? ' (the inside of ' + meta.name + ')' : '') + '. ' + desc, have: getMap().tiles.map((t) => t.n), what, kinds } })) { byWords('The NovelAI script is not reachable, so the AI was not used.'); return; }
+      if (!sendCastRequest({ mapgen: { id, desc: lead + desc, have: getMap().tiles.map((t) => t.n), what, kinds, looks } })) { const picked = pickLook(''); if (picked) draw(); byWords('The NovelAI script is not reachable, so the AI was not used.'); return; }
       say('✨ The AI is laying out the town…');
       let n = 0;
       building = setInterval(() => {
@@ -5829,10 +5865,14 @@
         if (!ans && n < 60) { if (n === 12) say('✨ The AI is laying out the town… (if nothing comes, update the NovelAI script to 3.15.0)'); return; }
         clearInterval(building);
         building = null;
+        const picked = pickLook(ans && ans.look ? String(ans.look) : '');
+        const lookNote = picked ? '🎨 Look chosen from your description: ' + picked + '. ' : '';
         if (ans && Array.isArray(ans.places) && ans.places.length) {
           const made = applyPlaces(ans.places);
-          say(made ? '✨ The AI placed ' + made + ' place' + (made === 1 ? '' : 's') + '. Drag them to adjust; ✏️ Edit changes a single one.' : 'Every place of that description is already on the map.');
-        } else byWords(ans && ans.err ? 'The AI could not do it (' + ans.err + ').' : 'The AI did not answer.');
+          if (picked && !made) draw();
+          say(lookNote + (made ? '✨ The AI placed ' + made + ' place' + (made === 1 ? '' : 's') + '. Drag them to adjust; ✏️ Edit changes a single one.' : 'Every place of that description is already on the map.'));
+        } else if (ans && ans.look && !ans.err) { draw(); say(lookNote + 'Every place of that description is already on the map.'); }
+        else { byWords(ans && ans.err ? 'The AI could not do it (' + ans.err + ').' : 'The AI did not answer.'); if (picked) { draw(); say(lookNote + hint.textContent); } }
       }, 1000);
     };
     fTown.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); buildTown(); } });
