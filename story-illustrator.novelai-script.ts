@@ -463,7 +463,11 @@ async function glmGenerate(messages: any[], params: any, callback?: any, behavio
   }
   const step = stepName(String((messages[0] && messages[0].content) || ''));
   const before = await allowedOutput();
-  if (before !== null && before < Math.min(Number(params && params.max_tokens) || 100, 100)) {
+  // ✂ Don't start an answer that will be cut off: ask for most of what the call may use (at least 100 tokens).
+  const wantTokens = Number(params && params.max_tokens) || 100;
+  // (The layered view's line tags keep the old rule – that view is left as it is.)
+  const need = step === 'Line tags' ? Math.min(wantTokens, 100) : Math.min(wantTokens, Math.max(100, Math.ceil(wantTokens * 0.7)));
+  if (before !== null && before < need) {
     await showTokens();
     throw new Error('Out of AI tokens for now (' + before + ' left of ' + TOKEN_LIMIT + '). They come back about 4 minutes after they were used.');
   }
@@ -491,6 +495,35 @@ async function allowedOutput(): Promise<number | null> {
     return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.floor(v)) : null;
   } catch (_) { return null; }
 }
+// 🪶 When the full plan no longer fits in the AI tokens left but the light one does, use the light plan this once.
+async function planFits(light: boolean, fullMax: number, lightMax: number): Promise<boolean> {
+  if (light) return true;
+  const left = await allowedOutput();
+  if (left !== null && left < Math.ceil(fullMax * 0.7) && left >= Math.ceil(lightMax * 0.7)) {
+    await status('🪶 Only ' + left + ' AI tokens left – using the light plan this time.');
+    return true;
+  }
+  return false;
+}
+
+// ✂ Was the answer cut off by the token limit? The last character's block ends with its Interaction line.
+async function answerCutOff(response: any, raw: string): Promise<boolean> {
+  const c = response && response.choices && response.choices[0];
+  if (c && (c.finish_reason === 'length' || c.finishReason === 'length')) return true;
+  let top = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    const m = /^\s*\**(?:in\s*shot|position|doing|action|interaction|guide)\s*(\d+)\**\s*:/i.exec(line);
+    if (m) top = Math.max(top, Number(m[1]));
+  }
+  if (!top || new RegExp('^\\s*\\**interaction\\s*' + top + '\\**\\s*:', 'im').test(raw)) return false;
+  const left = await allowedOutput();
+  return left !== null && left <= 10; // the block is unfinished AND the allowance ran dry
+}
+function cutOffError(): Error {
+  return new Error('The AI ran out of tokens in the middle of its answer, so nothing was changed. ' +
+    'Tokens come back about 4 minutes after they were used – try again then, or use the 🪶 light plan.');
+}
+
 function stepName(system: string): string {
   if (system === PER_CHARACTER_SYSTEM) return 'Scene plan';
   if (system.startsWith(PER_CHARACTER_SYSTEM)) return 'Detection + plan';
@@ -950,9 +983,9 @@ async function applyCastEdit() {
 async function castBridgeParts(): Promise<any[]> {
   return [
     { type: 'text', id: 'il-cast-data', text: await castLine(), noTemplate: true },
-    { type: 'text', text: '🧩 Cast edit', noTemplate: true },
+    { type: 'text', text: SCRIPT_UI.castLabel, noTemplate: true },
     { type: 'multilineTextInput', storageKey: 'il-castIn' },
-    { type: 'button', text: '🧩 Apply cast edit', callback: () => { applyCastEdit(); } },
+    { type: 'button', text: SCRIPT_UI.castButton, callback: () => { applyCastEdit(); } },
     note('Used by the character buttons of the full-screen visual novel – you don’t need to type here.'),
   ];
 }
@@ -1022,7 +1055,8 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const guide = await guidelinesFor([story, names.join(', '), String((await setting('il-location')) || '')].join('\n'));
   const hero = await protagonist();
   const heroIndex = hero ? names.findIndex((nm) => nm.toLowerCase() === hero.toLowerCase()) : -1;
-  const light = String(await setting('il-plan')) === 'light'; // 🪶 a shorter plan: about half the AI tokens
+  let light = String(await setting('il-plan')) === 'light'; // 🪶 a shorter plan: about half the AI tokens
+  if (rawOverride === null) light = await planFits(light, 1200, 500);
   const cam = await cameraAsk();
   // 🎯 The player's last turn was aimed at someone ("> You punch Bram.") – that is the interaction, if it is in this passage.
   let hint: TurnHint | null = null;
@@ -1110,6 +1144,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     'background'
   );
   const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  if (rawOverride === null && (await answerCutOff(response, raw))) throw cutOffError();
   // 🎯 beats and the chosen key moment
   const beats: Beat[] = [];
   let key = -1;
@@ -1366,9 +1401,19 @@ const outfitCache = new Map<string, string>(); // lorebook name + text -> outfit
 // otherwise the AI converts the description – for Lorebook Builder entries, their
 // "Physical appearance" prose – into Look tags (and Outfit tags, remembered for the Outfit field).
 async function appearanceFor(c: LoreEntry): Promise<string> {
-  if (c.appearance) return c.appearance;
+  return (await appearanceInfo(c)).tags;
+}
+// ok = false when the AI could not convert the description and the raw text is used as a stopgap.
+async function appearanceInfo(c: LoreEntry): Promise<{ tags: string; ok: boolean }> {
+  if (c.appearance) return { tags: c.appearance, ok: true };
   const source = c.prose || c.text;
-  if ((await setting('il-engine')) === 'none') return source.replace(/\s+/g, ' ').slice(0, 300);
+  const stopgap = source.replace(/\s+/g, ' ').slice(0, 300);
+  if ((await setting('il-engine')) === 'none') return { tags: stopgap, ok: true };
+  const saved = await savedLook(c);
+  if (saved) {
+    if (saved.o) outfitCache.set(c.name + '\n' + c.text, saved.o);
+    return { tags: saved.l, ok: true };
+  }
   await status('Reading ' + c.name + '’s look from the lorebook…');
   try {
     const response = await glmGenerate(
@@ -1390,11 +1435,46 @@ async function appearanceFor(c: LoreEntry): Promise<string> {
       outfitCache.set(c.name + '\n' + c.text, cleanTags(stripEmphasis(outfit[1])));
     }
     const tags = cleanTags(stripEmphasis(look ? look[1] : raw.split('\n')[0]));
-    if (tags) return tags;
+    if (tags) {
+      await saveLook(c, tags, outfitCache.get(c.name + '\n' + c.text) || '');
+      return { tags, ok: true };
+    }
   } catch (e) {
     logError('reading ' + c.name + '’s look', e);
   }
-  return source.replace(/\s+/g, ' ').slice(0, 300);
+  return { tags: stopgap, ok: false };
+}
+
+// 💾 Looks read from the lorebook are kept with the story, so a reload doesn't spend AI tokens on them again.
+// The key includes the entry's text: editing the description reads it again.
+type SavedLook = { l: string; o: string; t: number };
+const LOOKS_KEEP = 200;
+function textKey(t: string): string {
+  let h = 5381;
+  for (let k = 0; k < t.length; k++) h = ((h * 33) ^ t.charCodeAt(k)) >>> 0;
+  return h.toString(36) + '.' + t.length;
+}
+async function savedLooks(): Promise<{ [k: string]: SavedLook }> {
+  try {
+    const v: any = await api.v1.storyStorage.getOrDefault('il-lookCache', {});
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch (_) { return {}; }
+}
+async function savedLook(c: LoreEntry): Promise<SavedLook | null> {
+  const v = (await savedLooks())[c.name + '\n' + textKey(c.text)];
+  return v && typeof v.l === 'string' && v.l ? v : null;
+}
+async function saveLook(c: LoreEntry, look: string, outfit: string) {
+  try {
+    const all = await savedLooks();
+    all[c.name + '\n' + textKey(c.text)] = { l: look, o: outfit, t: Date.now() };
+    const keys = Object.keys(all);
+    if (keys.length > LOOKS_KEEP) {
+      keys.sort((a, b) => (all[a].t || 0) - (all[b].t || 0));
+      for (const k of keys.slice(0, keys.length - LOOKS_KEEP)) delete all[k];
+    }
+    await api.v1.storyStorage.set('il-lookCache', all);
+  } catch (_) { /* only a cache */ }
 }
 
 // The usual outfit of a lorebook character: an "Outfit:" line, or what the description says they wear.
@@ -1492,9 +1572,16 @@ function castParts(): any[] {
 const lookCache = new Map<string, string>(); // lorebook name + text -> appearance tags
 
 async function cachedAppearance(c: LoreEntry): Promise<string> {
+  return (await cachedAppearanceInfo(c)).tags;
+}
+// Only a look the AI really read is kept: a failed reading (no tokens…) is tried again next time.
+async function cachedAppearanceInfo(c: LoreEntry): Promise<{ tags: string; ok: boolean }> {
   const key = c.name + '\n' + c.text;
-  if (!lookCache.has(key)) lookCache.set(key, await appearanceFor(c));
-  return lookCache.get(key) as string;
+  const have = lookCache.get(key);
+  if (have !== undefined) return { tags: have, ok: true };
+  const got = await appearanceInfo(c);
+  if (got.ok) lookCache.set(key, got.tags);
+  return got;
 }
 
 type Detected = { name: string; prompt: string; outfit: string; lore: LoreEntry | null };
@@ -1988,9 +2075,22 @@ async function clearAutoCast() {
 // "NovelAI Illustration Renderer" Violentmonkey script, which hides it
 // and shows the image in its place.
 const REQUEST_PREFIX = '[[illustration-request:';
+// 🔌 Version of the hidden lines and buttons shared with the Violentmonkey renderer. Raise it together with the
+// renderer's BRIDGE_VERSION when either side changes them, so an old copy on one side says so instead of failing quietly.
+const BRIDGE_VERSION = 2;
+// Labels the renderer looks for in this panel – the renderer has the same list (SCRIPT_UI). Keep both in step.
+const SCRIPT_UI = {
+  continue: '▶ Continue story',
+  turnLabel: '✍️ Your turn',
+  turn: { do: '▶ Do', say: '▶ Say', story: '▶ Story', write: '▶ Write' },
+  editLabel: '✏️ Text edit',
+  editButton: '✏️ Apply text edit',
+  castLabel: '🧩 Cast edit',
+  castButton: '🧩 Apply cast edit',
+};
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.20.0';
+const SCRIPT_VERSION = '3.21.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2165,11 +2265,14 @@ async function importLorebookPresets() {
     const todo = lore.filter((c) => !have.has(c.name.trim().toLowerCase()));
     if (!todo.length) { await status('All ' + lore.length + ' lorebook characters are already saved.'); return; }
     const added: string[] = [];
+    const failed: string[] = [];
     for (let k = 0; k < todo.length; k++) {
       const c = todo[k];
       await status('Saving ' + c.name + ' (' + (k + 1) + ' of ' + todo.length + ')…');
       try {
-        const look = await cachedAppearance(c); // also finds their outfit in the description
+        const got = await cachedAppearanceInfo(c); // also finds their outfit in the description
+        if (!got.ok) { failed.push(c.name); continue; } // don't save the raw description as their look
+        const look = got.tags;
         if (!look) continue;
         list.push({ name: c.name, look, outfit: '', uc: '' });
         added.push(c.name);
@@ -2183,7 +2286,9 @@ async function importLorebookPresets() {
     const skipped = lore.length - todo.length;
     await status(
       (added.length ? 'Saved ' + added.length + ' lorebook character' + (added.length > 1 ? 's' : '') + ': ' + added.join(', ') + '.' : 'No new characters were saved.') +
-      (skipped ? ' ' + skipped + (skipped === 1 ? ' was already saved and was' : ' were already saved and were') + ' kept as they are.' : '')
+      (skipped ? ' ' + skipped + (skipped === 1 ? ' was already saved and was' : ' were already saved and were') + ' kept as they are.' : '') +
+      (failed.length ? ' Could not read the look of ' + failed.join(', ') + ' (AI tokens or an error), so ' +
+        (failed.length > 1 ? 'they were' : 'it was') + ' not saved – click again later to try again.' : '')
     );
     await refreshReviewWindow();
   });
@@ -2971,7 +3076,7 @@ async function reviewContent(): Promise<any[]> {
       ? [note('🔒 **Scene locked:** the location and characters stay the same; only actions follow the story.')]
       : []),
     ...(await vnParts()),
-    { type: 'button', text: '▶ Continue story', callback: () => { continueStory(); } },
+    { type: 'button', text: SCRIPT_UI.continue, callback: () => { continueStory(); } },
     ...turnParts(),
     ...editParts(),
     ...(await castBridgeParts()),
@@ -3128,6 +3233,7 @@ async function requestLine(prompt: string): Promise<string> {
     q: !!(await setting('il-qualityToggle')),
     s: seedText ? Number(seedText) : null,
     t: lastNewText || lastStoryText || (await readStory()), // story text for the visual-novel text box
+    bv: BRIDGE_VERSION, // lets the renderer tell when this script and the renderer are out of step
   };
   return REQUEST_PREFIX + newId() + ']] ' + JSON.stringify(payload);
 }
@@ -3147,14 +3253,17 @@ async function openGallery() {
 // ---------------------------------------------------------------
 let busy = false;
 
-async function runBusy(fn: () => Promise<void>) {
-  if (busy) { await status('Still working on the last step…'); return; }
+// Resolves to true when the step finished, false when it failed or another step was still running.
+async function runBusy(fn: () => Promise<void>): Promise<boolean> {
+  if (busy) { await status('Still working on the last step…'); return false; }
   busy = true;
   try {
     await fn();
+    return true;
   } catch (e: any) {
     await status('Error: ' + (e && e.message ? e.message : String(e)));
     await reportError(e && e.message ? e.message : String(e));
+    return false;
   } finally {
     busy = false;
   }
@@ -3313,7 +3422,7 @@ async function detectAndPlan(story: string) {
   const max = await castMax();
   const lore = await listLoreCharacters();
   loreChars = lore;
-  const light = String(await setting('il-plan')) === 'light';
+  const light = await planFits(String(await setting('il-plan')) === 'light', 1500, 800);
   const cam = await cameraAsk();
   const hero = await protagonist();
   await status('Reading the scene: where it is, who is in it and what they are doing…');
@@ -3388,6 +3497,7 @@ async function detectAndPlan(story: string) {
     'background'
   );
   const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  if (await answerCutOff(response, raw)) throw cutOffError();
   if (!/^\s*(location|present|new|composition|camera|base)\s*:/im.test(raw)) {
     // the answer could not be read – do it in two steps this time
     await detectCast(story);
@@ -3872,24 +3982,24 @@ async function applyTextEdit() {
 // Used by the visual novel's ✏️ button (Violentmonkey renderer) – keep the labels as they are.
 function editParts(): any[] {
   return [
-    { type: 'text', text: '✏️ Text edit', noTemplate: true },
+    { type: 'text', text: SCRIPT_UI.editLabel, noTemplate: true },
     { type: 'multilineTextInput', storageKey: 'il-editRequest' },
-    { type: 'button', text: '✏️ Apply text edit', callback: () => { applyTextEdit(); } },
+    { type: 'button', text: SCRIPT_UI.editButton, callback: () => { applyTextEdit(); } },
     note('Used by the ✏️ button in the visual-novel text box – you don’t need to type here.'),
   ];
 }
 
 function turnParts(): any[] {
   return [
-    { type: 'text', text: '✍️ Your turn', noTemplate: true },
+    { type: 'text', text: SCRIPT_UI.turnLabel, noTemplate: true },
     { type: 'multilineTextInput', storageKey: 'il-userInput' },
     {
       type: 'row',
       content: [
-        { type: 'button', text: '▶ Do', callback: () => { sendTurn('do'); } },
-        { type: 'button', text: '▶ Say', callback: () => { sendTurn('say'); } },
-        { type: 'button', text: '▶ Story', callback: () => { sendTurn('story'); } },
-        { type: 'button', text: '▶ Write', callback: () => { sendTurn('write'); } },
+        { type: 'button', text: SCRIPT_UI.turn.do, callback: () => { sendTurn('do'); } },
+        { type: 'button', text: SCRIPT_UI.turn.say, callback: () => { sendTurn('say'); } },
+        { type: 'button', text: SCRIPT_UI.turn.story, callback: () => { sendTurn('story'); } },
+        { type: 'button', text: SCRIPT_UI.turn.write, callback: () => { sendTurn('write'); } },
       ],
     },
     note('Do / Say / Story = Text Adventure style · Write = Storyteller (plain text). Empty box = just continue.'),
@@ -4087,7 +4197,7 @@ function buildPanelContent(): any[] {
   { type: 'button', text: '🧹 Remove old image markers from the story', callback: () => { deleteAllIllustrations(); } },
   { type: 'text', id: 'il-status', text: 'Ready.', noTemplate: true },
   { type: 'text', id: 'il-tokens', text: '🪙 AI tokens: …', noTemplate: true },
-  { type: 'button', text: '▶ Continue story', callback: () => { continueStory(); } },
+  { type: 'button', text: SCRIPT_UI.continue, callback: () => { continueStory(); } },
   ...area('Last prompt (editable)', 'il-lastPrompt'),
 
   ...castParts(),
@@ -4237,11 +4347,13 @@ async function autoIllustrate() {
     if (!story || story === lastAutoStory) return; // nothing new (e.g. a cancelled generation)
     lastAutoStory = story;
     lastStoryText = story;
-    await runBusy(async () => {
+    const planned = await runBusy(async () => {
       await status('New story text – illustrating automatically…');
       await detectAndBuild(story);
     });
-    await generateImage();
+    // ⛔ When reading the scene failed (no AI tokens, a cut-off answer…) the old prompt is still there:
+    // don't spend Anlas on a picture of the previous moment. The error is already shown.
+    if (planned) await generateImage();
   } catch (e) {
     logError('automatic illustration', e);
   }
