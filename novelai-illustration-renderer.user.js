@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.60.0
+// @version      4.61.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -115,7 +115,7 @@
     return '';
   }
 
-  // 🔑 Accounts: pictures (and voices) can be made with any saved NovelAI account (a Persistent API Token),
+  // 🔑 Accounts: pictures can be made with any saved NovelAI account (a Persistent API Token),
   // or with the account logged in on novelai.net. Pick one in the 🔑 drop-down menu.
   const getAccounts = () => { const a = GM_getValue('accounts', null); return Array.isArray(a) ? a.filter((x) => x && x.id && x.token) : []; };
   (function moveOldToken() { // the single pasted token of older versions becomes a saved account
@@ -186,7 +186,7 @@
     add('+add', '➕ Add an account…');
     if (cur) { add('+rename', '✏️ Rename "' + cur.name + '"…'); add('+remove', '🗑 Remove "' + cur.name + '"'); }
     sel.value = cur ? cur.id : '';
-    sel.title = 'NovelAI account used to make pictures and voices: ' + (cur ? cur.name : 'the account logged in here');
+    sel.title = 'NovelAI account used to make pictures: ' + (cur ? cur.name : 'the account logged in here');
   }
   function refreshAccountSelects() {
     for (const s of [...accountSelects]) { if (s.isConnected) fillAccountSelect(s); else accountSelects.delete(s); }
@@ -237,7 +237,7 @@
 
   GM_registerMenuCommand('Account: check which login is used', () => {
     const a = currentAccount();
-    if (a) alert('Pictures and voices use the saved account "' + a.name + '".\n(Change it in the 🔑 menu next to the picture.)');
+    if (a) alert('Pictures use the saved account "' + a.name + '".\n(Change it in the 🔑 menu next to the picture.)');
     else if (sessionToken()) alert('Using the NovelAI account you are logged in with in this browser. No token needed.');
     else alert('No NovelAI login found. Log in to novelai.net in this browser, or add an account in the 🔑 menu next to the picture.');
   });
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.60.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.61.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -1125,12 +1125,6 @@
       () => openLayered(v, id)));
     bar.appendChild(button('🪟 Visual novel window', 'Open the images and story text in their own window – full screen or on a second monitor',
       () => openVnWindow(v)));
-    bar.appendChild(button('⬇ Download', 'Save as PNG', () => {
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'illustration-' + id + '.png';
-      a.click();
-    }, !url));
     bar.appendChild(accountSelect());
     bar.appendChild(button('🔄 Regenerate', 'Make a new version with the same prompt', () => {
       if (!data) return;
@@ -1254,8 +1248,7 @@
   // how long the story must stand still to count as finished: short after a full sentence, longer in the middle of one
   const genSettle = (t) => (ENDS_SENTENCE.test(t.slice(-12)) ? 1500 : 3500);
   const ENDS_SENTENCE = /[.!?…"”’'\])*»—–-]\s*$/;
-  // Live text is not used with read-aloud: half sentences would be spoken again and again.
-  const liveAllowed = () => !ttsOn();
+  const liveAllowed = () => true;
   let liveShownText = '';
   // Puts the right text box on a picture that is already shown, without touching the picture itself.
   function swapVnBox(frame, entry, v, id) {
@@ -1723,14 +1716,6 @@
       if (onPage) onPage(page);
       if (!prepared) vnLast = { text, page };
       if (resume) { resume = false; shown = pages[page].length; paint(); return; } // no typing effect or reading aloud again
-      if (ttsOn()) {
-        const at = page;
-        // wait until the box is on screen (the first page is set up before it is added)
-        setTimeout(() => {
-          if (at !== page || !box.isConnected) return;
-          ttsPage(pages[at], prepared ? prepared.meta[at] : null, box, pages[at + 1], prepared ? prepared.meta[at + 1] : null);
-        }, 0);
-      }
       if (GM_getValue('vnTypewriter', false) !== true) { shown = pages[page].length; paint(); return; } // instant (default)
       shown = 0;
       timer = setInterval(() => {
@@ -1903,7 +1888,6 @@
       tools.appendChild(b);
     };
     add('📚 Scenes', 'Every story generation so far, with its text and picture – go back, replay, edit the text or redraw', () => openScenesCard());
-    add('🎬 Storybook', 'Play the scenes as a film, or save them as an illustrated book file', () => openStorybook());
     tools.appendChild(accountSelect());
     if (inWindow) {
       add('⛶ Full screen', 'Fill the whole screen (Esc leaves full screen)', () => {
@@ -1994,30 +1978,6 @@
     costBtn.title = 'Size, steps, framing and emotions of the automatic backgrounds and sprites – to save Anlas';
     costBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAssetSettings(); });
     tools.appendChild(costBtn);
-    // 🔊 voice on/off + 🎙 settings (both views)
-    var ttsBtn = document.createElement('button');
-    ttsBtn.type = 'button';
-    const showTts = () => {
-      setBtnText(ttsBtn, ttsOn() ? '🔊 Voice: ON' : '🔇 Voice: OFF');
-      ttsBtn.title = ttsOn() ? 'Stop reading the text aloud' : 'Read the visual-novel text aloud with NovelAI voices';
-    };
-    ttsBtn.addEventListener('click', (e) => {
-      e.preventDefault(); e.stopPropagation();
-      const on = !ttsOn();
-      GM_setValue('ttsOpts', { ...ttsOpt(), on });
-      if (!on) ttsStop();
-      showTts();
-      msg.textContent = on ? '🔊 Voices on – the next page is read aloud.' : '';
-    });
-    showTts();
-    tools.appendChild(ttsBtn);
-    setTimeout(() => { if (lb) lb.showTts = showTts; }, 0);
-    const voicesBtn = document.createElement('button');
-    voicesBtn.type = 'button';
-    setBtnText(voicesBtn, '🎙 Voices');
-    voicesBtn.title = 'Narrator voice, read narration or only dialogue, volume and speed';
-    voicesBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openVoiceSettings(); });
-    tools.appendChild(voicesBtn);
     var fixBtn = document.createElement('button');
     fixBtn.type = 'button';
     setBtnText(fixBtn, '👎 Wrong');
@@ -2129,84 +2089,6 @@
     lb.editor = card;
     lb.editing = editing;
     renderCast(true);
-  }
-
-  // 🎙 Voice settings: on/off, narrator voice, read narration, volume, speed.
-  function openVoiceSettings() {
-    if (!lb) return;
-    if (lb.editing && lb.editing.voices) { closeCastEditor(); return; }
-    const d = lb.doc;
-    const o = ttsOpt();
-    const card = d.createElement('div');
-    card.className = 'nai-il-cedit';
-    const h = d.createElement('h3');
-    h.textContent = '🎙 Voices';
-    card.appendChild(h);
-    const check = (text, on) => {
-      const w = d.createElement('label');
-      w.className = 'nai-il-cedit-check';
-      const c = d.createElement('input');
-      c.type = 'checkbox'; c.checked = on;
-      const t = d.createElement('span'); t.textContent = text;
-      w.append(c, t);
-      card.appendChild(w);
-      return c;
-    };
-    const cOn = check('Read the visual-novel text aloud', o.on);
-    const cNar = check('Read the narration too (off = only dialogue in quotes)', o.readNarration);
-    const msg = d.createElement('span');
-    msg.className = 'nai-il-cedit-msg';
-    const lab = (t) => { const l = d.createElement('label'); l.textContent = t; card.appendChild(l); };
-    lab('Narrator voice – a word or name (e.g. Aini, Maria, Kayra) or a mix like seedmix:Kayra+Clio');
-    const nrow = d.createElement('div');
-    nrow.className = 'nai-il-wardrobe-row';
-    const fNar = d.createElement('input');
-    fNar.type = 'text';
-    fNar.value = o.narrator;
-    const tryN = d.createElement('button');
-    tryN.type = 'button';
-    tryN.textContent = '▶ Try';
-    tryN.addEventListener('click', (e) => { e.stopPropagation(); ttsTry(fNar.value, msg); });
-    nrow.append(fNar, tryN);
-    card.appendChild(nrow);
-    const slider = (label, value, min, max, step) => {
-      lab(label);
-      const r = d.createElement('input');
-      r.type = 'range'; r.min = min; r.max = max; r.step = step; r.value = value;
-      r.className = 'nai-il-range';
-      card.appendChild(r);
-      return r;
-    };
-    const fVol = slider('Volume', o.volume, 0, 1, 0.05);
-    const fSpeed = slider('Speed', o.speed, 0.5, 2, 0.05);
-    const hint = d.createElement('div');
-    hint.className = 'nai-il-cedit-hint';
-    hint.textContent = 'Characters speak with their own name as voice unless you set one in their 👥 card. ' +
-      'Uses NovelAI’s streamed voices (needs an active subscription); lines are saved in this browser and reused.' +
-      (ttsLastError ? ' Last problem: ' + ttsLastError : '');
-    card.appendChild(hint);
-    const row = d.createElement('div');
-    row.className = 'nai-il-cedit-row';
-    const cancel = d.createElement('button');
-    cancel.type = 'button';
-    cancel.textContent = 'Cancel';
-    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
-    const save = d.createElement('button');
-    save.type = 'button';
-    save.className = 'primary';
-    save.textContent = '💾 Save';
-    save.addEventListener('click', (e) => {
-      e.stopPropagation();
-      GM_setValue('ttsOpts', { on: cOn.checked, narrator: voiceSeed(fNar.value) || 'Narrator', readNarration: cNar.checked,
-        volume: Number(fVol.value), speed: Number(fSpeed.value) });
-      if (!cOn.checked) ttsStop();
-      if (lb.showTts) lb.showTts();
-      msg.textContent = 'Saved ✓';
-      setTimeout(() => { if (lb && lb.editor === card) closeCastEditor(); }, 500);
-    });
-    row.append(msg, cancel, save);
-    card.appendChild(row);
-    showCard(card, { voices: true });
   }
 
   // 👎 The picture is wrong: say what, the NovelAI script rewrites the scene with that correction and redraws.
@@ -2590,20 +2472,6 @@
     const fOutfit = field('Outfit', c.o, true, 'e.g. black leather armor, red cape');
     const fAction = field('Action (pose, expression)', c.a, false, 'e.g. sitting, smiling');
     const fInter = field('Interaction (done to someone – optional)', c.x, false, 'e.g. hug, holding hands');
-    // 🔊 this character's voice (kept in this browser, by name)
-    const vl = d.createElement('label');
-    vl.textContent = 'Voice – a word or name, or seedmix:… (empty = their own name)';
-    const vrow = d.createElement('div');
-    vrow.className = 'nai-il-wardrobe-row';
-    const fVoice = d.createElement('input');
-    fVoice.type = 'text';
-    fVoice.value = ((GM_getValue('ttsVoices', null) || {})[String(c.n || '').trim().toLowerCase()]) || '';
-    fVoice.placeholder = voiceSeed(c.n) || 'e.g. Maria';
-    const vTry = d.createElement('button');
-    vTry.type = 'button';
-    vTry.textContent = '▶ Try';
-    vrow.append(fVoice, vTry);
-    card.append(vl, vrow);
     fOutfit.style.minHeight = '2.8em';
     const row = d.createElement('div');
     row.className = 'nai-il-cedit-row';
@@ -2767,7 +2635,6 @@
       e.stopPropagation();
       const edit = { i: c.i, n: fName.value.trim(), l: fLook.value.trim(), o: fOutfit.value.trim(), a: fAction.value.trim(), x: fInter.value.trim() };
       if (rememberBox.checked) edit.remember = true;
-      setVoice(edit.n || c.n, fVoice.value);
       if (!sendCastRequest(edit)) { msg.textContent = CAST_MISSING; return; }
       Object.assign(c, edit); // show it right away
       msg.textContent = 'Saved ✓';
@@ -2831,7 +2698,6 @@
       }, 1000);
     });
     lrow.appendChild(lore);
-    vTry.addEventListener('click', (e) => { e.stopPropagation(); ttsTry(fVoice.value || fName.value, msg); });
     row.append(del, msg, cancel, save);
     card.append(lrow, row);
     showCard(card, { i: c.i });
@@ -2979,183 +2845,6 @@
     return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
   }
   const seedFor = (s) => parseInt(hashStr('seed|' + s).slice(0, 8), 16) % 4294967295;
-  // ---------------------------------------------------------------
-  // 🔊 Voices: NovelAI's streamed text-to-speech (v2). Each page of the visual-novel text is read as it
-  // appears – dialogue in quotes with the speaker's voice (known in the layered view), the rest with the
-  // narrator's. A voice is a NovelAI seed: a word such as a first name, or a "seedmix:" mix. Characters use
-  // their own name unless a voice is set in their card. Lines are saved in this browser and reused.
-  // ---------------------------------------------------------------
-  const TTS_DEFAULTS = { on: false, narrator: 'Narrator', readNarration: true, volume: 1, speed: 1 };
-  const ttsOpt = () => ({ ...TTS_DEFAULTS, ...(GM_getValue('ttsOpts', null) || {}) });
-  const ttsOn = () => ttsOpt().on === true;
-  const voiceSeed = (s) => String(s || '').trim().replace(/\s+/g, ''); // seeds must not contain spaces
-  function voiceFor(name) {
-    const set = GM_getValue('ttsVoices', null) || {};
-    const own = set[String(name || '').trim().toLowerCase()];
-    return voiceSeed(own) || voiceSeed(name) || voiceSeed(ttsOpt().narrator) || 'Narrator';
-  }
-  function setVoice(name, seed) {
-    const set = GM_getValue('ttsVoices', null) || {};
-    const k = String(name || '').trim().toLowerCase();
-    if (!k) return;
-    if (voiceSeed(seed)) set[k] = voiceSeed(seed); else delete set[k];
-    GM_setValue('ttsVoices', set);
-  }
-  let ttsLastError = '';
-  const ttsAudio = new Audio();
-  let ttsToken = 0;
-  const ttsInflight = new Map();
-
-  // NovelAI moved text-to-speech from api.novelai.net to text.novelai.net (Nov 2026).
-  const TTS_BASES = ['https://text.novelai.net/ai/generate-voice'];
-  function ttsRequest(method, text, seed, base) {
-    const body = { text, seed, voice: -1, opus: false, version: 'v2' };
-    const url = (base || TTS_BASES[0]) + (method === 'GET'
-      ? '?' + Object.entries(body).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&') : '');
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method, url,
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken() },
-        data: method === 'POST' ? JSON.stringify(body) : undefined,
-        responseType: 'arraybuffer',
-        timeout: 60000,
-        onload: (res) => {
-          if (res.status >= 200 && res.status < 300 && res.response && res.response.byteLength > 200) {
-            const type = (/content-type:\s*([^\r\n;]+)/i.exec(res.responseHeaders || '') || [])[1] || 'audio/mpeg';
-            return resolve(new Blob([res.response], { type: /audio|video|octet/.test(type) ? type : 'audio/mpeg' }));
-          }
-          let msg = '';
-          try { msg = new TextDecoder().decode(res.response); } catch (e) { /* ignore */ }
-          try { const j = JSON.parse(msg); if (j && j.message) msg = j.message; } catch (e) { /* not JSON */ }
-          const err = new Error('voice ' + res.status + (msg ? ': ' + msg.slice(0, 600) : ''));
-          err.status = res.status;
-          err.body = msg;
-          reject(err);
-        },
-        onerror: () => reject(new Error('could not reach NovelAI’s voice service')),
-        ontimeout: () => reject(new Error('the voice took too long')),
-      });
-    });
-  }
-  // Tries the voice service: the way that worked last time first, then the new address (POST, then the older GET),
-  // then any address NovelAI's error message points to.
-  async function ttsTryAll(text, seed) {
-    const ways = [];
-    const known = GM_getValue('ttsWay', null);
-    if (known && known.url && known.method) ways.push(known);
-    for (const url of TTS_BASES) for (const method of ['POST', 'GET']) ways.push({ url, method });
-    let lastErr = null;
-    for (let k = 0; k < ways.length; k++) {
-      const w = ways[k];
-      if (k > 0 && ways.slice(0, k).some((x) => x.url === w.url && x.method === w.method)) continue;
-      try {
-        const blob = await ttsRequest(w.method, text, seed, w.url);
-        if (!known || known.url !== w.url || known.method !== w.method) GM_setValue('ttsWay', w);
-        return blob;
-      } catch (e) {
-        lastErr = e;
-        if (e.status === 401 || e.status === 402 || e.status === 403) throw e; // login / subscription – no point trying more
-        const moved = /(https:\/\/[a-z0-9.-]*novelai\.net\/[^\s"'<>,)]*voice[^\s"'<>,)]*)/i.exec(e.body || '');
-        if (moved && !ways.some((x) => x.url === moved[1])) { ways.push({ url: moved[1], method: 'POST' }, { url: moved[1], method: 'GET' }); }
-      }
-    }
-    if (GM_getValue('ttsWay', null)) GM_setValue('ttsWay', null);
-    throw lastErr || new Error('the voice service did not answer');
-  }
-
-  // One voice line, from this browser's cache or from NovelAI.
-  async function ttsLine(text, seed) {
-    const key = 'tts|' + hashStr(seed + '|v2|' + text);
-    const cached = await assetDo('readonly', (s) => s.get(key)).catch(() => null);
-    if (cached) return cached;
-    if (ttsInflight.has(key)) return ttsInflight.get(key);
-    const job = (async () => {
-      if (!authToken()) throw new Error('no NovelAI login found');
-      const blob = await ttsTryAll(text, seed);
-      await assetPut(key, blob).catch(() => {});
-      return blob;
-    })();
-    ttsInflight.set(key, job);
-    try { return await job; } finally { ttsInflight.delete(key); }
-  }
-
-  // A page → what to say, with whose voice: quotes = the speaker (or the narrator if unknown), the rest = narrator.
-  function ttsSegments(text, meta) {
-    const o = ttsOpt();
-    const narrator = voiceSeed(o.narrator) || 'Narrator';
-    const speaker = meta && meta.s ? voiceFor(meta.s) : narrator;
-    const out = [];
-    for (const part of String(text || '').split(/(“[^”]*”?|"[^"]*"?|«[^»]*»?)/)) {
-      if (!part || !part.trim()) continue;
-      const quoted = /^[“"«]/.test(part);
-      const said = part.replace(/^[“"«]|[”"»]$/g, '').trim();
-      if (!said || !/[\p{L}\p{N}]/u.test(said)) continue;
-      if (quoted) out.push({ text: said, seed: speaker });
-      else if (o.readNarration) out.push({ text: said.replace(/^>\s*/, ''), seed: narrator });
-    }
-    return out;
-  }
-
-  function ttsStop() {
-    ttsToken++;
-    try { ttsAudio.pause(); } catch (e) { /* ignore */ }
-  }
-
-  // Reads one page of a visual-novel box (and gets the next page ready).
-  async function ttsPage(text, meta, box, nextText, nextMeta) {
-    if (!ttsOn()) return;
-    if (lb && box && !lb.el.contains(box)) return; // only the full-screen box speaks while it is open
-    ttsStop();
-    const token = ttsToken;
-    const segs = ttsSegments(text, meta);
-    const o = ttsOpt();
-    try {
-      for (let k = 0; k < segs.length; k++) {
-        const blob = await ttsLine(segs[k].text, segs[k].seed);
-        if (token !== ttsToken || (box && !box.isConnected)) return;
-        if (k + 1 < segs.length) ttsLine(segs[k + 1].text, segs[k + 1].seed).catch(() => {});
-        else if (nextText) for (const s of ttsSegments(nextText, nextMeta)) ttsLine(s.text, s.seed).catch(() => {});
-        const url = URL.createObjectURL(blob);
-        ttsAudio.src = url;
-        ttsAudio.volume = Math.max(0, Math.min(1, Number(o.volume)));
-        ttsAudio.playbackRate = Math.max(0.5, Math.min(2, Number(o.speed) || 1));
-        await new Promise((res) => {
-          const done = () => { ttsAudio.removeEventListener('ended', done); ttsAudio.removeEventListener('error', done); res(); };
-          ttsAudio.addEventListener('ended', done);
-          ttsAudio.addEventListener('error', done);
-          ttsAudio.play().catch(done); // the browser may block sound until the first click
-        });
-        URL.revokeObjectURL(url);
-        if (token !== ttsToken) return;
-      }
-      ttsLastError = '';
-    } catch (e) {
-      ttsLastError = e.message;
-      if (lb && lb.tools) { const m = lb.tools.querySelector('.nai-il-tool-msg'); if (m) m.textContent = '🔊 ' + e.message; }
-    }
-  }
-  // Plays a short sample with a voice (for the ▶ buttons).
-  let ttsSampleUrl = null;
-  async function ttsTry(seed, msgEl) {
-    ttsStop();
-    const token = ttsToken;
-    if (msgEl) msgEl.textContent = '🔊 Making a sample…';
-    try {
-      const blob = await ttsLine('Hello! This is how I sound in your story.', voiceSeed(seed) || 'Narrator');
-      if (token !== ttsToken) return;
-      if (ttsSampleUrl) URL.revokeObjectURL(ttsSampleUrl);
-      ttsSampleUrl = URL.createObjectURL(blob);
-      ttsAudio.src = ttsSampleUrl;
-      ttsAudio.volume = Math.max(0, Math.min(1, Number(ttsOpt().volume)));
-      ttsAudio.playbackRate = Math.max(0.5, Math.min(2, Number(ttsOpt().speed) || 1));
-      await ttsAudio.play();
-      if (msgEl) msgEl.textContent = '';
-    } catch (e) {
-      if (msgEl) msgEl.textContent = '🔊 ' + e.message;
-    }
-  }
-
-
   function bgJob(vn) {
     const [w, h] = VN_SIZES.bg[vnOpt().bgSize] || VN_SIZES.bg.normal;
     const req = { ...vn.gp, st: vnSteps(vn.gp), p: vn.bg, c: [], n: vn.bgNeg || '', w, h, s: seedFor('bg|' + vn.loc) };
@@ -4061,7 +3750,6 @@
     const n = getScenes().length;
     lb.sceneIdx = i === null || i >= n || !n ? null : Math.max(0, i);
     lb.sig = null; lb.id = null; lb.vnId = null; lb.vnStage = null;
-    ttsStop();
     closeCastEditor();
     renderLightbox();
   }
@@ -4142,7 +3830,7 @@
     btn('▶', i !== null && i === list.length - 1 ? 'Back to the live story' : 'Next scene', () => sceneStep(1), i === null);
     btn('🔁', 'Replay this scene from the start', () => {
       const box = lb.frame && lb.frame.querySelector('.nai-il-vn');
-      if (box && box._restart) { ttsStop(); box._restart(); }
+      if (box && box._restart) box._restart();
     });
     if (sc) {
       if (imgs.length > 1) {
@@ -4550,130 +4238,6 @@
     fName.focus();
   }
 
-  // ---------------------------------------------------------------
-  // 🎬 Storybook: the scenes as a film (slow camera moves, typed captions, crossfades) and as a book –
-  // one self-contained HTML file that works offline. Opened in a new tab, or saved to keep and share.
-  // The page itself is storybook-template.html in the repository (kept here as one string).
-  // ---------------------------------------------------------------
-  const STORYBOOK_HTML = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'\">\n<title>Storybook</title>\n<style>\n  :root { --night:#0d0b10; --ink:#2a2118; --paper:#f3ead8; --paper2:#e9dcc3; --ember:#c8553d; --gold:#d9b36c; --mist:rgba(243,234,216,.72);\n    --serif:\"Iowan Old Style\",\"Palatino Linotype\",Palatino,\"Book Antiqua\",Georgia,serif; --ui:system-ui,-apple-system,\"Segoe UI\",sans-serif; }\n  * { box-sizing:border-box; }\n  html,body { height:100%; margin:0; background:var(--night); color:var(--paper); font-family:var(--serif); overflow:hidden; }\n  button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }\n  button:focus-visible, .thumb:focus-visible { outline:2px solid var(--gold); outline-offset:3px; }\n  .screen { position:fixed; inset:0; display:none; }\n  .screen.on { display:block; }\n\n  /* ---------- cover ---------- */\n  #cover { overflow:auto; }\n  #cover .back { position:fixed; inset:-8%; background-size:cover; background-position:center; filter:blur(28px) brightness(.38) saturate(1.2);\n    animation:drift 60s ease-in-out infinite alternate; }\n  @keyframes drift { from { transform:scale(1) translate(0,0); } to { transform:scale(1.14) translate(-2%,-3%); } }\n  #cover .veil { position:fixed; inset:0; background:radial-gradient(ellipse at 50% 30%, transparent 0, rgba(13,11,16,.55) 60%, var(--night) 100%); }\n  #cover .inner { position:relative; max-width:1100px; margin:0 auto; padding:11vh 28px 60px; text-align:center; }\n  .kicker { font:600 12px/1 var(--ui); letter-spacing:.34em; text-transform:uppercase; color:var(--gold); }\n  h1 { font-weight:400; font-size:clamp(40px,7.2vw,96px); line-height:1.02; margin:.32em 0 .2em; letter-spacing:-.012em; text-wrap:balance; }\n  .byline { font-style:italic; font-size:clamp(16px,1.6vw,21px); color:var(--mist); }\n  .rule { width:74px; height:1px; background:var(--gold); margin:30px auto; opacity:.8; }\n  .starts { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }\n  .big { font:600 15px/1 var(--ui); letter-spacing:.06em; padding:16px 26px; border-radius:999px; border:1px solid rgba(243,234,216,.4); transition:.2s; }\n  .big:hover { border-color:var(--paper); background:rgba(243,234,216,.08); }\n  .big.main { background:var(--ember); border-color:var(--ember); color:#fff; }\n  .big.main:hover { filter:brightness(1.12); background:var(--ember); }\n  .meta { margin-top:22px; font:13px/1.5 var(--ui); color:rgba(243,234,216,.55); }\n  .contents { margin-top:54px; display:flex; flex-wrap:wrap; justify-content:center; gap:14px; text-align:left; }\n  .thumb { position:relative; width:124px; aspect-ratio:3/4; border-radius:6px; overflow:hidden; background:#1b1720 center/cover; border:1px solid rgba(243,234,216,.14);\n    transition:transform .2s, border-color .2s; }\n  .thumb:hover { transform:translateY(-4px); border-color:var(--gold); }\n  .thumb span { position:absolute; left:0; right:0; bottom:0; padding:22px 8px 8px; font:600 11px/1.25 var(--ui); background:linear-gradient(transparent,rgba(0,0,0,.86)); }\n  .thumb i { font-style:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }\n  .thumb b { color:var(--gold); margin-right:5px; }\n\n  /* ---------- film ---------- */\n  #film { background:#000; cursor:none; }\n  #film.awake { cursor:default; }\n  .layer { position:absolute; inset:0; opacity:0; transition:opacity 1.4s ease; overflow:hidden; }\n  .layer.on { opacity:1; }\n  .layer .blur { position:absolute; inset:-6%; background-size:cover; background-position:center; filter:blur(34px) brightness(.5) saturate(1.15); }\n  .layer .pic { position:absolute; inset:0; background-size:contain; background-repeat:no-repeat; background-position:center; will-change:transform; }\n  .layer .pic.move { animation:var(--kb) var(--dur,16s) ease-out forwards; }\n  @keyframes kb1 { from { transform:scale(1.02) translate(0,1.2%); } to { transform:scale(1.13) translate(0,-1.6%); } }\n  @keyframes kb2 { from { transform:scale(1.14) translate(1.2%,-1%); } to { transform:scale(1.02) translate(-.6%,.8%); } }\n  @keyframes kb3 { from { transform:scale(1.04) translate(-1.4%,0); } to { transform:scale(1.12) translate(1.2%,-1%); } }\n  .shade { position:absolute; inset:0; background:linear-gradient(transparent 52%, rgba(0,0,0,.5) 74%, rgba(0,0,0,.9)); pointer-events:none; }\n  .caption { position:absolute; left:50%; bottom:7.5vh; transform:translateX(-50%); width:min(900px,88vw); text-align:center;\n    font-size:clamp(19px,2.25vw,31px); line-height:1.5; text-shadow:0 2px 14px #000, 0 0 2px #000; min-height:3em; text-wrap:pretty; }\n  .caption .q { color:#ffe2a6; }\n  .caption .dim { opacity:0; }\n  .scene-tag { position:absolute; top:26px; left:30px; font:600 11px/1 var(--ui); letter-spacing:.3em; text-transform:uppercase; color:rgba(243,234,216,.7);\n    text-shadow:0 1px 6px #000; }\n  .bar { position:absolute; left:0; top:0; height:2px; background:var(--gold); width:0; transition:width .5s linear; }\n  .controls { position:absolute; right:22px; top:16px; display:flex; gap:4px; opacity:0; transition:opacity .35s; }\n  #film.awake .controls, #book .controls { opacity:1; }\n  .controls button { font:600 13px/1 var(--ui); padding:9px 12px; border-radius:8px; background:rgba(13,11,16,.6); backdrop-filter:blur(8px); }\n  .controls button:hover { background:rgba(243,234,216,.16); }\n  .controls button.lit { color:var(--gold); }\n  .fin { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column; gap:26px; background:rgba(13,11,16,.86); }\n  .fin.on { display:flex; }\n  .fin i { font-size:clamp(34px,5vw,64px); }\n\n  /* ---------- book ---------- */\n  #book { background:#16121a; }\n  .spread { position:absolute; inset:58px 4vw 40px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); border-radius:6px; overflow:hidden;\n    box-shadow:0 30px 80px rgba(0,0,0,.6); }\n  .plate { position:relative; background:#000; overflow:hidden; }\n  .plate .blur { position:absolute; inset:-6%; background-size:cover; background-position:center; filter:blur(30px) brightness(.55); }\n  .plate .pic { position:absolute; inset:0; background-size:contain; background-repeat:no-repeat; background-position:center; }\n  .page { background:linear-gradient(90deg, var(--paper2) 0, var(--paper) 7%); color:var(--ink); padding:clamp(26px,4.4vw,64px); overflow:auto; position:relative; }\n  .page .num { font:600 11px/1 var(--ui); letter-spacing:.3em; text-transform:uppercase; color:var(--ember); margin-bottom:1.6em; }\n  .page p { font-size:clamp(17px,1.32vw,21px); line-height:1.72; margin:0 0 1em; hyphens:auto; text-wrap:pretty; }\n  .page p.first::first-letter { float:left; font-size:3.5em; line-height:.84; padding:.07em .09em 0 0; color:var(--ember); }\n  .page p.turn { font-style:italic; color:#6a4a2c; padding-left:1em; border-left:2px solid var(--ember); }\n  .page .q { color:#7a2f1f; }\n  .turnpage { position:absolute; top:0; bottom:0; width:9vw; min-width:46px; display:flex; align-items:center; justify-content:center; font-size:30px; color:rgba(243,234,216,.5); }\n  .turnpage:hover { color:var(--paper); }\n  .turnpage.prev { left:0; } .turnpage.next { right:0; }\n  #book .where { position:absolute; left:0; right:0; bottom:12px; text-align:center; font:12px/1 var(--ui); color:rgba(243,234,216,.5); letter-spacing:.14em; }\n  @media (max-width: 820px) {\n    .spread { grid-template-columns:1fr; grid-template-rows:44vh 1fr; inset:54px 0 34px; border-radius:0; }\n    .turnpage { top:auto; bottom:0; height:34px; width:50%; font-size:20px; } .turnpage.prev { left:0; } .turnpage.next { right:0; }\n    #book .where { display:none; }\n  }\n  @media (prefers-reduced-motion: reduce) { .layer .pic.move, #cover .back { animation:none; } .layer { transition-duration:.2s; } }\n\n  /* ---------- print: one scene per page ---------- */\n  #print { display:none; }\n  @media print {\n    html,body { overflow:visible; height:auto; background:#fff; color:#000; }\n    .screen { display:none !important; }\n    #print { display:block; }\n    #print h1 { font-size:34pt; text-align:center; margin:30vh 0 8pt; color:#000; }\n    #print .by { text-align:center; font-style:italic; page-break-after:always; }\n    #print section { page-break-after:always; }\n    #print img { display:block; max-width:100%; max-height:62vh; margin:0 auto 14pt; }\n    #print p { font-size:11.5pt; line-height:1.55; margin:0 0 8pt; }\n    #print h2 { font:600 9pt var(--ui); letter-spacing:.2em; text-transform:uppercase; color:#555; }\n  }\n</style>\n</head>\n<body>\n\n<div id=\"cover\" class=\"screen on\">\n  <div class=\"back\"></div><div class=\"veil\"></div>\n  <div class=\"inner\">\n    <div class=\"kicker\">An illustrated story</div>\n    <h1 id=\"title\"></h1>\n    <div class=\"byline\" id=\"by\"></div>\n    <div class=\"rule\"></div>\n    <div class=\"starts\">\n      <button class=\"big main\" id=\"playFilm\">▶&nbsp; Play as a film</button>\n      <button class=\"big\" id=\"openBook\">Read as a book</button>\n    </div>\n    <div class=\"meta\" id=\"meta\"></div>\n    <div class=\"contents\" id=\"contents\"></div>\n  </div>\n</div>\n\n<div id=\"film\" class=\"screen\">\n  <div class=\"layer\" id=\"la\"><div class=\"blur\"></div><div class=\"pic\"></div></div>\n  <div class=\"layer\" id=\"lb\"><div class=\"blur\"></div><div class=\"pic\"></div></div>\n  <div class=\"shade\"></div>\n  <div class=\"bar\" id=\"bar\"></div>\n  <div class=\"scene-tag\" id=\"tag\"></div>\n  <div class=\"caption\" id=\"cap\" aria-live=\"polite\"></div>\n  <div class=\"controls\">\n    <button id=\"fPrev\" title=\"Previous scene (←)\">◀</button>\n    <button id=\"fPlay\" title=\"Pause / play (space)\">❚❚</button>\n    <button id=\"fNext\" title=\"Next scene (→)\">▶</button>\n    <button id=\"fSpeed\" title=\"Reading speed\">1×</button>\n    <button id=\"fVoice\" title=\"Read aloud with this device's voice\">🔊 Read aloud</button>\n    <button id=\"fFull\" title=\"Full screen (F)\">⛶</button>\n    <button id=\"fBook\" title=\"Read as a book (B)\">📖</button>\n    <button id=\"fHome\" title=\"Back to the cover (Esc)\">✕</button>\n  </div>\n  <div class=\"fin\" id=\"fin\"><i>The End</i>\n    <div class=\"starts\"><button class=\"big main\" id=\"again\">↺&nbsp; Play again</button><button class=\"big\" id=\"finHome\">Back to the cover</button></div>\n  </div>\n</div>\n\n<div id=\"book\" class=\"screen\">\n  <div class=\"controls\">\n    <button id=\"bFilm\" title=\"Play as a film from here\">▶ Film</button>\n    <button id=\"bPrint\" title=\"Print, or save as PDF\">🖨 Print / PDF</button>\n    <button id=\"bFull\" title=\"Full screen (F)\">⛶</button>\n    <button id=\"bHome\" title=\"Back to the cover (Esc)\">✕</button>\n  </div>\n  <div class=\"spread\">\n    <div class=\"plate\"><div class=\"blur\" id=\"bBlur\"></div><div class=\"pic\" id=\"bPic\"></div></div>\n    <div class=\"page\" id=\"page\"></div>\n  </div>\n  <button class=\"turnpage prev\" id=\"bPrev\" aria-label=\"Previous scene\">‹</button>\n  <button class=\"turnpage next\" id=\"bNext\" aria-label=\"Next scene\">›</button>\n  <div class=\"where\" id=\"where\"></div>\n</div>\n\n<div id=\"print\"></div>\n\n<script>\nconst BOOK = /*__BOOK__*/null;\nconst $ = (id) => document.getElementById(id);\nconst S = BOOK.scenes, IM = BOOK.images;\nconst img = (i) => { const k = S[i] ? S[i].img : null; return k === null || k === undefined ? '' : IM[k]; };\nconst bg = (el, url) => { el.style.backgroundImage = url ? 'url(\"' + url + '\")' : 'none'; };\nconst paras = (t) => String(t).replace(/\\r/g, '').split(/\\n+/).map((p) => p.trim()).filter(Boolean);\n// text → safe nodes, with spoken lines tinted\nfunction rich(el, text) {\n  for (const part of String(text).split(/(“[^”]*”?|\"[^\"]*\"?)/)) {\n    if (!part) continue;\n    if (/^[“\"]/.test(part)) { const s = document.createElement('span'); s.className = 'q'; s.textContent = part; el.appendChild(s); }\n    else el.appendChild(document.createTextNode(part));\n  }\n  return el;\n}\nlet cur = 0;\nfunction show(id) { for (const s of document.querySelectorAll('.screen')) s.classList.toggle('on', s.id === id); }\nconst full = () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); };\n\n// ---------- cover ----------\ndocument.title = BOOK.title;\n$('title').textContent = BOOK.title;\n$('by').textContent = BOOK.author ? 'by ' + BOOK.author : '';\n$('meta').textContent = S.length + ' scene' + (S.length === 1 ? '' : 's') + ' · ' + IM.length + ' illustration' + (IM.length === 1 ? '' : 's') + (BOOK.made ? ' · ' + BOOK.made : '');\nbg(document.querySelector('#cover .back'), IM[0] || '');\nS.forEach((s, i) => {\n  const b = document.createElement('button');\n  b.className = 'thumb';\n  bg(b, img(i));\n  const sp = document.createElement('span'), n = document.createElement('b');\n  n.textContent = i + 1;\n  const tx = document.createElement('i');\n  tx.append(n, document.createTextNode((paras(s.t)[0] || '').replace(/^>\\s*/, '')));\n  sp.appendChild(tx);\n  b.appendChild(sp);\n  b.addEventListener('click', () => openBook(i));\n  $('contents').appendChild(b);\n});\n\n// ---------- film ----------\nconst film = { playing: false, chunks: [], ci: 0, timer: null, type: null, speed: 1, voice: false, front: 'la', shown: -1, kb: 0 };\n// captions: a few sentences at a time\nfunction chunksOf(text) {\n  const out = [];\n  for (const raw of paras(text)) {\n    const p = raw.replace(/^>\\s*/, '');\n    const sentences = p.match(/[^.!?…]+[.!?…]+[\"”')\\]]*\\s*|[^.!?…]+$/g) || [p];\n    let c = '';\n    for (const s of sentences) {\n      if (c && (c + s).length > 210) { out.push(c.trim()); c = s; } else c += s;\n    }\n    if (c.trim()) out.push(c.trim());\n  }\n  return out.length ? out : [''];\n}\nfunction stopTimers() { clearTimeout(film.timer); clearInterval(film.type); if (window.speechSynthesis) speechSynthesis.cancel(); }\nfunction filmScene(i, fromStart) {\n  stopTimers();\n  cur = Math.max(0, Math.min(S.length - 1, i));\n  $('fin').classList.remove('on');\n  const url = img(cur);\n  if (film.shown !== url) { // new picture: crossfade, with a slow camera move\n    const back = $(film.front === 'la' ? 'lb' : 'la'), frontEl = $(film.front);\n    bg(back.querySelector('.blur'), url);\n    const pic = back.querySelector('.pic');\n    bg(pic, url);\n    pic.classList.remove('move');\n    void pic.offsetWidth;\n    pic.style.setProperty('--kb', 'kb' + (1 + (film.kb++ % 3)));\n    pic.style.setProperty('--dur', Math.max(14, 6 + String(S[cur].t).length / 28) + 's');\n    pic.classList.add('move');\n    back.classList.add('on'); frontEl.classList.remove('on');\n    film.front = back.id; film.shown = url;\n  }\n  $('tag').textContent = 'Scene ' + (cur + 1) + ' of ' + S.length;\n  $('bar').style.width = ((cur + (fromStart === false ? 1 : 0)) / S.length * 100) + '%';\n  film.chunks = chunksOf(S[cur].t);\n  film.ci = fromStart === false ? film.chunks.length - 1 : 0;\n  caption();\n}\nfunction caption() {\n  stopTimers();\n  const text = film.chunks[film.ci] || '';\n  const cap = $('cap');\n  cap.textContent = '';\n  rich(cap, text);\n  // typewriter: reveal letter by letter without the lines jumping\n  const letters = [];\n  const walk = (node) => {\n    if (node.nodeType === 3) {\n      const frag = document.createDocumentFragment();\n      for (const ch of node.nodeValue) { const s = document.createElement('span'); s.textContent = ch; s.className = 'dim'; frag.appendChild(s); letters.push(s); }\n      node.replaceWith(frag);\n    } else [...node.childNodes].forEach(walk);\n  };\n  walk(cap);\n  let k = 0;\n  const step = () => { for (let n = 0; n < 2 && k < letters.length; n++) letters[k++].className = ''; if (k >= letters.length) { clearInterval(film.type); film.type = null; } };\n  film.type = setInterval(step, 22 / film.speed);\n  $('bar').style.width = ((cur + (film.ci + 1) / film.chunks.length) / S.length * 100) + '%';\n  if (!film.playing) return;\n  if (film.voice && window.speechSynthesis && text) {\n    const u = new SpeechSynthesisUtterance(text);\n    u.rate = Math.min(1.6, .95 * film.speed);\n    u.onend = () => { if (film.playing) film.timer = setTimeout(advance, 450); };\n    u.onerror = u.onend;\n    speechSynthesis.speak(u);\n  } else film.timer = setTimeout(advance, (1600 + text.length * 58) / film.speed);\n}\nfunction advance() {\n  if (film.ci < film.chunks.length - 1) { film.ci++; caption(); return; }\n  if (cur < S.length - 1) { filmScene(cur + 1); return; }\n  setPlaying(false);\n  $('bar').style.width = '100%';\n  $('fin').classList.add('on');\n  wake();\n}\nfunction setPlaying(on) {\n  film.playing = on;\n  $('fPlay').textContent = on ? '❚❚' : '▶';\n  if (on) caption(); else stopTimers();\n}\nfunction playFilm(from) {\n  show('film');\n  film.shown = -1;\n  film.playing = true;\n  $('fPlay').textContent = '❚❚';\n  filmScene(from || 0);\n  wake();\n}\nlet idle = null;\nfunction wake() { $('film').classList.add('awake'); clearTimeout(idle); idle = setTimeout(() => { if (film.playing) $('film').classList.remove('awake'); }, 2600); }\n$('film').addEventListener('mousemove', wake);\n$('film').addEventListener('click', (e) => { if (e.target.closest('.controls, .fin')) return; wake(); if (film.type) { /* finish the line */ document.querySelectorAll('#cap .dim').forEach((s) => { s.className = ''; }); clearInterval(film.type); film.type = null; } else advanceByHand(); });\nfunction advanceByHand() { stopTimers(); if (film.ci < film.chunks.length - 1) { film.ci++; caption(); } else if (cur < S.length - 1) filmScene(cur + 1); else advance(); }\n$('fPlay').onclick = () => setPlaying(!film.playing);\n$('fPrev').onclick = () => filmScene(cur - 1);\n$('fNext').onclick = () => (cur < S.length - 1 ? filmScene(cur + 1) : advance());\n$('fSpeed').onclick = () => { film.speed = film.speed === 1 ? 1.5 : film.speed === 1.5 ? .7 : 1; $('fSpeed').textContent = film.speed + '×'; if (film.playing) caption(); };\n$('fVoice').onclick = () => { film.voice = !film.voice; $('fVoice').classList.toggle('lit', film.voice); if (film.playing) caption(); };\nif (!window.speechSynthesis) $('fVoice').style.display = 'none';\n$('fFull').onclick = $('bFull').onclick = full;\n$('fBook').onclick = () => openBook(cur);\nconst home = () => { stopTimers(); film.playing = false; show('cover'); };\n$('fHome').onclick = $('bHome').onclick = $('finHome').onclick = home;\n$('again').onclick = () => playFilm(0);\n$('playFilm').onclick = () => playFilm(0);\n\n// ---------- book ----------\nfunction openBook(i) {\n  stopTimers(); film.playing = false;\n  cur = Math.max(0, Math.min(S.length - 1, i));\n  show('book');\n  bg($('bBlur'), img(cur)); bg($('bPic'), img(cur));\n  const page = $('page');\n  page.textContent = '';\n  page.scrollTop = 0;\n  const num = document.createElement('div');\n  num.className = 'num';\n  num.textContent = 'Scene ' + (cur + 1);\n  page.appendChild(num);\n  for (const p of paras(S[cur].t)) {\n    const el = document.createElement('p');\n    if (/^>\\s*/.test(p)) { el.className = 'turn'; rich(el, p.replace(/^>\\s*/, '')); }\n    else { if (!page.querySelector('p.first')) el.className = 'first'; rich(el, p); }\n    page.appendChild(el);\n  }\n  $('where').textContent = (cur + 1) + ' / ' + S.length;\n  $('bPrev').style.visibility = cur > 0 ? 'visible' : 'hidden';\n  $('bNext').style.visibility = cur < S.length - 1 ? 'visible' : 'hidden';\n}\n$('openBook').onclick = () => openBook(0);\n$('bPrev').onclick = () => openBook(cur - 1);\n$('bNext').onclick = () => openBook(cur + 1);\n$('bFilm').onclick = () => playFilm(cur);\n$('bPrint').onclick = () => {\n  const root = $('print');\n  if (!root.firstChild) {\n    const h = document.createElement('h1'); h.textContent = BOOK.title;\n    const by = document.createElement('div'); by.className = 'by'; by.textContent = BOOK.author ? 'by ' + BOOK.author : '';\n    root.append(h, by);\n    S.forEach((s, i) => {\n      const sec = document.createElement('section');\n      const h2 = document.createElement('h2'); h2.textContent = 'Scene ' + (i + 1); sec.appendChild(h2);\n      if (s.img !== null && s.img !== undefined && (i === 0 || S[i - 1].img !== s.img)) { const im = document.createElement('img'); im.src = IM[s.img]; sec.appendChild(im); }\n      for (const p of paras(s.t)) { const el = document.createElement('p'); el.textContent = p.replace(/^>\\s*/, ''); sec.appendChild(el); }\n      root.appendChild(sec);\n    });\n  }\n  window.print();\n};\n\n// ---------- keys and swipes ----------\naddEventListener('keydown', (e) => {\n  const inFilm = $('film').classList.contains('on'), inBook = $('book').classList.contains('on');\n  if (e.key === 'f' || e.key === 'F') { full(); return; }\n  if (inFilm) {\n    wake();\n    if (e.key === ' ') { e.preventDefault(); setPlaying(!film.playing); }\n    else if (e.key === 'ArrowRight' || e.key === 'Enter') advanceByHand();\n    else if (e.key === 'ArrowLeft') filmScene(cur - 1);\n    else if (e.key === 'b' || e.key === 'B') openBook(cur);\n    else if (e.key === 'Escape') home();\n  } else if (inBook) {\n    if (e.key === 'ArrowRight' || e.key === 'PageDown') { if (cur < S.length - 1) openBook(cur + 1); }\n    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { if (cur > 0) openBook(cur - 1); }\n    else if (e.key === 'Escape') home();\n  } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playFilm(0); }\n});\nlet sx = null;\naddEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });\naddEventListener('touchend', (e) => {\n  if (sx === null) return;\n  const dx = e.changedTouches[0].clientX - sx; sx = null;\n  if (Math.abs(dx) < 60) return;\n  if ($('book').classList.contains('on')) openBook(cur + (dx < 0 ? 1 : -1));\n  else if ($('film').classList.contains('on')) { if (dx < 0) advanceByHand(); else filmScene(cur - 1); }\n}, { passive: true });\nif (BOOK.autoplay) playFilm(0);\n</script>\n</body>\n</html>\n";
-  async function storybookImage(blob, small) {
-    const bmp = await createImageBitmap(blob);
-    const max = small ? 1400 : 2200;
-    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-    const cv = document.createElement('canvas');
-    cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
-    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
-    if (bmp.close) bmp.close();
-    const jpg = await new Promise((res) => cv.toBlob(res, 'image/jpeg', small ? 0.84 : 0.92));
-    return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(jpg); });
-  }
-  async function buildStorybook(o, onProgress) {
-    const list = getScenes().slice(o.from - 1, o.to);
-    const images = [];
-    const byId = new Map();
-    const scenes = [];
-    let last = null;
-    for (let i = 0; i < list.length; i++) {
-      const sc = list[i];
-      const imgs = sc.imgs || [];
-      const id = imgs.length ? imgs[Math.min(sc.pick || 0, imgs.length - 1)] : null;
-      if (id && !byId.has(id)) {
-        const blob = await dbGet(id).catch(() => null);
-        if (blob) { try { images.push(await storybookImage(blob, o.small)); byId.set(id, images.length - 1); } catch (e) { /* skip this picture */ } }
-      }
-      if (id && byId.has(id)) last = byId.get(id);
-      scenes.push({ t: sc.t, img: last }); // a scene without its own picture keeps the one before it
-      if (onProgress) onProgress(i + 1, list.length);
-    }
-    // the first scenes may have no picture yet: they borrow the first one
-    const first = scenes.find((s) => s.img !== null);
-    if (first) for (const s of scenes) { if (s.img === null) s.img = first.img; else break; }
-    const book = { title: o.title, author: o.author, made: new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }), scenes, images, autoplay: !!o.autoplay };
-    const json = JSON.stringify(book).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-    return new Blob([STORYBOOK_HTML.replace('/*__BOOK__*/null', () => json)], { type: 'text/html' });
-  }
-  function openStorybook() {
-    if (!lb) return;
-    const d = lb.doc;
-    const win = d.defaultView || window;
-    const total = getScenes().length;
-    const saved = GM_getValue('bookOpts', null) || {};
-    const card = d.createElement('div');
-    card.className = 'nai-il-cedit';
-    const h = d.createElement('h3');
-    h.textContent = '🎬 Storybook – your story as a film and a book';
-    card.appendChild(h);
-    const hint = d.createElement('div');
-    hint.className = 'nai-il-cedit-hint';
-    hint.textContent = 'Plays the scenes like a film: the camera drifts over each picture, the text is typed out as captions, and scenes fade into ' +
-      'each other. The same page is also a book to read, and prints to PDF. Saved as one file that works offline, on any device.';
-    card.appendChild(hint);
-    const field = (labelText, el) => { const l = d.createElement('label'); l.textContent = labelText; card.append(l, el); return el; };
-    const input = (type, value) => { const i = d.createElement('input'); i.type = type; i.value = value; return i; };
-    const fTitle = field('Title', input('text', saved.title || 'Untitled story'));
-    const fAuthor = field('Author (optional)', input('text', saved.author || ''));
-    const range = d.createElement('div');
-    range.className = 'nai-il-wardrobe-row';
-    const fFrom = input('number', 1), fTo = input('number', total);
-    for (const f of [fFrom, fTo]) { f.min = 1; f.max = total; }
-    const dash = d.createElement('span');
-    dash.textContent = 'to';
-    range.append(fFrom, dash, fTo);
-    field('Scenes (of ' + total + ')', range);
-    const fSize = d.createElement('select');
-    for (const [v, t] of [['small', 'Smaller file (good for sharing)'], ['big', 'Best picture quality (larger file)']]) { const op = d.createElement('option'); op.value = v; op.textContent = t; fSize.appendChild(op); }
-    fSize.value = saved.small === false ? 'big' : 'small';
-    field('Pictures', fSize);
-    const msg = d.createElement('div');
-    msg.className = 'nai-il-cedit-hint';
-    const row = d.createElement('div');
-    row.className = 'nai-il-cedit-row';
-    const mk = (text, cls, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; if (cls) b.className = cls; b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); row.appendChild(b); return b; };
-    const options = (autoplay) => {
-      const from = Math.max(1, Math.min(total, Math.floor(Number(fFrom.value)) || 1));
-      const to = Math.max(from, Math.min(total, Math.floor(Number(fTo.value)) || total));
-      const o = { title: fTitle.value.trim() || 'Untitled story', author: fAuthor.value.trim(), small: fSize.value !== 'big' };
-      GM_setValue('bookOpts', o);
-      return { ...o, from, to, autoplay };
-    };
-    let busy = false;
-    const run = async (autoplay, tab) => {
-      if (busy) return;
-      busy = true;
-      try {
-        const o = options(autoplay);
-        const blob = await buildStorybook(o, (k, n) => { msg.textContent = 'Preparing scene ' + k + ' of ' + n + '…'; });
-        const url = URL.createObjectURL(blob);
-        if (tab) { tab.location.href = url; msg.textContent = 'Playing in the new tab. Press F there for full screen.'; }
-        else {
-          const a = d.createElement('a');
-          a.href = url;
-          a.download = o.title.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/ /g, '-') + '.html';
-          d.body.appendChild(a); a.click(); a.remove();
-          msg.textContent = 'Saved (' + (blob.size / 1048576).toFixed(1) + ' MB). Open the file in any browser – it needs no internet.';
-        }
-        setTimeout(() => URL.revokeObjectURL(url), 10 * 60000);
-      } catch (e) {
-        if (tab && !tab.closed) tab.close();
-        msg.textContent = '⚠️ ' + (e && e.message ? e.message : e);
-      }
-      busy = false;
-    };
-    mk('Cancel', '', () => closeCastEditor());
-    mk('💾 Save the storybook file', '', () => run(false, null));
-    mk('🎬 Play as a film', 'primary', () => {
-      if (busy) return;
-      const tab = win.open('about:blank', '_blank'); // opened right at the click, filled when the film is ready
-      if (!tab) { msg.textContent = 'The browser blocked the new tab – allow pop-ups for novelai.net, or save the file instead.'; return; }
-      try { tab.document.title = 'Preparing the film…'; tab.document.body.style.cssText = 'margin:0;background:#0d0b10;color:#f3ead8;font:18px Georgia,serif;display:flex;align-items:center;justify-content:center;height:100vh'; tab.document.body.textContent = 'Preparing the film…'; } catch (e) { /* blank is fine */ }
-      run(true, tab);
-    });
-    card.append(msg, row);
-    showCard(card, { book: true });
-    fTitle.focus();
-    fTitle.select();
-  }
-
   // 📚 All scenes of this story: jump to one, replay from the start, remove one.
   function openScenesCard() {
     if (!lb) return;
@@ -4734,7 +4298,6 @@
       goScene(Math.min(lb.sceneIdx, getScenes().length - 1));
     }, lb.sceneIdx === null);
     mk(saveOn() ? '💾 Saving on this computer: on' : '💾 Save on this computer', '', () => openSaveCard());
-    mk('🎬 Storybook', '', () => openStorybook(), !list.length);
     mk('🎮 Export to RPG Maker', '', () => openRpgExport(), !list.length);
     mk('⏮ Replay from the start', '', () => { closeCastEditor(); goScene(0); }, !list.length);
     mk('⏭ Live', '', () => { closeCastEditor(); goScene(null); });
@@ -4751,7 +4314,6 @@
 
   function closeLightbox() {
     if (!lb) return;
-    ttsStop();
     closeDrawer();
     clearInterval(lb.castTimer);
     lb.el.remove();
@@ -8275,7 +7837,6 @@
     doc.addEventListener('keydown', onKey, true);
     if (win) doc.addEventListener('keydown', onHotkey, true); // Enter / → work in the window too
     const tools = lightboxTools(!!win, win);
-    tools.insertBefore(link, tools.querySelector('.nai-il-tool-msg'));
     // configuration | image | characters
     const config = document.createElement('div');
     config.className = 'nai-il-lb-side nai-il-tools-side';

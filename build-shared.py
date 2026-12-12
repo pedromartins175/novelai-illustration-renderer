@@ -43,7 +43,7 @@ swap('/main/novelai-illustration-renderer.user.js', '/main/' + OUT, 2)
 
 # ---- accounts: always the logged-in account
 swap('  // A pasted Persistent API Token (optional) takes priority.\n', '')
-cut('  // 🔑 Accounts: pictures (and voices) can be made with any saved NovelAI account',
+cut('  // 🔑 Accounts: pictures can be made with any saved NovelAI account',
     '  // Anlas and plan of an account, for the menu',
     "  // Shared edition: pictures and voices are always made with the NovelAI account logged in on this browser.\n"
     "  const savedToken = () => '';\n"
@@ -79,7 +79,7 @@ swap("    select.nai-il-acct{", "    span.nai-il-acct{display:inline-block;font:
 # ---- RPG Maker export
 cut('  // 🎮 Export the scenes to RPG Maker (MZ, also MV)', '  // ---- a small zip writer', '')
 s = re.sub(r'\n  // -{20,}\n(?=  // ---- a small zip writer)', '\n', s, count=1)
-cut('  function openRpgExport() {', '  // 🎬 Storybook: the scenes as a film', '  // ---------------------------------------------------------------\n')
+cut('  function openRpgExport() {', '  // 📚 All scenes of this story', '')
 swap("    mk('🎮 Export to RPG Maker', '', () => openRpgExport(), !list.length);\n", '')
 
 # ---- nothing of either may be left
