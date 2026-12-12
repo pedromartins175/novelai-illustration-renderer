@@ -4,7 +4,7 @@ id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
 updatedAt: 1797090000000
-version: 1.8.0
+version: 1.9.0
 author: Claude
 description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook.
 memoryLimit: 8
@@ -35,6 +35,8 @@ const K = {
     idea: "lb-idea",
     raw: "lb-rawtext",
     filter: "lb-edit-filter",
+    brief: "lb-brief",
+    main: "lb-main",
 };
 
 // Labels the AI uses in its answer, so each part can be put in the right field
@@ -176,16 +178,14 @@ async function aiWrite(targets: FieldName[], onlyEmpty: boolean): Promise<void> 
         .join("\n");
     const lore = await loreContext();
 
+    const det = await detailFor(currentType === "character" && (await api.v1.storage.get(K.main)) === true);
     const guidance: Record<FieldName, string> = {
         name: "a fitting, memorable name",
         keys: "3 to 6 comma-separated words or short phrases that would appear in a story when this comes up (the name, nicknames, titles)",
-        personality: "2 to 4 sentences: temperament, values, quirks, how they speak and treat others",
-        appearance: "2 to 4 sentences: age, build, face, hair, eyes, clothing and any distinguishing marks",
+        personality: det.personality,
+        appearance: det.appearance,
         outfitnote: OUTFIT_NOTE_GUIDE,
-        desc:
-            currentType === "world"
-                ? "3 to 5 sentences: setting, history, rules or magic, powers and factions, tone"
-                : "2 to 4 sentences: what it looks and sounds like, atmosphere, who is found there, why it matters",
+        desc: currentType === "world" ? det.world : det.location,
     };
 
     const system =
@@ -246,11 +246,61 @@ async function setType(type: EntryType): Promise<void> {
     await renderPanel();
 }
 
+// How much the AI writes per entry. Short entries (the default) leave more room for the story; a main character gets a
+// fuller entry, because the story leans on it for the whole length. The names of main characters are kept with the story.
+const MAINS = "lb-mains";
+async function mainNames(): Promise<string[]> {
+    try { const v = await api.v1.storyStorage.get(MAINS); return Array.isArray(v) ? v.map((x: any) => String(x)) : []; } catch { return []; }
+}
+async function isMain(name: string): Promise<boolean> {
+    const n = String(name || "").trim().toLowerCase();
+    return !!n && (await mainNames()).includes(n);
+}
+async function setMain(name: string, on: boolean): Promise<void> {
+    const n = String(name || "").trim().toLowerCase();
+    if (!n) return;
+    const list = (await mainNames()).filter((x) => x !== n);
+    if (on) list.push(n);
+    try { await api.v1.storyStorage.set(MAINS, list.slice(-30)); } catch { /* not kept: the entry itself is fine */ }
+}
+async function shortEntries(): Promise<boolean> {
+    return (await api.v1.storage.get(K.brief)) !== false;
+}
+type Detail = { personality: string; appearance: string; location: string; world: string; each: string };
+async function detailFor(main: boolean): Promise<Detail> {
+    if (main) {
+        return {
+            personality: "3 to 4 sentences: temperament, values, quirks, how they speak and treat others, what they want and who matters to them",
+            appearance: "3 to 4 sentences: age, build, face, hair, eyes, clothing and any distinguishing marks",
+            location: "2 to 4 sentences: what it looks and sounds like, atmosphere, who is found there, why it matters",
+            world: "3 to 5 sentences: setting, history, rules or magic, powers and factions, tone",
+            each: "3 to 4 sentences",
+        };
+    }
+    if (await shortEntries()) {
+        return {
+            personality: "1 short sentence: the core of their temperament and how they speak",
+            appearance: "1 short sentence: age, build, hair, eyes and the one thing that stands out",
+            location: "1 short sentence (2 at most): what it is and its atmosphere",
+            world: "2 short sentences: the setting and its tone",
+            each: "1 short sentence",
+        };
+    }
+    return {
+        personality: "2 to 4 sentences: temperament, values, quirks, how they speak and treat others",
+        appearance: "2 to 4 sentences: age, build, face, hair, eyes, clothing and any distinguishing marks",
+        location: "2 to 4 sentences: what it looks and sounds like, atmosphere, who is found there, why it matters",
+        world: "3 to 5 sentences: setting, history, rules or magic, powers and factions, tone",
+        each: "2 to 3 sentences",
+    };
+}
+
 async function clearForm(): Promise<void> {
     for (const key of [K.name, K.keys, K.personality, K.appearance, K.outfitnote, K.desc, K.idea]) {
         await api.v1.storage.set(key, "");
     }
     await api.v1.storage.set(K.always, false);
+    await api.v1.storage.set(K.main, false);
 }
 
 async function createEntry(): Promise<void> {
@@ -290,6 +340,7 @@ async function createEntry(): Promise<void> {
             enabled: true,
             forceActivation: always,
         });
+        if (currentType === "character") await setMain(name, (await api.v1.storage.get(K.main)) === true);
         api.v1.ui.toast(`Added "${name}" to ${TYPES[currentType].category}.`, { type: "success" });
         await refreshEntryList();
         await clearForm();
@@ -391,6 +442,11 @@ async function checkStory(automatic: boolean): Promise<void> {
         const touched = entries.filter((e) => e.enabled !== false && mentioned(e, lower)).slice(0, UPD_MAX_ENTRIES);
         const otherNames = entries.filter((e) => !touched.includes(e)).map((e) => e.displayName).filter(Boolean).slice(0, 80);
 
+        const updShort = await shortEntries();
+        const updDet = await detailFor(false);
+        const updMains = entries.filter((e) => /^\s*Character\s*:/i.test(String(e.text))).map((e) => String(e.displayName || "")).filter(Boolean);
+        const mainSet = await mainNames();
+        for (let i = updMains.length - 1; i >= 0; i--) if (!mainSet.includes(updMains[i].trim().toLowerCase())) updMains.splice(i, 1);
         const system =
             "You keep a NovelAI Lorebook up to date with a story. Lorebook entries are short reference notes: concise, concrete " +
             "prose in third person, present tense. You only record LASTING facts, never a log of events.";
@@ -410,8 +466,10 @@ async function checkStory(automatic: boolean): Promise<void> {
                 "true. Keep it compact – about the same length, never a list of events. Copy any line starting with " +
                 '"Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.\n' +
                 "- NEW entries only for a named character or place that is clearly important from now on and has no entry. " +
-                'A character entry is "Character: <name>", then "Personality: …" and "Physical appearance: …" lines (2 to 3 ' +
-                'sentences each) and an "Outfit note: …" line (one short line: what they wear in which situation). A location or world entry is "Location: <name>" or "World: <name>", then 2 to 4 sentences.\n' +
+                'A character entry is "Character: <name>", then "Personality: …" and "Physical appearance: …" lines (' + updDet.each +
+                ' each) and an "Outfit note: …" line (one short line: what they wear in which situation). A location or world entry is "Location: <name>" or "World: <name>", then ' +
+                (updShort ? "1 to 2 short sentences" : "2 to 4 sentences") + ".\n" +
+                (updMains.length ? "- Main characters of this story (their entries may be fuller, 3 to 4 sentences per label): " + updMains.join(", ") + ".\n" : "") +
                 "- At most 4 updates and 2 new entries – the most important ones. Most of the time little or nothing changes.",
             "Answer in EXACTLY this format, nothing else:\n" +
                 "### UPDATE | <entry name, exactly as given>\nWhy: <what changed, max 12 words>\n<the full new text of the entry>\n" +
@@ -1035,6 +1093,7 @@ async function loadEntry(id: string): Promise<void> {
     await api.v1.storage.set(K.name, String(entry.displayName || ""));
     await api.v1.storage.set(K.keys, (Array.isArray(entry.keys) ? entry.keys : []).join(", "));
     await api.v1.storage.set(K.always, entry.forceActivation === true);
+    await api.v1.storage.set(K.main, await isMain(String(entry.displayName || "")));
     editRaw = !type;
     if (type) {
         currentType = type;
@@ -1102,6 +1161,7 @@ async function saveEntry(): Promise<void> {
             keys: keys.length ? keys : [name],
             forceActivation: (await api.v1.storage.get(K.always)) === true,
         });
+        if (currentType === "character" && !editRaw) await setMain(name, (await api.v1.storage.get(K.main)) === true);
         api.v1.ui.toast(`Saved "${name}".`, { type: "success" });
         await refreshEntryList();
         await stopEditing(`Saved the changes to "${name}".`);
@@ -1284,6 +1344,18 @@ async function renderPanel(): Promise<void> {
         { type: "text", text: "", style: { height: "8px" } } as UIPart,
         aiField("Activation keys", "keys", "Comma-separated, e.g. Mira, Mira Vale, the healer — blank uses the name"),
         ...typeFields,
+        ...(currentType === "character" && !editRaw
+            ? [{
+                  type: "checkboxInput",
+                  label: "⭐ Main character – the AI writes a fuller description (3 to 4 sentences each)",
+                  storageKey: K.main,
+              } as UIPart]
+            : []),
+        {
+            type: "checkboxInput",
+            label: "Short entries – the AI writes 1 sentence per field (untick for 2 to 4 sentences)",
+            storageKey: K.brief,
+        } as UIPart,
         {
             type: "checkboxInput",
             label: "Always on (insert even without a key match)",
@@ -1353,13 +1425,11 @@ async function writeFromBrief(type: EntryType, name: string, brief: string): Pro
     try {
         const lore = await loreContext();
         const kind = TYPES[type].label.toLowerCase();
+        const det = await detailFor(type === "character" && (await isMain(name)));
         const want =
             type === "character"
-                ? "Personality: 2 to 3 sentences\nPhysical appearance: 2 to 3 sentences\nOutfit note: " + OUTFIT_NOTE_GUIDE
-                : "Description: " +
-                  (type === "world"
-                      ? "3 to 5 sentences: setting, history, rules or magic, powers and factions, tone"
-                      : "2 to 4 sentences: what it looks and sounds like, atmosphere, who is found there, why it matters");
+                ? "Personality: " + det.personality + "\nPhysical appearance: " + det.appearance + "\nOutfit note: " + OUTFIT_NOTE_GUIDE
+                : "Description: " + (type === "world" ? det.world : det.location);
         const user = [
             `Entry type: ${kind}`,
             `Name: ${name}`,
@@ -1412,12 +1482,11 @@ async function mergeBrief(name: string, old: string, brief: string): Promise<str
     const appended = has ? old : keepTagLines(old, old.split("\n").filter((l) => !TAG_LINE.test(l)).join("\n").trim() + "\n" + brief);
     const first = old.split("\n")[0].trim();
     const kind = /^\s*Character\s*:/i.test(first) ? "character" : /^\s*World\s*:/i.test(first) ? "world" : "location";
+    const det = await detailFor(kind === "character" && (await isMain(name)));
     const shape =
         kind === "character"
-            ? 'Keep the labels the entry uses ("Personality:", "Physical appearance:"), 2 to 3 sentences each.'
-            : kind === "world"
-              ? "After the first line write 3 to 5 sentences: setting, history, rules or magic, powers and factions, tone."
-              : "After the first line write 2 to 4 sentences: what the place looks and sounds like, its atmosphere, who is found there, why it matters.";
+            ? `Keep the labels the entry uses ("Personality:", "Physical appearance:"), ${det.each} each.`
+            : "After the first line write " + (kind === "world" ? det.world : det.location) + ".";
     try {
         const lore = await loreContext();
         let answer = "";
@@ -1529,6 +1598,7 @@ function listenForRequests(): void {
     const saved = await api.v1.storage.get(K.type);
     if (saved === "world" || saved === "character" || saved === "location") currentType = saved;
     await api.v1.storage.setIfAbsent(U.every, 10);
+    await api.v1.storage.setIfAbsent(K.brief, true); // short entries unless unticked
     const pov = await api.v1.storage.get(B.pov);
     if (pov === "second" || pov === "third" || pov === "first") beginPov = pov;
     const len = await api.v1.storage.get(B.length);
