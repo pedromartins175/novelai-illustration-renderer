@@ -834,6 +834,18 @@ async function composeFinalPrompt(): Promise<string> {
 // 🧩 Cast bridge for the Violentmonkey visual novel: it reads the characters from the
 // [[illustration-cast]] line and sends edits back through "🧩 Cast edit".
 // ---------------------------------------------------------------
+// 📖 A tag that is made once and kept inside the story. It tells the renderer for sure which story is open – also when the
+// story is empty or its text changes. (Not given when the story's own storage cannot be used: a shared tag would mix stories up.)
+async function storyTag(): Promise<string> {
+  try {
+    let t = String((await api.v1.storyStorage.getOrDefault('il-storyTag', '')) || '');
+    if (!t) {
+      t = 's' + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
+      await api.v1.storyStorage.set('il-storyTag', t);
+    }
+    return t;
+  } catch (_) { return ''; }
+}
 async function castLine(): Promise<string> {
   const n = await slotCount();
   const list: any[] = [];
@@ -851,6 +863,7 @@ async function castLine(): Promise<string> {
     saved: (await getCharacterPresets()).map((p) => p.name),
     hero: await protagonist(), // 🎯 "You are" in the visual novel's Your turn box
     sv: SCRIPT_VERSION,
+    sid: await storyTag(), // 📖 which story this is – the renderer keeps maps, scenes and pictures per story by it
   });
 }
 
@@ -2111,7 +2124,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.25.0';
+const SCRIPT_VERSION = '3.26.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.54.0
+// @version      4.55.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -308,7 +308,7 @@
   let histStamped = false;
   function stampHistory() {
     if (histStamped) return;
-    const k = storyKey();
+    const k = storySure();
     if (!k) return;
     histStamped = true;
     if (GM_getValue('histPerStory', false)) return;
@@ -318,14 +318,16 @@
     for (const e of h) if (e && e.k === undefined) { e.k = k; dirty = true; }
     if (dirty) setHistory(h);
   }
+  // (only when the story can be told for sure – see storyKey; with an older NovelAI script pictures are not sorted by story)
+  const storySure = () => { const k = storyKey(); return storyKeySolid ? k : ''; };
   const latestEntry = (h) => {
     stampHistory();
-    const k = storyKey();
+    const k = storySure();
     for (let i = h.length - 1; i >= 0; i--) { const e = h[i]; if (e.data && e.data.redraw) continue; if (k && e.k && e.k !== k) continue; return e; }
     return null;
   };
   // the text of the latest generation, likewise
-  const vnGenGet = () => { const g = GM_getValue('vnGen', null); const k = storyKey(); return g && g.k && k && g.k !== k ? null : g; };
+  const vnGenGet = () => { const g = GM_getValue('vnGen', null); const k = storySure(); return g && g.k && k && g.k !== k ? null : g; };
   const vnGenSet = (g) => GM_setValue('vnGen', g ? { ...g, k: storyKey() || '' } : g);
   function setHistory(h) {
     while (h.length > HISTORY_LIMIT) dbDel(h.shift().id).catch(() => {});
@@ -446,6 +448,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.55.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -3548,9 +3551,57 @@
     for (const f of [0.08, 0.3, 0.52, 0.74, 0.93]) { const i = Math.max(0, Math.min(sq.length - 64, Math.floor(sq.length * f))); out.push(sq.slice(i, i + 64)); }
     return out;
   }
+  // 📖 Which story is this? In order: the id in the page address; else the story's own tag, which the NovelAI script keeps
+  // inside the story and shows in its panel (3.26 and newer) – it never changes, also not for an empty or very young story;
+  // else, with an older script, passages of the text itself (which can drift while a story is young).
+  let storyKeySolid = false; // the key came from the address or from the script's tag
+  const sidSeen = { sid: '', at: 0 };
+  function scriptStoryId() {
+    const cd = readCastData();
+    if (cd && cd.sid) { sidSeen.sid = String(cd.sid); sidSeen.at = Date.now(); return sidSeen.sid; }
+    // the panel is redrawn now and then: keep the last tag for a moment instead of jumping to another key
+    return sidSeen.sid && Date.now() - sidSeen.at < 20000 ? sidSeen.sid : '';
+  }
+  let sidTab = null;
+  function sidKey(sid, sq) {
+    if (!sidTab) { const v = GM_getValue('storySids', null); sidTab = v && typeof v === 'object' ? v : {}; }
+    if (sidTab[sid]) return sidTab[sid];
+    // first time this story's tag is seen: it keeps the key its pictures, scenes and maps were saved under – if that key is
+    // really this story's (found by its text) and no other story has it; otherwise it gets a key of its own
+    let key = '';
+    if (sq) {
+      const same = (list) => list.some((a) => a && sq.includes(a));
+      if (keyMem.key && same(keyMem.anchors)) key = keyMem.key;
+      else { const saved = GM_getValue('storyKeys', []); const hit = (Array.isArray(saved) ? saved : []).find((x) => x && Array.isArray(x.a) && same(x.a)); if (hit) key = hit.k; }
+    }
+    if (!key || Object.keys(sidTab).some((s) => sidTab[s] === key)) key = 'sid:' + sid;
+    sidTab[sid] = key;
+    const ids = Object.keys(sidTab);
+    if (ids.length > 80) delete sidTab[ids[0]];
+    GM_setValue('storySids', sidTab);
+    return key;
+  }
   function storyKey() {
-    try { const id = new URLSearchParams(location.search).get('id'); if (id) return 'id:' + id; } catch (e) { /* ignore */ }
+    try { const id = new URLSearchParams(location.search).get('id'); if (id) { storyKeySolid = true; return 'id:' + id; } } catch (e) { /* ignore */ }
     const t = storyText();
+    const sid = scriptStoryId();
+    if (sid) {
+      storyKeySolid = true;
+      const sq = t ? squash(t) : '';
+      const key = sidKey(sid, sq);
+      if (t && (key !== keyMem.key || t !== keyMem.text)) { // remembered like any story, so a moment without the panel keeps the same key
+        const fresh = key !== keyMem.key;
+        keyMem.key = key; keyMem.text = t; keyMem.anchors = storyAnchors(sq);
+        if (fresh || Date.now() - keyMem.savedAt > 30000) {
+          keyMem.savedAt = Date.now();
+          const list = (GM_getValue('storyKeys', []) || []).filter((x) => x && x.k !== key);
+          list.unshift({ k: key, a: keyMem.anchors });
+          GM_setValue('storyKeys', list.slice(0, 15));
+        }
+      } else if (!t) keyMem.key = key;
+      return key;
+    }
+    storyKeySolid = false;
     if (!t) return keyMem.key;
     if (t === keyMem.text && keyMem.key) return keyMem.key;
     const sq = squash(t);
@@ -4675,7 +4726,7 @@
   // remembers which of them it is on; a story without a map starts with an empty one (and can copy another story's).
   function mapStore() {
     let st = GM_getValue('maps', null);
-    if (st && Array.isArray(st.list)) { if (!st.perStory) mapOwners(st); return st; }
+    if (st && Array.isArray(st.list)) { if (st.perStory !== 2) mapOwners(st); return st; }
     st = { list: [], link: {}, last: '' };
     // maps saved by 4.32–4.34 were kept one per story key – collect them
     try {
@@ -4696,18 +4747,24 @@
   // 📖 Every map belongs to the story it was made in; a story sees only its own maps (another story's can be copied in).
   // The maps made before this was added go, once, to the story that last used them.
   function mapOwners(st) {
-    const k = storyKey();
-    if (!k) return; // no story open yet – sorted out as soon as one is
+    const k = storySure();
+    if (!k) return; // not before the story can be told for sure (address id, or the tag of NovelAI script 3.26+)
     const rootOf = (rec) => { let r = rec; for (let n = 0; r && r.parent && n < 8; n++) { const up = st.list.find((x) => x.id === r.parent); if (!up) break; r = up; } return r; };
-    const owner = {};
+    const users = {}; // root map → the stories that used it, in the order they first did
     for (const sk of Object.keys(st.link || {})) {
       const rec = st.list.find((x) => x.id === st.link[sk]);
-      if (!rec) continue;
-      const root = rootOf(rec).id;
-      if (!owner[root] || sk === k) owner[root] = sk; // used by several stories: the one that is open keeps it
+      if (rec) (users[rootOf(rec).id] = users[rootOf(rec).id] || []).push(sk);
     }
-    for (const rec of st.list) if (rec.story === undefined) rec.story = owner[rootOf(rec).id] || '';
-    st.perStory = 1;
+    // a map several stories used belongs to the story that is really built on it: the open one if it is a grown story,
+    // otherwise (a story just being set up) the other story that used it most recently
+    const grown = String(storyText() || '').length >= 1200;
+    const pick = (list) => { if (!list || !list.length) return ''; if (list.length === 1) return list[0]; if (list.includes(k) && grown) return k; const rest = list.filter((x) => x !== k); return rest[rest.length - 1] || k; };
+    for (const rec of st.list) {
+      const list = users[rootOf(rec).id];
+      if (rec.story === undefined) rec.story = pick(list);
+      else if (st.perStory === 1 && list && list.length > 1) rec.story = pick(list); // 4.54 gave a shared map to whichever story was open
+    }
+    st.perStory = 2;
     GM_setValue('maps', st);
   }
   const mapMine = (st) => { const k = storyKey() || ''; return st.list.filter((x) => (x.story || '') === k); };
@@ -4735,7 +4792,10 @@
   function mapRec(st) {
     const k = storyKey() || '';
     const mine = st.list.filter((x) => (x.story || '') === k);
-    return mine.find((x) => x.id === st.link[k]) || mine.find((x) => !x.parent) || mine[0] || null;
+    const rec = mine.find((x) => x.id === st.link[k]) || mine.find((x) => !x.parent) || mine[0] || null;
+    if (rec || storyKeySolid) return rec;
+    // an older NovelAI script: the story cannot be told for sure (its key can drift), so the map used last is shown, as before
+    return st.list.find((x) => x.id === st.link[k]) || st.list.find((x) => x.id === st.last) || st.list[0] || null;
   }
   const mapNow = () => { const r = mapRec(mapStore()); return r ? r.id : ''; };
   function getMap() {
@@ -6058,7 +6118,7 @@
       if (win) {
         const wd = win.document;
         wd.open();
-        wd.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Map – NovelAI</title></head><body style="margin:0;background:#0b0d14;overflow:hidden"></body></html>');
+        wd.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Map – NovelAI · renderer ' + RENDERER_VERSION + '</title></head><body style="margin:0;background:#0b0d14;overflow:hidden"></body></html>');
         wd.close();
         const st = wd.createElement('style');
         st.textContent = css.textContent;
@@ -7486,7 +7546,7 @@
       const h = getHistory();
       const newest = latestEntry(h);
       let have = null;
-      const sk1 = storyKey();
+      const sk1 = storySure();
       for (let i = h.length - 1; i >= 0 && !have; i--) if (!jobs.get(h[i].id) && !(h[i].data && h[i].data.redraw) && !(sk1 && h[i].k && h[i].k !== sk1)) have = h[i]; // this story's pictures only
       const drawing = [...jobs.values()].some((j) => j && j.state === 'loading');
       picChip.textContent = drawing ? '🎨 Drawing the new picture…' : have && newest && have.id === newest.id && vnPictureOlder(newest) ? '🖼 picture of the scene before' : '';
