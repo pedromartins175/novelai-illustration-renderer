@@ -1990,7 +1990,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.22.0';
+const SCRIPT_VERSION = '3.23.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2706,7 +2706,7 @@ async function mapFromDescription(raw: any) {
   const kindLines: string[] = Array.isArray(raw && raw.kinds) ? raw.kinds.map((x: any) => String(x).replace(/[^\w =\/,-]/g, '').slice(0, 50)).filter(Boolean).slice(0, 20) : [];
   const kindKeys = kindLines.length ? kindLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean) : MAP_KIND_LIST;
   // 🎨 the map can also ask which of its looks fits the description (a "ninja village" → the Japanese village look)
-  const lookLines: string[] = Array.isArray(raw && raw.looks) ? raw.looks.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, 12) : [];
+  const lookLines: string[] = Array.isArray(raw && raw.looks) ? raw.looks.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, 24) : [];
   const lookKeys = lookLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
   if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
   await status('🗺 Laying out the town from your description…');
