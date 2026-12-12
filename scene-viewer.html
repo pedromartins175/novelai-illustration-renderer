@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scene Viewer</title>
+<style>
+  :root { --night:#0c0d14; --panel:#141726; --line:rgba(255,255,255,.16); --ink:#eef0f7; --dim:rgba(238,240,247,.62); --gold:#ffe36e; --blue:#3d5bd9;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif; --ui:system-ui,-apple-system,"Segoe UI",sans-serif; --fs:20px; }
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; background:var(--night); color:var(--ink); font-family:var(--ui); overflow:hidden; }
+  button { font:600 14px var(--ui); color:var(--ink); background:rgba(40,44,74,.9); border:1px solid var(--line); border-radius:9px; padding:9px 14px; cursor:pointer; }
+  button:hover { background:rgba(64,72,124,.95); }
+  button:focus-visible, .story:focus-visible, .thumb:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+  button.main { background:var(--blue); border-color:#9fb2ff; }
+  button:disabled { opacity:.35; cursor:default; }
+  .screen { position:fixed; inset:0; display:none; }
+  .screen.on { display:flex; }
+
+  /* ---------- start ---------- */
+  #start { flex-direction:column; align-items:center; justify-content:center; gap:18px; padding:24px; text-align:center; }
+  #start h1 { font:400 clamp(34px,6vw,64px)/1.05 var(--serif); margin:0; letter-spacing:-.01em; }
+  #start p { max-width:620px; margin:0; color:var(--dim); font-size:16px; line-height:1.55; }
+  #start .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  #start button.main { font-size:17px; padding:14px 26px; border-radius:999px; }
+  #drop { border:2px dashed var(--line); border-radius:16px; padding:18px 28px; color:var(--dim); font-size:14px; }
+  body.over #drop { border-color:var(--gold); color:var(--ink); }
+  #startMsg { color:#ffb4a8; min-height:1.4em; font-size:14px; }
+
+  /* ---------- stories ---------- */
+  #stories { flex-direction:column; padding:22px clamp(16px,4vw,48px); gap:16px; overflow:auto; }
+  #stories header, #view .top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  #stories h2 { font:400 30px var(--serif); margin:0 auto 0 0; }
+  #storyGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:16px; }
+  .story { position:relative; aspect-ratio:3/4; border-radius:12px; overflow:hidden; background:#1b1e30 center/cover; border:1px solid var(--line); cursor:pointer; padding:0; text-align:left; }
+  .story:hover { border-color:var(--gold); transform:translateY(-3px); transition:.15s; }
+  .story span { position:absolute; left:0; right:0; bottom:0; padding:38px 12px 12px; background:linear-gradient(transparent,rgba(0,0,0,.9)); font:600 15px/1.25 var(--ui); }
+  .story small { display:block; font-weight:400; color:var(--dim); margin-top:3px; }
+
+  /* ---------- viewer ---------- */
+  #view { flex-direction:column; }
+  #stage { position:relative; flex:1 1 auto; min-height:0; overflow:hidden; background:#000; }
+  #blur { position:absolute; inset:-6%; background:center/cover; filter:blur(34px) brightness(.42) saturate(1.15); }
+  #pic { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block; }
+  #nopic { position:absolute; inset:0; display:none; align-items:center; justify-content:center; color:var(--dim); font-size:15px; }
+  #chip { position:absolute; left:14px; top:60px; font-size:12px; background:rgba(12,14,24,.8); border-radius:10px; padding:4px 10px; display:none; }
+  #view .top { position:absolute; left:0; right:0; top:0; z-index:5; padding:10px 12px; background:linear-gradient(rgba(0,0,0,.72),transparent); transition:opacity .3s; }
+  #view .top b { font:600 15px var(--ui); margin-right:auto; text-shadow:0 1px 6px #000; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:42vw; }
+  #view .top button { padding:7px 11px; font-size:13px; }
+  #view.idle .top, #view.idle .nav { opacity:0; }
+  #view.idle { cursor:none; }
+  .nav { position:absolute; top:50%; transform:translateY(-50%); z-index:4; width:54px; height:86px; font-size:26px; padding:0; border-radius:12px; background:rgba(12,14,24,.5); transition:opacity .3s; }
+  .nav.prev { left:10px; } .nav.next { right:10px; }
+  #box { position:absolute; left:50%; bottom:3.2vh; transform:translateX(-50%); z-index:3; width:min(980px,92vw); max-height:46%; overflow:auto; padding:18px 24px 30px;
+    background:rgba(16,19,32,.84); border:1px solid var(--line); border-radius:14px; backdrop-filter:blur(6px); font:var(--fs)/1.6 var(--serif); white-space:pre-wrap; overflow-wrap:anywhere;
+    box-shadow:0 10px 40px rgba(0,0,0,.55); }
+  #box p { margin:0 0 .7em; } #box p:last-child { margin:0; }
+  #box .turn { font-style:italic; color:#bfe3ff; }
+  #box .q { color:#ffe9b0; }
+  #count { display:block; text-align:right; margin-top:6px; font:12px var(--ui); color:var(--dim); }
+  body.notext #box { display:none; }
+  #strip { flex:0 0 auto; display:none; gap:8px; overflow-x:auto; padding:8px 10px; background:var(--panel); border-top:1px solid var(--line); }
+  body.strip #strip { display:flex; }
+  .thumb { flex:0 0 auto; width:74px; height:98px; border-radius:7px; background:#1b1e30 center/cover; border:2px solid transparent; position:relative; cursor:pointer; padding:0; }
+  .thumb.on { border-color:var(--gold); }
+  .thumb i { position:absolute; left:4px; bottom:3px; font:600 11px var(--ui); font-style:normal; text-shadow:0 1px 4px #000; }
+  .thumb.plain::after { content:"📄"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:22px; opacity:.6; }
+  #bar { position:absolute; left:0; bottom:0; height:3px; background:var(--gold); z-index:6; transition:width .25s; }
+  @media (max-width:700px) { :root { --fs:17px; } .nav { width:40px; height:64px; } #view .top b { max-width:30vw; } }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+
+<div id="start" class="screen on">
+  <h1>Scene Viewer</h1>
+  <p>Shows the scenes saved by the Story Illustrator: each picture with its text, in story order. Choose the folder where the scenes are –
+     the one you picked for saving, or the subfolder of one story. Nothing leaves your computer.</p>
+  <div class="row">
+    <button class="main" id="pick">📁 Choose the folder…</button>
+    <button id="again" style="display:none"></button>
+  </div>
+  <div id="drop">…or drag the folder from your file manager and drop it here</div>
+  <div id="startMsg"></div>
+  <input type="file" id="dirInput" webkitdirectory multiple style="display:none">
+</div>
+
+<div id="stories" class="screen">
+  <header><h2>Your stories</h2><button id="otherFolder">📁 Another folder…</button></header>
+  <div id="storyGrid"></div>
+</div>
+
+<div id="view" class="screen">
+  <div id="stage">
+    <div id="blur"></div>
+    <img id="pic" alt="">
+    <div id="nopic">This scene has no picture.</div>
+    <div id="chip">🖼 picture of the scene before</div>
+    <div class="top">
+      <button id="back" title="Back to the stories (Esc)">←</button>
+      <b id="title"></b>
+      <button id="play" title="Play the scenes one after the other (P)">▶ Play</button>
+      <button id="tText" title="Show or hide the text (T)">💬 Text</button>
+      <button id="tSmall" title="Smaller text (-)">A−</button>
+      <button id="tBig" title="Larger text (+)">A+</button>
+      <button id="tStrip" title="Show or hide the row of scenes (S)">🎞 Scenes</button>
+      <button id="reload" title="Read the folder again, for scenes saved since (R)">🔄</button>
+      <button id="full" title="Full screen (F)">⛶</button>
+    </div>
+    <button class="nav prev" id="prev" title="Scene before (←)">‹</button>
+    <button class="nav next" id="next" title="Next scene (→ or Space)">›</button>
+    <div id="box"></div>
+    <div id="bar"></div>
+  </div>
+  <div id="strip"></div>
+</div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const IMG = /\.(png|jpe?g|webp|gif)$/i;
+const SCENE = /^(\d{1,6})\.(png|jpe?g|webp|gif|txt)$/i;
+const prefs = (() => { try { return JSON.parse(localStorage.getItem('sceneViewer') || '{}'); } catch (e) { return {}; } })();
+const savePrefs = () => { try { localStorage.setItem('sceneViewer', JSON.stringify(prefs)); } catch (e) { /* private mode */ } };
+
+let stories = [];   // [{ name, scenes: [{ n, txt: File|null, img: File|null }] }]
+let cur = null;     // the story on screen
+let idx = 0;
+let rootHandle = null;
+let rootName = '';
+const urls = new Map(); // File -> object URL
+const urlOf = (f) => { if (!f) return ''; if (!urls.has(f)) urls.set(f, URL.createObjectURL(f)); return urls.get(f); };
+const dropUrls = () => { for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); };
+
+function show(id) { for (const s of document.querySelectorAll('.screen')) s.classList.toggle('on', s.id === id); }
+
+// ---------- reading a folder ----------
+// entries: [{ dir: 'Story name' | '', name: '001.png', file: File }]
+function build(entries, topName) {
+  const by = new Map();
+  for (const e of entries) {
+    const m = SCENE.exec(e.name);
+    if (!m) continue;
+    if (!by.has(e.dir)) by.set(e.dir, new Map());
+    const sc = by.get(e.dir);
+    const n = parseInt(m[1], 10);
+    if (!sc.has(n)) sc.set(n, { n, txt: null, img: null });
+    if (/txt$/i.test(m[2])) sc.get(n).txt = e.file; else sc.get(n).img = e.file;
+  }
+  const out = [];
+  for (const [dir, sc] of by) out.push({ name: dir || topName || 'Story', scenes: [...sc.values()].sort((a, b) => a.n - b.n) });
+  out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return out;
+}
+async function readHandle(root) {
+  const entries = [];
+  const walk = async (dir, path, depth) => {
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind === 'file') { if (SCENE.test(name)) entries.push({ dir: path, name, file: await h.getFile() }); }
+      else if (depth < 2 && !name.startsWith('.')) await walk(h, path ? path + ' / ' + name : name, depth + 1);
+    }
+  };
+  await walk(root, '', 0);
+  return build(entries, root.name);
+}
+function readFileList(files) {
+  const entries = [];
+  let top = '';
+  for (const f of files) {
+    const parts = String(f.webkitRelativePath || f.name).split('/');
+    top = parts.length > 1 ? parts[0] : top;
+    entries.push({ dir: parts.slice(1, -1).join(' / '), name: parts[parts.length - 1], file: f });
+  }
+  return build(entries, top);
+}
+async function readDropped(items) {
+  const entries = [];
+  let top = '';
+  const fileOf = (en) => new Promise((res, rej) => en.file(res, rej));
+  const list = (reader) => new Promise((res, rej) => reader.readEntries(res, rej));
+  const walk = async (en, path, depth) => {
+    if (en.isFile) { if (SCENE.test(en.name)) entries.push({ dir: path, name: en.name, file: await fileOf(en) }); return; }
+    if (depth > 2) return;
+    const reader = en.createReader();
+    for (;;) { const batch = await list(reader); if (!batch.length) break; for (const c of batch) await walk(c, depth === 0 ? '' : (path ? path + ' / ' + en.name : en.name), depth + 1); }
+  };
+  for (const en of items) { if (en.isDirectory) top = top || en.name; await walk(en, '', en.isDirectory ? 0 : 1); }
+  return build(entries, top);
+}
+
+function opened(list, name) {
+  stories = list.filter((s) => s.scenes.length);
+  rootName = name || rootName;
+  if (!stories.length) { $('startMsg').textContent = 'No scenes found in "' + (name || 'that folder') + '". The viewer looks for files named like 001.png and 001.txt.'; show('start'); return; }
+  $('startMsg').textContent = '';
+  if (stories.length === 1) { openStory(stories[0], 0); return; }
+  const grid = $('storyGrid');
+  grid.textContent = '';
+  for (const s of stories) {
+    const b = document.createElement('button');
+    b.className = 'story';
+    const first = s.scenes.find((x) => x.img);
+    if (first) b.style.backgroundImage = 'url("' + urlOf(first.img) + '")';
+    const sp = document.createElement('span');
+    sp.textContent = s.name;
+    const sm = document.createElement('small');
+    sm.textContent = s.scenes.length + ' scene' + (s.scenes.length === 1 ? '' : 's');
+    sp.appendChild(sm);
+    b.appendChild(sp);
+    b.addEventListener('click', () => openStory(s, prefs['at:' + s.name] || 0));
+    grid.appendChild(b);
+  }
+  show('stories');
+}
+
+// ---------- remembering the folder (Chrome / Edge) ----------
+const db = () => new Promise((res, rej) => { const r = indexedDB.open('scene-viewer', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const dbDo = (mode, fn) => db().then((d) => new Promise((res, rej) => { const tx = d.transaction('kv', mode); const q = fn(tx.objectStore('kv')); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }));
+async function useHandle(h, ask) {
+  if (h.queryPermission && (await h.queryPermission({ mode: 'read' })) !== 'granted') {
+    if (!ask || (await h.requestPermission({ mode: 'read' })) !== 'granted') return false;
+  }
+  rootHandle = h;
+  dropUrls();
+  opened(await readHandle(h), h.name);
+  try { await dbDo('readwrite', (s) => s.put(h, 'root')); } catch (e) { /* cannot remember it: fine */ }
+  return true;
+}
+async function pick() {
+  $('startMsg').textContent = '';
+  if (typeof window.showDirectoryPicker === 'function') {
+    try { await useHandle(await window.showDirectoryPicker({ id: 'story-scenes', mode: 'read' }), true); }
+    catch (e) { if (!e || e.name !== 'AbortError') $('dirInput').click(); }
+  } else $('dirInput').click();
+}
+$('pick').addEventListener('click', pick);
+$('otherFolder').addEventListener('click', pick);
+$('dirInput').addEventListener('change', (e) => { rootHandle = null; dropUrls(); opened(readFileList([...e.target.files]), ''); e.target.value = ''; });
+(async () => { // "Open … again"
+  try {
+    const h = await dbDo('readonly', (s) => s.get('root'));
+    if (!h) return;
+    const b = $('again');
+    b.textContent = '↩ Open "' + h.name + '" again';
+    b.style.display = '';
+    b.addEventListener('click', async () => { try { if (!(await useHandle(h, true))) $('startMsg').textContent = 'The browser did not allow reading that folder – choose it again.'; } catch (e) { $('startMsg').textContent = 'That folder could not be read – choose it again.'; } });
+  } catch (e) { /* no memory of a folder */ }
+})();
+addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('over'); });
+addEventListener('dragleave', () => document.body.classList.remove('over'));
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  document.body.classList.remove('over');
+  const items = [...(e.dataTransfer.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
+  if (!items.length) return;
+  rootHandle = null; dropUrls();
+  try { opened(await readDropped(items), ''); } catch (err) { $('startMsg').textContent = 'That could not be read – use "Choose the folder" instead.'; }
+});
+
+// ---------- the viewer ----------
+function rich(el, text) {
+  el.textContent = '';
+  for (const raw of String(text).replace(/\r/g, '').split(/\n+/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const p = document.createElement('p');
+    const turn = /^>\s*/.test(line);
+    if (turn) p.className = 'turn';
+    for (const part of (turn ? line.replace(/^>\s*/, '') : line).split(/(“[^”]*”?|"[^"]*"?)/)) {
+      if (!part) continue;
+      if (/^[“"]/.test(part) && !turn) { const s = document.createElement('span'); s.className = 'q'; s.textContent = part; p.appendChild(s); }
+      else p.appendChild(document.createTextNode(part));
+    }
+    el.appendChild(p);
+  }
+}
+const textCache = new Map();
+async function textOf(sc) { if (!sc.txt) return ''; if (!textCache.has(sc.txt)) textCache.set(sc.txt, await sc.txt.text()); return textCache.get(sc.txt); }
+// the picture of a scene: its own, or the newest one before it (a scene without a new picture happens in the same view)
+function pictureFor(i) { for (let k = i; k >= 0; k--) if (cur.scenes[k].img) return { file: cur.scenes[k].img, own: k === i }; return null; }
+
+function openStory(s, at) {
+  cur = s;
+  $('title').textContent = s.name;
+  document.title = s.name + ' – Scene Viewer';
+  $('back').style.display = stories.length > 1 ? '' : 'none';
+  const strip = $('strip');
+  strip.textContent = '';
+  s.scenes.forEach((sc, i) => {
+    const b = document.createElement('button');
+    b.className = 'thumb' + (sc.img ? '' : ' plain');
+    b.title = 'Scene ' + (i + 1);
+    b.dataset.i = i;
+    const n = document.createElement('i');
+    n.textContent = i + 1;
+    b.appendChild(n);
+    b.addEventListener('click', () => go(i));
+    strip.appendChild(b);
+  });
+  thumbs.disconnect();
+  for (const b of strip.children) thumbs.observe(b);
+  show('view');
+  go(Math.min(at || 0, s.scenes.length - 1));
+}
+// thumbnails load their picture only when they come into view
+const thumbs = new IntersectionObserver((list) => {
+  for (const en of list) {
+    if (!en.isIntersecting || !cur) continue;
+    const sc = cur.scenes[+en.target.dataset.i];
+    if (sc && sc.img) en.target.style.backgroundImage = 'url("' + urlOf(sc.img) + '")';
+    thumbs.unobserve(en.target);
+  }
+}, { root: $('strip'), rootMargin: '0px 300px' });
+
+let shownAt = -1;
+async function go(i) {
+  if (!cur) return;
+  idx = Math.max(0, Math.min(cur.scenes.length - 1, i));
+  const mine = ++shownAt;
+  const sc = cur.scenes[idx];
+  const p = pictureFor(idx);
+  const url = p ? urlOf(p.file) : '';
+  if ($('pic').dataset.url !== url) { $('pic').dataset.url = url; if (url) $('pic').src = url; else $('pic').removeAttribute('src'); $('blur').style.backgroundImage = url ? 'url("' + url + '")' : 'none'; }
+  $('pic').style.display = url ? '' : 'none';
+  $('nopic').style.display = url ? 'none' : 'flex';
+  $('chip').style.display = p && !p.own ? 'block' : 'none';
+  const text = await textOf(sc);
+  if (mine !== shownAt) return;
+  const box = $('box');
+  rich(box, text || '(no text for this scene)');
+  const c = document.createElement('span');
+  c.id = 'count';
+  c.textContent = (idx + 1) + ' / ' + cur.scenes.length;
+  box.appendChild(c);
+  box.scrollTop = 0;
+  $('prev').disabled = idx === 0;
+  $('next').disabled = idx === cur.scenes.length - 1;
+  $('bar').style.width = ((idx + 1) / cur.scenes.length * 100) + '%';
+  for (const b of $('strip').children) b.classList.toggle('on', +b.dataset.i === idx);
+  const on = $('strip').children[idx];
+  if (on && document.body.classList.contains('strip')) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  prefs['at:' + cur.name] = idx; savePrefs();
+  const nx = cur.scenes[idx + 1]; if (nx && nx.img) { const im = new Image(); im.src = urlOf(nx.img); } // the next picture is ready when you get there
+  if (playing) schedule(text);
+}
+// ▶ Play: the reading time follows the length of the text
+let playing = false, playTimer = null;
+function schedule(text) { clearTimeout(playTimer); playTimer = setTimeout(() => { if (idx < cur.scenes.length - 1) go(idx + 1); else setPlay(false); }, 2500 + String(text).length * 55); }
+function setPlay(on) { playing = on; $('play').textContent = on ? '❚❚ Pause' : '▶ Play'; clearTimeout(playTimer); if (on && cur) textOf(cur.scenes[idx]).then(schedule); }
+
+async function reload(quiet) {
+  if (!rootHandle || !cur) { if (!quiet) pick(); return; }
+  try {
+    const list = await readHandle(rootHandle);
+    const same = list.find((s) => s.name === cur.name);
+    if (!same) return;
+    const before = cur.scenes.length, wasLast = idx === before - 1;
+    const changed = same.scenes.length !== before || same.scenes.some((s, i) => { const o = cur.scenes[i]; return !o || !!s.img !== !!o.img || (s.txt && o.txt && s.txt.lastModified !== o.txt.lastModified) || (s.img && o.img && s.img.lastModified !== o.img.lastModified); });
+    if (!changed) return;
+    stories = list; textCache.clear(); dropUrls(); $('pic').dataset.url = '';
+    openStory(same, wasLast ? same.scenes.length - 1 : idx); // reading the newest scene: follow the story as it is saved
+  } catch (e) { /* the folder is busy: next time */ }
+}
+setInterval(() => { if (rootHandle && cur && $('view').classList.contains('on') && !document.hidden) reload(true); }, 5000);
+
+const setText = (on) => { document.body.classList.toggle('notext', !on); prefs.text = on; savePrefs(); };
+const setStrip = (on) => { document.body.classList.toggle('strip', on); prefs.strip = on; savePrefs(); if (on && cur) go(idx); };
+const setSize = (px) => { prefs.fs = Math.max(13, Math.min(34, px)); document.documentElement.style.setProperty('--fs', prefs.fs + 'px'); savePrefs(); };
+const full = () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); };
+const home = () => { setPlay(false); if (stories.length > 1) { cur = null; show('stories'); } };
+if (prefs.text === false) setText(false);
+if (prefs.strip !== false) document.body.classList.add('strip');
+if (prefs.fs) setSize(prefs.fs);
+
+$('prev').onclick = () => go(idx - 1);
+$('next').onclick = () => go(idx + 1);
+$('back').onclick = home;
+$('play').onclick = () => setPlay(!playing);
+$('tText').onclick = () => setText(document.body.classList.contains('notext'));
+$('tStrip').onclick = () => setStrip(!document.body.classList.contains('strip'));
+$('tSmall').onclick = () => setSize((prefs.fs || 20) - 2);
+$('tBig').onclick = () => setSize((prefs.fs || 20) + 2);
+$('reload').onclick = () => reload(false);
+$('full').onclick = full;
+$('pic').addEventListener('click', () => go(idx + 1));
+addEventListener('keydown', (e) => {
+  if (!$('view').classList.contains('on') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  if (k === 'ArrowRight' || k === ' ' || k === 'Enter' || k === 'PageDown') { e.preventDefault(); go(idx + 1); }
+  else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'Backspace') { e.preventDefault(); go(idx - 1); }
+  else if (k === 'Home') go(0);
+  else if (k === 'End') go(cur.scenes.length - 1);
+  else if (k === 'f' || k === 'F') full();
+  else if (k === 't' || k === 'T') $('tText').click();
+  else if (k === 's' || k === 'S') $('tStrip').click();
+  else if (k === 'p' || k === 'P') $('play').click();
+  else if (k === 'r' || k === 'R') reload(false);
+  else if (k === '+' || k === '=') $('tBig').click();
+  else if (k === '-') $('tSmall').click();
+  else if (k === 'Escape' && !document.fullscreenElement) home();
+});
+// the buttons fade while you only read
+let idle = null;
+const wake = () => { $('view').classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!document.querySelector('#view .top button:hover, .nav:hover')) $('view').classList.add('idle'); }, 3200); };
+for (const ev of ['mousemove', 'keydown', 'click', 'touchstart']) addEventListener(ev, wake, { passive: true });
+let sx = null;
+addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
+addEventListener('touchend', (e) => { if (sx === null || !$('view').classList.contains('on')) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 60) go(idx + (dx < 0 ? 1 : -1)); }, { passive: true });
+</script>
+</body>
+</html>
