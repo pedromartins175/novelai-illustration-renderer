@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.56.0
+// @version      4.57.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -38,6 +38,9 @@
   });
   GM_registerMenuCommand('🗺 Map of the story (click a place to go there)', () => {
     try { openMap(); } catch (e) { alert('Open a story first.'); }
+  });
+  GM_registerMenuCommand('💾 Save the scenes on this computer', () => {
+    try { if (!lb) { const v = liveViewer(); openLightbox(null, v ? v.dataset.current : null, null, v); } openSaveCard(); } catch (e) { alert('Open a story first.'); }
   });
   GM_registerMenuCommand('📱 Picture bar (picture + characters only) on/off', () => {
     try { if (lb && lb.mini) closeMini(); else openMini(); } catch (e) { alert('Open a story with the 🎨 Illustration panel first.'); }
@@ -453,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.56.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.57.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -744,6 +747,8 @@
     .nai-il-lb-map{position:absolute;right:10px;top:10px;z-index:6;font:600 14px sans-serif;padding:8px 16px;border-radius:999px;
       border:1px solid rgba(255,227,110,.75);background:rgba(28,32,58,.92);color:#fff;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.55)}
     .nai-il-lb-map:hover{background:rgba(60,70,120,.96)}
+    .nai-il-savebar{position:fixed;left:12px;bottom:12px;z-index:2147483647;font:600 13px sans-serif;padding:9px 14px;border-radius:10px;
+      border:1px solid rgba(255,227,110,.8);background:rgba(28,32,58,.96);color:#fff;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.55)}
     .nai-il-nopic{margin:18px auto 0;max-width:46em;max-height:62vh;overflow:auto;font:17px/1.6 Georgia,serif;white-space:pre-wrap;overflow-wrap:anywhere;
       text-align:left;color:#f1f1f1;cursor:text}
     .nai-il-mapbtn{position:fixed;z-index:2147483000;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
@@ -3640,6 +3645,230 @@
   }
   const scenesSlot = (k) => 'scenes:' + k;
   const scenesCache = { k: null, list: null, at: 0 }; // in memory, like the history
+  // ---------------------------------------------------------------
+  // 💾 Save on this computer: every scene of the story is also written into a folder you choose – its picture as
+  // 001.png and its text as 001.txt, in a subfolder per story. It happens by itself as the story goes on.
+  // (Chrome / Edge: the browser lets a page write into a folder you picked. Other browsers: a zip to download.)
+  // ---------------------------------------------------------------
+  const saveOn = () => GM_getValue('saveOn', false) === true;
+  const canPickFolder = () => typeof window.showDirectoryPicker === 'function';
+  const saveDb = () => new Promise((resolve, reject) => {
+    const req = indexedDB.open('story-illustrator-files', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const saveDbDo = (mode, fn) => saveDb().then((db) => new Promise((res, rej) => {
+    const tx = db.transaction('kv', mode);
+    const r = fn(tx.objectStore('kv'));
+    tx.oncomplete = () => { res(r && r.result); db.close(); };
+    tx.onerror = () => { rej(tx.error); db.close(); };
+  }));
+  const save = { root: null, loaded: false, ok: false, busy: false, again: false, timer: null, note: '', banner: null, last: 0, err: '' };
+  async function saveRoot() { // the chosen folder, or null (none chosen, or the browser wants your OK again)
+    if (!save.loaded) { save.loaded = true; try { save.root = (await saveDbDo('readonly', (s) => s.get('root'))) || null; } catch (e) { save.root = null; } }
+    if (!save.root) { save.ok = false; return null; }
+    try { save.ok = !save.root.queryPermission || (await save.root.queryPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { save.ok = false; }
+    return save.ok ? save.root : null;
+  }
+  const cleanName = (t) => String(t || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 60);
+  // The subfolder of a story: its title when the page shows one, else "Story" and a number. Kept, so it never changes by itself.
+  function saveFolderName(k, wanted) {
+    const names = GM_getValue('saveNames', {}) || {};
+    if (wanted === undefined && names[k]) return names[k];
+    let base = cleanName(wanted !== undefined ? wanted : String(document.title || '').replace(/\s*[-–|·]\s*NovelAI.*$/i, '').replace(/^NovelAI$/i, ''));
+    if (!base) base = 'Story';
+    const taken = new Set(Object.keys(names).filter((x) => x !== k).map((x) => String(names[x]).toLowerCase()));
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = base + ' ' + n;
+    names[k] = name;
+    GM_setValue('saveNames', names);
+    return name;
+  }
+  const sceneImg = (sc) => { const imgs = sc.imgs || []; return imgs.length ? imgs[Math.min(sc.pick || 0, imgs.length - 1)] : ''; };
+  const sceneSig = (sc) => sceneImg(sc) + '|' + String(sc.t || '').length + '|' + crc32(new TextEncoder().encode(String(sc.t || ''))).toString(36);
+  const pad3 = (n) => String(n).padStart(3, '0');
+  // Writes what is new or changed. Each scene keeps its number; a scene taken back (undo, retry) gives its number to the next one.
+  async function saveSync(force) {
+    if (!saveOn()) return 0;
+    if (save.busy) { save.again = true; return 0; }
+    save.busy = true;
+    let wrote = 0;
+    try {
+      const root = await saveRoot();
+      saveBanner();
+      const k = storyKey();
+      if (!root || !k) return 0;
+      const list = getScenes(k);
+      const slot = 'saveState:' + k;
+      const st = GM_getValue(slot, null) || { ids: {} };
+      if (force) for (const id of Object.keys(st.ids)) { st.ids[id].sig = ''; st.ids[id].img = ''; }
+      const here = new Set(list.map((s) => s.id));
+      let top = 0;
+      for (const s of list) if (st.ids[s.id]) top = Math.max(top, st.ids[s.id].n);
+      let dir = null;
+      const folder = async () => dir || (dir = await root.getDirectoryHandle(saveFolderName(k), { create: true }));
+      // scenes that left the end of the story (undo / retry): their files go, their numbers are free again
+      // (never more than three at a time, and never when the list is empty: a hiccup must not empty your folder)
+      const gone = Object.keys(st.ids).filter((id) => !here.has(id));
+      const cut = gone.filter((id) => st.ids[id].n > top);
+      if (list.length && cut.length <= 3) {
+        for (const id of cut) {
+          const n = pad3(st.ids[id].n);
+          for (const f of [n + '.png', n + '.txt']) { try { await (await folder()).removeEntry(f); } catch (e) { /* was not there */ } }
+        }
+      }
+      if (list.length) for (const id of gone) delete st.ids[id]; // older scenes that left the list keep their files
+      for (const s of list) {
+        const sig = sceneSig(s);
+        let rec = st.ids[s.id];
+        if (rec && rec.sig === sig) continue;
+        if (!rec) rec = st.ids[s.id] = { n: ++top, sig: '' };
+        const n = pad3(rec.n);
+        const d = await folder();
+        await fsWrite(d, n + '.txt', String(s.t || ''));
+        const img = sceneImg(s);
+        if (img && img !== rec.img) { const blob = await dbGet(img); if (blob) { await fsWrite(d, n + '.png', blob); rec.img = img; } }
+        rec.sig = sig;
+        wrote++;
+        GM_setValue(slot, st);
+      }
+      GM_setValue(slot, st);
+      save.err = '';
+      if (wrote) save.last = Date.now();
+    } catch (e) {
+      save.err = String((e && e.message) || e);
+      if (e && /NotAllowed|Security|NotFound/.test(String(e.name))) { save.ok = false; saveBanner(); } // the folder is gone or needs your OK again
+    } finally {
+      save.busy = false;
+      if (save.again) { save.again = false; saveSoon(); }
+    }
+    return wrote;
+  }
+  function saveSoon() {
+    if (!saveOn()) return;
+    clearTimeout(save.timer);
+    save.timer = setTimeout(() => { saveSync(false); }, 1500);
+  }
+  // After a reload the browser may want your OK again before the page writes into the folder: a small bar asks for one click.
+  function saveBanner() {
+    const need = saveOn() && save.loaded && !save.ok;
+    if (!need) { if (save.banner) { save.banner.remove(); save.banner = null; } return; }
+    if (save.banner && save.banner.isConnected) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'nai-il-savebar';
+    b.textContent = save.root ? '💾 Click to keep saving the scenes into "' + save.root.name + '"' : '💾 Scenes are not being saved – click to choose the folder again';
+    b.title = 'The browser asks for your OK again after the page was reloaded. In its question, "Allow on every visit" stops it asking.';
+    for (const ev of ['keydown', 'keyup', 'keypress']) b.addEventListener(ev, (e) => e.stopPropagation());
+    b.addEventListener('click', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try {
+        if (save.root && save.root.requestPermission) { if ((await save.root.requestPermission({ mode: 'readwrite' })) !== 'granted') return; }
+        else if (!(await savePickFolder())) return;
+        save.ok = true;
+        saveBanner();
+        saveSync(false);
+      } catch (err) { /* closed without an answer: the bar stays */ }
+    });
+    document.body.appendChild(b);
+    save.banner = b;
+  }
+  async function savePickFolder() {
+    const root = await window.showDirectoryPicker({ mode: 'readwrite', id: 'story-scenes' });
+    save.root = root; save.loaded = true; save.ok = true;
+    await saveDbDo('readwrite', (s) => s.put(root, 'root'));
+    return root;
+  }
+  async function saveZip() {
+    const list = getScenes();
+    const files = [];
+    for (let i = 0; i < list.length; i++) {
+      const n = pad3(i + 1);
+      files.push({ path: n + '.txt', text: String(list[i].t || '') });
+      const img = sceneImg(list[i]);
+      const blob = img ? await dbGet(img) : null;
+      if (blob) files.push({ path: n + '.png', blob });
+    }
+    return makeZip(files);
+  }
+  function openSaveCard() {
+    if (!lb) return;
+    const d = lb.doc;
+    const k = storyKey();
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    h.textContent = '💾 Save the scenes on this computer';
+    const hint = d.createElement('div');
+    hint.className = 'nai-il-cedit-hint';
+    hint.textContent = 'Every scene is written into a folder of yours as it is made: the picture as 001.png and the text as 001.txt, numbered in story order, ' +
+      'in a subfolder for each story. An edited text or a redrawn picture replaces its file.';
+    const state = d.createElement('div');
+    state.className = 'nai-il-cedit-hint';
+    state.style.fontWeight = '600';
+    const lab = d.createElement('label');
+    lab.textContent = 'Subfolder for this story';
+    const fName = d.createElement('input');
+    fName.type = 'text';
+    fName.value = k ? saveFolderName(k) : '';
+    fName.disabled = !k;
+    const msg = d.createElement('div');
+    msg.className = 'nai-il-cedit-hint';
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    const mk = (text, cls, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; if (cls) b.className = cls; b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); row.appendChild(b); return b; };
+    const total = () => getScenes().length;
+    const show = async () => {
+      await saveRoot();
+      if (!lb || !card.isConnected) return;
+      state.textContent = !saveOn() ? 'Off – the scenes are only kept inside this browser.'
+        : !save.root ? 'On, but no folder is chosen yet.'
+          : !save.ok ? 'On – waiting for your OK: the browser asks again after a reload. Press "Choose folder" or the 💾 bar at the bottom of the page.'
+            : 'On – saving into "' + save.root.name + (k ? '/' + saveFolderName(k) : '') + '".' + (save.err ? ' Last problem: ' + save.err : '');
+      bOff.style.display = saveOn() ? '' : 'none';
+      bAll.disabled = !saveOn() || !save.ok || !total();
+    };
+    const rename = () => { const want = cleanName(fName.value); if (k && want && want !== saveFolderName(k)) { fName.value = saveFolderName(k, want); GM_deleteValue('saveState:' + k); return true; } return false; };
+    const bPick = mk('📁 Choose folder…', 'primary', async () => {
+      try {
+        rename();
+        const root = await savePickFolder();
+        GM_setValue('saveOn', true);
+        saveBanner();
+        msg.textContent = 'Saving ' + total() + ' scene' + (total() === 1 ? '' : 's') + ' into "' + root.name + '"…';
+        const n = await saveSync(true);
+        msg.textContent = save.err ? '⚠️ ' + save.err : '✅ ' + n + ' scene' + (n === 1 ? '' : 's') + ' saved. New scenes are saved by themselves from now on.';
+      } catch (e) { if (!e || e.name !== 'AbortError') msg.textContent = '⚠️ ' + ((e && e.message) || e); }
+      show();
+    });
+    if (!canPickFolder()) { bPick.disabled = true; bPick.title = 'Needs Chrome or Edge on a computer'; }
+    const bAll = mk('💾 Save all scenes again', '', async () => {
+      const moved = rename();
+      msg.textContent = 'Saving…';
+      const n = await saveSync(true);
+      msg.textContent = save.err ? '⚠️ ' + save.err : '✅ ' + n + ' scene' + (n === 1 ? '' : 's') + ' saved' + (moved ? ' into the new subfolder (the old one stays where it was).' : '.');
+      show();
+    });
+    const bOff = mk('Switch off', '', () => { GM_setValue('saveOn', false); saveBanner(); msg.textContent = 'Switched off. The files already saved stay in your folder.'; show(); });
+    mk('⬇ Download all as a zip', '', async () => {
+      if (!total()) { msg.textContent = 'This story has no scenes yet.'; return; }
+      msg.textContent = 'Packing ' + total() + ' scenes…';
+      const zip = await saveZip();
+      const a = d.createElement('a');
+      a.href = URL.createObjectURL(zip);
+      a.download = (cleanName(fName.value) || 'story').replace(/ /g, '-') + '-scenes.zip';
+      d.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      msg.textContent = '✅ The zip is in your downloads: ' + total() + ' scenes, pictures and texts.';
+    });
+    mk('Close', '', () => closeCastEditor());
+    if (!canPickFolder()) msg.textContent = 'This browser cannot write into a folder by itself (that needs Chrome or Edge on a computer). "Download all as a zip" works everywhere.';
+    card.append(h, hint, state, lab, fName, msg, row);
+    showCard(card, { save: true });
+    show();
+  }
+
   function getScenes(k) {
     k = k === undefined ? storyKey() : k;
     if (!k) return [];
@@ -3659,6 +3888,7 @@
     const keys = Object.keys(idx).sort((a, b) => idx[b] - idx[a]);
     for (const old of keys.slice(40)) { GM_deleteValue(scenesSlot(old)); delete idx[old]; } // keep the 40 latest stories
     GM_setValue('sceneStories', idx);
+    if (k === storyKey()) saveSoon(); // 💾 also into the folder on this computer, when that is switched on
   }
   function updateScene(id, patch) {
     const list = getScenes();
@@ -4464,6 +4694,7 @@
       closeCastEditor();
       goScene(Math.min(lb.sceneIdx, getScenes().length - 1));
     }, lb.sceneIdx === null);
+    mk(saveOn() ? '💾 Saving on this computer: on' : '💾 Save on this computer', '', () => openSaveCard());
     mk('🎬 Storybook', '', () => openStorybook(), !list.length);
     mk('🎮 Export to RPG Maker', '', () => openRpgExport(), !list.length);
     mk('⏮ Replay from the start', '', () => { closeCastEditor(); goScene(0); }, !list.length);
@@ -8360,4 +8591,5 @@
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
   scan();
   startGenWatcher();
+  setTimeout(() => { if (saveOn()) saveSync(false); }, 4000); // 💾 catch up on what was not saved yet (or ask for the folder's OK again)
 })();
