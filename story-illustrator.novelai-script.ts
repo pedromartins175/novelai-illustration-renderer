@@ -917,6 +917,11 @@ async function applyCastEdit() {
       await showMapAnswer(id, { people, more });
       return;
     }
+    // 🗺 ✨ The first map of a story: the AI reads the Lorebook and the story and lays it out
+    if (req.mapstart) {
+      await mapFromStory(req.mapstart);
+      return;
+    }
     // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
     if (req.mapgen) {
       await mapFromDescription(req.mapgen);
@@ -1024,6 +1029,8 @@ async function applyCastEdit() {
     await refreshReviewWindow();
   } catch (e: any) {
     await status('Character edit failed: ' + (e && e.message ? e.message : String(e)));
+  } finally {
+    await saveSceneState();
   }
 }
 
@@ -2104,7 +2111,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.24.0';
+const SCRIPT_VERSION = '3.25.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2876,6 +2883,93 @@ async function mapFromDescription(raw: any) {
   }
 }
 
+// 🗺 ✨ The first map of a story. No description is typed: the AI reads the places and the world of the Lorebook and
+// the story itself, decides whether the setting is a region (several towns and landmarks) or one place (a town and
+// its buildings), picks the look, lays out the places and says where the story begins.
+async function mapFromStory(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  const lines = (v: any, n: number) => (Array.isArray(v) ? v.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, n) : []);
+  const looksP = lines(raw.looksPlace, 24), looksR = lines(raw.looksRegion, 12), kindsP = lines(raw.kindsPlace, 20), kindsR = lines(raw.kindsRegion, 20);
+  const keys = (list: string[]) => list.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  await status('🗺 Reading the Lorebook and the story to lay out the map…');
+  try {
+    let places: LoreAny[] = [], world: LoreAny[] = [], people: string[] = [];
+    try { const all = await readLorebook(); places = all.filter((e) => e.kind === 'location'); world = all.filter((e) => e.kind === 'world'); people = all.filter((e) => e.kind === 'character').map((e) => e.name); }
+    catch (_) { /* no lorebook */ }
+    const full = (await storyLines()).join('\n');
+    const opening = full.slice(0, 1400), latest = full.length > 2600 ? full.slice(-800) : '';
+    const worldNote = String((await presetGetValue('il-world', '')) || '').trim();
+    if (!places.length && !world.length && full.trim().length < 80) {
+      await showMapAnswer(id, { err: 'there is no Lorebook place and hardly any story text to read yet' });
+      await status('🗺 Nothing to build the map from yet: no Lorebook places and no story text.');
+      return;
+    }
+    let worldText = world.map((w) => w.name + ': ' + loreBody(w)).join(' ').slice(0, 700);
+    if (worldNote) worldText = (worldText + ' ' + worldNote).trim().slice(0, 900);
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You lay out a place for the top-view map of a role-playing game (a region, a town or the rooms of a building). You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (worldText ? 'The world (from the lorebook):\n' + worldText + '\n\n' : '') +
+          (places.length ? 'Places of the lorebook:\n' + places.slice(0, 14).map((pl) => '- ' + pl.name + ': ' + loreBody(pl).slice(0, 180)).join('\n') + '\n\n' : '') +
+          (people.length ? 'Characters of the lorebook (a home or workplace of one of them can be a place): ' + people.slice(0, 14).join(', ') + '\n\n' : '') +
+          'How the story begins:\n"""\n' + opening + '\n"""\n\n' +
+          (latest ? 'Where the story is now:\n"""\n' + latest + '\n"""\n\n' : '') +
+          'Make the STARTING MAP of this story.\n' +
+          '1. Decide what the map shows: "region" when the places above are towns, cities and landmarks spread over a land; ' +
+          '"place" when they are the buildings and spots of ONE town, village, camp or city district.\n' +
+          '2. Read what kind of world this is (culture, era, landscape) and pick the look that fits it.\n' +
+          '3. List the places: every lorebook place first, with its EXACT name, then the places the story text names, then a few fitting ones if there are fewer than 5. At most 10.\n\n' +
+          'Answer in EXACTLY this format, nothing else:\n' +
+          'Level: <region or place>\n' +
+          'Look: <ONE word before the = sign. For a place: ' + looksP.join('; ') + '. For a region: ' + looksR.join('; ') + '>\n' +
+          'Name: <the name of this town or region, max 4 words>\n' +
+          'About: <one sentence describing it, max 25 words>\n' +
+          'Start: <the name of the place from your list where the story is right now>\n' +
+          'Place: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 10 words>\n(one Place line per place)\n\n' +
+          'kind: ONE word before the = sign. For a place: ' + kindsP.join('; ') + '. For a region: ' + kindsR.join('; ') + '.\n' +
+          'column: 1 = far west, 3 = middle, 5 = far east. row: 1 = north, 4 = south. Follow what the texts say about where things are; spread the rest out. ' +
+          'Never two places in the same column and row.\nsize: L for the biggest one or two, S for small ones, M otherwise.' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 560 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const one = (label: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + label + '\\**\\s*:\\s*\\**\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*/g, '').trim().replace(/^["']|["'.]$/g, '') : ''; };
+    const level = /^region/i.test(one('level')) ? 'region' : 'town';
+    const lookKeys = keys(level === 'region' ? looksR : looksP), kindKeys = keys(level === 'region' ? kindsR : kindsP);
+    const lookWord = (one('look').match(/[a-z_0-9]+/i) || [''])[0].toLowerCase();
+    const out: any[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*[-*]?\s*\**place\**\s*:\s*(.+)$/i.exec(line);
+      if (!m) continue;
+      const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
+      const name = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
+      if (!name || out.some((p) => p[0].toLowerCase() === name.toLowerCase())) continue;
+      const kind = kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
+      const col = Math.max(1, Math.min(5, Math.round(Number((/\d/.exec(c[2] || '') || ['3'])[0])) || 3));
+      const row = Math.max(1, Math.min(4, Math.round(Number((/\d/.exec(c[3] || '') || ['2'])[0])) || 2));
+      const size = /^l/i.test(c[4] || '') ? 'L' : /^s/i.test(c[4] || '') ? 'S' : 'M';
+      out.push([name, kind, col, row, size, (c[5] || '').replace(/\.$/, '').slice(0, 70)]);
+      if (out.length >= 10) break;
+    }
+    if (!out.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🗺 The AI\'s answer for the map could not be read.'); return; }
+    const loreNames = places.map((pl) => pl.name.trim().toLowerCase());
+    const start = one('start').toLowerCase();
+    const startHit = out.find((p) => p[0].toLowerCase() === start) || out.find((p) => start && (p[0].toLowerCase().includes(start) || start.includes(p[0].toLowerCase())));
+    await showMapAnswer(id, { level, look: lookKeys.includes(lookWord) ? lookWord : '', name: one('name').slice(0, 40), about: one('about').slice(0, 200),
+      start: startHit ? startHit[0] : '', places: out, known: out.map((p) => p[0]).filter((n) => loreNames.includes(n.toLowerCase())) });
+    await status('🗺 Map laid out from the Lorebook and the story: ' + out.map((p) => p[0]).join(', ') + '.');
+  } catch (e: any) {
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+    await status('🗺 The map could not be laid out: ' + msg);
+  }
+}
+
 // ---------------------------------------------------------------
 // 🗺 → 📚 A place added on the map, with a short description, becomes a Lorebook entry.
 // The request is handed to the Lorebook Builder script, which writes the entry with its own AI allowance.
@@ -3279,7 +3373,59 @@ async function runBusy(fn: () => Promise<void>) {
     await reportError(e && e.message ? e.message : String(e));
   } finally {
     busy = false;
+    await saveSceneState();
   }
+}
+
+// ---------------------------------------------------------------
+// 📖 Every story keeps its own scene. The fields of the panel (location, who is in it, outfits, the last picture…)
+// are bound to account storage, which all stories share – so the scene is saved with the story after every step
+// and put back when that story is opened. A story that has none yet starts empty instead of showing another story's.
+// ---------------------------------------------------------------
+const SCENE_KEYS = ['il-location', 'il-scene', 'il-slotCount', 'il-autoLockRun', 'il-skipRun', 'il-framingLog', 'il-shot', 'il-composition', 'il-camera',
+  'il-lastPrompt', 'il-lastPositions', 'il-outfitRules', 'il-turnHint'];
+const SCENE_EMPTY: { [k: string]: any } = { 'il-slotCount': 0, 'il-autoLockRun': 0, 'il-skipRun': 0, 'il-framingLog': [], 'il-outfitRules': {} };
+const SLOT_FIELDS = ['name', 'prompt', 'outfit', 'action', 'interaction', 'target', 'extra', 'append', 'uc', 'auto', 'doing', 'pos', 'inshot', 'onote', 'olock', 'orFor'];
+const SLOT_EMPTY: { [k: string]: any } = { append: true, auto: false, inshot: true, olock: false };
+let sceneStateReady = false; // nothing is saved before this story's own scene was loaded
+async function saveSceneState() {
+  if (!sceneStateReady) return;
+  try {
+    const snap: any = { v: 1, at: Date.now(), k: {}, s: [], line: currentLine && currentLine !== VIEWER_LINE ? currentLine : '' };
+    for (const key of SCENE_KEYS) snap.k[key] = await api.v1.storage.getOrDefault(key, key in SCENE_EMPTY ? SCENE_EMPTY[key] : '');
+    const n = await slotCount();
+    for (let i = 0; i < n; i++) {
+      const one: any = {};
+      for (const f of SLOT_FIELDS) { const v = await api.v1.storage.getOrDefault(sk(i, f), null); if (v !== null && v !== '') one[f] = v; }
+      snap.s.push(one);
+    }
+    await presetSetValue('il-sceneState', snap);
+  } catch (e) { logError('saving the scene with the story', e); }
+}
+async function loadSceneState() {
+  try {
+    const snap: any = await presetGetValue('il-sceneState', null);
+    // the first start after this was added: what the panel shows belongs to the story that is open
+    if ((await api.v1.storage.getOrDefault('il-perStory', false)) !== true) {
+      await api.v1.storage.set('il-perStory', true);
+      if (!snap) { sceneStateReady = true; await saveSceneState(); return; }
+    }
+    const has = !!(snap && snap.k);
+    for (const key of SCENE_KEYS) {
+      const empty = key in SCENE_EMPTY ? SCENE_EMPTY[key] : '';
+      const v = has && snap.k[key] !== undefined && snap.k[key] !== null ? snap.k[key] : empty;
+      await api.v1.storage.set(key, v);
+    }
+    const slots: any[] = has && Array.isArray(snap.s) ? snap.s : [];
+    for (let i = 0; i < MAX_SLOTS; i++) {
+      for (const f of SLOT_FIELDS) {
+        const v = slots[i] && slots[i][f] !== undefined ? slots[i][f] : (f in SLOT_EMPTY ? SLOT_EMPTY[f] : '');
+        await api.v1.storage.set(sk(i, f), v);
+      }
+    }
+    currentLine = has && snap.line ? String(snap.line) : '';
+  } catch (e) { logError('loading this story\'s scene', e); }
+  sceneStateReady = true;
 }
 
 let lastStoryText = ''; // passage the current prompt was made from (shown as visual-novel text)
@@ -4311,6 +4457,7 @@ async function rebuildPanel() {
     await api.v1.ui.register([{ type: 'sidebarPanel', id: 'il-sidebar', name: 'Illustrator', content: buildPanelContent() } as any]);
     api.v1.log('[Illustrator] sidebar panel registered');
     await loadGuidelines();
+    await loadSceneState(); // 📖 this story's own scene (or an empty one)
     try { await renderPanel(); api.v1.log('[Illustrator] bottom panel registered'); } catch (e) { logError('bottom panel', e); }
     await refreshAllDropdowns();
     await refreshCast();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.53.0
+// @version      4.54.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -303,7 +303,30 @@
     return historyCache.slice();
   };
   // The newest picture of the story's current moment (redrawn older 📚 scenes don't count).
-  const latestEntry = (h) => { for (let i = h.length - 1; i >= 0; i--) if (!(h[i].data && h[i].data.redraw)) return h[i]; return null; };
+  // 📖 Each story has its own pictures: a picture carries the story it was made for, and only those count as "the latest".
+  // (Pictures from before this was added are given to the story that is open the first time.)
+  let histStamped = false;
+  function stampHistory() {
+    if (histStamped) return;
+    const k = storyKey();
+    if (!k) return;
+    histStamped = true;
+    if (GM_getValue('histPerStory', false)) return;
+    GM_setValue('histPerStory', true);
+    const h = getHistory();
+    let dirty = false;
+    for (const e of h) if (e && e.k === undefined) { e.k = k; dirty = true; }
+    if (dirty) setHistory(h);
+  }
+  const latestEntry = (h) => {
+    stampHistory();
+    const k = storyKey();
+    for (let i = h.length - 1; i >= 0; i--) { const e = h[i]; if (e.data && e.data.redraw) continue; if (k && e.k && e.k !== k) continue; return e; }
+    return null;
+  };
+  // the text of the latest generation, likewise
+  const vnGenGet = () => { const g = GM_getValue('vnGen', null); const k = storyKey(); return g && g.k && k && g.k !== k ? null : g; };
+  const vnGenSet = (g) => GM_setValue('vnGen', g ? { ...g, k: storyKey() || '' } : g);
   function setHistory(h) {
     while (h.length > HISTORY_LIMIT) dbDel(h.shift().id).catch(() => {});
     GM_setValue('history', h);
@@ -312,7 +335,7 @@
   }
   function addToHistory(id, data) {
     const h = getHistory().filter((e) => e.id !== id);
-    h.push({ id, data, t: Date.now() });
+    h.push({ id, data, t: Date.now(), k: storyKey() || '' });
     setHistory(h);
   }
 
@@ -764,7 +787,8 @@
     .look-picture .nai-il-map-tile{background:rgba(12,14,24,.3);border:2px solid rgba(255,255,255,.75);box-shadow:0 2px 8px rgba(0,0,0,.5);justify-content:flex-end;overflow:visible;padding:0}
     .look-picture .nai-il-map-tile .ic{display:none}
     .nai-il-map-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px 40px;
-      text-shadow:0 1px 3px rgba(0,0,0,.85);color:#fff;font-size:14px;line-height:1.5;pointer-events:none}
+      text-shadow:0 1px 3px rgba(0,0,0,.85);color:#fff;font-size:14px;line-height:1.5;pointer-events:none;flex-direction:column}
+    .nai-il-map-empty .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px;pointer-events:auto}
     .nai-il-map-tile{position:absolute;aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
       padding:4px;box-sizing:border-box;border-radius:8px;cursor:pointer;text-align:center;color:#fff;overflow:hidden;
       border:2px solid rgba(0,0,0,.45);box-shadow:inset 0 0 0 3px rgba(255,255,255,.16),0 4px 10px rgba(0,0,0,.45);
@@ -1268,7 +1292,7 @@
     if (fresh) {
       if (genCont && genBaseMark && updateLastScene(fresh)) { /* the second half of the same scene */ }
       else { pruneScenes(); if (!lost || !genBaseMark || textSince(genBaseMark) === null) genBaseMark = genMark; addScene(fresh); }
-      GM_setValue('vnGen', { t: fresh, at: Date.now() });
+      vnGenSet({ t: fresh, at: Date.now() });
       lastCommit = { text: fresh, at: Date.now(), final: false };
     } else {
       // ✏️ an edit, an undo or a retry without new text at the end: the newest scene says what the story says now
@@ -1277,17 +1301,17 @@
       const mine = genBaseMark ? textSince(genBaseMark) : null;
       if (mine && last && !inStory(last.t, squash(now))) {
         updateLastScene(mine);
-        GM_setValue('vnGen', { t: mine, at: Date.now() });
+        vnGenSet({ t: mine, at: Date.now() });
         lastCommit = { text: mine, at: Date.now(), final: true };
       } else if (mine && last && squash(mine) !== squash(last.t) && squash(mine).length < squash(last.t).length * 3 + 200) {
         updateLastScene(mine); // a small change inside it
-        GM_setValue('vnGen', { t: mine, at: Date.now() });
+        vnGenSet({ t: mine, at: Date.now() });
       } else {
         pruneScenes(); // an undo took the scene away: show the one before
         const left = getScenes();
         const prev = left[left.length - 1];
-        const gen = GM_getValue('vnGen', null);
-        if (left.length < list.length && prev && gen && squash(gen.t) !== squash(prev.t)) GM_setValue('vnGen', { t: prev.t, at: Date.now() });
+        const gen = vnGenGet();
+        if (left.length < list.length && prev && gen && squash(gen.t) !== squash(prev.t)) vnGenSet({ t: prev.t, at: Date.now() });
       }
     }
     genMark = makeMark();
@@ -1337,7 +1361,7 @@
     const newest = latestEntry(h);
     if (entry && newest && entry.id !== newest.id) return own; // older picture: its own text
     if (liveText) return liveText;
-    const gen = GM_getValue('vnGen', null);
+    const gen = vnGenGet();
     return gen && gen.t && (!entry || gen.at > entry.t) ? gen.t : own;
   }
   // Is the text shown with this picture still being written?
@@ -1348,7 +1372,7 @@
     const newest = latestEntry(getHistory());
     if (newest && entry.id !== newest.id) return false;
     if (liveText) return true;
-    const gen = GM_getValue('vnGen', null);
+    const gen = vnGenGet();
     return !!(gen && gen.t && gen.at > entry.t && squash(gen.t) !== squash((entry.data && entry.data.t) || ''));
   }
   function watchForNewStory() { /* the generation watcher picks the new text up by itself */ }
@@ -3439,7 +3463,7 @@
   // Called from renderLightbox when layered mode is on. Returns true when it drew the scene.
   function renderVnLightbox(vn) {
     const v = lb.viewer;
-    const gen = GM_getValue('vnGen', null);
+    const gen = vnGenGet();
     const edited = lb.vnEdit && lb.vnEdit.id === vn.id && (!gen || gen.at <= lb.vnEdit.at) ? lb.vnEdit.text : null;
     const latest = gen && gen.t && squashLine(vn.t || '') !== squashLine(gen.t) ? gen.t : null;
     const override = edited || latest; // the newest generation, even before the script has tagged it
@@ -3716,7 +3740,7 @@
     if (!list.length) return;
     if (lb.sceneIdx === null) {
       if (dir > 0) return;
-      const gen = GM_getValue('vnGen', null);
+      const gen = vnGenGet();
       const liveIsLast = gen && squash(gen.t) === squash(list[list.length - 1].t);
       goScene(Math.max(0, list.length - (liveIsLast ? 2 : 1)));
       return;
@@ -3845,13 +3869,13 @@
       const old = sc.t;
       if (!editStoryText(lb.viewer, imgId, old, newText)) return false;
       updateScene(sc.id, { t: newText });
-      const gen = GM_getValue('vnGen', null);
+      const gen = vnGenGet();
       const wasGen = gen && squash(gen.t) === squash(old);
-      if (wasGen) GM_setValue('vnGen', { ...gen, t: newText });
+      if (wasGen) vnGenSet({ ...gen, t: newText });
       setTimeout(() => {
         if (squash(storyText()).includes(squash(newText).slice(-2000))) return;
         updateScene(sc.id, { t: old }); // the story did not take the edit
-        if (wasGen) GM_setValue('vnGen', gen);
+        if (wasGen) vnGenSet(gen);
         if (lb) { lb.sig = null; renderLightbox(); }
       }, 2600);
       renderLightbox();
@@ -4548,7 +4572,21 @@
     px(L.hero ? 'rgba(61,123,255,.95)' : 'rgba(0,0,0,.38)', 3, 18, 10, 2); // the ground under the feet: blue is you
     g.globalCompositeOperation = 'source-over';
   }
-  const mapLooksKnown = () => { const v = GM_getValue('mapLoreLooks', null); return v && typeof v === 'object' ? v : {}; };
+  // what was last read from the Lorebook (names and looks of its characters) – kept per story
+  function loreMem() {
+    const all = GM_getValue('mapLore', null);
+    const m = all && typeof all === 'object' ? all[storyKey() || ''] : null;
+    return { names: m && Array.isArray(m.names) ? m.names : [], looks: m && m.looks && typeof m.looks === 'object' ? m.looks : {} };
+  }
+  function loreMemSet(names, looks) {
+    let all = GM_getValue('mapLore', null);
+    if (!all || typeof all !== 'object') all = {};
+    all[storyKey() || ''] = { names, looks, at: Date.now() };
+    const keys = Object.keys(all);
+    if (keys.length > 30) for (const dead of keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).slice(0, keys.length - 30)) delete all[dead];
+    GM_setValue('mapLore', all);
+  }
+  const mapLooksKnown = () => loreMem().looks;
   // What is known about how a named character looks: the Lorebook (read by 📚 Cast), else the appearance tags of the current scene.
   function mapHintFor(name) {
     const key = String(name || '').trim().toLowerCase();
@@ -4609,8 +4647,8 @@
     const add = (n) => { const w = String(n || '').trim().toLowerCase().split(/\s+/)[0]; if (w) taken.add(w); };
     const cd = readCastData() || (lb && lb.castData) || null;
     if (cd) { add(cd.hero); for (const c of cd.c || []) add(c && c.n); }
-    for (const rec of mapStore().list) for (const q of rec.people || []) add(q.n);
-    for (const n of GM_getValue('mapLoreNames', [])) add(n); // the Lorebook's characters, as last seen
+    { const st = mapStore(); for (const rec of mapMine(st)) for (const q of rec.people || []) add(q.n); }
+    for (const n of loreMem().names) add(n); // the Lorebook's characters, as last seen
     return taken;
   }
   // A random person nobody else is called like.
@@ -4633,12 +4671,11 @@
   MAP_ICONS.unshift([/bed|sleep|dorm/i, '🛏'], [/kitchen|pantry/i, '🍳'], [/bath|toilet|wash/i, '🛁'], [/stairs|upstairs|ladder/i, '🪜'], [/throne/i, '👑'], [/cell|prison|jail/i, '⛓'],
     [/living|lounge|sitting/i, '🛋'], [/study|library|office/i, '📚'], [/storage|cellar|attic|vault/i, '📦'], [/village|town\b|city|capital/i, '🏘']);
   const mapIconFor = (name) => (MAP_ICONS.find(([re]) => re.test(name)) || [null, '📍'])[1];
-  // Maps are kept in one list, each with a name. A story remembers which map it uses; a story that has none yet
-  // (or that the page identifies differently after a reload) gets the map used last, so a map never "disappears".
-  // Another map can be picked, or a new one started, in the map's own menu.
+  // Maps are kept in one list, each with a name and the story it belongs to. A story sees its own maps only and
+  // remembers which of them it is on; a story without a map starts with an empty one (and can copy another story's).
   function mapStore() {
     let st = GM_getValue('maps', null);
-    if (st && Array.isArray(st.list)) return st;
+    if (st && Array.isArray(st.list)) { if (!st.perStory) mapOwners(st); return st; }
     st = { list: [], link: {}, last: '' };
     // maps saved by 4.32–4.34 were kept one per story key – collect them
     try {
@@ -4656,11 +4693,49 @@
     GM_setValue('maps', st);
     return st;
   }
-  function mapRec(st) {
+  // 📖 Every map belongs to the story it was made in; a story sees only its own maps (another story's can be copied in).
+  // The maps made before this was added go, once, to the story that last used them.
+  function mapOwners(st) {
     const k = storyKey();
-    let rec = (k && st.list.find((x) => x.id === st.link[k])) || null;
-    if (!rec) rec = st.list.find((x) => x.id === st.last) || st.list[0] || null;
-    return rec;
+    if (!k) return; // no story open yet – sorted out as soon as one is
+    const rootOf = (rec) => { let r = rec; for (let n = 0; r && r.parent && n < 8; n++) { const up = st.list.find((x) => x.id === r.parent); if (!up) break; r = up; } return r; };
+    const owner = {};
+    for (const sk of Object.keys(st.link || {})) {
+      const rec = st.list.find((x) => x.id === st.link[sk]);
+      if (!rec) continue;
+      const root = rootOf(rec).id;
+      if (!owner[root] || sk === k) owner[root] = sk; // used by several stories: the one that is open keeps it
+    }
+    for (const rec of st.list) if (rec.story === undefined) rec.story = owner[rootOf(rec).id] || '';
+    st.perStory = 1;
+    GM_setValue('maps', st);
+  }
+  const mapMine = (st) => { const k = storyKey() || ''; return st.list.filter((x) => (x.story || '') === k); };
+  // the top maps of other stories (with what is inside them), to copy from
+  const mapOthers = (st) => { const k = storyKey() || ''; return st.list.filter((x) => (x.story || '') !== k && !(x.parent && st.list.some((y) => y.id === x.parent)) && ((x.tiles || []).length || st.list.some((y) => y.parent === x.id))); };
+  function mapCopyTree(st, rootId) {
+    const ids = [rootId];
+    for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && ids.includes(r.parent) && !ids.includes(r.id)) { ids.push(r.id); grew = true; } }
+    const fresh = {};
+    ids.forEach((id, i) => { fresh[id] = 'm' + Date.now().toString(36) + 'k' + i; });
+    let top = null;
+    for (const id of ids) {
+      const src = st.list.find((x) => x.id === id);
+      if (!src) continue;
+      const c = JSON.parse(JSON.stringify(src));
+      c.id = fresh[id];
+      c.story = storyKey() || '';
+      if (id === rootId) { c.parent = ''; c.ptile = ''; } else c.parent = fresh[c.parent] || '';
+      for (const t of c.tiles || []) { if (t.sub && fresh[t.sub]) t.sub = fresh[t.sub]; else delete t.sub; }
+      st.list.push(c);
+      if (id === rootId) top = c;
+    }
+    return top;
+  }
+  function mapRec(st) {
+    const k = storyKey() || '';
+    const mine = st.list.filter((x) => (x.story || '') === k);
+    return mine.find((x) => x.id === st.link[k]) || mine.find((x) => !x.parent) || mine[0] || null;
   }
   const mapNow = () => { const r = mapRec(mapStore()); return r ? r.id : ''; };
   function getMap() {
@@ -4670,7 +4745,7 @@
   function setMap(m) {
     const st = mapStore();
     let rec = mapRec(st);
-    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (st.list.length + 1), tiles: [], here: '' }; st.list.push(rec); }
+    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (mapMine(st).length + 1), tiles: [], here: '', story: storyKey() || '' }; st.list.push(rec); }
     rec.tiles = m.tiles || [];
     rec.here = m.here || '';
     useMap(st, rec.id);
@@ -4687,7 +4762,7 @@
   function setMapMeta(change) {
     const st = mapStore();
     let rec = mapRec(st);
-    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (st.list.length + 1), tiles: [], here: '' }; st.list.push(rec); }
+    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (mapMine(st).length + 1), tiles: [], here: '', story: storyKey() || '' }; st.list.push(rec); }
     Object.assign(rec, change);
     useMap(st, rec.id);
   }
@@ -4718,7 +4793,7 @@
           || (kind === 'r_castle' ? 'castle' : kind === 'r_ruins' ? 'ruins' : kind === 'camp' ? 'camp' : kind === 'farm' ? 'farm' : 'village'))
         : ct.build === 'scifi' ? 'in_scifi' : ct.school ? 'in_school' : kind === 'cave' || ct.build === 'ruin' ? 'in_cave'
         : ct.build === 'japanese' ? 'in_japan' : ct.build === 'modern' || ct.build === 'store' ? 'in_modern' : kind === 'hall' || kind === 'tower' || ct.build === 'stone' ? 'in_stone' : 'in_wood';
-      child = { id: 'm' + Date.now().toString(36) + 'c', name: t.n, tiles: [], here: '', level: deeper, parent: cur.id, ptile: t.id, theme, themeAuto: true, desc: t.d || '' };
+      child = { id: 'm' + Date.now().toString(36) + 'c', story: cur.story || '', name: t.n, tiles: [], here: '', level: deeper, parent: cur.id, ptile: t.id, theme, themeAuto: true, desc: t.d || '' };
       st.list.push(child);
       t.sub = child.id;
     }
@@ -4729,14 +4804,14 @@
   function mapZoomOut() {
     const st = mapStore();
     let cur = mapRec(st);
-    if (!cur) { cur = { id: 'm' + Date.now().toString(36), name: 'Map 1', tiles: [], here: '' }; st.list.push(cur); }
+    if (!cur) { cur = { id: 'm' + Date.now().toString(36), name: 'Map 1', tiles: [], here: '', story: storyKey() || '' }; st.list.push(cur); }
     let parent = cur.parent ? st.list.find((x) => x.id === cur.parent) : null;
     if (!parent) {
       const wider = MAP_WIDER[MAP_LEVELS[cur.level] ? cur.level : 'town'];
       if (!wider) return 'The region is the outermost level.';
       const tid = 't' + Date.now().toString(36) + 'p';
       const ct = MAP_THEMES[cur.theme] || MAP_THEMES.village;
-      parent = { id: 'm' + Date.now().toString(36) + 'p', name: wider === 'region' ? 'Region' : 'Town', here: tid, level: wider, themeAuto: true,
+      parent = { id: 'm' + Date.now().toString(36) + 'p', story: cur.story || '', name: wider === 'region' ? 'Region' : 'Town', here: tid, level: wider, themeAuto: true,
         theme: wider === 'region' ? (ct.port ? 'r_isles' : ct.sea || ct.build === 'adobe' ? 'r_desert' : ct.snowy ? 'r_snow' : 'r_green')
           : cur.theme === 'in_school' ? 'school' : ct.floor === 'metal' ? 'scifi' : ct.floor === 'rock' ? 'ruins' : ct.floor === 'tatami' ? 'japan' : ct.floor === 'tile' ? 'city' : ct.floor === 'stone' ? 'castle' : 'village',
         tiles: [{ id: tid, n: cur.name, ic: mapIconFor(cur.name), c: MAP_COLORS[0], s: 'm', msg: '', d: cur.desc || '', x: 42, y: 40, sub: cur.id,
@@ -6248,6 +6323,47 @@
         else { byWords(ans && ans.err ? 'The AI could not do it (' + ans.err + ').' : 'The AI did not answer.'); if (picked) { draw(); say(lookNote + hint.textContent); } }
       }, 1000);
     };
+    // ✨ The first map of a story: nothing is typed – the AI reads the Lorebook and the story and lays the map out.
+    const startMap = () => {
+      if (building) return;
+      const cd = readCastData() || (lb && lb.castData) || null;
+      const v = cd && cd.sv ? String(cd.sv).split('.').map(Number) : null;
+      if (v && !(v[0] > 3 || (v[0] === 3 && v[1] >= 25))) { say('Your NovelAI script is version ' + cd.sv + ' – import Story Illustrator 3.25.0 so the AI can build the map from the Lorebook.'); return; }
+      const id = 's' + Date.now().toString(36);
+      const kinds = (level) => { const names = mapKindNames(level); return Object.keys(names).map((k) => k + ' = ' + names[k]); };
+      if (!sendCastRequest({ mapstart: { id, looksPlace: mapLookChoices('town'), looksRegion: mapLookChoices('region'), kindsPlace: kinds('town'), kindsRegion: kinds('region') } })) {
+        say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open on the NovelAI page.'); return;
+      }
+      say('✨ The AI is reading the Lorebook and the story to build the map…');
+      let n = 0;
+      building = setInterval(() => {
+        n++;
+        if (!mapUi) { clearInterval(building); building = null; return; }
+        const ans = readMapAnswer(id);
+        if (!ans && n < 75) { if (n === 15) say('✨ The AI is reading the Lorebook and the story… (if nothing comes, import Story Illustrator 3.25.0)'); return; }
+        clearInterval(building);
+        building = null;
+        if (!ans || ans.err || !Array.isArray(ans.places) || !ans.places.length) { say('⚠️ The map could not be built' + (ans && ans.err ? ' (' + ans.err + ')' : ': the NovelAI script did not answer') + '. Describe the place in the box and press ✨ Build instead.'); return; }
+        const level = ans.level === 'region' ? 'region' : 'town';
+        const theme = ans.look && MAP_THEMES[ans.look] && MAP_THEMES[ans.look].level === level ? ans.look
+          : mapThemeGuess(String(ans.about || '') + ' ' + String(ans.name || ''), level) || MAP_LEVEL_THEME[level];
+        setMapMeta({ level, theme, themeAuto: true, name: String(ans.name || '').trim() || mapMeta().name || 'Map', desc: String(ans.about || '').trim(), look: 'tiles' });
+        fTown.value = String(ans.about || '').trim();
+        const made = applyPlaces(ans.places);
+        const m = getMap();
+        const lower = (x) => String(x || '').trim().toLowerCase();
+        const known = new Set((Array.isArray(ans.known) ? ans.known : []).map(lower));
+        for (const t of m.tiles) if (known.has(lower(t.n))) t.lore = 1; // these have a Lorebook entry already
+        const first = m.tiles.find((t) => lower(t.n) === lower(ans.start)) || null;
+        if (first) m.here = first.id;
+        setMap(m);
+        if (first) { movePlayerTo(first); tellPlace(first.n, first.d); }
+        selected = ''; editor.style.display = 'none';
+        draw();
+        say('✨ Built from your Lorebook and the story: ' + (level === 'region' ? 'the region' : 'the place') + ' "' + mapMeta().name + '" as ' + mapThemeOf(theme).name + ', ' + made + ' place' + (made === 1 ? '' : 's') +
+          (first ? '. The story is at ' + first.n : '') + '. Drag places to adjust; ✏️ Edit changes one.');
+      }, 1000);
+    };
     fTown.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); buildTown(); } });
     const bTown = mk('✨ Build town', 'The AI reads the description and makes the places, each at the spot the description gives it', buildTown);
     head2.append(preset, fTown, bTown, look);
@@ -6370,11 +6486,12 @@
       const cur = mapRec(st);
       pick.textContent = '';
       const opt = (v, t) => { const o = d.createElement('option'); o.value = v; o.textContent = t; pick.appendChild(o); return o; };
-      if (!st.list.length) opt('', 'Map 1 (new)');
+      const mine = mapMine(st);
+      if (!mine.length) opt('', 'Map 1 (new)');
       // maps inside other maps are listed under them
       const walk = (parent, depth) => {
-        for (const r of st.list) {
-          const p = r.parent && st.list.some((x) => x.id === r.parent) ? r.parent : '';
+        for (const r of mine) {
+          const p = r.parent && mine.some((x) => x.id === r.parent) ? r.parent : '';
           if (p !== parent || depth > 5) continue;
           opt(r.id, '\u00a0\u00a0'.repeat(depth) + (depth ? '└ ' : '') + MAP_LEVELS[MAP_LEVELS[r.level] ? r.level : 'town'].icon + ' ' + r.name + ' (' + (r.tiles || []).length + ')');
           walk(r.id, depth + 1);
@@ -6382,6 +6499,7 @@
       };
       walk('', 0);
       opt('+new', '＋ New empty map');
+      for (const r of mapOthers(st).slice(-8)) opt('copy:' + r.id, '📥 Copy "' + r.name + '" (' + (r.tiles || []).length + ') from another story');
       if (cur) { opt('+rename', '✏️ Rename this map…'); opt('+delete', '🗑 Delete this map…'); }
       pick.value = cur ? cur.id : '';
     };
@@ -6390,10 +6508,13 @@
       const cur = mapRec(st);
       const v = pick.value;
       if (v === '+new') {
-        const rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (st.list.length + 1), tiles: [], here: '' };
+        const rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (mapMine(st).length + 1), tiles: [], here: '', story: storyKey() || '' };
         st.list.push(rec);
         useMap(st, rec.id);
         say('New empty map "' + rec.name + '" for this story. The other maps are kept in the list.');
+      } else if (v.indexOf('copy:') === 0) {
+        const top = mapCopyTree(st, v.slice(5));
+        if (top) { useMap(st, top.id); say('📥 "' + top.name + '" was copied into this story. Changes here do not touch the other story\'s map.'); }
       } else if (v === '+rename' && cur) {
         const name = String(view.prompt('Name of this map:', cur.name) || '').trim();
         if (name) { cur.name = name; GM_setValue('maps', st); }
@@ -6653,10 +6774,9 @@
     // 📚 The Lorebook's characters come onto the map by themselves the first time (each one once, on the map that is open).
     const rememberLore = (ans) => {
       const before = JSON.stringify(mapLooksKnown());
-      GM_setValue('mapLoreNames', ans.people.map((x) => x.n));
       const looks = {};
       for (const x of ans.people) if (x && x.n) looks[x.n.trim().toLowerCase()] = { a: String(x.a || ''), g: x.g || '' };
-      GM_setValue('mapLoreLooks', looks);
+      loreMemSet(ans.people.map((x) => x.n), looks);
       return JSON.stringify(looks) !== before;
     };
     const scriptTooOld = () => { // '' when fine, else the version found
@@ -6682,8 +6802,9 @@
         const rec = mapRec(st);
         const cd = readCastData() || (lb && lb.castData) || null;
         const hero = String((cd && cd.hero) || '').trim().toLowerCase();
-        const done = new Set((st.castAuto || []).map((n) => String(n).toLowerCase()));
-        for (const r of st.list) for (const q of r.people || []) if (q.lore) done.add(String(q.n).trim().toLowerCase());
+        const sk0 = storyKey() || '';
+        const done = new Set((((st.castAutoBy || {})[sk0]) || []).map((n) => String(n).toLowerCase()));
+        for (const r of mapMine(st)) for (const q of r.people || []) if (q.lore) done.add(String(q.n).trim().toLowerCase());
         const added = [];
         if (rec && (rec.tiles || []).length) {
           const list = (rec.people || []).slice();
@@ -6697,7 +6818,7 @@
             added.push(x.n);
             done.add(key);
           }
-          if (added.length) { rec.people = list; st.castAuto = [...done]; GM_setValue('maps', st); }
+          if (added.length) { rec.people = list; st.castAutoBy = st.castAutoBy || {}; st.castAutoBy[sk0] = [...done]; GM_setValue('maps', st); }
         }
         if (added.length || changed) draw();
         if (added.length) say('📚 From your Lorebook: ' + added.join(', ') + (added.length === 1 ? ' is' : ' are') + ' on this map now. Drag them where they belong – 📚 Cast picks who is on which map.');
@@ -7066,8 +7187,31 @@
       if (!m.tiles.length) {
         const e = d.createElement('div');
         e.className = 'nai-il-map-empty';
+        const st0 = mapStore(), meta0 = mapMeta();
+        if (!meta0.parent && meta0.level !== 'inside') { // a story's first map
+          const txt = d.createElement('div');
+          txt.textContent = 'This story has no map yet.';
+          const row = d.createElement('div');
+          row.className = 'row';
+          const bAi = mk('✨ Let the AI build it from the Lorebook and the story', 'The AI reads the places and the world of your Lorebook and the story text, decides whether this is a region or one place, picks the look and lays out the places', () => startMap());
+          bAi.classList.add('on');
+          row.appendChild(bAi);
+          for (const r of mapOthers(st0).slice(-4)) row.appendChild(mk('📥 Copy "' + r.name + '" (' + (r.tiles || []).length + ' places) from another story', 'Puts a copy of that map into this story; the other story keeps its own', () => {
+            const st1 = mapStore();
+            const top = mapCopyTree(st1, r.id);
+            if (top) { st1.list = st1.list.filter((x) => !(mapMine(st1).includes(x) && x.id !== top.id && !x.parent && !(x.tiles || []).length && !st1.list.some((y) => y.parent === x.id))); useMap(st1, top.id); }
+            draw();
+            say('📥 "' + r.name + '" was copied into this story.');
+          }));
+          const more = d.createElement('div');
+          more.style.cssText = 'margin-top:12px;font-size:12px;opacity:.85';
+          more.textContent = 'Or describe the place in the second box and press ✨ Build – or add places one by one with ＋ Add.';
+          e.append(txt, row, more);
+          board.appendChild(e);
+        } else {
         e.textContent = 'No places yet. Describe the whole town in the second box and press ✨ Build town – or add places one by one: type a name (Selka\'s house, Blacksmith, Tavern…), optionally a short description, and press ＋ Add. Drag a place to move it; a click on it sends "go to …" to your story.';
         board.appendChild(e);
+        }
       }
       for (const t of m.tiles) {
         const side = MAP_SIZES[t.s] || MAP_SIZES.m;
@@ -7342,7 +7486,8 @@
       const h = getHistory();
       const newest = latestEntry(h);
       let have = null;
-      for (let i = h.length - 1; i >= 0 && !have; i--) if (!jobs.get(h[i].id) && !(h[i].data && h[i].data.redraw)) have = h[i];
+      const sk1 = storyKey();
+      for (let i = h.length - 1; i >= 0 && !have; i--) if (!jobs.get(h[i].id) && !(h[i].data && h[i].data.redraw) && !(sk1 && h[i].k && h[i].k !== sk1)) have = h[i]; // this story's pictures only
       const drawing = [...jobs.values()].some((j) => j && j.state === 'loading');
       picChip.textContent = drawing ? '🎨 Drawing the new picture…' : have && newest && have.id === newest.id && vnPictureOlder(newest) ? '🖼 picture of the scene before' : '';
       const pid = have ? have.id : '';
@@ -7959,7 +8104,7 @@
     genFinishNow();
     let text = '';
     if (vnSource() === 'since') {
-      const gen = GM_getValue('vnGen', null);
+      const gen = vnGenGet();
       if (gen && gen.t) { markShownText(); return gen.t; }
       const since = textSince(GM_getValue('vnImageMark', null));
       if (since) text = since;
