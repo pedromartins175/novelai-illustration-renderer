@@ -864,6 +864,7 @@ async function castLine(): Promise<string> {
     saved: (await getCharacterPresets()).map((p) => p.name),
     hero: await protagonist(), // 🎯 "You are" in the visual novel's Your turn box
     sv: SCRIPT_VERSION,
+    md: String((await api.v1.storyStorage.getOrDefault('il-mood', '')) || ''), // 🌗 the mood set in the Author's Note
     sid: await storyTag(), // 📖 which story this is – the renderer keeps maps, scenes and pictures per story by it
   });
 }
@@ -903,6 +904,7 @@ async function applyCastEdit() {
       return;
     }
     // 🗺 📍 You went to a place on the map
+    if (req.mood && typeof req.mood === 'object') await setMood(req.mood);
     if (req.place && typeof req.place === 'object') {
       await arriveAt(req.place);
       return;
@@ -2125,7 +2127,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.27.0';
+const SCRIPT_VERSION = '3.28.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4073,11 +4075,45 @@ async function adventureSource(): Promise<string> {
   try { return String((await api.v1.storyStorage.get('il-taSource')) || ''); } catch (e) { return ''; }
 }
 
+// 💡 A hint that travels with a turn: where the scene should go ("the innkeeper recognises her"). The viewer and the map
+// send it after this mark; it is written out as a sentence after the turn, in the same paragraph, so the AI reads both as one.
+const HINT_MARK = '⟫';
+function hintSentence(t: string): string {
+  let h = String(t || '').replace(/[\[\]{}<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+  if (!h) return '';
+  h = h[0].toUpperCase() + h.slice(1);
+  return /[.!?…"”]$/.test(h) ? h : h + '.';
+}
+
+// 🌗 Mood: one plain sentence in the Author's Note that says how to write ("Write in a tense, suspenseful manner…").
+// Only the sentence this script put there is ever replaced or removed – your own Author's Note text stays.
+async function setMood(m: any) {
+  const id = String((m && m.id) || '').slice(0, 30);
+  const text = id ? String((m && m.text) || '').replace(/[\[\]{}<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  if (!(await api.v1.permissions.request('storyEdit' as any, 'Story Illustrator writes the mood of the story into the Author\'s Note.'))) {
+    await status('Permission to change the Author\'s Note was not granted.');
+    return;
+  }
+  const an = (api.v1 as any).an;
+  let note = String((await an.get()) || '');
+  const old = String((await api.v1.storyStorage.getOrDefault('il-moodLine', '')) || '').trim();
+  if (old) note = note.split('\n').filter((l) => l.trim() !== old).join('\n');
+  note = note.replace(/\s+$/, '');
+  if (text) note = note ? note + '\n' + text : text;
+  await an.set(note);
+  await api.v1.storyStorage.set('il-moodLine', text);
+  await api.v1.storyStorage.set('il-mood', text ? id : '');
+  await status(text ? '🌗 Mood set in the Author\'s Note: ' + text : '🌗 Mood removed from the Author\'s Note.');
+}
+
 async function sendTurn(mode: string) {
   try {
     let text = String((await setting('il-userInput')) || '').trim();
+    let nudge = '';
+    const cutAt = text.indexOf(HINT_MARK);
+    if (cutAt >= 0) { nudge = hintSentence(text.slice(cutAt + 1)); text = text.slice(0, cutAt).trim(); }
     if (!text) await api.v1.storage.set('il-turnHint', ''); // "Just continue": the old turn no longer applies
-    if (text) {
+    if (text || nudge) {
       if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds your text to the story.'))) {
         await status('Permission to edit the document was not granted.');
         return;
@@ -4085,7 +4121,8 @@ async function sendTurn(mode: string) {
       const { text: said, target, me } = splitTarget(text);
       if (me && me !== (await protagonist())) await presetSetValue('il-protagonist', me); // 🎯 "You are"
       text = said.trim() ? await fixTurnText(said.trim(), mode, target) : '';
-      const line = text ? formatTurn(text, mode, target) : '';
+      let line = text ? formatTurn(text, mode, target) : '';
+      if (nudge) line = line ? line + ' ' + nudge : (mode === 'do' || mode === 'say' ? '> ' + nudge : nudge);
       if (line) {
         // an action ("> You …") is added the way NovelAI adds your own adventure inputs, when the story has any
         const src = /^>/.test(line) && (await setting('il-taMark')) !== false ? await adventureSource() : '';

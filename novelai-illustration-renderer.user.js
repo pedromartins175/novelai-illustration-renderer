@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.62.0
+// @version      4.63.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.62.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.63.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -856,6 +856,15 @@
       border:1px solid rgba(255,255,255,.28);border-radius:10px;padding:4px 6px 4px 10px;white-space:pre}
     .nai-il-map-lore{position:absolute;right:6px;top:34px;z-index:7;font:600 12px sans-serif!important;padding:5px 9px!important;border-radius:10px!important}
     .nai-il-loreback{left:auto;right:12px}
+    .nai-il-hint-in{width:100%;box-sizing:border-box;font:13px sans-serif;padding:6px 9px;border-radius:8px;border:1px dashed rgba(255,227,110,.55);
+      background:rgba(0,0,0,.4);color:#fff}
+    .nai-il-hint-in::placeholder{color:rgba(255,255,255,.55)}
+    .nai-il-map-hintin{max-width:1320px;margin:0 auto 6px;display:block}
+    .nai-il-moodmenu{position:fixed;z-index:2147483647;display:flex;flex-direction:column;gap:3px;width:190px;padding:6px;border-radius:10px;
+      background:rgba(14,17,27,.98);border:1px solid rgba(255,227,110,.6);box-shadow:0 8px 26px rgba(0,0,0,.7)}
+    .nai-il-moodmenu button{font:600 13px sans-serif;text-align:left;padding:6px 9px;border-radius:7px;border:1px solid transparent;background:transparent;color:#fff;cursor:pointer}
+    .nai-il-moodmenu button:hover{background:rgba(255,255,255,.12)}
+    .nai-il-moodmenu button.on{border-color:rgba(255,227,110,.8);background:rgba(255,227,110,.14)}
     .nai-il-map-stats button{font:600 11px sans-serif!important;padding:3px 8px!important;border-radius:8px!important}
     .nai-il-map-fight{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(420px,92%);background:rgba(14,17,27,.97);color:#fff;
       border:1px solid rgba(255,227,110,.7);border-radius:14px;padding:14px 16px;font:14px sans-serif;box-shadow:0 10px 34px rgba(0,0,0,.7);text-align:center}
@@ -1453,9 +1462,84 @@
   }
 
   // Returns true when the text was handed to the NovelAI script.
+  // 💡 Hint for the next turn: where the scene should go ("the innkeeper recognises her"). Typed beside the turn box or on the
+  // map; it travels with the next turn you send (any kind, from anywhere) and is used once. Needs Story Illustrator 3.28+.
+  const HINT_MARK = '⟫';
+  const hintBoxes = new Set();
+  function scriptAtLeast(major, minor) {
+    const cd = readCastData() || (lb && lb.castData) || null;
+    const v = cd && cd.sv ? String(cd.sv).split('.').map(Number) : null;
+    return !!v && (v[0] > major || (v[0] === major && v[1] >= minor));
+  }
+  function hintBox(d) {
+    const inp = d.createElement('input');
+    inp.type = 'text';
+    inp.className = 'nai-il-hint-in';
+    inp.placeholder = '💡 Hint (optional): where should the scene go? e.g. the innkeeper recognises her';
+    inp.title = 'Sent together with your next turn, as a sentence after it, so the AI takes the story that way. Used once.';
+    inp.value = String(GM_getValue('sceneHint', '') || '');
+    inp.maxLength = 240;
+    for (const ev of ['keydown', 'keyup', 'keypress', 'click', 'pointerdown', 'pointerup']) inp.addEventListener(ev, (e) => e.stopPropagation());
+    inp.addEventListener('input', () => { GM_setValue('sceneHint', inp.value); for (const o of hintBoxes) if (o !== inp && o.isConnected) o.value = inp.value; });
+    hintBoxes.add(inp);
+    return inp;
+  }
+  function takeHint() { // the hint, once
+    const h = String(GM_getValue('sceneHint', '') || '').replace(/⟫/g, ' ').trim();
+    if (!h || !scriptAtLeast(3, 28)) return '';
+    GM_setValue('sceneHint', '');
+    for (const o of [...hintBoxes]) { if (o.isConnected) o.value = ''; else hintBoxes.delete(o); }
+    return h;
+  }
+
+  // 🌗 Mood: one plain sentence in the story's Author's Note that says how to write. The NovelAI script puts it there (and
+  // replaces only its own sentence), so it colours everything the AI writes until you change it.
+  const MOODS = [
+    ['tense', '😰 Tense', 'Write in a tense, suspenseful manner, with short sentences and a sense of danger close by.'],
+    ['action', '⚡ Action', 'Write in a fast, vivid manner full of movement and impact.'],
+    ['mystery', '🕯 Mysterious', 'Write in a mysterious, atmospheric manner, hinting at secrets and leaving things half-seen.'],
+    ['cosy', '☕ Cosy', 'Write in a warm, cosy manner, lingering on comfort, small gestures and gentle humour.'],
+    ['comic', '😄 Comic', 'Write in a light, comedic manner with playful banter and funny mishaps.'],
+    ['romance', '💞 Romantic', 'Write in a tender, romantic manner, attentive to glances, touch and unspoken feelings.'],
+    ['dark', '🌑 Dark', 'Write in a dark, grim manner with a heavy atmosphere and moral weight.'],
+  ];
+  const moodNow = () => { const cd = readCastData() || (lb && lb.castData) || null; return cd && cd.md ? String(cd.md) : ''; };
+  const moodLabel = () => { const m = MOODS.find((x) => x[0] === moodNow()); return '🌗 Mood' + (m ? ': ' + m[1].replace(/^\S+\s/, '') : moodNow() === 'own' ? ': your own' : ''); };
+  function openMoodMenu(anchor, tell) {
+    const d = anchor.ownerDocument;
+    const old = d.querySelector('.nai-il-moodmenu');
+    if (old) { old.remove(); return; }
+    const say = (m) => { if (tell) tell(m); };
+    const menu = d.createElement('div');
+    menu.className = 'nai-il-moodmenu';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) menu.addEventListener(ev, (e) => e.stopPropagation());
+    const pick = (id, text, label) => {
+      menu.remove();
+      if (!scriptAtLeast(3, 28)) { say('🌗 The mood needs Story Illustrator 3.28 or newer – import the newest script.'); return; }
+      if (!sendCastRequest({ mood: { id, text } })) { say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+      say(id ? '🌗 Mood: ' + label + ' – written into the Author\'s Note.' : '🌗 Mood removed from the Author\'s Note.');
+    };
+    const cur = moodNow();
+    const item = (label, tip, fn, on) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = label; b.title = tip; if (on) b.className = 'on'; b.addEventListener('click', (e) => { e.preventDefault(); fn(); }); menu.appendChild(b); };
+    for (const [id, label, text] of MOODS) item(label, text, () => pick(id, text, label), cur === id);
+    item('✏️ Your own…', 'Write the sentence yourself, e.g. "Write in a noir fashion with lush details and vivid characters."', () => {
+      const t = (d.defaultView || window).prompt('How should the story be written? One plain sentence, no brackets:', 'Write in a ');
+      if (t && t.trim().length > 12) pick('own', t.trim(), 'your own'); else menu.remove();
+    }, cur === 'own');
+    item('✖ No mood', 'Remove the mood sentence from the Author\'s Note (your own text there stays)', () => pick('', '', ''), false);
+    const r = anchor.getBoundingClientRect();
+    const vw = (d.defaultView || window).innerWidth, vh = (d.defaultView || window).innerHeight;
+    menu.style.left = Math.max(6, Math.min(vw - 196, r.left)) + 'px';
+    if (r.top > vh / 2) menu.style.bottom = Math.max(6, vh - r.top + 4) + 'px'; else menu.style.top = (r.bottom + 4) + 'px';
+    d.body.appendChild(menu);
+    const away = (e) => { if (!menu.contains(e.target) && e.target !== anchor) { menu.remove(); d.removeEventListener('pointerdown', away, true); } };
+    d.addEventListener('pointerdown', away, true);
+  }
+
   function sendTurn(fromEl, text, kind) {
     const ctl = findTurnControls(fromEl);
     if (!ctl) return false;
+    if (ctl.buttons[kind]) { const h = takeHint(); if (h) text = (text.trim() ? text.trim() + ' ' : '') + HINT_MARK + ' ' + h; } // 💡 the hint rides along
     if (!text.trim()) {
       if (!ctl.cont) return false;
       watchForNewStory();
@@ -1657,8 +1741,14 @@
 
 
     body.textContent = '';
-    form.append(title, ta);
+    form.append(title, ta, hintBox(document));
     if (names.length) form.append(youRow.r, aimRow.r);
+    const moodBtn = document.createElement('button');
+    moodBtn.type = 'button';
+    moodBtn.textContent = moodLabel();
+    moodBtn.title = 'How the story is written from now on – one plain sentence in the Author\'s Note (tense, cosy, comic…)';
+    moodBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMoodMenu(moodBtn, (m) => { err.textContent = m; setTimeout(() => { if (moodBtn.isConnected) moodBtn.textContent = moodLabel(); }, 2500); }); });
+    row.appendChild(moodBtn);
     form.append(row, err);
     box.appendChild(form);
     setTimeout(() => ta.focus(), 0);
@@ -7656,6 +7746,8 @@
     });
     bOne.classList.toggle('on', flips);
     head.insertBefore(bOne, bClose);
+    const bMood = mk(moodLabel(), 'How the story is written from now on – one plain sentence in the Author\'s Note (tense, cosy, comic…)', () => openMoodMenu(bMood, (m) => { say(m); view0.setTimeout(() => { if (bMood.isConnected) bMood.textContent = moodLabel(); }, 2500); }));
+    head.insertBefore(bMood, bClose);
     if (flips) head.insertBefore(mk('🎬 Scene', 'Show the picture and the story (key M) – the map is one click away there', () => afterAct('')), bClose);
     // 📍 The map follows the story: when the scene moves to a place that is on this map, you are put there.
     let lastLoc = null;
@@ -7678,7 +7770,9 @@
       say('📍 The story moved to ' + hit.n + '.');
     };
     main.append(stage, side);
-    el.append(head, head2, hint, main, editor);
+    const mapHint = hintBox(d);
+    mapHint.classList.add('nai-il-map-hintin');
+    el.append(head, head2, hint, mapHint, main, editor);
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
