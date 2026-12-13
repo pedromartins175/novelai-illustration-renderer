@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.67.0
+// @version      4.68.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.67.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.68.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -907,6 +907,15 @@
     .nai-il-map-fight input{flex:1 1 150px;min-width:0;font:13px sans-serif;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.45);color:#fff}
     .nai-il-map-fight .hp{display:flex;justify-content:space-between;gap:10px;padding:3px 4px;text-align:left}
     .nai-il-map-fight .hp.ally{color:#bfe3ff;font-size:13px}
+    .nai-il-map-fight .hp{align-items:center}
+    .nai-il-map-fight .hp>span:first-child{flex:0 0 42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .nai-il-map-fight .bar{position:relative;flex:1 1 auto;height:15px;border-radius:8px;background:rgba(255,255,255,.14);overflow:hidden;text-decoration:none}
+    .nai-il-map-fight .bar i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(#5fd27a,#35a852);transition:width .35s}
+    .nai-il-map-fight .hp.foe .bar i{background:linear-gradient(#ff8f8f,#d9534f)}
+    .nai-il-map-fight .bar i.low{background:linear-gradient(#ffc36b,#e8912d)}
+    .nai-il-map-fight .bar em{position:absolute;inset:0;font:600 10px/15px sans-serif;font-style:normal;color:#fff;text-align:center;text-shadow:0 1px 2px #000}
+    .nai-il-map-fight button.rps.strong{background:#2f8f4e!important;border-color:#9fe8b5!important}
+    .nai-il-map-fight button.rps.weak{background:#8a4a2a!important;border-color:#e8b59f!important}
     .nai-il-map-fight .hp.out{opacity:.45;text-decoration:line-through}
     .nai-il-map-fight .hearts{color:#ff6b7d;letter-spacing:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:70%}
     .nai-il-map-fight .log{margin:10px 0 4px;min-height:2.6em;color:#dfe4f5;line-height:1.35}
@@ -2016,7 +2025,7 @@
       tools.appendChild(b);
     };
     add('📚 Scenes', 'Every story generation so far, with its text and picture – go back, replay, edit the text or redraw', () => openScenesCard());
-    add('⚔️ Fight', 'Rock–paper–scissors against someone in the scene – your 💪 Strength is your life points, you win 💰 money', () => openFightPicker());
+    add('⚔️ Fight', 'Fight someone in the scene with melee, ranged and magic skills – 💪 Strength gives your HP and damage, you win 💰 money', () => openFightPicker());
     tools.appendChild(accountSelect());
     if (inWindow) {
       add('⛶ Full screen', 'Fill the whole screen (Esc leaves full screen)', () => {
@@ -6079,13 +6088,41 @@
   }
 
   // ---------------------------------------------------------------
-  // ⚔️ Fights: rock–paper–scissors, on the map and in the scene view. Two numbers only, kept per story:
-  //   💪 Strength – also your life points in a fight (each lost round costs one; they are back after the fight)
+  // ⚔️ Fights, on the map and in the scene view: melee, ranged and magic skills in a triangle. Kept per story:
+  //   💪 Strength – your life points and damage in a fight (HP is full again in every fight)
   //   💰 Money    – won in fights, spent on training (+1 Strength)
+  //   your skill's type – melee, ranged or magic
   // ---------------------------------------------------------------
-  const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, ally: 1, party: 4 };
-  // 🛡 Your party: the characters who are in the scene with you (the story's cast, as the script reads it). Each has
-  // 1 life point and takes one lost round in your place.
+  // The numbers of a fight. Strength is the one thing you train: it gives life points and damage.
+  //   you:      100 HP at Strength 3 (±8 per point), damage 14 + 2 × Strength
+  //   opponent: 76 + 8 × strength HP, damage 15 + 2 × strength
+  //   a party member: 60 HP, damage 12
+  // Every hit varies by ±40 %. Types: a strong type deals double, a weak one half, the same type normal.
+  // Balanced by simulation (even types): an opponent of your own strength is beaten about 6 times in 10, one point
+  // stronger about 1 in 4, one point weaker about 9 in 10. A weak type against an equal opponent is as good as lost.
+  const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, party: 4, swing: 0.4, retype: 20,
+    hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12 };
+  // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
+  const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic']];
+  const typeMult = (a, b) => (a === b ? 1 : (a + 1) % 3 === b ? 2 : 0.5); // attacker a against defender b
+  const typeWord = (m) => (m > 1 ? 'strong ×2' : m < 1 ? 'weak ×½' : 'even');
+  const TYPE_WORDS = [
+    /\b(knight|warrior|sword|blade|guard|soldier|smith|fighter|thug|bandit|brute|axe|spear|barbarian|monk|brawler|pirate|samurai|wolf|wolves|bear|boar|orc|goblin|ogre|troll|zombie|skeleton|rat)/i,
+    /\b(archer|bow|hunter|ranger|gun|rifle|pistol|sniper|crossbow|sling|thrower|scout|marksman|ninja|shinobi|kunai|shuriken|dart|spider|harpy|bat)/i,
+    /\b(mage|wizard|witch|sorcer|warlock|priest|cleric|healer|shaman|druid|staff|wand|spell|magic|alchem|necromanc|scholar|sage|medic|ghost|spirit|demon|slime|fairy|elemental)/i,
+  ];
+  // The damage type of someone's skill: from what is known about them (job, Lorebook look), else settled by their name.
+  function fighterType(name, text) {
+    const t = String(text || '') + ' ' + String(name || '');
+    for (let i = 2; i >= 0; i--) if (TYPE_WORDS[i].test(t)) return i;
+    let h = 0;
+    for (const ch of String(name || 'x').toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return h % 3;
+  }
+  const castLook = (name) => { const cd = readCastData() || (lb && lb.castData) || null; const c = cd && (cd.c || []).find((x) => String(x.n || '').trim().toLowerCase() === String(name || '').trim().toLowerCase()); return c ? String(c.l || '') + ' ' + String(c.o || '') : ''; };
+  const foeType = (q) => fighterType(q.n, (q.job || '') + ' ' + (q.lore ? mapHintFor(q.n).a : '') + ' ' + castLook(q.n));
+  // 🛡 Your party: the characters who are in the scene with you (the story's cast, as the script reads it). Each fights
+  // with a skill of their own type.
   function partyNow(foe) {
     const cd = readCastData() || (lb && lb.castData) || null;
     if (!cd) return [];
@@ -6095,28 +6132,38 @@
       const n = String((c && c.n) || '').trim();
       const key = n.toLowerCase();
       if (!n || key === hero || key === String(foe.n).trim().toLowerCase() || out.some((a) => a.n.toLowerCase() === key)) continue;
-      out.push({ n, hp: RPG.ally, max: RPG.ally });
+      out.push({ n, hp: RPG.allyHp, max: RPG.allyHp, dmg: RPG.allyDmg, type: fighterType(n, String(c.l || '') + ' ' + String(c.o || '') + ' ' + mapHintFor(n).a) });
       if (out.length >= RPG.party) break;
     }
     return out;
   }
   const rpgSlot = () => 'rpg:' + (storyKey() || 'none');
-  const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; return { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {} }; };
+  const heroTypeGuess = () => { const cd = readCastData() || (lb && lb.castData) || null; const n = (cd && cd.hero) || ''; return fighterType(n || 'you', castLook(n) + ' ' + mapHintFor(n).a); };
+  const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; return { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
+    type: v.type === 0 || v.type === 1 || v.type === 2 ? v.type : heroTypeGuess() }; };
   const rpgWatch = new Set(); // whoever shows the numbers
   const rpgSet = (v) => { GM_setValue(rpgSlot(), v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
   const foeStr = (q) => { if (q.foe && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
-  const hearts = (n, max) => '❤'.repeat(Math.max(0, n)) + '♡'.repeat(Math.max(0, max - n));
+  const foeLine = (q) => { const s = foeStr(q), t = foeType(q), m = typeMult(rpgGet().type, t); return { s, t, m, short: '💪 ' + s + ' · ' + TYPES[t][1], long: RPG.foeHp(s) + ' HP, ' + TYPES[t][2] + ' ' + TYPES[t][1] + ' – your ' + TYPES[rpgGet().type][2] + ' is ' + typeWord(m) + ' against it' }; };
   function rpgTrain(say) { // spend money on +1 Strength
     const now = rpgGet();
     const c = RPG.train(now.str);
     if (now.money < c) { say('💰 Training costs ' + c + ' – you have ' + now.money + '. Win fights to earn more.'); return false; }
     rpgSet({ ...now, str: now.str + 1, money: now.money - c });
-    say('💪 You trained: Strength ' + (now.str + 1) + '. The next training costs ' + RPG.train(now.str + 1) + '.');
+    say('💪 You trained: Strength ' + (now.str + 1) + ' – ' + RPG.hp(now.str + 1) + ' HP, damage ' + RPG.dmg(now.str + 1) + '. The next training costs ' + RPG.train(now.str + 1) + '.');
+    return true;
+  }
+  function rpgNextType(say) { // learn another skill: melee → ranged → magic, for a little money
+    const now = rpgGet();
+    if (now.money < RPG.retype) { if (say) say('💰 Learning another skill costs ' + RPG.retype + ' – you have ' + now.money + '.'); return false; }
+    const t = (now.type + 1) % 3;
+    rpgSet({ ...now, type: t, money: now.money - RPG.retype });
+    if (say) say('Your skill is ' + TYPES[t][1] + ' ' + TYPES[t][2] + ' now (−' + RPG.retype + ' 💰) – strong against ' + TYPES[(t + 1) % 3][2] + ', weak against ' + TYPES[(t + 2) % 3][2] + '.');
     return true;
   }
   // One fight at a time. host = { d, parent, say(msg), done(fight, msg), closed() } – the map or the scene view.
+  //   fight.side = you and your party: { n, me, hp, max, dmg, type }; the opponent: fight.foe / foeMax / foeDmg / foeType / foeS
   let fight = null;
-  const RPS = [['rock', '✊'], ['paper', '✋'], ['scissors', '✌️']];
   const fightBtn = (d, text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip || ''; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(e); }); return b; };
   function closeFight() { if (fight) { fight.el.remove(); fight = null; } }
   // The fighters as pixel people (the same sprites as on the map): you and your party on the left, the opponent on the right.
@@ -6137,44 +6184,61 @@
     const arena = d.createElement('div');
     arena.className = 'arena';
     const spr = (look, dir, cls) => { const c = d.createElement('canvas'); c.width = 16; c.height = 20; mapSpriteDraw(c, look, dir, 0); c.className = cls; return c; };
-    const last = f.last; // { mine, theirs, res, took } of the round just played
+    const last = f.last; // { att, out, back, m1, m2 } of the round just played
     const left = d.createElement('div');
     left.className = 'side';
-    f.party.forEach((a, i) => left.appendChild(spr(looks.ally(a.n), 'right', 'ally' + (a.hp <= 0 ? ' down' : '') + (last && last.took === a && !f.over ? ' hit' : last && last.took === a ? ' down' : ''))));
-    left.appendChild(spr(looks.hero, 'right', 'me' + (f.over ? (f.won ? ' win' : ' down') : last && last.res === 2 && !last.took ? ' hit' : '')));
+    const me = f.side[0];
+    for (const a of f.side.slice(1)) left.appendChild(spr(looks.ally(a.n), 'right', 'ally' + (a.hp <= 0 ? ' down' : last && last.att === a && last.back ? ' hit' : '')));
+    left.appendChild(spr(looks.hero, 'right', 'me' + (f.over ? (f.won ? ' win' : ' down') : me.hp <= 0 ? ' down' : last && last.att === me && last.back ? ' hit' : '')));
     const mid = d.createElement('div');
     mid.className = 'mid';
-    if (last) { const a = d.createElement('span'); a.textContent = RPS[last.mine][1]; a.className = last.res === 1 ? 'won' : ''; const b = d.createElement('span'); b.textContent = RPS[last.theirs][1]; b.className = last.res === 2 ? 'won' : ''; const x = d.createElement('i'); x.textContent = last.res === 0 ? '=' : '⚔'; mid.append(a, x, b); }
-    else mid.textContent = 'VS';
+    if (last) {
+      const a = d.createElement('span'); a.textContent = TYPES[last.att.type][1]; a.className = last.m1 > 1 ? 'won' : '';
+      const b = d.createElement('span'); b.textContent = TYPES[f.foeType][1]; b.className = last.m1 < 1 ? 'won' : '';
+      const x = d.createElement('i'); x.textContent = last.m1 > 1 ? '×2 ▶' : last.m1 < 1 ? '×½ ▶' : '▶';
+      mid.append(a, x, b);
+    } else mid.textContent = 'VS';
     const right = d.createElement('div');
     right.className = 'side';
-    right.appendChild(spr(looks.foe, 'left', 'foe' + (f.over ? (f.won ? ' down' : ' win') : last && last.res === 1 ? ' hit' : '')));
+    right.appendChild(spr(looks.foe, 'left', 'foe' + (f.over ? (f.won ? ' down' : ' win') : last && last.out ? ' hit' : '')));
     arena.append(left, mid, right);
     return arena;
   }
-  function fightRound(mine) {
-    if (!fight || fight.over) return;
-    const theirs = Math.floor(Math.random() * 3);
-    const res = (mine - theirs + 3) % 3; // 0 draw, 1 you win, 2 you lose
-    let took = null; // the party member who takes this hit for you
-    if (res === 1) fight.foe--;
-    else if (res === 2) { took = fight.party.find((a) => a.hp > 0) || null; if (took) took.hp--; else fight.me--; }
-    fight.rounds++;
-    fight.last = { mine, theirs, res, took };
-    fight.log = 'You ' + RPS[mine][1] + '  ·  ' + fight.q.n + ' ' + RPS[theirs][1] + '  →  ' + (res === 0 ? 'a draw' : res === 1 ? 'you win the round'
-      : fight.q.n + ' wins the round' + (took ? ' – ' + took.n + ' takes the hit for you' : ''));
-    if (fight.me <= 0 || fight.foe <= 0) fightEnd(fight.foe <= 0);
+  // One round: the fighter you choose uses their skill on the opponent, who then hits that fighter back.
+  function fightRound(i) {
+    const f = fight;
+    if (!f || f.over) return;
+    const att = f.side[i];
+    if (!att || att.hp <= 0) return;
+    const roll = () => 1 + (Math.random() * 2 - 1) * RPG.swing;
+    const who = att.me ? 'You' : att.n;
+    const m1 = typeMult(att.type, f.foeType);
+    const out = Math.max(1, Math.round(att.dmg * m1 * roll()));
+    f.foe = Math.max(0, f.foe - out);
+    let back = 0, m2 = 1;
+    if (f.foe > 0) {
+      m2 = typeMult(f.foeType, att.type);
+      back = Math.max(1, Math.round(f.foeDmg * m2 * roll()));
+      att.hp = Math.max(0, att.hp - back);
+    }
+    f.rounds++;
+    f.last = { att, out, back, m1, m2 };
+    const tag = (m) => (m === 1 ? '' : ' (' + typeWord(m) + ')');
+    f.log = who + ' ' + TYPES[att.type][1] + ' hit' + (att.me ? '' : 's') + ' ' + f.q.n + ' for ' + out + tag(m1) + '. ' +
+      (f.foe <= 0 ? f.q.n + ' is down' : f.q.n + ' ' + TYPES[f.foeType][1] + ' hits back for ' + back + tag(m2) + (att.hp <= 0 ? ' – ' + (att.me ? 'you are' : att.n + ' is') + ' knocked out' : ''));
+    if (f.foe <= 0) fightEnd(true);
+    else if (f.side[0].hp <= 0) fightEnd(false);
     else drawFight();
   }
   function fightEnd(won) {
     const q = fight.q;
     const v = rpgGet();
-    const gain = won ? RPG.reward(fight.foeMax) : 0;
+    const gain = won ? RPG.reward(fight.foeS) : 0;
     const loss = won ? 0 : Math.floor(v.money / 2);
     const foes = { ...v.foes };
     let hit = null; // 📜 a quest enemy: the quest counts down, and its last one pays the bonus
     if (won && q.foe) { if (q.id) questBeaten.add(q.id); hit = questHit(q.foe); }
-    else if (won) foes[String(q.n).toLowerCase()] = fight.foeMax + 1; // a beaten opponent comes back stronger
+    else if (won) foes[String(q.n).toLowerCase()] = fight.foeS + 1; // a beaten opponent comes back stronger
     const bonus = hit && hit.done ? QUEST.bonus(hit.quest) : 0;
     fight.hit = hit; fight.bonus = bonus;
     rpgSet({ ...v, money: v.money + gain + bonus - loss, foes });
@@ -6185,7 +6249,7 @@
     const f = fight;
     const q = f.q;
     const story = vnInputMode() === 'storyteller';
-    const names = f.party.map((a) => a.n);
+    const names = f.side.slice(1).map((a) => a.n);
     const withWho = names.length ? ' together with ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]) : '';
     let text = 'fight ' + (q.foe && q.job ? q.n + ' the ' + q.job : q.n) + withWho + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
     if (f.hit) text += f.hit.done ? '. That was the last one: the task is done' : '. ' + f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? questPlural(f.hit.quest) : f.hit.quest.enemy) + ' to go';
@@ -6203,42 +6267,56 @@
     box.textContent = '';
     const h = d.createElement('b');
     h.textContent = '⚔️ You vs ' + f.q.n;
-    const row = (name, n, max) => { const r = d.createElement('div'); r.className = 'hp'; const a = d.createElement('span'); a.textContent = name; const b = d.createElement('span'); b.className = 'hearts'; b.textContent = hearts(n, max); r.append(a, b); return r; };
+    const row = (name, type, n, max, cls) => {
+      const r = d.createElement('div'); r.className = 'hp' + (cls ? ' ' + cls : '') + (n <= 0 ? ' out' : '');
+      const a = d.createElement('span'); a.textContent = name + ' ' + TYPES[type][1]; a.title = TYPES[type][2];
+      const bar = d.createElement('span'); bar.className = 'bar';
+      const fill = d.createElement('i'); fill.style.width = Math.max(0, Math.min(100, n / max * 100)) + '%'; if (n / max <= 0.3) fill.className = 'low';
+      const num = d.createElement('em'); num.textContent = n + ' / ' + max;
+      bar.append(fill, num);
+      r.append(a, bar);
+      return r;
+    };
     const log = d.createElement('div');
     log.className = 'log';
     const btns = d.createElement('div');
     btns.className = 'row';
     if (!f.over) {
-      log.textContent = f.log || 'Choose: rock beats scissors, scissors beat paper, paper beats rock. Losing a round costs one ❤' +
-        (f.party.length ? ' – your party (🛡) takes the first hits for you.' : '.');
-      RPS.forEach(([name, icon], i) => { const b = fightBtn(d, icon + ' ' + name[0].toUpperCase() + name.slice(1), 'Key ' + (i + 1), () => fightRound(i)); b.className = 'rps'; btns.appendChild(b); });
+      log.textContent = f.log ? f.log + '.' : 'Who attacks? ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️. A strong type deals double and takes half; a weak one deals half and takes double. ' + f.q.n + ' hits back at whoever attacked.';
+      f.side.forEach((a, i) => {
+        const m = typeMult(a.type, f.foeType);
+        const b = fightBtn(d, TYPES[a.type][1] + ' ' + (a.me ? 'You' : a.n) + ' · ' + typeWord(m), (a.me ? 'You attack' : a.n + ' attacks') + ' with ' + TYPES[a.type][2] + ': about ' + Math.round(a.dmg * m) + ' damage, and takes about ' + Math.round(f.foeDmg * typeMult(f.foeType, a.type)) + ' back (key ' + (i + 1) + ')', () => fightRound(i));
+        b.className = 'rps' + (m > 1 ? ' strong' : m < 1 ? ' weak' : '');
+        b.disabled = a.hp <= 0;
+        btns.appendChild(b);
+      });
       btns.appendChild(fightBtn(d, '🏳 Give up', 'Ends the fight as lost', () => { f.gaveUp = true; fightEnd(false); }));
     } else {
       log.textContent = (f.log ? f.log + '.  ' : '') + (f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
-          : f.won ? '🏆 You win! +' + f.gain + ' 💰. ' + f.q.n + ' will be stronger next time (💪 ' + (f.foeMax + 1) + ').'
-        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Train to get more ❤.');
+          : f.won ? '🏆 You win! +' + f.gain + ' 💰. ' + f.q.n + ' will be stronger next time (💪 ' + (f.foeS + 1) + ').'
+        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Train, or bring someone whose type is strong against ' + TYPES[f.foeType][2] + '.');
       const go = fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
       btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story', () => { const host = f.host; closeFight(); host.closed(); }));
     }
-    const rows = [row('You', f.me, f.meMax)];
-    for (const a of f.party) { const r = row('🛡 ' + a.n, a.hp, a.max); r.classList.add('ally'); if (a.hp <= 0) r.classList.add('out'); rows.push(r); }
-    box.append(h, fightArena(f), ...rows, row(f.q.n, f.foe, f.foeMax), log, btns);
+    const rows = f.side.map((a) => row(a.me ? 'You' : '🛡 ' + a.n, a.type, a.hp, a.max, a.me ? '' : 'ally'));
+    box.append(h, fightArena(f), ...rows, row(f.q.n, f.foeType, f.foe, f.foeMax, 'foe'), log, btns);
   }
   function startFight(q, host) {
     closeFight();
-    const me = rpgGet().str, foe = foeStr(q);
+    const v = rpgGet(), s = foeStr(q);
     const box = host.d.createElement('div');
     box.className = 'nai-il-map-fight';
     for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
-    fight = { q, host, me, foe, meMax: me, foeMax: foe, party: partyNow(q), rounds: 0, log: '', over: false, el: box };
+    const me = { n: 'You', me: true, hp: RPG.hp(v.str), max: RPG.hp(v.str), dmg: RPG.dmg(v.str), type: v.type };
+    fight = { q, host, side: [me, ...partyNow(q)], foe: RPG.foeHp(s), foeMax: RPG.foeHp(s), foeDmg: RPG.foeDmg(s), foeType: foeType(q), foeS: s, rounds: 0, log: '', over: false, el: box };
     host.parent.appendChild(box);
     drawFight();
   }
-  function fightKey(e) { // 1 2 3 choose, Enter continues; true when the key was the fight's
+  function fightKey(e) { // 1 2 3 … choose who attacks, Enter continues; true when the key was the fight's
     if (!fight) return false;
-    const i = ['1', '2', '3'].indexOf(e.key);
-    if (!fight.over && i >= 0) { fightRound(i); return true; }
+    const i = ['1', '2', '3', '4', '5'].indexOf(e.key);
+    if (!fight.over && i >= 0 && fight.side[i]) { fightRound(i); return true; }
     if (fight.over && e.key === 'Enter') { fightTell(); return true; }
     return false;
   }
@@ -6262,7 +6340,7 @@
       h.textContent = '⚔️ Fight – who?';
       const st = d.createElement('div');
       st.className = 'log';
-      st.textContent = 'You: 💪 ' + v.str + '  ·  💰 ' + v.money + '.  Rock–paper–scissors; your Strength is your life points. Win money, lose half of it if you are beaten.';
+      st.textContent = 'You: 💪 ' + v.str + ' (' + RPG.hp(v.str) + ' HP, damage ' + RPG.dmg(v.str) + ')  ·  💰 ' + v.money + '.  ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️: strong deals double, weak half.';
       const who = d.createElement('div');
       who.className = 'row';
       const cd = readCastData() || lb.castData || {};
@@ -6273,13 +6351,13 @@
         if (!n || n.toLowerCase() === hero || seen.has(n.toLowerCase())) continue;
         seen.add(n.toLowerCase());
         const q = { n, lore: !!c.lb };
-        const b = fightBtn(d, n + ' (💪 ' + foeStr(q) + ')', 'Fight ' + n + ' – win: +' + RPG.reward(foeStr(q)) + ' money', () => { box.remove(); startFight(q, host); });
+        const b = fightBtn(d, n + ' (' + foeLine(q).short + ')', 'Fight ' + n + ': ' + foeLine(q).long + '. Win: +' + RPG.reward(foeStr(q)) + ' money', () => { box.remove(); startFight(q, host); });
         b.className = 'rps';
         who.appendChild(b);
       }
       const open = questsOpen();
       for (const quest of open) { // 📜 the enemies of your quests
-        const b = fightBtn(d, '📜 A ' + quest.enemy + ' (💪 ' + quest.str + ') · ' + quest.left + ' left', quest.title + ' – beat them all for +' + QUEST.bonus(quest) + ' money', () => {
+        const b = fightBtn(d, '📜 A ' + quest.enemy + ' (💪 ' + quest.str + ' · ' + TYPES[fighterType('', quest.enemy)][1] + ') · ' + quest.left + ' left', quest.title + ' – beat them all for +' + QUEST.bonus(quest) + ' money', () => {
           const p = mapNewPerson('grass', 'town', mapNamesTaken()) || { n: 'A ' + quest.enemy };
           box.remove();
           startFight({ n: p.n, job: quest.enemy, foe: quest.id, s: quest.str, lore: false }, host);
@@ -6300,7 +6378,7 @@
       foot.className = 'row';
       const tr = fightBtn(d, 'Train +1 💪 (' + cost + ' 💰)', v.money >= cost ? 'Spend ' + cost + ' money: Strength ' + v.str + ' → ' + (v.str + 1) : 'Training costs ' + cost + ' money – you have ' + v.money, () => { rpgTrain(tell); paint(); });
       tr.disabled = v.money < cost;
-      foot.append(tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
+      foot.append(fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
       if (seen.size || open.length) box.append(who);
@@ -7117,8 +7195,7 @@
       row.append(
         mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
         mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
-        q.temp ? '' : mk('⚔️ Fight (💪 ' + foeStr(q) + ')', 'Rock–paper–scissors against ' + q.n + ': ' + foeStr(q) + ' life points against your ' + rpgGet().str +
-          (partyNow(q).length ? ' (+' + partyNow(q).length + ' from your party: ' + partyNow(q).map((a) => a.n).join(', ') + ')' : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
+        q.temp ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
         q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
         q.lore ? '' : mk('🎲 Other', 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
@@ -7248,13 +7325,14 @@
       stats.textContent = '';
       const a = d.createElement('span');
       a.textContent = '💪 ' + v.str + '  ·  💰 ' + v.money;
-      a.title = 'Strength is also your life points in a fight. Money is won in fights.';
+      a.title = 'Strength ' + v.str + ': ' + RPG.hp(v.str) + ' HP and about ' + RPG.dmg(v.str) + ' damage in a fight. Money is won in fights and found in chests.';
+      const ty = mk(TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'Your skill\'s damage type. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money. ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️', (e) => { e.stopPropagation(); rpgNextType(say); });
       const b = mk('Train +1 💪 (' + cost + ' 💰)', v.money >= cost ? 'Spend ' + cost + ' money: Strength ' + v.str + ' → ' + (v.str + 1) : 'Training costs ' + cost + ' money – you have ' + v.money + '. Win fights to earn more', (e) => {
         e.stopPropagation();
         rpgTrain(say);
       });
       b.disabled = v.money < cost;
-      stats.append(a, b);
+      stats.append(a, ty, b);
     };
     const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
       e.stopPropagation();
