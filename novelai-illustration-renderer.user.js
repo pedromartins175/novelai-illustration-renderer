@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.74.0
+// @version      4.75.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.74.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.75.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -6525,8 +6525,33 @@
     const ctl = findTurnControls(liveViewer());
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
     closeFight();
-    if (!sendTurn(liveViewer(), text, kind)) { f.host.say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
-    f.host.done(f, '⚔️ ' + (f.won ? 'You beat ' + fightFoeNames(f) + ' (+' + f.gain + ' 💰)' : fightFoeNames(f) + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…');
+    const msg = '⚔️ ' + (f.won ? 'You beat ' + fightFoeNames(f) + ' (+' + f.gain + ' 💰)' : fightFoeNames(f) + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…';
+    const plain = () => { // the short turn ("fight Bram and win"): the story's AI tells the rest
+      if (!sendTurn(liveViewer(), text, kind)) { f.host.say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
+      f.host.done(f, msg);
+    };
+    // ✍️ With script 3.31+ the AI reads the story and writes how the fight ended, as story text in the story's own voice
+    if (!scriptAtLeast(3, 31)) { plain(); return; }
+    const me = f.side[0];
+    const v = rpgGet();
+    const left = f.foes.reduce((a, e) => a + e.hp, 0) / f.foes.reduce((a, e) => a + e.max, 0);
+    const how = f.gaveUp ? '' : f.won ? (me.hp / me.max > 0.6 ? 'without much trouble' : me.hp / me.max < 0.3 ? 'only barely, badly hurt' : 'after a hard fight')
+      : left < 0.3 ? 'after very nearly winning' : left > 0.75 ? 'without landing much' : 'after a hard fight';
+    const foeTypes = [...new Set(f.foes.map((e) => TYPES[e.type][0] + (e.type === 2 ? '' : ' attacks')))].join(' and ');
+    const note = f.hit ? (f.hit.done ? 'That was the last of the ' + questPlural({ count: 2, enemy: f.hit.quest.enemy }) + ': the task is done.' : f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? questPlural(f.hit.quest) : f.hit.quest.enemy) + ' ' + (f.hit.quest.left > 1 ? 'are' : 'is') + ' still out there.') : '';
+    const id = 'f' + Date.now().toString(36);
+    if (!sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, foes: fightFoeNames(f), foeKind: f.foes.length > 1 && job ? f.foes.length + ' ' + questPlural({ count: 2, enemy: job }) : f.foes.length === 1 && q.job && (q.foe || q.gang) ? 'a ' + q.job : '',
+      how, hero: (v.w ? 'a ' + gearName('weapon', v.w, v.type).toLowerCase() + ' (' + TYPES[v.type][0] + ')' : TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note } })) { plain(); return; }
+    f.host.say('✍️ Writing how the fight ended…');
+    let n = 0;
+    const timer = setInterval(() => {
+      n++;
+      const ans = readMapAnswer(id);
+      if (!ans && n < 60) return;
+      clearInterval(timer);
+      if (ans && ans.ok) f.host.done(f, msg);
+      else plain(); // no usable text from the AI: the short turn, as before
+    }, 500);
   }
   function drawFight() {
     const f = fight;

@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797202440131
-version: 3.30.0
+updatedAt: 1797205608903
+version: 3.31.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -947,6 +947,10 @@ async function applyCastEdit() {
     // 🗺 ✨ The first map of a story: the AI reads the Lorebook and the story and lays it out
     if (req.quest && typeof req.quest === 'object') {
       await questFromText(req.quest);
+      return;
+    }
+    if (req.fightline && typeof req.fightline === 'object') {
+      await fightLine(req.fightline);
       return;
     }
     if (req.mapstart) {
@@ -2142,7 +2146,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.30.0';
+const SCRIPT_VERSION = '3.31.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2917,6 +2921,59 @@ async function mapFromDescription(raw: any) {
 // 🗺 ✨ The first map of a story. No description is typed: the AI reads the places and the world of the Lorebook and
 // the story itself, decides whether the setting is a region (several towns and landmarks) or one place (a town and
 // its buildings), picks the look, lays out the places and says where the story begins.
+// ⚔️ How a fight ended, told as story: the viewer says who fought whom and how it went; the AI reads the end of the
+// story and writes one or two sentences in the same voice. They are added as plain story text (not as an action), and
+// the story continues from there. One short AI call. If anything goes wrong the viewer is told and sends its plain turn.
+async function fightLine(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  const clean = (v: any, n: number) => String(v || '').replace(/[\[\]{}<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  const foes = clean(raw.foes, 120);
+  if (!foes) { await showMapAnswer(id, { err: 'no opponent given' }); return; }
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const hero = await protagonist();
+    const tail = (await storyLines()).join('\n').slice(-1500);
+    const who = hero || 'the protagonist';
+    const facts = [
+      who + ' fought ' + foes + (clean(raw.foeKind, 60) ? ' (' + clean(raw.foeKind, 60) + ')' : '') + ' and ' + (raw.won ? 'WON' : raw.gaveUp ? 'LOST by giving up and backing off' : 'LOST') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',
+      clean(raw.hero, 80) ? who + ' fights with ' + clean(raw.hero, 80) + '.' : '',
+      clean(raw.foe, 80) ? 'The opponent fights with ' + clean(raw.foe, 80) + '.' : '',
+      clean(raw.note, 120),
+    ].filter(Boolean).join('\n');
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You write the next lines of an adventure story: a short passage that tells how a fight ended. You write only the passage itself – no preface, no notes, no quotation marks around it.' },
+        { role: 'user', content:
+          (tail ? 'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' : '') +
+          (hero ? 'The protagonist is ' + hero + '.\n' : '') +
+          'What happened in the fight:\n' + facts + '\n\n' +
+          'Write 1 or 2 sentences (at most 45 words) that tell this outcome as the next lines of the story.\n' +
+          '- Use the same narration as the story so far: the same person ("you" or "she/he"), the same tense, the same tone.\n' +
+          '- Be concrete and physical: who struck whom, and who went down or gave way – e.g. the opponent\'s blow lands and the protagonist falls to the ground.\n' +
+          '- Keep to the place and the characters of the story. No new characters, no dialogue, nothing that happens after the fight.\n' +
+          '- The outcome must be exactly the one given above.' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 110 } as any,
+      undefined,
+      'background'
+    );
+    let line = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/\[\[[^\]]*\]\]/g, ' ').replace(/^\s*(passage|here[^:\n]*)\s*:\s*/i, '').replace(/[*_#>]/g, '').replace(/\s+/g, ' ').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
+    const sentences = line.match(/[^.!?…]+[.!?…]+["”']?/g);
+    if (sentences) line = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim(); // whole sentences only, two at most
+    else line = '';
+    if (line.length < 15 || line.length > 420) { await showMapAnswer(id, { err: 'the AI gave no usable text' }); return; }
+    if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds the outcome of the fight to the story.'))) { await showMapAnswer(id, { err: 'permission to edit the story was not granted' }); return; }
+    await api.v1.document.appendParagraph({ text: line } as any);
+    await api.v1.storage.set('il-turnHint', '');
+    await showMapAnswer(id, { ok: true, line });
+    await continueStory();
+  } catch (e: any) {
+    logError('telling how the fight ended', e);
+    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
+  }
+}
+
 // 📜 Quests: does this piece of the story give the protagonist a task – enemies to defeat, someone to go and talk to,
 // something to deliver? Asked by the viewer when the newest text sounds like it; the map then puts the enemies or the
 // person on the board. One short AI call.
