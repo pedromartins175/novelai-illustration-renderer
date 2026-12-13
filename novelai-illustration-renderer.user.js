@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.66.0
+// @version      4.67.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.66.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.67.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -838,6 +838,12 @@
     .nai-il-map-say{position:absolute;z-index:7;transform:translate(-50%,-150%);margin-top:-12px;background:#fff;color:#1b1d28;font:600 11px/1.3 sans-serif;
       padding:3px 8px;border-radius:10px;white-space:nowrap;box-shadow:0 3px 8px rgba(0,0,0,.5);pointer-events:none}
     .nai-il-map-say::after{content:'';position:absolute;left:50%;top:100%;margin-left:-5px;border:5px solid transparent;border-top-color:#fff}
+    .nai-il-map-chest{position:absolute;z-index:4;width:3.6%;aspect-ratio:16/13;transform:translate(-50%,-70%);padding:0;border:0;background:none;cursor:pointer;
+      filter:drop-shadow(0 0 5px rgba(255,227,110,.95));animation:nai-il-glint 1.8s ease-in-out infinite}
+    .nai-il-map-chest canvas{width:100%;height:100%;image-rendering:pixelated;display:block}
+    .nai-il-map-coins{position:absolute;z-index:8;transform:translate(-50%,-100%);font:700 15px sans-serif;color:#ffe36e;text-shadow:0 1px 4px #000;pointer-events:none;animation:nai-il-rise 1.6s ease-out forwards}
+    @keyframes nai-il-glint{0%,100%{filter:drop-shadow(0 0 3px rgba(255,227,110,.7))}50%{filter:drop-shadow(0 0 9px rgba(255,240,170,1)) brightness(1.2)}}
+    @keyframes nai-il-rise{0%{opacity:0;margin-top:0}15%{opacity:1}100%{opacity:0;margin-top:-46px}}
     .nai-il-map-npc.foe::after{color:#ff8f8f;content:'⚔ ' attr(data-name)}
     .nai-il-map-quests{position:absolute;left:6px;top:38px;z-index:7;display:flex;flex-direction:column;gap:3px;font:600 12px sans-serif;color:#fff;max-width:46%}
     .nai-il-map-quests>div{display:flex;align-items:center;gap:6px;background:rgba(14,17,27,.86);border:1px solid rgba(255,227,110,.45);border-radius:9px;padding:3px 5px 3px 9px;width:fit-content;max-width:100%}
@@ -878,6 +884,24 @@
     .nai-il-map-fight{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(420px,92%);background:rgba(14,17,27,.97);color:#fff;
       border:1px solid rgba(255,227,110,.7);border-radius:14px;padding:14px 16px;font:14px sans-serif;box-shadow:0 10px 34px rgba(0,0,0,.7);text-align:center}
     .nai-il-map-fight b{display:block;font-size:17px;margin-bottom:8px}
+    .nai-il-map-fight .arena{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;height:86px;margin:0 0 8px;padding:6px 18px 9px;border-radius:10px;
+      background:linear-gradient(#2a3358 0,#1c2238 66%,#4a4630 66%,#35321f 100%);overflow:hidden}
+    .nai-il-map-fight .arena .side{display:flex;align-items:flex-end;gap:2px}
+    .nai-il-map-fight .arena canvas{width:52px;height:65px;image-rendering:pixelated;transform-origin:50% 100%;animation:nai-il-bob 1.6s ease-in-out infinite}
+    .nai-il-map-fight .arena canvas.ally{width:34px;height:42px;opacity:.95;animation-delay:.4s}
+    .nai-il-map-fight .arena canvas.hit{animation:nai-il-hit .5s ease-out 1}
+    .nai-il-map-fight .arena canvas.win{animation:nai-il-win .6s ease-in-out infinite}
+    .nai-il-map-fight .arena canvas.down{animation:none;transform:rotate(86deg) translateX(-8px);opacity:.5;filter:grayscale(.7)}
+    .nai-il-map-fight .arena canvas.foe.down{transform:rotate(-86deg) translateX(8px)}
+    .nai-il-map-fight .arena .mid{align-self:center;font:700 20px sans-serif;color:#ffe36e;display:flex;align-items:center;gap:8px;white-space:nowrap}
+    .nai-il-map-fight .arena .mid span{font-size:30px;display:inline-block;animation:nai-il-pop .35s ease-out 1;opacity:.75}
+    .nai-il-map-fight .arena .mid span.won{opacity:1;transform:scale(1.25);filter:drop-shadow(0 0 6px rgba(255,227,110,.9))}
+    .nai-il-map-fight .arena .mid i{font-style:normal;font-size:15px;color:#fff;opacity:.8}
+    @keyframes nai-il-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+    @keyframes nai-il-hit{0%{transform:translateX(0);filter:brightness(3) saturate(0)}20%{transform:translateX(-7px)}40%{transform:translateX(6px);filter:none}60%{transform:translateX(-4px)}80%{transform:translateX(2px)}100%{transform:translateX(0)}}
+    @keyframes nai-il-win{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+    @keyframes nai-il-pop{0%{transform:scale(.2);opacity:0}70%{transform:scale(1.35)}100%{transform:scale(1)}}
+    @media (prefers-reduced-motion: reduce){.nai-il-map-fight .arena canvas,.nai-il-map-fight .arena .mid span{animation:none!important}}
     .nai-il-map-fight button{font:600 13px sans-serif;padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(40,44,74,.9);color:#fff;cursor:pointer}
     .nai-il-map-fight button:disabled{opacity:.4;cursor:default}
     .nai-il-map-fight input{flex:1 1 150px;min-width:0;font:13px sans-serif;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.45);color:#fff}
@@ -6095,6 +6119,39 @@
   const RPS = [['rock', '✊'], ['paper', '✋'], ['scissors', '✌️']];
   const fightBtn = (d, text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip || ''; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(e); }); return b; };
   function closeFight() { if (fight) { fight.el.remove(); fight = null; } }
+  // The fighters as pixel people (the same sprites as on the map): you and your party on the left, the opponent on the right.
+  function fightLooks(q) {
+    const cd = readCastData() || (lb && lb.castData) || null;
+    const heroName = (cd && cd.hero) || '';
+    const hh = mapHintFor(heroName);
+    const hero = mapSpriteLook(heroName || 'you', hh.g, '', hh.a, '#f1ead8', true);
+    hero.pants = '#2f4a8a';
+    const fh = q.lore ? mapHintFor(q.n) : { a: '', g: '' };
+    const foe = mapSpriteLook(q.n, q.g || fh.g, q.lore ? '' : q.job || '', fh.a, q.c || '#a8443c', false);
+    const ally = (n) => { const h = mapHintFor(n); return mapSpriteLook(n, h.g, '', h.a, '#5c8a3a', false); };
+    return { hero, foe, ally };
+  }
+  function fightArena(f) {
+    const d = f.host.d;
+    const looks = f.looks || (f.looks = fightLooks(f.q));
+    const arena = d.createElement('div');
+    arena.className = 'arena';
+    const spr = (look, dir, cls) => { const c = d.createElement('canvas'); c.width = 16; c.height = 20; mapSpriteDraw(c, look, dir, 0); c.className = cls; return c; };
+    const last = f.last; // { mine, theirs, res, took } of the round just played
+    const left = d.createElement('div');
+    left.className = 'side';
+    f.party.forEach((a, i) => left.appendChild(spr(looks.ally(a.n), 'right', 'ally' + (a.hp <= 0 ? ' down' : '') + (last && last.took === a && !f.over ? ' hit' : last && last.took === a ? ' down' : ''))));
+    left.appendChild(spr(looks.hero, 'right', 'me' + (f.over ? (f.won ? ' win' : ' down') : last && last.res === 2 && !last.took ? ' hit' : '')));
+    const mid = d.createElement('div');
+    mid.className = 'mid';
+    if (last) { const a = d.createElement('span'); a.textContent = RPS[last.mine][1]; a.className = last.res === 1 ? 'won' : ''; const b = d.createElement('span'); b.textContent = RPS[last.theirs][1]; b.className = last.res === 2 ? 'won' : ''; const x = d.createElement('i'); x.textContent = last.res === 0 ? '=' : '⚔'; mid.append(a, x, b); }
+    else mid.textContent = 'VS';
+    const right = d.createElement('div');
+    right.className = 'side';
+    right.appendChild(spr(looks.foe, 'left', 'foe' + (f.over ? (f.won ? ' down' : ' win') : last && last.res === 1 ? ' hit' : '')));
+    arena.append(left, mid, right);
+    return arena;
+  }
   function fightRound(mine) {
     if (!fight || fight.over) return;
     const theirs = Math.floor(Math.random() * 3);
@@ -6103,6 +6160,7 @@
     if (res === 1) fight.foe--;
     else if (res === 2) { took = fight.party.find((a) => a.hp > 0) || null; if (took) took.hp--; else fight.me--; }
     fight.rounds++;
+    fight.last = { mine, theirs, res, took };
     fight.log = 'You ' + RPS[mine][1] + '  ·  ' + fight.q.n + ' ' + RPS[theirs][1] + '  →  ' + (res === 0 ? 'a draw' : res === 1 ? 'you win the round'
       : fight.q.n + ' wins the round' + (took ? ' – ' + took.n + ' takes the hit for you' : ''));
     if (fight.me <= 0 || fight.foe <= 0) fightEnd(fight.foe <= 0);
@@ -6165,7 +6223,7 @@
     }
     const rows = [row('You', f.me, f.meMax)];
     for (const a of f.party) { const r = row('🛡 ' + a.n, a.hp, a.max); r.classList.add('ally'); if (a.hp <= 0) r.classList.add('out'); rows.push(r); }
-    box.append(h, ...rows, row(f.q.n, f.foe, f.foeMax), log, btns);
+    box.append(h, fightArena(f), ...rows, row(f.q.n, f.foe, f.foeMax), log, btns);
   }
   function startFight(q, host) {
     closeFight();
@@ -7135,6 +7193,50 @@
       if (changed) savePeople(keep);
       return changed;
     };
+    // 🎁 Now and then a chest lies somewhere on the map: walk to it and press E (or click it) for a little money.
+    const CHEST = { every: 6 * 60000, near: 9, min: 10, step: 5, steps: 5 };
+    const chestEl = d.createElement('button');
+    chestEl.type = 'button';
+    chestEl.className = 'nai-il-map-chest';
+    chestEl.title = 'A chest! Walk to it and press E, or click it when you stand next to it';
+    { const c = d.createElement('canvas'); c.width = 16; c.height = 13; const g = c.getContext('2d'); const px = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+      px('#3b2414', 1, 2, 14, 11); px('#8a5a2c', 2, 3, 12, 9); px('#a8713a', 2, 3, 12, 3); px('#3b2414', 1, 6, 14, 1); px('#e6c04a', 1, 2, 14, 1); px('#e6c04a', 3, 3, 1, 9); px('#e6c04a', 12, 3, 1, 9); px('#ffe36e', 7, 6, 2, 3); px('#3b2414', 7, 7, 2, 1);
+      chestEl.appendChild(c); }
+    for (const ev of ['pointerdown', 'pointerup']) chestEl.addEventListener(ev, (e) => e.stopPropagation());
+    const chestHere = () => { const c = (mapRec(mapStore()) || {}).chest; return c && typeof c.x === 'number' ? c : null; };
+    const chestNear = () => { const c = chestHere(); return !!c && Math.hypot(pos.x - c.x, (pos.y - c.y) / 1.2) <= CHEST.near; };
+    const spawnChest = () => {
+      const rec = mapRec(mapStore()) || {};
+      const tiles = getMap().tiles;
+      if (rec.chest || !tiles.length || mapMeta().level === 'inside') return false;
+      if (rec.chestAt && (Date.now() - rec.chestAt < CHEST.every || Math.random() < 0.4)) return false; // the first one always comes
+      const people = mapPeople();
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !people.some((o) => Math.hypot(o.x - x, o.y - y) < 7) && Math.hypot(pos.x - x, pos.y - y) > 22;
+      for (let tries = 0; tries < 80; tries++) {
+        const x = Math.round((8 + Math.random() * 84) * 10) / 10, y = Math.round((14 + Math.random() * 70) * 10) / 10;
+        if (free(x, y)) { setMapMeta({ chest: { x, y } }); return true; }
+      }
+      return false;
+    };
+    const openChest = () => {
+      const c = chestHere();
+      if (!c) return;
+      const coins = CHEST.min + CHEST.step * Math.floor(Math.random() * CHEST.steps);
+      setMapMeta({ chest: null, chestAt: Date.now() });
+      const v = rpgGet();
+      rpgSet({ ...v, money: v.money + coins });
+      const pop = d.createElement('div');
+      pop.className = 'nai-il-map-coins';
+      pop.textContent = '+' + coins + ' 💰';
+      pop.style.left = c.x + '%'; pop.style.top = c.y + '%';
+      chestEl.remove();
+      board.appendChild(pop);
+      view0.setTimeout(() => pop.remove(), 1600);
+      say('🎁 You open the chest: ' + coins + ' money! Chests turn up on the map now and then.');
+    };
+    chestEl.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (chestNear()) openChest(); else say('🎁 Something glints over there… Walk to it with the arrow keys and press E.'); });
+    const showChest = () => { const c = chestHere(); if (!c) { chestEl.remove(); return; } chestEl.style.left = c.x + '%'; chestEl.style.top = c.y + '%'; board.appendChild(chestEl); };
     const onQuest = () => { if (!questBox.isConnected) { questWatch.delete(onQuest); return; } showQuests(); syncFoes(); draw(); };
     questWatch.add(onQuest);
     const stats = d.createElement('div');
@@ -7737,6 +7839,7 @@
       drawPortal();
       board.append(sky, player, enter, badge, stats, questBox, loreBtn);
       showQuests();
+      showChest();
       if (fight && fight.host.parent === board) board.appendChild(fight.el); // a fight in progress stays on the redrawn board
       showStats();
       placePlayer();
@@ -7844,7 +7947,7 @@
       }
       if (String(e.key).toLowerCase() === 'e') {
         e.preventDefault(); e.stopPropagation();
-        if (e.type === 'keydown' && !e.repeat && !editing) { if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); }
+        if (e.type === 'keydown' && !e.repeat && !editing) { if (chestNear()) openChest(); else if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); }
       }
       if (flips && String(e.key).toLowerCase() === 'm') { // 🖥 one screen: M flips between the map and the scene
         e.preventDefault(); e.stopPropagation();
@@ -8045,6 +8148,7 @@
     fit();
     draw();
     view0.setTimeout(autoCast, 700);
+    view0.setTimeout(() => { if (mapUi && mapUi.el === el && spawnChest()) draw(); }, 900); // 🎁
     view0.setTimeout(() => { if (mapUi && mapUi.el === el && syncFoes()) draw(); }, 400); // 📜 the enemies of open quests are here too
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
