@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.70.0
+// @version      4.71.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.70.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.71.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -844,6 +844,8 @@
     .nai-il-map-coins{position:absolute;z-index:8;transform:translate(-50%,-100%);font:700 15px sans-serif;color:#ffe36e;text-shadow:0 1px 4px #000;pointer-events:none;animation:nai-il-rise 1.6s ease-out forwards}
     @keyframes nai-il-glint{0%,100%{filter:drop-shadow(0 0 3px rgba(255,227,110,.7))}50%{filter:drop-shadow(0 0 9px rgba(255,240,170,1)) brightness(1.2)}}
     @keyframes nai-il-rise{0%{opacity:0;margin-top:0}15%{opacity:1}100%{opacity:0;margin-top:-46px}}
+    .nai-il-map-npc.goal::after{color:#ffe36e;content:'❗ ' attr(data-name)}
+    .nai-il-map-npc.goal{filter:drop-shadow(0 0 5px rgba(255,227,110,.9))}
     .nai-il-map-npc.foe::after{color:#ff8f8f;content:'⚔ ' attr(data-name)}
     .nai-il-map-quests{position:absolute;left:6px;top:38px;z-index:7;display:flex;flex-direction:column;gap:3px;font:600 12px sans-serif;color:#fff;max-width:46%}
     .nai-il-map-quests>div{display:flex;align-items:center;gap:6px;background:rgba(14,17,27,.86);border:1px solid rgba(255,227,110,.45);border-radius:9px;padding:3px 5px 3px 9px;width:fit-content;max-width:100%}
@@ -6024,6 +6026,11 @@
   // ---------------------------------------------------------------
   const QUEST = { max: 3, bonus: (q) => 20 * q.count, wait: 45000 };
   const QUEST_WORDS = /\b(defeat|beat up|fight off|fight them|drive (?:them |it )?(?:off|out|away)|get rid of|deal with|take care of|take (?:them |him |her )?(?:down|out)|kill|slay|hunt(?: down)?|clear out|wipe out|chase (?:off|away)|bounty|ambush(?:ed)?|attack(?:s|ed|ing)?|surround(?:s|ed)?|block(?:s|ed)? (?:the|your|her|his) (?:way|path|road))\b/i;
+  // …and words that sound like an errand: someone to go and talk to, something to bring to someone (needs script 3.30+)
+  const ERRAND_WORDS = /\b((?:talk|speak) (?:to|with)|go (?:and )?(?:see|find|talk|ask)|deliver|(?:bring|take|carry|give|hand) (?:it|this|that|the|these|those|him|her|them)\b[^.!?]{0,60}\bto\b|look(?:ing)? for\b|report (?:back )?to|(?:letter|package|parcel|message|note) for\b|needs? to (?:see|meet|find|talk)|wants? to (?:see|meet|talk)|(?:is|are) (?:looking|waiting|asking) for you|should (?:see|meet|find|visit))/i;
+  const ERRAND = { talk: { money: 15, exp: 10 }, deliver: { money: 30, exp: 20 } };
+  const questIsErrand = (q) => q.kind === 'talk' || q.kind === 'deliver';
+  const questProper = (q) => /^\p{Lu}/u.test(q.who || '') && !/^(The|A|An)\s/.test(q.who || ''); // "Tom", not "the blacksmith"
   const questSlot = () => 'quests:' + (storyKey() || 'none');
   const getQuests = () => { const v = GM_getValue(questSlot(), null); return Array.isArray(v) ? v : []; };
   const questWatch = new Set();
@@ -6033,6 +6040,20 @@
   const questPlural = (q) => (q.count > 1 ? (/(s|x|ch|sh)$/.test(q.enemy) ? q.enemy + (/(ves|ies|men)$/.test(q.enemy) || /s$/.test(q.enemy) ? '' : 'es') : q.enemy + 's') : q.enemy);
   function questTell(msg) { tellViewer(msg); if (mapUi && mapUi.say) mapUi.say(msg); }
   function questAdd(a) {
+    if (a.kind === 'talk' || a.kind === 'deliver') { // 💬 📦 go to someone
+      const who = String(a.who || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (!who) return null;
+      const all = getQuests();
+      if (all.some((q) => !q.done && questIsErrand(q) && String(q.who).toLowerCase() === who.toLowerCase())) return null;
+      if (all.filter((q) => !q.done).length >= QUEST.max) return null;
+      const item = a.kind === 'deliver' ? String(a.item || '').trim().slice(0, 40) : '';
+      const q = { id: 'q' + Date.now().toString(36), kind: a.kind, who, item, title: String(a.title || (a.kind === 'deliver' ? 'Bring ' + (item || 'it') + ' to ' + who : 'Talk to ' + who)).slice(0, 50),
+        count: 1, left: 1, str: 0, giver: String(a.giver || '').slice(0, 40), at: Date.now(), done: 0 };
+      all.push(q);
+      setQuests(all);
+      questTell('📜 New quest: ' + q.title + ' – ' + who + ' is marked ❗ on the map. ' + (a.kind === 'deliver' ? 'Bring it' : 'Talk') + ' to them for +' + ERRAND[a.kind].money + ' 💰 and +' + ERRAND[a.kind].exp + ' exp.');
+      return q;
+    }
     const enemy = String(a.enemy || '').toLowerCase().replace(/[^a-z' -]/g, '').trim().slice(0, 30);
     if (!enemy) return null;
     const list = getQuests();
@@ -6056,6 +6077,23 @@
     return { quest: q, done: !!q.done };
   }
   function questDrop(id) { setQuests(getQuests().filter((q) => q.id !== id)); }
+  // The errand quest a person is the goal of (by the mark the map gave them, or by their name).
+  function questFor(p) {
+    const n = String((p && p.n) || '').trim().toLowerCase();
+    return questsOpen().find((q) => questIsErrand(q) && ((p && p.goal === q.id) || (questProper(q) && n && n === String(q.who).trim().toLowerCase()))) || null;
+  }
+  function questDeliver(id) { // you reached the person: the quest is done, with its reward
+    const list = getQuests();
+    const q = list.find((x) => x.id === id);
+    if (!q || q.done || !questIsErrand(q)) return null;
+    q.left = 0; q.done = Date.now();
+    const r = ERRAND[q.kind];
+    const v = rpgGet();
+    const up = rpgAddExp(v, r.exp);
+    rpgSet({ ...v, money: v.money + r.money, lvl: up.lvl, exp: up.exp });
+    setQuests(list);
+    return { quest: q, money: r.money, exp: r.exp, lvlUp: up.lvl > v.lvl ? up.lvl : 0, learned: up.learned };
+  }
   // Asks the script whether a piece of the story holds a quest. force: asked by hand (no keyword needed).
   let questAskedAt = 0, questAsking = false;
   const questSeen = new Set();
@@ -6065,7 +6103,7 @@
     if (!scriptAtLeast(3, 29)) { if (force) questTell('📜 Quests need Story Illustrator 3.29 or newer – import the newest script.'); return false; }
     const key = squash(t).slice(-200);
     if (!force) {
-      if (!QUEST_WORDS.test(t) || questSeen.has(key) || Date.now() - questAskedAt < QUEST.wait) return false;
+      if (!(QUEST_WORDS.test(t) || (scriptAtLeast(3, 30) && ERRAND_WORDS.test(t))) || questSeen.has(key) || Date.now() - questAskedAt < QUEST.wait) return false;
       if (getQuests().filter((q) => !q.done).length >= QUEST.max) return false;
     }
     questSeen.add(key);
@@ -6083,7 +6121,7 @@
         clearInterval(timer);
         questAsking = false;
         if (ans && ans.quest) { if (!questAdd(ans) && force) questTell('📜 That quest is already running, or three quests are open already.'); }
-        else if (force) questTell(ans && ans.err ? '📜 No quest read: ' + ans.err + '.' : ans ? '📜 The AI found no enemies to defeat in the latest text.' : '📜 The NovelAI script did not answer.');
+        else if (force) questTell(ans && ans.err ? '📜 No quest read: ' + ans.err + '.' : ans ? '📜 The AI found no task in the latest text.' : '📜 The NovelAI script did not answer.');
       }, 500);
     }, force ? 50 : 6000);
     return true;
@@ -6185,6 +6223,12 @@
   const heroDmg = (v) => RPG.dmg(v.str) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1);
   const heroMana = (v) => 30 + LEVEL.mana * (v.lvl - 1);
   const spellsOf = (v) => SPELLS.filter((sp) => v.lvl >= sp.lvl);
+  function rpgAddExp(v, gain) { // the level and experience after gaining some, and the spells learned on the way
+    let lvl = v.lvl, exp = v.exp + gain;
+    const learned = [];
+    while (exp >= LEVEL.need(lvl)) { exp -= LEVEL.need(lvl); lvl++; for (const sp of SPELLS) if (sp.lvl === lvl) learned.push(sp.icon + ' ' + sp.n); }
+    return { lvl, exp, learned };
+  }
   const levelLine = (v) => '⭐ Lv ' + v.lvl + ' (' + v.exp + '/' + LEVEL.need(v.lvl) + ' exp)';
   function rpgBuy(kind, say) { // the next tier of the weapon or the armor
     const now = rpgGet();
@@ -6355,9 +6399,7 @@
     const bonus = hit && hit.done ? QUEST.bonus(hit.quest) : 0;
     fight.hit = hit; fight.bonus = bonus;
     // ⭐ experience for a win, and the levels it brings
-    let lvl = v.lvl, exp = v.exp + (won ? LEVEL.exp(fight.foeS) : 0);
-    const learned = [];
-    while (exp >= LEVEL.need(lvl)) { exp -= LEVEL.need(lvl); lvl++; for (const sp of SPELLS) if (sp.lvl === lvl) learned.push(sp.icon + ' ' + sp.n); }
+    const { lvl, exp, learned } = rpgAddExp(v, won ? LEVEL.exp(fight.foeS) : 0);
     fight.expGain = won ? LEVEL.exp(fight.foeS) : 0; fight.lvlUp = lvl > v.lvl ? lvl : 0; fight.learned = learned;
     rpgSet({ ...v, money: v.money + gain + bonus - loss, foes, lvl, exp });
     fight.over = true; fight.won = won; fight.gain = gain; fight.loss = loss;
@@ -6499,7 +6541,7 @@
         b.className = 'rps';
         who.appendChild(b);
       }
-      const open = questsOpen();
+      const open = questsOpen().filter((q) => !questIsErrand(q));
       for (const quest of open) { // 📜 the enemies of your quests
         const b = fightBtn(d, '📜 A ' + quest.enemy + ' (💪 ' + quest.str + ' · ' + TYPES[fighterType('', quest.enemy)][1] + ') · ' + quest.left + ' left', quest.title + ' – beat them all for +' + QUEST.bonus(quest) + ' money', () => {
           const p = mapNewPerson('grass', 'town', mapNamesTaken()) || { n: 'A ' + quest.enemy };
@@ -6525,6 +6567,24 @@
       foot.append(fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
+      const errands = questsOpen().filter(questIsErrand); // 💬 📦 the people your quests send you to
+      if (errands.length) {
+        const er = d.createElement('div');
+        er.className = 'row';
+        for (const quest of errands) {
+          er.appendChild(fightBtn(d, (quest.kind === 'deliver' ? '📦 ' : '💬 ') + quest.title, 'Go to ' + quest.who + ' now: sends the turn and finishes the quest (+' + ERRAND[quest.kind].money + ' money, +' + ERRAND[quest.kind].exp + ' exp)', () => {
+            const story = vnInputMode() === 'storyteller';
+            let text = quest.kind === 'deliver' ? 'find ' + quest.who + ' and give them ' + (quest.item || 'what you were asked to bring') : 'find ' + quest.who + ' and talk to them';
+            if (story) text = 'You ' + text + '.';
+            const ctl = findTurnControls(liveViewer());
+            if (!sendTurn(liveViewer(), text, story && ctl && ctl.buttons.write ? 'write' : 'do')) { tell('Can\'t find the ✍️ Your turn box – keep the script\'s 🎨 Illustration panel open.'); return; }
+            const got = questDeliver(quest.id);
+            box.remove();
+            if (got) tell('📜 Quest done: ' + got.quest.title + '! +' + got.money + ' 💰, +' + got.exp + ' exp' + (got.lvlUp ? ' – ⬆ Level ' + got.lvlUp + '!' : '') + '.');
+          }));
+        }
+        box.append(er);
+      }
       if (seen.size || open.length) box.append(who);
       box.append(other, foot);
     };
@@ -7305,6 +7365,9 @@
       const who = q.met ? q.n : q.lore ? q.n + placeFor(q) : q.n + ', ' + an + q.job + placeFor(q) + ',';
       const pron = q.g === 'f' ? 'her' : q.g === 'm' ? 'him' : 'them';
       let text = what === 'look' ? 'take a good look at ' + who.replace(/,$/, '') : q.met ? 'talk to ' + q.n : 'walk up to ' + who + ' and talk to ' + pron;
+      const errand = what === 'talk' ? questFor(q) : null; // 💬 📦 this is who a quest sent you to
+      if (errand && errand.kind === 'deliver') text = 'walk up to ' + q.n + ' and give ' + pron + ' ' + (errand.item || 'what you were asked to bring');
+      else if (errand) text = 'walk up to ' + q.n + ' and talk to ' + pron + ', as you were asked to';
       if (story) text = 'You ' + text + '.';
       const ctl = findTurnControls(liveViewer());
       const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
@@ -7315,7 +7378,9 @@
       const mine = list.find((x) => x.id === q.id);
       if (mine) { mine.met = 1; savePeople(list); }
       { const at = wander.get(q.id) || q; pos.x = Math.max(1.5, Math.min(98.5, at.x + 2.6)); pos.y = at.y; pos.map = mapMeta().id; walkTo = null; savePlayer(); }
-      afterAct((what === 'look' ? '👀 Looking at ' : '💬 Talking to ') + q.n + '…');
+      const got = errand ? questDeliver(errand.id) : null;
+      afterAct(got ? '📜 Quest done: ' + got.quest.title + '! +' + got.money + ' 💰, +' + got.exp + ' exp' + (got.lvlUp ? ' – ⬆ Level ' + got.lvlUp + '!' + (got.learned.length ? ' New spell: ' + got.learned.join(', ') + '.' : '') : '.')
+        : (what === 'look' ? '👀 Looking at ' : '💬 Talking to ') + q.n + '…');
     };
     const openCard = (q, dot) => {
       closeCard();
@@ -7333,11 +7398,12 @@
       card.appendChild(face);
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
-      nm.lastChild.textContent = '· ' + (q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
+      nm.lastChild.textContent = '· ' + (questFor(q) ? '❗ ' + questFor(q).title : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
       const row = d.createElement('div');
       row.className = 'row';
       row.append(
-        mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
+        questFor(q) ? mk(questFor(q).kind === 'deliver' ? '📦 Hand over ' + (questFor(q).item || 'the delivery') : '💬 Talk (quest)', 'Finishes the quest "' + questFor(q).title + '": +' + ERRAND[questFor(q).kind].money + ' money, +' + ERRAND[questFor(q).kind].exp + ' exp', () => personSend(q, 'talk'))
+          : mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
         mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
         q.temp ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
         q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
@@ -7367,9 +7433,14 @@
       for (const q of questsOpen()) {
         const r = d.createElement('div');
         const a = d.createElement('span');
-        a.textContent = '📜 ' + q.title + ' · ' + (q.count - q.left) + '/' + q.count;
-        a.title = (q.giver ? 'From ' + q.giver + '. ' : '') + q.left + ' ' + (q.left > 1 ? questPlural(q) : q.enemy) + ' (💪 ' + q.str + ') left on the map – click one and fight. All beaten: +' + QUEST.bonus(q) + ' money';
-        r.append(a, mk('✖', 'Give this quest up – its enemies leave the map', (e) => { e.stopPropagation(); questDrop(q.id); }));
+        if (questIsErrand(q)) {
+          a.textContent = (q.kind === 'deliver' ? '📦 ' : '💬 ') + q.title;
+          a.title = (q.giver ? 'From ' + q.giver + '. ' : '') + q.who + ' is marked ❗ on the map – walk up and ' + (q.kind === 'deliver' ? 'hand over ' + (q.item || 'the delivery') : 'talk') + '. Reward: +' + ERRAND[q.kind].money + ' money, +' + ERRAND[q.kind].exp + ' exp';
+        } else {
+          a.textContent = '📜 ' + q.title + ' · ' + (q.count - q.left) + '/' + q.count;
+          a.title = (q.giver ? 'From ' + q.giver + '. ' : '') + q.left + ' ' + (q.left > 1 ? questPlural(q) : q.enemy) + ' (💪 ' + q.str + ') left on the map – click one and fight. All beaten: +' + QUEST.bonus(q) + ' money';
+        }
+        r.append(a, mk('✖', 'Give this quest up – what it put on the map leaves', (e) => { e.stopPropagation(); questDrop(q.id); }));
         questBox.appendChild(r);
       }
       const row = d.createElement('div');
@@ -7379,11 +7450,19 @@
     };
     // the enemies of the open quests stand on whichever map you are on: as many as are left
     const syncFoes = () => {
-      const open = questsOpen();
+      const open = questsOpen().filter((q) => !questIsErrand(q));
+      const errands = questsOpen().filter(questIsErrand);
+      const every = getQuests();
       const list = mapPeople();
       const keep = [], n = {};
       let changed = false;
       for (const p of list) {
+        if (p.goal) { // 💬 📦 someone a quest sent you to: stays as a neighbour once it is done, leaves when it was given up
+          const q = every.find((x) => x.id === p.goal);
+          if (!q) { changed = true; continue; }
+          if (q.done) { delete p.goal; changed = true; }
+          keep.push(p); continue;
+        }
         if (!p.foe) { keep.push(p); continue; }
         if (questBeaten.has(p.id)) { changed = true; continue; }
         const q = open.find((x) => x.id === p.foe);
@@ -7409,6 +7488,30 @@
             }
             keep.push(p); changed = true;
           }
+        }
+      }
+      if (errands.length) { // the person each errand leads to stands on this map (unless they already do, or are with you)
+        const meta = mapMeta();
+        const taken = mapNamesTaken();
+        const tiles = getMap().tiles;
+        const cd = readCastData() || (lb && lb.castData) || {};
+        const withYou = new Set((cd.c || []).map((c) => String(c.n || '').trim().toLowerCase()));
+        const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+          && !keep.some((o) => Math.hypot(o.x - x, o.y - y) < 8) && Math.hypot(pos.x - x, pos.y - y) > 16;
+        for (const q of errands) {
+          const name = String(q.who).trim().toLowerCase();
+          if (keep.some((p) => p.goal === q.id || (questProper(q) && String(p.n).trim().toLowerCase() === name))) continue;
+          if (questProper(q) && withYou.has(name)) continue;
+          const p = mapNewPerson(meta.theme, meta.level, taken);
+          if (!p) continue;
+          if (questProper(q)) { p.n = q.who; p.g = ''; } else p.job = String(q.who).replace(/^(the|a|an)\s+/i, '');
+          p.goal = q.id; p.c = '#d9a441';
+          let ok = false;
+          for (let tries = 0; tries < 80 && !ok; tries++) {
+            p.x = Math.round((8 + Math.random() * 84) * 10) / 10; p.y = Math.round((12 + Math.random() * 78) * 10) / 10;
+            ok = free(p.x, p.y);
+          }
+          keep.push(p); changed = true;
         }
       }
       if (changed) savePeople(keep);
@@ -7881,7 +7984,7 @@
       presentSig = presentNames();
       for (const q of peopleNow) {
         const b = d.createElement('div');
-        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '') + (q.foe ? ' foe' : '');
+        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '') + (q.foe ? ' foe' : '') + (questFor(q) ? ' goal' : '');
         b.dataset.id = q.id;
         b.dataset.name = q.n;
         b.style.left = q.x + '%';

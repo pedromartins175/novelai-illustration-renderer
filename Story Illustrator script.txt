@@ -2131,7 +2131,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.29.0';
+const SCRIPT_VERSION = '3.30.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2906,8 +2906,9 @@ async function mapFromDescription(raw: any) {
 // 🗺 ✨ The first map of a story. No description is typed: the AI reads the places and the world of the Lorebook and
 // the story itself, decides whether the setting is a region (several towns and landmarks) or one place (a town and
 // its buildings), picks the look, lays out the places and says where the story begins.
-// 📜 Quests: does this piece of the story give the protagonist enemies to defeat? Asked by the viewer when the newest
-// text sounds like it ("defeat the thugs around here"); the map then puts the enemies on the board. One short AI call.
+// 📜 Quests: does this piece of the story give the protagonist a task – enemies to defeat, someone to go and talk to,
+// something to deliver? Asked by the viewer when the newest text sounds like it; the map then puts the enemies or the
+// person on the board. One short AI call.
 async function questFromText(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   const passage = String((raw && raw.text) || '').replace(/\[\[[^\]]*\]\]/g, ' ').trim().slice(-1200);
@@ -2918,37 +2919,62 @@ async function questFromText(raw: any) {
     const hero = await protagonist();
     const response = await glmGenerate(
       [
-        { role: 'system', content: 'You read a passage of an adventure story and say whether it gives the protagonist enemies to fight. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'system', content: 'You read a passage of an adventure story and say whether it gives the protagonist a task. You answer with short lines in the exact format asked, nothing else.' },
         { role: 'user', content:
           'Passage:\n"""\n' + passage + '\n"""\n\n' +
           (hero ? 'The protagonist ("you") is ' + hero + '.\n' : '') +
-          'Does someone ask, order, hire or beg the protagonist to fight, defeat, drive away or get rid of enemies – or do enemies appear that the protagonist now has to deal with? ' +
-          'A fight that is already over, a memory, a threat without anyone to fight, or a friendly spar is NOT a quest.\n\n' +
+          'Does the passage give the protagonist a task of one of these kinds?\n' +
+          '- fight: someone asks, orders, hires or begs the protagonist to fight, defeat, drive away or get rid of enemies – or enemies appear that must be dealt with.\n' +
+          '- talk: the protagonist is told to go and talk to, find, meet or see a certain person who is not here right now.\n' +
+          '- deliver: the protagonist is given something (a letter, a package, a message, an item) to bring or give to a certain person.\n' +
+          'A fight that is already over, a memory, a conversation that is happening right now, or a vague wish is NOT a task.\n\n' +
           'Answer in EXACTLY this format, nothing else:\n' +
           'Quest: <yes or no>\n' +
-          'Title: <the task in at most 6 words, e.g. Defeat the thugs>\n' +
-          'Enemy: <ONE enemy, singular, 1 to 3 words, lower case, e.g. thug>\n' +
-          'Count: <how many must be beaten, 1 to 5; "some" or "a few" = 3; one named enemy = 1>\n' +
-          'Strength: <1 weak, 2 ordinary, 3 tough, 4 dangerous, 5 deadly>\n' +
+          'Kind: <fight, talk or deliver>\n' +
+          'Title: <the task in at most 6 words, e.g. Defeat the thugs / Talk to Tom / Bring the letter to Tom>\n' +
+          'Enemy: <fight only: ONE enemy, singular, 1 to 3 words, lower case, e.g. thug; otherwise none>\n' +
+          'Person: <talk or deliver only: who to go to – their name, or what they are if no name is given, e.g. Tom / the blacksmith; otherwise none>\n' +
+          'Item: <deliver only: what to bring, e.g. the letter; otherwise none>\n' +
+          'Count: <fight only: how many must be beaten, 1 to 5; "some" or "a few" = 3; one named enemy = 1>\n' +
+          'Strength: <fight only: 1 weak, 2 ordinary, 3 tough, 4 dangerous, 5 deadly>\n' +
           'Giver: <who gave the task, or none>' },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 90 } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 120 } as any,
       undefined,
       'background'
     );
     const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     const one = (label: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + label + '\\**\\s*:\\s*\\**\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*/g, '').trim().replace(/^["']|["'.]$/g, '') : ''; };
     const num = (label: string, lo: number, hi: number, dflt: number) => { const m = /\d+/.exec(one(label)); return m ? Math.max(lo, Math.min(hi, parseInt(m[0], 10))) : dflt; };
+    const none = (t: string) => !t || /^(none|n\/a|-|no one|nobody|nothing)$/i.test(t);
+    const giverRaw = one('giver');
+    const giver = none(giverRaw) || /^none\b/i.test(giverRaw) ? '' : giverRaw.slice(0, 40);
+    const kindRaw = one('kind').toLowerCase();
+    const kind = /deliver|bring/.test(kindRaw) ? 'deliver' : /talk|find|meet/.test(kindRaw) ? 'talk' : 'fight';
+    if (!/^y/i.test(one('quest'))) { await showMapAnswer(id, { quest: false }); return; }
+    if (kind !== 'fight') { // 📦 💬 go to someone
+      const who = one('person').replace(/[^\p{L}\p{N}' .-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      const itemRaw = one('item');
+      const item = none(itemRaw) ? '' : itemRaw.replace(/[^\p{L}\p{N}' -]/gu, '').trim().slice(0, 40);
+      if (none(who) || (hero && who.toLowerCase() === hero.toLowerCase())) { await showMapAnswer(id, { quest: false }); return; }
+      await showMapAnswer(id, {
+        quest: true, kind, who, item: kind === 'deliver' ? item : '',
+        title: (one('title') || (kind === 'deliver' ? 'Bring ' + (item || 'it') + ' to ' + who : 'Talk to ' + who)).slice(0, 50),
+        giver,
+      });
+      await status('📜 New quest read from the story.');
+      return;
+    }
     const enemy = one('enemy').toLowerCase().replace(/[^a-z' -]/g, '').replace(/^(an?|the|some)\s+/, '').trim().slice(0, 30);
-    if (!/^y/i.test(one('quest')) || !enemy || /^none$/.test(enemy)) { await showMapAnswer(id, { quest: false }); return; }
-    const giver = one('giver');
+    if (!enemy || /^none$/.test(enemy)) { await showMapAnswer(id, { quest: false }); return; }
     await showMapAnswer(id, {
       quest: true,
+      kind: 'fight',
       title: (one('title') || 'Defeat the ' + enemy).slice(0, 50),
       enemy,
       count: num('count', 1, 5, 3),
       str: num('strength', 1, 5, 2),
-      giver: /^none\b/i.test(giver) ? '' : giver.slice(0, 40),
+      giver,
     });
     await status('📜 New quest read from the story.');
   } catch (e) {
