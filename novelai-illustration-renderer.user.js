@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.68.0
+// @version      4.69.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.68.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.69.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -906,6 +906,10 @@
     .nai-il-map-fight button:disabled{opacity:.4;cursor:default}
     .nai-il-map-fight input{flex:1 1 150px;min-width:0;font:13px sans-serif;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.45);color:#fff}
     .nai-il-map-fight .hp{display:flex;justify-content:space-between;gap:10px;padding:3px 4px;text-align:left}
+    .nai-il-map-fight .gear{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:7px 4px;border-top:1px solid rgba(255,255,255,.12)}
+    .nai-il-map-fight .gear strong{display:block;font-size:14px}
+    .nai-il-map-fight .gear .pips{color:#ffe36e;letter-spacing:1px;margin-right:8px}
+    .nai-il-map-fight .gear small{color:#bfc6dc}
     .nai-il-map-fight .hp.ally{color:#bfe3ff;font-size:13px}
     .nai-il-map-fight .hp{align-items:center}
     .nai-il-map-fight .hp>span:first-child{flex:0 0 42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -6140,17 +6144,93 @@
   const rpgSlot = () => 'rpg:' + (storyKey() || 'none');
   const heroTypeGuess = () => { const cd = readCastData() || (lb && lb.castData) || null; const n = (cd && cd.hero) || ''; return fighterType(n || 'you', castLook(n) + ' ' + mapHintFor(n).a); };
   const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; return { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
-    type: v.type === 0 || v.type === 1 || v.type === 2 ? v.type : heroTypeGuess() }; };
+    type: v.type === 0 || v.type === 1 || v.type === 2 ? v.type : heroTypeGuess(),
+    w: Math.max(0, Math.min(5, v.w | 0)), a: Math.max(0, Math.min(5, v.a | 0)) }; }; // 🎒 weapon and armor tier
   const rpgWatch = new Set(); // whoever shows the numbers
   const rpgSet = (v) => { GM_setValue(rpgSlot(), v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
   const foeStr = (q) => { if (q.foe && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
   const foeLine = (q) => { const s = foeStr(q), t = foeType(q), m = typeMult(rpgGet().type, t); return { s, t, m, short: '💪 ' + s + ' · ' + TYPES[t][1], long: RPG.foeHp(s) + ' HP, ' + TYPES[t][2] + ' ' + TYPES[t][1] + ' – your ' + TYPES[rpgGet().type][2] + ' is ' + typeWord(m) + ' against it' }; };
+  // 🎒 Gear: a weapon (more damage) and an armor (more HP), five tiers each, bought one tier after the other.
+  // The weapon follows your skill: the same tier is a sword for Melee, a bow for Ranged, a staff for Magic.
+  const GEAR = {
+    weapon: { icon: '🗡', plus: [0, 3, 6, 10, 14, 19], price: [0, 40, 90, 160, 250, 360], unit: 'damage',
+      names: [['Fists', 'Wooden club', 'Iron sword', 'Steel sword', 'Knight\'s blade', 'Dragon blade'],
+        ['Thrown stones', 'Sling', 'Short bow', 'Longbow', 'Crossbow', 'Elven bow'],
+        ['Sparks', 'Apprentice wand', 'Oak staff', 'Crystal staff', 'Arcane staff', 'Archmage staff']] },
+    armor: { icon: '🛡', plus: [0, 12, 26, 42, 60, 80], price: [0, 30, 70, 130, 210, 310], unit: 'HP',
+      names: ['Plain clothes', 'Padded cloth', 'Leather armor', 'Chain mail', 'Plate armor', 'Dragon scale'] },
+  };
+  const gearName = (kind, tier, type) => (kind === 'weapon' ? GEAR.weapon.names[type][tier] : GEAR.armor.names[tier]);
+  const heroHp = (v) => RPG.hp(v.str) + GEAR.armor.plus[v.a];
+  const heroDmg = (v) => RPG.dmg(v.str) + GEAR.weapon.plus[v.w];
+  function rpgBuy(kind, say) { // the next tier of the weapon or the armor
+    const now = rpgGet();
+    const key = kind === 'weapon' ? 'w' : 'a';
+    const tier = now[key] + 1;
+    if (tier > 5) { say('That is the best ' + kind + ' there is.'); return false; }
+    const cost = GEAR[kind].price[tier];
+    if (now.money < cost) { say('💰 ' + gearName(kind, tier, now.type) + ' costs ' + cost + ' – you have ' + now.money + '.'); return false; }
+    rpgSet({ ...now, [key]: tier, money: now.money - cost });
+    say(GEAR[kind].icon + ' You bought ' + gearName(kind, tier, now.type) + ' (tier ' + tier + '): +' + GEAR[kind].plus[tier] + ' ' + GEAR[kind].unit + ' in fights.');
+    return true;
+  }
+  // The gear card: what you carry and what the next tier costs. host = { d, parent, say }
+  let gearBox = null; // the open gear card: { el, parent }
+  function openGearCard(host) {
+    const d = host.d;
+    if (gearBox) { const same = gearBox.parent === host.parent; gearBox.el.remove(); gearBox = null; if (same) return; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const paint = () => {
+      box.textContent = '';
+      const v = rpgGet();
+      const h = d.createElement('b');
+      h.textContent = '🎒 Gear';
+      const st = d.createElement('div');
+      st.className = 'log';
+      st.textContent = 'In a fight you have ' + heroHp(v) + ' HP and deal about ' + heroDmg(v) + ' damage.  💰 ' + v.money;
+      box.append(h, st);
+      for (const kind of ['weapon', 'armor']) {
+        const g = GEAR[kind];
+        const tier = v[kind === 'weapon' ? 'w' : 'a'];
+        const r = d.createElement('div');
+        r.className = 'gear';
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = g.icon + ' ' + gearName(kind, tier, v.type);
+        const pips = d.createElement('span');
+        pips.className = 'pips';
+        pips.textContent = '★'.repeat(tier) + '☆'.repeat(5 - tier);
+        pips.title = 'Tier ' + tier + ' of 5';
+        const fx = d.createElement('small');
+        fx.textContent = tier ? '+' + g.plus[tier] + ' ' + g.unit : 'no bonus';
+        a.append(nm, pips, fx);
+        r.appendChild(a);
+        if (tier < 5) {
+          const cost = g.price[tier + 1];
+          const b = fightBtn(d, 'Buy ' + gearName(kind, tier + 1, v.type) + ' · ' + cost + ' 💰', 'Tier ' + (tier + 1) + ': +' + g.plus[tier + 1] + ' ' + g.unit + ' (now +' + g.plus[tier] + ')' + (v.money < cost ? ' – you have ' + v.money + ' money' : ''), () => { rpgBuy(kind, host.say); paint(); });
+          b.disabled = v.money < cost;
+          if (v.money >= cost) b.className = 'rps';
+          r.appendChild(b);
+        } else { const top = d.createElement('small'); top.textContent = 'the best there is'; r.appendChild(top); }
+        box.appendChild(r);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      foot.appendChild(fightBtn(d, 'Close', '', () => { box.remove(); gearBox = null; }));
+      box.appendChild(foot);
+    };
+    paint();
+    host.parent.appendChild(box);
+    gearBox = { el: box, parent: host.parent };
+  }
   function rpgTrain(say) { // spend money on +1 Strength
     const now = rpgGet();
     const c = RPG.train(now.str);
     if (now.money < c) { say('💰 Training costs ' + c + ' – you have ' + now.money + '. Win fights to earn more.'); return false; }
     rpgSet({ ...now, str: now.str + 1, money: now.money - c });
-    say('💪 You trained: Strength ' + (now.str + 1) + ' – ' + RPG.hp(now.str + 1) + ' HP, damage ' + RPG.dmg(now.str + 1) + '. The next training costs ' + RPG.train(now.str + 1) + '.');
+    say('💪 You trained: Strength ' + (now.str + 1) + ' – ' + heroHp({ ...now, str: now.str + 1 }) + ' HP, damage ' + heroDmg({ ...now, str: now.str + 1 }) + '. The next training costs ' + RPG.train(now.str + 1) + '.');
     return true;
   }
   function rpgNextType(say) { // learn another skill: melee → ranged → magic, for a little money
@@ -6308,7 +6388,7 @@
     const box = host.d.createElement('div');
     box.className = 'nai-il-map-fight';
     for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
-    const me = { n: 'You', me: true, hp: RPG.hp(v.str), max: RPG.hp(v.str), dmg: RPG.dmg(v.str), type: v.type };
+    const me = { n: 'You', me: true, hp: heroHp(v), max: heroHp(v), dmg: heroDmg(v), type: v.type };
     fight = { q, host, side: [me, ...partyNow(q)], foe: RPG.foeHp(s), foeMax: RPG.foeHp(s), foeDmg: RPG.foeDmg(s), foeType: foeType(q), foeS: s, rounds: 0, log: '', over: false, el: box };
     host.parent.appendChild(box);
     drawFight();
@@ -6340,7 +6420,7 @@
       h.textContent = '⚔️ Fight – who?';
       const st = d.createElement('div');
       st.className = 'log';
-      st.textContent = 'You: 💪 ' + v.str + ' (' + RPG.hp(v.str) + ' HP, damage ' + RPG.dmg(v.str) + ')  ·  💰 ' + v.money + '.  ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️: strong deals double, weak half.';
+      st.textContent = 'You: 💪 ' + v.str + ' (' + heroHp(v) + ' HP, damage ' + heroDmg(v) + ')  ·  💰 ' + v.money + '.  ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️: strong deals double, weak half.';
       const who = d.createElement('div');
       who.className = 'row';
       const cd = readCastData() || lb.castData || {};
@@ -6378,7 +6458,7 @@
       foot.className = 'row';
       const tr = fightBtn(d, 'Train +1 💪 (' + cost + ' 💰)', v.money >= cost ? 'Spend ' + cost + ' money: Strength ' + v.str + ' → ' + (v.str + 1) : 'Training costs ' + cost + ' money – you have ' + v.money, () => { rpgTrain(tell); paint(); });
       tr.disabled = v.money < cost;
-      foot.append(fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
+      foot.append(fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
       if (seen.size || open.length) box.append(who);
@@ -7325,14 +7405,15 @@
       stats.textContent = '';
       const a = d.createElement('span');
       a.textContent = '💪 ' + v.str + '  ·  💰 ' + v.money;
-      a.title = 'Strength ' + v.str + ': ' + RPG.hp(v.str) + ' HP and about ' + RPG.dmg(v.str) + ' damage in a fight. Money is won in fights and found in chests.';
+      a.title = 'Strength ' + v.str + ' and your gear: ' + heroHp(v) + ' HP and about ' + heroDmg(v) + ' damage in a fight. Money is won in fights and found in chests.';
+      const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v.type) + ') and armor (' + gearName('armor', v.a, v.type) + ') – buy better ones', (e) => { e.stopPropagation(); openGearCard({ d, parent: board, say }); });
       const ty = mk(TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'Your skill\'s damage type. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money. ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️', (e) => { e.stopPropagation(); rpgNextType(say); });
       const b = mk('Train +1 💪 (' + cost + ' 💰)', v.money >= cost ? 'Spend ' + cost + ' money: Strength ' + v.str + ' → ' + (v.str + 1) : 'Training costs ' + cost + ' money – you have ' + v.money + '. Win fights to earn more', (e) => {
         e.stopPropagation();
         rpgTrain(say);
       });
       b.disabled = v.money < cost;
-      stats.append(a, ty, b);
+      stats.append(a, ty, b, gearB);
     };
     const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
       e.stopPropagation();
@@ -7919,6 +8000,7 @@
       showQuests();
       showChest();
       if (fight && fight.host.parent === board) board.appendChild(fight.el); // a fight in progress stays on the redrawn board
+      if (gearBox && gearBox.parent === board) board.appendChild(gearBox.el); // and so does the open gear card
       showStats();
       placePlayer();
       showMood();
