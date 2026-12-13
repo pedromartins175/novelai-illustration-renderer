@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.63.0
+// @version      4.63.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.63.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.63.1';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -859,7 +859,10 @@
     .nai-il-hint-in{width:100%;box-sizing:border-box;font:13px sans-serif;padding:6px 9px;border-radius:8px;border:1px dashed rgba(255,227,110,.55);
       background:rgba(0,0,0,.4);color:#fff}
     .nai-il-hint-in::placeholder{color:rgba(255,255,255,.55)}
-    .nai-il-map-hintin{max-width:1320px;margin:0 auto 6px;display:block}
+    .nai-il-map-hintrow{display:flex;align-items:center;gap:10px;width:100%;max-width:1320px;margin:0 auto}
+    .nai-il-map-hintrow .nai-il-map-hint{flex:1 1 0;min-width:0;margin:0}
+    .nai-il-map-hintin{flex:0 0 36%;min-width:200px;padding:4px 9px;font-size:12px}
+    @media (max-width:700px){.nai-il-map-hintrow{flex-direction:column;align-items:stretch;gap:3px}.nai-il-map-hintin{flex:0 0 auto}}
     .nai-il-moodmenu{position:fixed;z-index:2147483647;display:flex;flex-direction:column;gap:3px;width:190px;padding:6px;border-radius:10px;
       background:rgba(14,17,27,.98);border:1px solid rgba(255,227,110,.6);box-shadow:0 8px 26px rgba(0,0,0,.7)}
     .nai-il-moodmenu button{font:600 13px sans-serif;text-align:left;padding:6px 9px;border-radius:7px;border:1px solid transparent;background:transparent;color:#fff;cursor:pointer}
@@ -7770,9 +7773,13 @@
       say('📍 The story moved to ' + hit.n + '.');
     };
     main.append(stage, side);
+    // the line of advice and the 💡 hint box share one row, so the board keeps its height
     const mapHint = hintBox(d);
     mapHint.classList.add('nai-il-map-hintin');
-    el.append(head, head2, hint, mapHint, main, editor);
+    const hintRow = d.createElement('div');
+    hintRow.className = 'nai-il-map-hintrow';
+    hintRow.append(hint, mapHint);
+    el.append(head, head2, hintRow, main, editor);
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
