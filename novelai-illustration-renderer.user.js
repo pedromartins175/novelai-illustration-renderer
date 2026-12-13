@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.72.0
+// @version      4.73.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.72.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.73.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -6155,7 +6155,7 @@
   // Every hit varies by ±40 %. Types: a strong type deals double, a weak one half, the same type normal.
   // Balanced by simulation (even types): an opponent of your own strength is beaten about 6 times in 10, one point
   // stronger about 1 in 4, one point weaker about 9 in 10. A weak type against an equal opponent is as good as lost.
-  const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, party: 4, swing: 0.4, retype: 20,
+  const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, party: 0, swing: 0.4, retype: 20,
     hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12,
     gang: [1, 0.8, 0.7], gangPay: [1, 1.5, 2] }; // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
   // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
@@ -6180,6 +6180,7 @@
   // 🛡 Your party: the characters who are in the scene with you (the story's cast, as the script reads it). Each fights
   // with a skill of their own type.
   function partyNow(foe) {
+    if (!RPG.party) return []; // you fight alone: the scene's cast is not a party (the AI sometimes lists an enemy there)
     const cd = readCastData() || (lb && lb.castData) || null;
     if (!cd) return [];
     const hero = String(cd.hero || '').trim().toLowerCase();
@@ -6484,8 +6485,8 @@
     const spells = d.createElement('div');
     spells.className = 'row spells';
     if (!f.over) {
-      log.textContent = f.log ? f.log + '.' : 'Who attacks? ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️. A strong type deals double and takes half; a weak one deals half and takes double. '
-        + (many ? 'Click an enemy (or press T) to choose who you hit 🎯. That one hits back at whoever attacked; the others hit anyone on your side.' : f.q.n + ' hits back at whoever attacked.');
+      log.textContent = f.log ? f.log + '.' : '⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️. A strong type deals double and takes half; a weak one deals half and takes double. '
+        + (many ? 'Click an enemy (or press T) to choose who you hit 🎯. They all hit you every round.' : f.q.n + ' hits back every round.');
       f.side.forEach((a, i) => {
         const m = typeMult(a.type, tg.type);
         const b = fightBtn(d, TYPES[a.type][1] + ' ' + (a.me ? 'You' : a.n) + ' · ' + typeWord(m), (a.me ? 'You attack' : a.n + ' attacks') + ' ' + (many ? tg.n + ' ' : '') + 'with ' + TYPES[a.type][2] + ': about ' + Math.round(a.dmg * m) + ' damage, and takes about ' + Math.round(tg.dmg * typeMult(tg.type, a.type)) + ' back (key ' + (i + 1) + ')', () => fightRound(i));
@@ -6509,7 +6510,7 @@
       const group = f.won && many ? ' (' + f.foes.length + ' at once: ×' + RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1] + ')' : '';
       log.textContent = (f.log ? f.log + '.  ' : '') + (f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
           : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.q.gang ? '' : f.q.n + ' will be stronger next time (💪 ' + (f.foes[0].s + 1) + ').')
-        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Train, or bring someone whose type is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow;
+        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Train, buy gear, or use a skill or spell that is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow;
       const go = fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
       btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story', () => { const host = f.host; closeFight(); host.closed(); }));
