@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.75.0
+// @version      4.76.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.75.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.76.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -6167,7 +6167,7 @@
   const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, party: 0, swing: 0.4, retype: 20,
     hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12,
     gang: [1, 0.8, 0.7], gangPay: [1, 1.5, 2],
-    atkCd: 1500, defCd: 1100, shield: 400, fire: 1700, fly: 1000 }; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
+    atkCd: 1500, defCd: 1100, shield: 400, fire: 1700, flyMin: 450, flyMax: 1500 }; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies (each shot at a random speed between the two) // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
   // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
   const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic']];
   const typeMult = (a, b) => (a === b ? 1 : (a + 1) % 3 === b ? 2 : 0.5); // attacker a against defender b
@@ -6451,7 +6451,7 @@
       el.textContent = TYPES[e.type][1];
       el.style.top = (38 + j * 16) + '%';
       f.lane.appendChild(el);
-      f.shots.push({ foe: e, t0: c, t1: c + RPG.fly * (0.75 + Math.random() * 0.5), el });
+      f.shots.push({ foe: e, t0: c, t1: c + RPG.flyMin + Math.random() * (RPG.flyMax - RPG.flyMin), el });
       e.next = c + RPG.fire * (0.8 + Math.random() * 0.4);
     });
     let redraw = false;
