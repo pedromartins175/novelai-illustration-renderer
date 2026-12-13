@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.63.1
+// @version      4.64.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.63.1';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.64.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -1990,16 +1990,9 @@
         if (d.fullscreenElement) d.exitFullscreen().catch(() => {});
         else d.documentElement.requestFullscreen().catch(() => { msg.textContent = 'Full screen was blocked – try F11.'; });
       });
-      add('⚙️ Scene', 'Location and scene details', () => { openSceneEditor(); });
-      add('🗺 Map', 'A top-view map of the places in your story – click one to go there', () => openMap());
     } else {
-      add('⚙️ Scene & characters', 'Location, characters, outfits, actions and the final prompt', () => {
-        if (drawer) closeDrawer(); else if (!openDrawer()) notFound();
-      });
-      add('🪟 New window', 'Open the visual novel in its own window (e.g. on a second screen)', () => {
-        openVnWindow(lb && lb.viewer);
-      });
-      add('🗺 Map', 'A top-view map of the places in your story – click one to go there', () => openMap());
+      // (Scene & characters, New window, Map and Layered view left this side panel at the user's wish: the map has its own
+      // 🗺 button on the picture, the window and the layered view are still under the picture in the script's panel.)
       add('📱 Picture bar', 'Only the picture and the character buttons, docked to the page – read the story itself (good on phones)', () => {
         openMini(lb && lb.viewer);
       });
@@ -2055,7 +2048,7 @@
       renderLightbox();
       setTimeout(() => { if (msg.textContent.startsWith('Reading the story')) msg.textContent = ''; }, 10000);
     });
-    tools.appendChild(vnBtn);
+    if (layeredView()) tools.appendChild(vnBtn); // only as the way back while the layered view is on
     const refreshBtn = document.createElement('button');
     refreshBtn.type = 'button';
     setBtnText(refreshBtn, '🎭 Refresh scene');
@@ -8081,7 +8074,7 @@
       mapBack.className = 'nai-il-lb-map';
       mapBack.textContent = '🗺 Map';
       mapBack.title = 'Back to the map (key M)';
-      mapBack.style.display = mapOneScreen() ? '' : 'none';
+      mapBack.style.display = '';
       for (const ev of ['pointerdown', 'pointerup']) mapBack.addEventListener(ev, (e) => e.stopPropagation());
       mapBack.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMap(); });
       center.appendChild(mapBack);
@@ -8092,7 +8085,6 @@
       miniPos: mini ? center.querySelector('.nai-il-mini-pos') : null, miniMsg: mini ? center.querySelector('.nai-il-mini-msg') : null,
       sceneBar, sceneBarSig: null, sceneIdx: null };
     lb.castTimer = setInterval(() => {
-      if (mapBack) mapBack.style.display = mapOneScreen() ? '' : 'none';
       renderCast(false);
       if (lb.mini) { tuckPanel(); updateMiniPos(); renderLightbox(); return; }
       updateSceneBar();
