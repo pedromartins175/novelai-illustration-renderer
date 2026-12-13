@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.71.0
+// @version      4.72.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.71.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.72.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -894,6 +894,11 @@
     .nai-il-map-fight .arena canvas.hit{animation:nai-il-hit .5s ease-out 1}
     .nai-il-map-fight .arena canvas.win{animation:nai-il-win .6s ease-in-out infinite}
     .nai-il-map-fight .arena canvas.down{animation:none;transform:rotate(86deg) translateX(-8px);opacity:.5;filter:grayscale(.7)}
+    .nai-il-map-fight .arena.many canvas.foe{width:40px;height:50px;cursor:pointer}
+    .nai-il-map-fight .arena canvas.foe.aim{filter:drop-shadow(0 0 4px #ffe36e) drop-shadow(0 0 2px #ffe36e)}
+    .nai-il-map-fight .hp.pick{cursor:pointer;border-radius:6px}
+    .nai-il-map-fight .hp.pick:hover{background:rgba(255,255,255,.08)}
+    .nai-il-map-fight .hp.aim{background:rgba(255,227,110,.14);color:#ffe36e}
     .nai-il-map-fight .arena canvas.foe.down{transform:rotate(-86deg) translateX(8px)}
     .nai-il-map-fight .arena .mid{align-self:center;font:700 20px sans-serif;color:#ffe36e;display:flex;align-items:center;gap:8px;white-space:nowrap}
     .nai-il-map-fight .arena .mid span{font-size:30px;display:inline-block;animation:nai-il-pop .35s ease-out 1;opacity:.75}
@@ -6151,7 +6156,8 @@
   // Balanced by simulation (even types): an opponent of your own strength is beaten about 6 times in 10, one point
   // stronger about 1 in 4, one point weaker about 9 in 10. A weak type against an equal opponent is as good as lost.
   const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, party: 4, swing: 0.4, retype: 20,
-    hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12 };
+    hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12,
+    gang: [1, 0.8, 0.7], gangPay: [1, 1.5, 2] }; // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
   // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
   const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic']];
   const typeMult = (a, b) => (a === b ? 1 : (a + 1) % 3 === b ? 2 : 0.5); // attacker a against defender b
@@ -6195,7 +6201,7 @@
     lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0) }; }; // ⭐ level and experience
   const rpgWatch = new Set(); // whoever shows the numbers
   const rpgSet = (v) => { GM_setValue(rpgSlot(), v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
-  const foeStr = (q) => { if (q.foe && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
+  const foeStr = (q) => { if ((q.foe || q.gang) && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
   const foeLine = (q) => { const s = foeStr(q), t = foeType(q), m = typeMult(rpgGet().type, t); return { s, t, m, short: '💪 ' + s + ' · ' + TYPES[t][1], long: RPG.foeHp(s) + ' HP, ' + TYPES[t][2] + ' ' + TYPES[t][1] + ' – your ' + TYPES[rpgGet().type][2] + ' is ' + typeWord(m) + ' against it' }; };
   // 🎒 Gear: a weapon (more damage) and an armor (more HP), five tiers each, bought one tier after the other.
   // The weapon follows your skill: the same tier is a sword for Melee, a bow for Ranged, a staff for Magic.
@@ -6309,7 +6315,7 @@
     return true;
   }
   // One fight at a time. host = { d, parent, say(msg), done(fight, msg), closed() } – the map or the scene view.
-  //   fight.side = you and your party: { n, me, hp, max, dmg, type }; the opponent: fight.foe / foeMax / foeDmg / foeType / foeS
+  //   fight.side = you and your party: { n, me, hp, max, dmg, type }; fight.foes = the enemies: { q, n, hp, max, dmg, type, s }; fight.target = who you aim at
   let fight = null;
   const fightBtn = (d, text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip || ''; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(e); }); return b; };
   function closeFight() { if (fight) { fight.el.remove(); fight = null; } }
@@ -6321,38 +6327,53 @@
     const hero = mapSpriteLook(heroName || 'you', hh.g, '', hh.a, '#f1ead8', true);
     hero.pants = '#2f4a8a';
     const fh = q.lore ? mapHintFor(q.n) : { a: '', g: '' };
-    const foe = mapSpriteLook(q.n, q.g || fh.g, q.lore ? '' : q.job || '', fh.a, q.c || '#a8443c', false);
+    const foeOf = (p) => { const ph = p.lore ? mapHintFor(p.n) : { a: '', g: '' }; return mapSpriteLook(p.n, p.g || ph.g, p.lore ? '' : p.job || '', ph.a, p.c || '#a8443c', false); };
+    const foe = foeOf(q);
     const ally = (n) => { const h = mapHintFor(n); return mapSpriteLook(n, h.g, '', h.a, '#5c8a3a', false); };
-    return { hero, foe, ally };
+    return { hero, foe, foeOf, ally };
   }
   function fightArena(f) {
     const d = f.host.d;
     const looks = f.looks || (f.looks = fightLooks(f.q));
     const arena = d.createElement('div');
-    arena.className = 'arena';
+    arena.className = 'arena' + (f.foes.length > 1 ? ' many' : '');
     const spr = (look, dir, cls) => { const c = d.createElement('canvas'); c.width = 16; c.height = 20; mapSpriteDraw(c, look, dir, 0); c.className = cls; return c; };
-    const last = f.last; // { att, out, back, m1, m2 } of the round just played
+    const last = f.last; // { att, tg, out, hits: [{ foe, victim, back, m }], m1, type, healed } of the round just played
+    const struck = (a) => !!(last && last.hits.some((h) => h.victim === a));
     const left = d.createElement('div');
     left.className = 'side';
     const me = f.side[0];
-    for (const a of f.side.slice(1)) left.appendChild(spr(looks.ally(a.n), 'right', 'ally' + (a.hp <= 0 ? ' down' : last && last.att === a && last.back ? ' hit' : '')));
-    left.appendChild(spr(looks.hero, 'right', 'me' + (f.over ? (f.won ? ' win' : ' down') : me.hp <= 0 ? ' down' : last && last.att === me && last.back ? ' hit' : '')));
+    for (const a of f.side.slice(1)) left.appendChild(spr(looks.ally(a.n), 'right', 'ally' + (a.hp <= 0 ? ' down' : struck(a) ? ' hit' : '')));
+    left.appendChild(spr(looks.hero, 'right', 'me' + (f.over ? (f.won ? ' win' : ' down') : me.hp <= 0 ? ' down' : struck(me) ? ' hit' : '')));
     const mid = d.createElement('div');
     mid.className = 'mid';
     if (last) {
-      const a = d.createElement('span'); a.textContent = last.healed || (!last.out && last.back) ? '💚' : TYPES[last.type][1]; a.className = last.m1 > 1 ? 'won' : '';
-      const b = d.createElement('span'); b.textContent = TYPES[f.foeType][1]; b.className = last.m1 < 1 ? 'won' : '';
+      const a = d.createElement('span'); a.textContent = last.healed || (!last.out && last.hits.length) ? '💚' : TYPES[last.type][1]; a.className = last.m1 > 1 ? 'won' : '';
+      const b = d.createElement('span'); b.textContent = TYPES[last.tg.type][1]; b.className = last.m1 < 1 ? 'won' : '';
       const x = d.createElement('i'); x.textContent = last.m1 > 1 ? '×2 ▶' : last.m1 < 1 ? '×½ ▶' : '▶';
       mid.append(a, x, b);
     } else mid.textContent = 'VS';
     const right = d.createElement('div');
     right.className = 'side';
-    right.appendChild(spr(looks.foe, 'left', 'foe' + (f.over ? (f.won ? ' down' : ' win') : last && last.out ? ' hit' : '')));
+    f.foes.forEach((e, j) => {
+      const c = spr(e.look || (e.look = looks.foeOf(e.q)), 'left', 'foe' + (e.hp <= 0 ? ' down' : f.over && !f.won ? ' win' : last && last.tg === e && last.out ? ' hit' : '') + (!f.over && f.foes.length > 1 && j === f.target && e.hp > 0 ? ' aim' : ''));
+      c.title = e.n;
+      if (!f.over && e.hp > 0 && f.foes.length > 1) c.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); });
+      right.appendChild(c);
+    });
     arena.append(left, mid, right);
     return arena;
   }
-  // One round: the fighter you choose uses their skill – or you cast a spell – and the opponent then hits that fighter back.
-  //   act: nothing (the fighter's own skill) or a spell of yours
+  const fightStanding = (f) => f.foes.filter((e) => e.hp > 0);
+  const fightAim = (f) => { if (!f.foes[f.target] || f.foes[f.target].hp <= 0) f.target = Math.max(0, f.foes.findIndex((e) => e.hp > 0)); return f.foes[f.target]; };
+  function fightNextTarget() { // T: aim at the next enemy who still stands
+    const f = fight;
+    if (!f || f.over) return;
+    for (let k = 1; k <= f.foes.length; k++) { const j = (f.target + k) % f.foes.length; if (f.foes[j].hp > 0) { f.target = j; break; } }
+    drawFight();
+  }
+  // One round: the fighter you choose uses their skill – or you cast a spell – on the enemy you aim at. Then every enemy
+  // still standing hits: the one you aimed at strikes back at the attacker, the others at anyone on your side.
   function fightRound(i, spell) {
     const f = fight;
     if (!f || f.over) return;
@@ -6361,6 +6382,7 @@
     if (spell && (!att.me || att.mp < spell.cost)) return;
     const roll = () => 1 + (Math.random() * 2 - 1) * RPG.swing;
     const who = att.me ? 'You' : att.n;
+    const tg = fightAim(f);
     const type = spell && spell.type !== undefined ? spell.type : att.type; // the type of this attack
     let out = 0, m1 = 1, healed = 0, head;
     if (spell) att.mp -= spell.cost;
@@ -6369,64 +6391,82 @@
       att.hp += healed;
       head = 'You cast ' + spell.icon + ' ' + spell.n + ': +' + healed + ' HP. ';
     } else {
-      m1 = typeMult(type, f.foeType);
+      m1 = typeMult(type, tg.type);
       out = Math.max(1, Math.round(att.dmg * (spell ? spell.pow : 1) * m1 * roll()));
-      f.foe = Math.max(0, f.foe - out);
-      head = (spell ? 'You cast ' + spell.icon + ' ' + spell.n + ' ' + TYPES[type][1] + ': ' + out + ' to ' + f.q.n : who + ' ' + TYPES[type][1] + ' hit' + (att.me ? '' : 's') + ' ' + f.q.n + ' for ' + out) + (m1 === 1 ? '' : ' (' + typeWord(m1) + ')') + '. ';
+      tg.hp = Math.max(0, tg.hp - out);
+      head = (spell ? 'You cast ' + spell.icon + ' ' + spell.n + ' ' + TYPES[type][1] + ': ' + out + ' to ' + tg.n : who + ' ' + TYPES[type][1] + ' hit' + (att.me ? '' : 's') + ' ' + tg.n + ' for ' + out) + (m1 === 1 ? '' : ' (' + typeWord(m1) + ')') + '. ';
     }
-    let back = 0, m2 = 1;
-    if (f.foe > 0) {
-      m2 = typeMult(f.foeType, att.type); // the opponent strikes at the fighter's own type, whatever spell was cast
-      back = Math.max(1, Math.round(f.foeDmg * m2 * roll()));
-      att.hp = Math.max(0, att.hp - back);
+    const hits = [], said = [];
+    if (tg.hp <= 0) said.push(tg.n + ' is down');
+    for (const e of f.foes) {
+      if (e.hp <= 0 || f.side[0].hp <= 0) continue;
+      let victim = att;
+      if (e !== tg || att.hp <= 0) { const up = f.side.filter((a) => a.hp > 0); victim = up[Math.floor(Math.random() * up.length)]; }
+      if (!victim) continue;
+      const m = typeMult(e.type, victim.type); // an enemy strikes at the fighter's own type, whatever spell was cast
+      const back = Math.max(1, Math.round(e.dmg * m * roll()));
+      victim.hp = Math.max(0, victim.hp - back);
+      hits.push({ foe: e, victim, back, m });
+      said.push(e.n + ' ' + TYPES[e.type][1] + (e === tg && victim === att ? ' hits back for ' + back : ' hits ' + (victim.me ? 'you' : victim.n) + ' for ' + back) + (m === 1 ? '' : ' (' + typeWord(m) + ')') + (victim.hp <= 0 ? ' – ' + (victim.me ? 'you are' : victim.n + ' is') + ' knocked out' : ''));
     }
     f.rounds++;
-    f.last = { att, out, back, m1, m2, type, healed };
-    f.log = head + (f.foe <= 0 ? f.q.n + ' is down' : f.q.n + ' ' + TYPES[f.foeType][1] + ' hits back for ' + back + (m2 === 1 ? '' : ' (' + typeWord(m2) + ')') + (att.hp <= 0 ? ' – ' + (att.me ? 'you are' : att.n + ' is') + ' knocked out' : ''));
-    if (f.foe <= 0) fightEnd(true);
+    f.last = { att, tg, out, hits, m1, type, healed };
+    f.log = head + said.join(', ');
+    fightAim(f);
+    if (!fightStanding(f).length) fightEnd(true);
     else if (f.side[0].hp <= 0) fightEnd(false);
     else drawFight();
   }
   function fightEnd(won) {
-    const q = fight.q;
+    const f = fight;
     const v = rpgGet();
-    const gain = won ? RPG.reward(fight.foeS) : 0;
+    const pay = RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1];
+    const gain = won ? Math.round(f.foes.reduce((a, e) => a + RPG.reward(e.s), 0) * pay) : 0;
+    const expGain = won ? Math.round(f.foes.reduce((a, e) => a + LEVEL.exp(e.s), 0) * pay) : 0;
     const loss = won ? 0 : Math.floor(v.money / 2);
     const foes = { ...v.foes };
-    let hit = null; // 📜 a quest enemy: the quest counts down, and its last one pays the bonus
-    if (won && q.foe) { if (q.id) questBeaten.add(q.id); hit = questHit(q.foe); }
-    else if (won) foes[String(q.n).toLowerCase()] = fight.foeS + 1; // a beaten opponent comes back stronger
-    const bonus = hit && hit.done ? QUEST.bonus(hit.quest) : 0;
-    fight.hit = hit; fight.bonus = bonus;
+    let hit = null, bonus = 0; // 📜 quest enemies: the quest counts down, and its last one pays the bonus
+    if (won) for (const e of f.foes) {
+      if (e.q.foe) { if (e.q.id) questBeaten.add(e.q.id); const h = questHit(e.q.foe); if (h) { hit = h; if (h.done) bonus += QUEST.bonus(h.quest); } }
+      else if (!e.q.gang) foes[String(e.n).toLowerCase()] = e.s + 1; // a beaten opponent comes back stronger
+    }
+    f.hit = hit; f.bonus = bonus;
     // ⭐ experience for a win, and the levels it brings
-    const { lvl, exp, learned } = rpgAddExp(v, won ? LEVEL.exp(fight.foeS) : 0);
-    fight.expGain = won ? LEVEL.exp(fight.foeS) : 0; fight.lvlUp = lvl > v.lvl ? lvl : 0; fight.learned = learned;
+    const { lvl, exp, learned } = rpgAddExp(v, expGain);
+    f.expGain = expGain; f.lvlUp = lvl > v.lvl ? lvl : 0; f.learned = learned;
     rpgSet({ ...v, money: v.money + gain + bonus - loss, foes, lvl, exp });
-    fight.over = true; fight.won = won; fight.gain = gain; fight.loss = loss;
+    f.over = true; f.won = won; f.gain = gain; f.loss = loss;
     drawFight();
   }
+  const listAnd = (names) => (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '');
+  const fightFoeNames = (f) => listAnd(f.foes.map((e) => e.n));
   function fightTell() { // the result becomes your turn, so the story tells the fight
     const f = fight;
     const q = f.q;
     const story = vnInputMode() === 'storyteller';
     const names = f.side.slice(1).map((a) => a.n);
-    const withWho = names.length ? ' together with ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]) : '';
-    let text = 'fight ' + (q.foe && q.job ? q.n + ' the ' + q.job : q.n) + withWho + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
+    const withWho = names.length ? ' together with ' + listAnd(names) : '';
+    const job = f.foes.every((e) => e.q.job && e.q.job === q.job && (e.q.foe || e.q.gang)) ? q.job : '';
+    const whom = f.foes.length === 1 ? (q.foe && q.job ? q.n + ' the ' + q.job : q.n)
+      : job ? 'the ' + f.foes.length + ' ' + questPlural({ count: 2, enemy: job }) + ' ' + fightFoeNames(f) : fightFoeNames(f);
+    let text = 'fight ' + whom + withWho + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
     if (f.hit) text += f.hit.done ? '. That was the last one: the task is done' : '. ' + f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? questPlural(f.hit.quest) : f.hit.quest.enemy) + ' to go';
     if (story) text = 'You ' + text + '.';
     const ctl = findTurnControls(liveViewer());
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
     closeFight();
     if (!sendTurn(liveViewer(), text, kind)) { f.host.say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
-    f.host.done(f, '⚔️ ' + (f.won ? 'You beat ' + q.n + ' (+' + f.gain + ' 💰)' : q.n + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…');
+    f.host.done(f, '⚔️ ' + (f.won ? 'You beat ' + fightFoeNames(f) + ' (+' + f.gain + ' 💰)' : fightFoeNames(f) + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…');
   }
   function drawFight() {
     const f = fight;
     const d = f.host.d;
     const box = f.el;
     box.textContent = '';
+    const many = f.foes.length > 1;
+    const tg = fightAim(f);
     const h = d.createElement('b');
-    h.textContent = '⚔️ You vs ' + f.q.n;
+    h.textContent = '⚔️ You vs ' + fightFoeNames(f);
     const row = (name, type, n, max, cls) => {
       const r = d.createElement('div'); r.className = 'hp' + (cls ? ' ' + cls : '') + (n <= 0 ? ' out' : '');
       const a = d.createElement('span'); a.textContent = name + ' ' + TYPES[type][1]; a.title = TYPES[type][2];
@@ -6444,10 +6484,11 @@
     const spells = d.createElement('div');
     spells.className = 'row spells';
     if (!f.over) {
-      log.textContent = f.log ? f.log + '.' : 'Who attacks? ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️. A strong type deals double and takes half; a weak one deals half and takes double. ' + f.q.n + ' hits back at whoever attacked.';
+      log.textContent = f.log ? f.log + '.' : 'Who attacks? ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️. A strong type deals double and takes half; a weak one deals half and takes double. '
+        + (many ? 'Click an enemy (or press T) to choose who you hit 🎯. That one hits back at whoever attacked; the others hit anyone on your side.' : f.q.n + ' hits back at whoever attacked.');
       f.side.forEach((a, i) => {
-        const m = typeMult(a.type, f.foeType);
-        const b = fightBtn(d, TYPES[a.type][1] + ' ' + (a.me ? 'You' : a.n) + ' · ' + typeWord(m), (a.me ? 'You attack' : a.n + ' attacks') + ' with ' + TYPES[a.type][2] + ': about ' + Math.round(a.dmg * m) + ' damage, and takes about ' + Math.round(f.foeDmg * typeMult(f.foeType, a.type)) + ' back (key ' + (i + 1) + ')', () => fightRound(i));
+        const m = typeMult(a.type, tg.type);
+        const b = fightBtn(d, TYPES[a.type][1] + ' ' + (a.me ? 'You' : a.n) + ' · ' + typeWord(m), (a.me ? 'You attack' : a.n + ' attacks') + ' ' + (many ? tg.n + ' ' : '') + 'with ' + TYPES[a.type][2] + ': about ' + Math.round(a.dmg * m) + ' damage, and takes about ' + Math.round(tg.dmg * typeMult(tg.type, a.type)) + ' back (key ' + (i + 1) + ')', () => fightRound(i));
         b.className = 'rps' + (m > 1 ? ' strong' : m < 1 ? ' weak' : '');
         b.disabled = a.hp <= 0;
         btns.appendChild(b);
@@ -6456,18 +6497,19 @@
       // 🔮 your spells
       const me = f.side[0];
       for (const sp of f.spells) {
-        const m = sp.heal ? 1 : typeMult(sp.type, f.foeType);
+        const m = sp.heal ? 1 : typeMult(sp.type, tg.type);
         const b = fightBtn(d, sp.icon + ' ' + sp.n + ' · ' + sp.cost + ' MP' + (sp.heal ? '' : ' · ' + TYPES[sp.type][1] + ' ' + typeWord(m)),
-          (sp.heal ? 'Gives you ' + sp.heal + ' HP back' : TYPES[sp.type][2] + ' damage, about ' + Math.round(me.dmg * sp.pow * m)) + ' for ' + sp.cost + ' mana; ' + f.q.n + ' then hits you back (key ' + sp.key.toUpperCase() + ')', () => fightRound(0, sp));
+          (sp.heal ? 'Gives you ' + sp.heal + ' HP back' : TYPES[sp.type][2] + ' damage, about ' + Math.round(me.dmg * sp.pow * m)) + ' for ' + sp.cost + ' mana; ' + tg.n + ' then hits you back (key ' + sp.key.toUpperCase() + ')', () => fightRound(0, sp));
         b.className = 'spell' + (m > 1 ? ' strong' : m < 1 ? ' weak' : '');
         b.disabled = me.hp <= 0 || me.mp < sp.cost || (sp.heal && me.hp >= me.max);
         spells.appendChild(b);
       }
     } else {
       const grow = f.won ? ' ⭐ +' + f.expGain + ' exp.' + (f.lvlUp ? ' ⬆ Level ' + f.lvlUp + '! +' + LEVEL.hp + ' HP, +' + LEVEL.dmg + ' damage, +' + LEVEL.mana + ' mana' + (f.learned.length ? ', new spell: ' + f.learned.join(', ') : '') + '.' : '') : '';
-      log.textContent = (f.log ? f.log + '.  ' : '') + (f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
-          : f.won ? '🏆 You win! +' + f.gain + ' 💰. ' + f.q.n + ' will be stronger next time (💪 ' + (f.foeS + 1) + ').'
-        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Train, or bring someone whose type is strong against ' + TYPES[f.foeType][2] + '.') + grow;
+      const group = f.won && many ? ' (' + f.foes.length + ' at once: ×' + RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1] + ')' : '';
+      log.textContent = (f.log ? f.log + '.  ' : '') + (f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
+          : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.q.gang ? '' : f.q.n + ' will be stronger next time (💪 ' + (f.foes[0].s + 1) + ').')
+        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Train, or bring someone whose type is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow;
       const go = fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
       btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story', () => { const host = f.host; closeFight(); host.closed(); }));
@@ -6483,19 +6525,41 @@
       bar.append(fill, num); r.append(a, bar);
       rows.splice(1, 0, r);
     }
-    box.append(h, fightArena(f), ...rows, row(f.q.n, f.foeType, f.foe, f.foeMax, 'foe'), log, btns);
+    const foeRows = f.foes.map((e, j) => {
+      const aimed = many && !f.over && j === f.target && e.hp > 0;
+      const r = row((aimed ? '🎯 ' : '') + e.n, e.type, e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && !f.over && e.hp > 0 ? ' pick' : ''));
+      if (many && !f.over && e.hp > 0) { r.title = 'Aim at ' + e.n + ' (T: the next one)'; r.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); }); }
+      return r;
+    });
+    box.append(h, fightArena(f), ...rows, ...foeRows, log, btns);
     if (spells.children.length) box.appendChild(spells);
   }
-  function startFight(q, host) {
+  // q = who you fight; more = others who fight at their side (up to RPG.gang.length in all). In a group each one is a
+  // little weaker (RPG.gang), and beating a group pays more (RPG.gangPay).
+  function startFight(q, host, more) {
     closeFight();
-    const v = rpgGet(), s = foeStr(q);
+    const v = rpgGet();
+    const all = [q, ...(more || [])].slice(0, RPG.gang.length);
+    const g = RPG.gang[all.length - 1];
     const box = host.d.createElement('div');
     box.className = 'nai-il-map-fight';
     for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
     const me = { n: 'You', me: true, hp: heroHp(v), max: heroHp(v), dmg: heroDmg(v), type: v.type, mp: heroMana(v), mpMax: heroMana(v) };
-    fight = { q, host, spells: spellsOf(v), side: [me, ...partyNow(q)], foe: RPG.foeHp(s), foeMax: RPG.foeHp(s), foeDmg: RPG.foeDmg(s), foeType: foeType(q), foeS: s, rounds: 0, log: '', over: false, el: box };
+    const foes = all.map((p) => { const s = foeStr(p), hp = Math.round(RPG.foeHp(s) * g); return { q: p, n: p.n, hp, max: hp, dmg: RPG.foeDmg(s) * g, type: foeType(p), s }; });
+    fight = { q, host, spells: spellsOf(v), side: [me, ...partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase()))], foes, target: 0, rounds: 0, log: '', over: false, el: box };
     host.parent.appendChild(box);
     drawFight();
+  }
+  // A group that is not on the map: n enemies of one kind, each with a name of their own.
+  function fightGang(job, n, extra) {
+    const taken = mapNamesTaken();
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const p = mapNewPerson('grass', 'town', taken) || { n: job.charAt(0).toUpperCase() + job.slice(1) + ' ' + (k + 1) };
+      taken.add(String(p.n).toLowerCase());
+      out.push({ ...extra, n: p.n, g: p.g, job, lore: false, gang: 1 });
+    }
+    return out;
   }
   function fightKey(e) { // 1 2 3 … choose who attacks, Enter continues; true when the key was the fight's
     if (!fight) return false;
@@ -6503,6 +6567,7 @@
     if (!fight.over && i >= 0 && fight.side[i]) { fightRound(i); return true; }
     const sp = !fight.over && fight.spells.find((x) => x.key === String(e.key).toLowerCase());
     if (sp) { fightRound(0, sp); return true; }
+    if (!fight.over && fight.foes.length > 1 && String(e.key).toLowerCase() === 't') { fightNextTarget(); return true; }
     if (fight.over && e.key === 'Enter') { fightTell(); return true; }
     return false;
   }
@@ -6550,14 +6615,33 @@
         });
         b.className = 'rps';
         who.appendChild(b);
+        for (let n = 2; n <= Math.min(quest.left, RPG.gang.length); n++) { // 👥 several of them at once
+          who.appendChild(fightBtn(d, '👥 ×' + n, 'Fight ' + n + ' ' + questPlural({ count: 2, enemy: quest.enemy }) + ' at once: each has ' + Math.round(RPG.gang[n - 1] * 100) + '% of their HP and damage, they all hit every round – and the win pays ×' + RPG.gangPay[n - 1], () => {
+            const g = fightGang(quest.enemy, n, { foe: quest.id, s: quest.str });
+            for (const e of g) delete e.gang;
+            box.remove();
+            startFight(g[0], host, g.slice(1));
+          }));
+        }
       }
       const other = d.createElement('div');
       other.className = 'row';
       const inp = d.createElement('input');
       inp.type = 'text';
-      inp.placeholder = seen.size ? 'Someone else: a name from the story' : 'Who? A name from the story, e.g. the bandit leader';
+      inp.placeholder = seen.size ? 'Someone else: a name – or a group, e.g. 2 bandits' : 'Who? A name from the story – or a group, e.g. 2 bandits';
       inp.maxLength = 50;
-      const goOther = () => { const n = inp.value.replace(/\s+/g, ' ').trim(); if (n.length < 2) { inp.focus(); return; } box.remove(); startFight({ n, lore: false }, host); };
+      const goOther = () => {
+        const n = inp.value.replace(/\s+/g, ' ').trim();
+        if (n.length < 2) { inp.focus(); return; }
+        box.remove();
+        const m = /^(\d+|two|three)\s+(.{2,})$/i.exec(n); // 👥 "2 bandits": a group
+        const cnt = m ? Math.min(RPG.gang.length, { two: 2, three: 3 }[m[1].toLowerCase()] || parseInt(m[1], 10)) : 1;
+        if (cnt < 2) { startFight({ n: m ? m[2] : n, lore: false }, host); return; }
+        let job = m[2].toLowerCase().replace(/^(the|some)\s+/, '');
+        if (/[^s]s$/.test(job) && !/(ss|us)$/.test(job)) job = job.replace(/ies$/, 'y').replace(/ves$/, 'f').replace(/(ch|sh|x)es$/, '$1').replace(/s$/, '');
+        const g = fightGang(job, cnt, { s: foeStr({ n: job }) });
+        startFight(g[0], host, g.slice(1));
+      };
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goOther(); } });
       other.append(inp, fightBtn(d, '⚔️ Fight', 'Fight the one you named', goOther));
       const foot = d.createElement('div');
@@ -7406,6 +7490,7 @@
           : mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
         mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
         q.temp ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
+        ...(q.temp ? [] : gangOf(q).slice(0, RPG.gang.length - 1).map((x, k) => mk('👥 Fight ' + (k + 2) + ' at once', 'Take on ' + q.n + ' and ' + (k + 1) + ' more ' + (k ? questPlural({ count: 2, enemy: q.job }) : q.job) + ' together. In a group each has ' + Math.round(RPG.gang[k + 1] * 100) + '% of their HP and damage, they all hit every round – and the win pays ×' + RPG.gangPay[k + 1], () => startFightHere(q, k + 2)))),
         q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
         q.lore ? '' : mk('🎲 Other', 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
@@ -7592,7 +7677,9 @@
     for (const ev of ['pointerdown', 'pointerup']) loreBtn.addEventListener(ev, (e) => e.stopPropagation());
     const onRpg = () => { if (stats.isConnected) showStats(); else rpgWatch.delete(onRpg); };
     rpgWatch.add(onRpg);
-    const startFightHere = (q) => {
+    // 👥 the other enemies of the same quest on this map, the nearest first
+    const gangOf = (q) => (q.foe ? mapPeople().filter((x) => x.foe === q.foe && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
+    const startFightHere = (q, n) => {
       closeCard();
       startFight(q, { d, parent: board, say, closed: () => draw(), done: (f, msg) => {
         expectReaction();
@@ -7600,7 +7687,7 @@
         const mine = list.find((x) => x.id === q.id);
         if (mine && !mine.met) { mine.met = 1; savePeople(list); }
         afterAct(msg);
-      } });
+      } }, n > 1 ? gangOf(q).slice(0, n - 1) : []);
     };
     const pinPerson = (q, at) => { const list = mapPeople().slice(); list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: q.n, g: q.g || '', job: '', lore: 1, met: 1, c: q.c, x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 }); savePeople(list); };
     // Puts a few new random people on this map and returns who they are (nothing is redrawn here).
