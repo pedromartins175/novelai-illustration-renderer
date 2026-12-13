@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797124239349
-version: 3.28.0
+updatedAt: 1797137095487
+version: 3.29.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -945,6 +945,10 @@ async function applyCastEdit() {
       return;
     }
     // 🗺 ✨ The first map of a story: the AI reads the Lorebook and the story and lays it out
+    if (req.quest && typeof req.quest === 'object') {
+      await questFromText(req.quest);
+      return;
+    }
     if (req.mapstart) {
       await mapFromStory(req.mapstart);
       return;
@@ -2138,7 +2142,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.28.0';
+const SCRIPT_VERSION = '3.29.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2913,6 +2917,57 @@ async function mapFromDescription(raw: any) {
 // 🗺 ✨ The first map of a story. No description is typed: the AI reads the places and the world of the Lorebook and
 // the story itself, decides whether the setting is a region (several towns and landmarks) or one place (a town and
 // its buildings), picks the look, lays out the places and says where the story begins.
+// 📜 Quests: does this piece of the story give the protagonist enemies to defeat? Asked by the viewer when the newest
+// text sounds like it ("defeat the thugs around here"); the map then puts the enemies on the board. One short AI call.
+async function questFromText(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  const passage = String((raw && raw.text) || '').replace(/\[\[[^\]]*\]\]/g, ' ').trim().slice(-1200);
+  if (!id) return;
+  if (passage.length < 20) { await showMapAnswer(id, { quest: false }); return; }
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const hero = await protagonist();
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You read a passage of an adventure story and say whether it gives the protagonist enemies to fight. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'Passage:\n"""\n' + passage + '\n"""\n\n' +
+          (hero ? 'The protagonist ("you") is ' + hero + '.\n' : '') +
+          'Does someone ask, order, hire or beg the protagonist to fight, defeat, drive away or get rid of enemies – or do enemies appear that the protagonist now has to deal with? ' +
+          'A fight that is already over, a memory, a threat without anyone to fight, or a friendly spar is NOT a quest.\n\n' +
+          'Answer in EXACTLY this format, nothing else:\n' +
+          'Quest: <yes or no>\n' +
+          'Title: <the task in at most 6 words, e.g. Defeat the thugs>\n' +
+          'Enemy: <ONE enemy, singular, 1 to 3 words, lower case, e.g. thug>\n' +
+          'Count: <how many must be beaten, 1 to 5; "some" or "a few" = 3; one named enemy = 1>\n' +
+          'Strength: <1 weak, 2 ordinary, 3 tough, 4 dangerous, 5 deadly>\n' +
+          'Giver: <who gave the task, or none>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 90 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const one = (label: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + label + '\\**\\s*:\\s*\\**\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*/g, '').trim().replace(/^["']|["'.]$/g, '') : ''; };
+    const num = (label: string, lo: number, hi: number, dflt: number) => { const m = /\d+/.exec(one(label)); return m ? Math.max(lo, Math.min(hi, parseInt(m[0], 10))) : dflt; };
+    const enemy = one('enemy').toLowerCase().replace(/[^a-z' -]/g, '').replace(/^(an?|the|some)\s+/, '').trim().slice(0, 30);
+    if (!/^y/i.test(one('quest')) || !enemy || /^none$/.test(enemy)) { await showMapAnswer(id, { quest: false }); return; }
+    const giver = one('giver');
+    await showMapAnswer(id, {
+      quest: true,
+      title: (one('title') || 'Defeat the ' + enemy).slice(0, 50),
+      enemy,
+      count: num('count', 1, 5, 3),
+      str: num('strength', 1, 5, 2),
+      giver: /^none\b/i.test(giver) ? '' : giver.slice(0, 40),
+    });
+    await status('📜 New quest read from the story.');
+  } catch (e) {
+    logError('reading the story for a quest', e);
+    await showMapAnswer(id, { err: 'the AI could not be asked just now' });
+  }
+}
+
 async function mapFromStory(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
