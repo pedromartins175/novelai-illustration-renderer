@@ -445,7 +445,8 @@ const stripEmphasis = (t: string) => t.replace(/[{}\[\]]/g, ''); // braces/brack
 
 // What the Base Prompt may contain – like NovelAI's image page, characters live only in their own boxes.
 const BASE_RULE =
-  'tags for the Base Prompt: ONLY the environment of the Location (never a different place than the Location says) – background, objects, time of day, ' +
+  'tags for the Base Prompt: ONLY the environment of the Location (never a different place than the Location says), showing the same spot as the Composition ' +
+  '(if they sit on a couch watching TV: couch, television – not a dining table) – background, objects, time of day, ' +
   'weather, lighting, mood, camera angle / framing. NO characters at all: no 1girl / 2boys / solo, no names, ' +
   'no appearance, no clothing, no poses, no actions, no expressions';
 
@@ -602,6 +603,13 @@ async function placeKnown(): Promise<PlaceMem | null> {
 const FILLER_TAG = /^(same|the same|same place|same location|same as before|as before|unchanged|no change|no changes|none|nothing|n\/a|na|-|—|–|\.\.\.|…)$/i;
 const tagList = (t: string) => String(t || '').split(',').map((x) => x.trim()).filter((x) => x && !FILLER_TAG.test(x.replace(/[.!]+$/, '')));
 const dropFiller = (t: string) => tagList(t).join(', ');
+// Rooms and areas: when the AI's "what differs" names one that the remembered background does not have, the scene has
+// moved inside the place (from the dining table to the living room) – the old background must not be mixed in.
+const ROOM_TAG = /\b(living room|bedroom|kitchen|dining room|bathroom|bath|hallway|corridor|entrance|office|study|library|basement|attic|cellar|balcony|garden|backyard|yard|porch|veranda|rooftop|roof|garage|lobby|hall|courtyard|staircase|stairs|classroom|infirmary|cell|dungeon|throne room|bar counter|stage|backstage|kitchen|pantry|storeroom|workshop|stable|street|alley|plaza|market|forest|beach|shore|cave|bridge|couch|sofa|bed|desk)\b/i;
+function movedRoom(differs: string[], known: string): boolean {
+  const k = String(known || '').toLowerCase();
+  return differs.some((t) => { const m = ROOM_TAG.exec(t); return !!m && !k.includes(m[1].toLowerCase()); });
+}
 // After a picture was planned: keep what the place looks like. `full` is a whole Base; `now` only what differs today.
 async function rememberPlace(full: string | null, now: string | null) {
   try {
@@ -1225,7 +1233,8 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   // 📍 a place seen before: its background is given to the AI, which only writes what is different now
   const mem = correction ? null : await placeKnown();
   const baseAsk = mem
-    ? 'Base: <EITHER the single word same, OR only what differs in the key moment from the known background as 2-5 tags (time of day, weather, lighting, mood, a changed object) – never both>\n'
+    ? 'Base: <EITHER the single word same, OR only what differs in the key moment from the known background as 2-5 tags (time of day, weather, lighting, mood, a changed object) – never both. ' +
+      'If the known background no longer fits the key moment (they are in another room or another part of the place – e.g. on the couch, not at the dining table), write instead the FULL background of where they are now, ' + ps.base + '>\n'
     : 'Base: <' + BASE_RULE + ' – as it looks in the key moment, ' + ps.base + '>\n';
   const settingAsk = ps.setting ? 'Setting: <ONE plain sentence without commas and without characters: the place, the light and the mood in the key moment, ' + ps.words + '>\n' : '';
   const cam = await cameraAsk();
@@ -1409,7 +1418,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     const v = scene === null ? '' : baseOnly(scene, names);
     const tags = tagList(v);
     if (scene === null || !tags.length) { scene = [mem.base, mem.now].filter(Boolean).join(', '); } // ("same" is already taken out by tagList)
-    else if (tags.length <= 6) { nowOnly = tags.join(', '); scene = mem.base + ', ' + nowOnly; }
+    else if (tags.length <= 6 && !movedRoom(tags, mem.base)) { nowOnly = tags.join(', '); scene = mem.base + ', ' + nowOnly; }
     else fullBase = v;
   } else if (scene !== null) fullBase = dropFiller(baseOnly(scene, names));
   if (scene !== null) await api.v1.storage.set('il-scene', dropFiller(baseOnly(scene, names)));
@@ -2228,7 +2237,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.40.0';
+const SCRIPT_VERSION = '3.41.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3947,7 +3956,7 @@ async function detectAndPlan(story: string) {
     'e.g. a cat girl leaps onto a tavern table and slashes at a bandit – ' + ps.words + '>\n' +
     (mem
       ? 'Base: <if your Location is SAME: EITHER the single word same, OR only what differs in the key moment from the known background "' + mem.base + '" as 2-5 tags – never both ' +
-        '(time of day, weather, lighting, mood, a changed object). If the Location changed: ' + BASE_RULE + ' – as it looks in the key moment, ' + ps.base + '>\n'
+        '(time of day, weather, lighting, mood, a changed object). If the Location changed, or the known background no longer fits the key moment (another room or part of the place – e.g. on the couch, not at the dining table): ' + BASE_RULE + ' – as it looks in the key moment, ' + ps.base + '>\n'
       : 'Base: <' + BASE_RULE + ' – as it looks in the key moment, ' + ps.base + '>\n') +
     (ps.setting ? 'Setting: <ONE plain sentence without commas and without characters: the place, the light and the mood in the key moment, ' + ps.words + '>\n' : '') +
     'Then, for EVERY character of your Present and New lines, numbered 1, 2, 3… in the order you listed them (N = that number):\n' +
