@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797284366366
-version: 3.39.0
+updatedAt: 1797285691229
+version: 3.40.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -108,6 +108,9 @@ const DEFAULTS: { [k: string]: any } = {
   'il-taMark': true, // 🎮 turns sent from the viewer / map are added like your own Text Adventure inputs
   'il-autoChange': false, // ⏭ automatic pictures only when the scene changes (at most 3 turns without one)
   'il-skipRun': 0,
+  'il-promptStyle': 'mixed', // ✍️ tags, mixed or natural
+  'il-promptLength': 'medium', // ✍️ short, medium or detailed
+  'il-setting': '', // the place in plain words (natural style)
   'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
@@ -804,6 +807,25 @@ function finalMarkdown(text: string): string {
 // 🎬 Where a character stands in the picture (NovelAI V4+ character positions, 0.1–0.9).
 const POS_X: { [k: string]: number } = { 'far left': 0.1, left: 0.3, center: 0.5, right: 0.7, 'far right': 0.9 };
 
+// ✍️ How the image prompt is written – both chosen in the settings:
+//   style: 'tags' (comma-separated tags only), 'mixed' (tags plus one sentence for the picture and one per character)
+//          or 'natural' (the picture, the place and each character's action in plain English sentences). Looks, outfits,
+//          your prefix and suffix stay tags in every style.
+//   length: how much the AI writes in the first place – 'short', 'medium' or 'detailed'. Nothing is cut afterwards.
+type PromptShape = { style: string; len: string; base: string; action: string; words: string; setting: boolean };
+async function promptShape(): Promise<PromptShape> {
+  const style = String(await setting('il-promptStyle')) || 'mixed';
+  const len = String(await setting('il-promptLength')) || 'medium';
+  return {
+    style: ['tags', 'mixed', 'natural'].includes(style) ? style : 'mixed',
+    len: ['short', 'medium', 'detailed'].includes(len) ? len : 'medium',
+    base: len === 'short' ? '4 to 6 tags – only what matters most' : len === 'detailed' ? '14 to 20 tags – the place, objects, light, weather and mood in detail' : '8 to 12 tags',
+    action: len === 'short' ? '2 to 3 tags' : len === 'detailed' ? '5 to 8 tags' : '3 to 5 tags',
+    words: len === 'short' ? 'at most 12 words' : len === 'detailed' ? '20 to 35 words' : 'at most 20 words',
+    setting: style === 'natural',
+  };
+}
+
 // 📏 Prompt length. NovelAI V4/V4.5 read about 512 T5 tokens for the base prompt and all character prompts together and
 // cut off the rest. The length is shown under the final prompt (an estimate); nothing is ever left out.
 function promptTokens(t: string): number {
@@ -838,11 +860,15 @@ async function composeFinalPrompt(): Promise<string> {
     else { extra[i].push('source#' + verb); extra[j].push('target#' + verb); }
   });
   // Action first and a little stronger, then the plain-words sentence, then looks – the pose must win over the description.
+  const ps = await promptShape(); // ✍️ tags, mixed or natural (natural and mixed need V4 or newer)
+  const style = v4 ? ps.style : 'tags';
   const parts = cast.map((c, i) => {
     const action = cleanTags(stripEmphasis(c.action));
+    // natural: the character's sentence carries the action (its tags only when there is no sentence)
+    const said = style === 'natural' && c.doing ? c.doing : '';
     return {
-      strong: action ? (v4 ? '1.15::' + action + '::' : '{' + action + '}') : '',
-      doing: v4 && c.doing ? c.doing : '',
+      strong: said ? '1.15::' + said + '::' : action ? (v4 ? '1.15::' + action + '::' : '{' + action + '}') : '',
+      doing: style === 'mixed' && c.doing ? c.doing : '',
       verbs: extra[i],
       look: splitTags(c.prompt),
       outfit: splitTags(c.outfit),
@@ -860,7 +886,8 @@ async function composeFinalPrompt(): Promise<string> {
   const location = dropFiller(cleanTags(stripEmphasis(String((await setting('il-location')) || ''))));
   const sceneTags = tagList(baseOnly(cleanTags(stripEmphasis(String((await setting('il-scene')) || ''))), cast.map((c) => c.name)));
   const camera = dropFiller(cleanTags(stripEmphasis(String((await setting('il-camera')) || ''))));
-  const composition = v4 && cast.length ? String((await setting('il-composition')) || '').trim() : '';
+  const composition = style !== 'tags' && cast.length ? String((await setting('il-composition')) || '').trim() : '';
+  const settingLine = style === 'natural' ? String((await setting('il-setting')) || '').trim() : ''; // the place in plain words
   const prefix = String((await setting('il-prefix')) || '');
   const suffix = String((await setting('il-suffix')) || '');
   const noOne = !cast.length && (await setting('il-noExtras')) !== false;
@@ -870,7 +897,8 @@ async function composeFinalPrompt(): Promise<string> {
       const rest = mergeTags([...p.verbs, p.look.join(', '), p.outfit.join(', '), p.more.join(', ')]);
       return { p: [p.strong, p.doing, rest].filter(Boolean).join(', '), u: c.uc };
     });
-    let base = [composition, mergeTags([camera, location, sceneTags.join(', ')])].filter(Boolean).join(', ');
+    // natural: the place in a sentence instead of its tags (the tags stay when the AI gave no sentence)
+    let base = [composition, settingLine, mergeTags([camera, location, settingLine ? '' : sceneTags.join(', ')])].filter(Boolean).join(', ');
     let charPrompts = chars;
     if (!perCharacter) {
       base = mergeTags([base, ...chars.map((c) => c.p)]);
@@ -1203,11 +1231,14 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const hero = await protagonist();
   const heroIndex = hero ? names.findIndex((nm) => nm.toLowerCase() === hero.toLowerCase()) : -1;
   const light = String(await setting('il-plan')) === 'light' || (sameSceneNow && rawOverride === null && !forcedMoment && !correction); // 🪶 a shorter plan: about half the AI tokens
+  const ps = await promptShape(); // ✍️ how the prompt is written
+  const doingAsk = !light || ps.style === 'natural'; // the natural style needs each character's sentence even in a light plan
   // 📍 a place seen before: its background is given to the AI, which only writes what is different now
   const mem = correction ? null : await placeKnown();
   const baseAsk = mem
     ? 'Base: <EITHER the single word same, OR only what differs in the key moment from the known background as 2-5 tags (time of day, weather, lighting, mood, a changed object) – never both>\n'
-    : 'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n';
+    : 'Base: <' + BASE_RULE + ' – as it looks in the key moment, ' + ps.base + '>\n';
+  const settingAsk = ps.setting ? 'Setting: <ONE plain sentence without commas and without characters: the place, the light and the mood in the key moment, ' + ps.words + '>\n' : '';
   const cam = await cameraAsk();
   // 🎯 The player's last turn was aimed at someone ("> You punch Bram.") – that is the interaction, if it is in this passage.
   let hint: TurnHint | null = null;
@@ -1255,7 +1286,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     'STEP ' + (forcedMoment ? '1' : '3') + ' – Be the film director: picture the key moment as one frame and describe the ' +
     'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n') +
     cam.guide +
-    'Every ' + (light ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
+    'Every ' + (doingAsk ? 'Doing, ' : '') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n\n' +
     'Answer in EXACTLY this format, nothing else:\n' +
     (forcedMoment || light ? '' :
@@ -1266,16 +1297,15 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     '(left / center / right, near / far), what each one is doing, the light and the mood>\n') +
     cam.line +
     'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
-    'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
-    baseAsk +
+    'e.g. a cat girl leaps onto a tavern table and slashes at a bandit – ' + ps.words + '>\n' +
+    baseAsk + settingAsk +
     cast.map((_, k) =>
       'In shot ' + (k + 1) + ': <yes, or no if ' + names[k] + ' is not visible in the key moment>\n' +
       (follows[k] ? 'Outfit ' + (k + 1) + ': <same, or the full outfit of ' + names[k] + ' in the key moment as clothing tags, e.g. white nightgown, barefoot – clothes and worn accessories only, never hair, eyes, body or species features>\n' : '') +
       'Position ' + (k + 1) + ': <far left, left, center, right or far right>\n' +
-      (light ? '' :
-      'Doing ' + (k + 1) + ': <ONE short sentence without the name and without commas: what ' + names[k] + ' is doing ' +
-      'in the key moment, e.g. she leaps onto the table and slashes with her dagger>\n') +
-      'Action ' + (k + 1) + ': <tags for ' + names[k] + "'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n" +
+      (doingAsk ? 'Doing ' + (k + 1) + ': <ONE sentence without the name and without commas: what ' + names[k] + ' is doing ' +
+      'in the key moment, e.g. she leaps onto the table and slashes with her dagger – ' + ps.words + '>\n' : '') +
+      'Action ' + (k + 1) + ': <' + ps.action + ' for ' + names[k] + "'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n" +
       'Interaction ' + (k + 1) + ': <ONE short action tag ' + names[k] + ' does TO another character, then -> and that ' +
       'character\'s name (e.g. "hug -> ' + (names[(k + 1) % names.length] || 'Name') + '"); use <-> if both do it to each ' +
       'other; write none if ' + names[k] + ' is not doing anything to anyone>' +
@@ -1321,7 +1351,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     await presetSetValue('il-beats', { ...(prev || { beats: [], key: -1, why: '' }), forced: forcedMoment } as BeatPick);
   }
   let scene: string | null = null;
-  let shot: string | null = null, camera: string | null = null, composition: string | null = null;
+  let shot: string | null = null, camera: string | null = null, composition: string | null = null, settingLine = '';
   const doings: string[] = [], positions: string[] = [], inShot: boolean[] = [];
   const POS = ['far left', 'left', 'center', 'right', 'far right'];
   const sentence = (v: string) => stripEmphasis(v).replace(/["“”]/g, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' ').replace(/[.!]+$/, '').trim();
@@ -1344,6 +1374,8 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     if (cm) { camera = cleanTags(stripEmphasis(cm[1])); continue; }
     const co = /^\s*\**composition\**\s*:\s*(.*)$/i.exec(line);
     if (co) { composition = sentence(co[1]); continue; }
+    const st = /^\s*\**setting\**\s*:\s*(.*)$/i.exec(line);
+    if (st) { settingLine = FILLER_TAG.test(st[1].trim().replace(/[.!]+$/, '')) ? '' : sentence(st[1]); continue; }
     const ins = /^\s*in\s*shot\s*(\d+)\s*:\s*(.*)$/i.exec(line);
     if (ins) { inShot[Number(ins[1]) - 1] = !/^\s*(no|false|not)\b/i.test(ins[2]); continue; }
     const ps = /^\s*position\s*(\d+)\s*:\s*(.*)$/i.exec(line);
@@ -1398,6 +1430,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   camera = await settleCamera(camera || '');
   await api.v1.storage.set('il-camera', camera);
   await api.v1.storage.set('il-composition', composition || '');
+  await api.v1.storage.set('il-setting', settingLine);
   // 👗 what each one wears in this picture (only when the story changed it)
   if (follow) {
     const changed: string[] = [];
@@ -2206,7 +2239,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.39.0';
+const SCRIPT_VERSION = '3.40.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3670,7 +3703,7 @@ async function runBusy(fn: () => Promise<void>) {
 // are bound to account storage, which all stories share – so the scene is saved with the story after every step
 // and put back when that story is opened. A story that has none yet starts empty instead of showing another story's.
 // ---------------------------------------------------------------
-const SCENE_KEYS = ['il-location', 'il-scene', 'il-slotCount', 'il-autoLockRun', 'il-skipRun', 'il-framingLog', 'il-shot', 'il-composition', 'il-camera',
+const SCENE_KEYS = ['il-location', 'il-scene', 'il-setting', 'il-slotCount', 'il-autoLockRun', 'il-skipRun', 'il-framingLog', 'il-shot', 'il-composition', 'il-camera',
   'il-lastPrompt', 'il-lastPositions', 'il-outfitRules', 'il-turnHint'];
 const SCENE_EMPTY: { [k: string]: any } = { 'il-slotCount': 0, 'il-autoLockRun': 0, 'il-skipRun': 0, 'il-framingLog': [], 'il-outfitRules': {} };
 const SLOT_FIELDS = ['name', 'prompt', 'outfit', 'action', 'interaction', 'target', 'extra', 'append', 'uc', 'auto', 'doing', 'pos', 'inshot', 'onote', 'olock', 'orFor'];
@@ -3873,6 +3906,7 @@ async function detectAndPlan(story: string) {
   const lore = await listLoreCharacters();
   loreChars = lore;
   const light = String(await setting('il-plan')) === 'light';
+  const ps = await promptShape(); // ✍️ how the prompt is written
   const cam = await cameraAsk();
   const hero = await protagonist();
   const mem = await placeKnown(); // 📍 the background of the current place, if it was seen before
@@ -3909,7 +3943,7 @@ async function detectAndPlan(story: string) {
         'STEP 3 – Be the film director: picture the key moment as one frame and describe the ' +
         'shot in plain words (camera, framing, who is where, what each one does, light, mood). THEN turn it into tags.\n') +
     cam.guide +
-    'Every ' + (light ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
+    'Every ' + (light && ps.style !== 'natural' ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n' +
     'Looks and outfits belong ONLY in the Present / New lines – never repeat them in the other lines.\n\n' +
     'Answer in EXACTLY this format, nothing else:\n' +
@@ -3921,19 +3955,20 @@ async function detectAndPlan(story: string) {
       '(left / center / right, near / far), what each one is doing, the light and the mood>\n') +
     cam.line +
     'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
-    'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
+    'e.g. a cat girl leaps onto a tavern table and slashes at a bandit – ' + ps.words + '>\n' +
     (mem
       ? 'Base: <if your Location is SAME: EITHER the single word same, OR only what differs in the key moment from the known background "' + mem.base + '" as 2-5 tags – never both ' +
-        '(time of day, weather, lighting, mood, a changed object). If the Location changed: ' + BASE_RULE + ' – as it looks in the key moment>\n'
-      : 'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n') +
+        '(time of day, weather, lighting, mood, a changed object). If the Location changed: ' + BASE_RULE + ' – as it looks in the key moment, ' + ps.base + '>\n'
+      : 'Base: <' + BASE_RULE + ' – as it looks in the key moment, ' + ps.base + '>\n') +
+    (ps.setting ? 'Setting: <ONE plain sentence without commas and without characters: the place, the light and the mood in the key moment, ' + ps.words + '>\n' : '') +
     'Then, for EVERY character of your Present and New lines, numbered 1, 2, 3… in the order you listed them (N = that number):\n' +
     'Who N: <the character\'s name, exactly as in your Present / New line>\n' +
     'In shot N: <yes, or no if this character is not visible in the key moment>\n' +
     'Position N: <far left, left, center, right or far right>\n' +
-    (light ? '' :
-      'Doing N: <ONE short sentence without the name and without commas: what this character is doing ' +
-      'in the key moment, e.g. she leaps onto the table and slashes with her dagger>\n') +
-    'Action N: <tags for this character\'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n' +
+    (light && ps.style !== 'natural' ? '' :
+      'Doing N: <ONE sentence without the name and without commas: what this character is doing ' +
+      'in the key moment, e.g. she leaps onto the table and slashes with her dagger – ' + ps.words + '>\n') +
+    'Action N: <' + ps.action + ' for this character\'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n' +
     'Interaction N: <ONE short action tag this character does TO another character, then -> and that character\'s name ' +
     '(e.g. "hug -> Name"); use <-> if both do it to each other; write none if this character is not doing anything to anyone>' +
     (q.guide ? '\nGuide N: <extra appearance tags this character needs so the image follows the GUIDELINES (e.g. body type), or none>' : '');
@@ -4628,6 +4663,26 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
     ],
     open: false,
   },
+  promptStyle: {
+    key: 'il-promptStyle',
+    title: 'Image prompt style',
+    options: [
+      ['tags', 'Tags only – comma-separated tags, the classic NovelAI way (precise, weaker at who does what)'],
+      ['mixed', 'Mixed – tags plus one sentence for the picture and one per character (V4 and newer)'],
+      ['natural', 'Natural language – the picture, the place and each action in plain English sentences (V4 and newer; looks stay tags)'],
+    ],
+    open: false,
+  },
+  promptLength: {
+    key: 'il-promptLength',
+    title: 'Image prompt length',
+    options: [
+      ['short', 'Short – a few background tags and the action (your style counts most)'],
+      ['medium', 'Medium – the usual amount'],
+      ['detailed', 'Detailed – a fuller background, light and mood, more detail per character'],
+    ],
+    open: false,
+  },
   plan: {
     key: 'il-plan',
     title: 'Scene plan',
@@ -4756,6 +4811,8 @@ function buildPanelContent(): any[] {
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
   ...dropdownParts('framing'),
+  ...dropdownParts('promptStyle'),
+  ...dropdownParts('promptLength'),
   ...dropdownParts('plan'),
   ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls', 'il-oneCall'),
   note('Each picture spends part of the script’s AI tokens (2,048 every 4 minutes, shared by all steps). ' +
