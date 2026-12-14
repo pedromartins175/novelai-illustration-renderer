@@ -939,6 +939,10 @@ async function applyCastEdit() {
       await questFromText(req.quest);
       return;
     }
+    if (req.options && typeof req.options === 'object') {
+      await tryIdeas(req.options);
+      return;
+    }
     if (req.fightline && typeof req.fightline === 'object') {
       await fightLine(req.fightline);
       return;
@@ -2136,7 +2140,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.34.0';
+const SCRIPT_VERSION = '3.35.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2974,6 +2978,55 @@ async function fightLine(raw: any) {
     await continueStory();
   } catch (e: any) {
     logError('telling how the fight ended', e);
+    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
+  }
+}
+
+// 🎲 What could the protagonist try right now? The AI reads the end of the story and suggests three attempts that grow
+// out of the scene, each with the stat it takes and how hard it is. The viewer shows them as buttons; picking one is
+// played as the timing game. One short AI call.
+async function tryIdeas(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const hero = await protagonist();
+    const tail = (await storyLines()).join('\n').slice(-1800);
+    if (tail.trim().length < 40) { await showMapAnswer(id, { err: 'there is not enough story yet' }); return; }
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of an adventure story. You read where the story stands and offer the player things to try. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' +
+          (hero ? 'The protagonist is ' + hero + '.\n' : '') +
+          'Suggest 3 DIFFERENT things the protagonist could try right now. Each must grow out of this exact moment – the people present, the place, what is at stake – could plausibly FAIL, and would move the story somewhere interesting. Make them different in kind, with a different stat each:\n' +
+          '- strength: forcing, lifting, breaking, overpowering\n' +
+          '- intelligence: solving, noticing, working something out, knowing\n' +
+          '- charisma: persuading, charming, bluffing, bargaining, calming\n' +
+          '- dexterity: sneaking, stealing, climbing, dodging, sleight of hand\n' +
+          'One of the three may be bold or risky. Name the person it is tried on, if there is one.\n\n' +
+          'Answer in EXACTLY this format, three lines, nothing else:\n' +
+          '1. <strength, intelligence, charisma or dexterity> | <easy, medium or hard> | <the attempt as a short command, 4 to 10 words, e.g. persuade Tom to open the cell>\n' +
+          '2. …\n3. …' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 130 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const opts: { stat: string; d: number; act: string }[] = [];
+    for (const line of text.split('\n')) {
+      const m = /^\s*[-*]?\s*\d?[.)]?\s*\**\s*(strength|intelligence|charisma|dexterity)\s*\**\s*\|\s*\**\s*(easy|medium|hard)\s*\**\s*\|\s*(.+)$/i.exec(line);
+      if (!m) continue;
+      const act = m[3].replace(/[*_"“”\[\]{}<>]/g, '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '').slice(0, 90);
+      if (act.length < 6 || opts.some((o) => o.act.toLowerCase() === act.toLowerCase())) continue;
+      opts.push({ stat: m[1].toLowerCase(), d: m[2].toLowerCase() === 'easy' ? 1 : m[2].toLowerCase() === 'hard' ? 3 : 2, act: act.charAt(0).toLowerCase() + act.slice(1) });
+      if (opts.length >= 3) break;
+    }
+    if (!opts.length) { await showMapAnswer(id, { err: 'the AI gave no usable ideas' }); return; }
+    await showMapAnswer(id, { ok: true, opts });
+  } catch (e: any) {
+    logError('looking for things to try', e);
     await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
   }
 }

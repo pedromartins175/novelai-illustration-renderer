@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.79.0
+// @version      4.80.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.79.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.80.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -908,6 +908,8 @@
     .nai-il-map-fight .arena .thing{font-size:44px;line-height:1;align-self:center;filter:drop-shadow(0 0 6px rgba(255,227,110,.5))}
     .nai-il-map-fight .arena .thing.hit{animation:nai-il-hit .5s ease-out 1}
     .nai-il-map-fight .arena .thing.down{opacity:.35;filter:grayscale(1)}
+    .nai-il-ideas button.idea{display:block;width:100%;text-align:left;margin:5px 0;padding:9px 11px;background:#2b2f55;border-color:#7f8cff;font-weight:600}
+    .nai-il-ideas button.idea:hover{background:#3d5bd9}
     .nai-il-map-fight .row.try{margin-top:6px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);flex-wrap:nowrap}
     .nai-il-map-fight .row.try input{flex:1 1 auto;min-width:0}
     .nai-il-map-fight button.stat{padding:6px 7px;opacity:.6}
@@ -6409,14 +6411,62 @@
     const list = [...(cd.c || []).map((c) => ({ n: String((c && c.n) || '').trim(), lore: !!(c && c.lb) })), ...(people || [])];
     return list.find((p) => p.n && p.n.toLowerCase() !== hero && new RegExp('[^\\p{L}]' + p.n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^\\p{L}]', 'u').test(t)) || null;
   }
-  function startTry(text, stat, host, person, people) {
+  function startTry(text, stat, host, person, people, diff) {
     const act = tryClean(text);
     if (act.length < 3) return false;
     const who = person || tryTarget(act, people);
     const q = who ? { ...who, chal: 1 } : { n: 'The challenge', thing: 1, chal: 1 };
-    const d = who ? foeStr(q) : 1 + (parseInt(hashStr(act), 36) || act.length) % 3;
+    const d = diff || (who ? foeStr(q) : 1 + (parseInt(hashStr(act), 36) || act.length) % 3); // 🎲 an idea from the AI brings its own difficulty
     startFight(q, host, [], { stat, act, d });
     return true;
+  }
+  // 🎲 Ideas: the AI reads the scene and offers three things to try, each with its stat and difficulty; picking one
+  // starts the attempt. host = { d, parent, say, done, closed } as for a fight.
+  let ideasBox = null;
+  function openIdeas(host, people) {
+    if (ideasBox) { ideasBox.remove(); ideasBox = null; }
+    if (!scriptAtLeast(3, 35)) { host.say('🎲 Ideas need Story Illustrator 3.35 or newer – import the latest script.'); return; }
+    const id = 'o' + Date.now().toString(36);
+    if (!sendCastRequest({ options: { id } })) { host.say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+    host.say('🎲 Reading the scene for things you could try…');
+    let n = 0;
+    const timer = setInterval(() => {
+      n++;
+      const ans = readMapAnswer(id);
+      if (!ans && n < 60) return;
+      clearInterval(timer);
+      if (!ans || !ans.ok || !Array.isArray(ans.opts) || !ans.opts.length) { host.say('🎲 No ideas this time' + (ans && ans.err ? ': ' + ans.err : ' – the script did not answer') + '.'); return; }
+      const d = host.d;
+      const box = d.createElement('div');
+      box.className = 'nai-il-map-fight nai-il-ideas';
+      for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
+      const h = d.createElement('b');
+      h.textContent = '🎲 What could you try?';
+      const st = d.createElement('div');
+      st.className = 'log';
+      const v = rpgGet();
+      st.textContent = 'Read from where the story stands. Pick one to play it out – win or lose, the story tells what comes of it.';
+      box.append(h, st);
+      for (const o of ans.opts.slice(0, 3)) {
+        const i = STATS.findIndex((x) => x.n.toLowerCase() === String(o.stat).toLowerCase());
+        if (i < 0 || !o.act) continue;
+        const diff = Math.max(1, Math.min(3, o.d | 0 || 2));
+        const b = fightBtn(d, STATS[i].icon + ' ' + String(o.act).charAt(0).toUpperCase() + String(o.act).slice(1) + '  ·  ' + ['easy', 'medium', 'hard'][diff - 1],
+          STATS[i].n + ' ' + v[STATS[i].k] + ' against difficulty ' + diff + '. Winning gives +' + STAT.exp(diff) + ' ' + STATS[i].n + ' experience; nothing is lost if it fails',
+          () => { box.remove(); ideasBox = null; startTry(o.act, i, host, null, people, diff); });
+        b.className = 'idea';
+        box.appendChild(b);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      foot.append(fightBtn(d, '🎲 Other ideas', 'Ask again: three new ideas (one more short AI call)', () => { box.remove(); ideasBox = null; openIdeas(host, people); }),
+        fightBtn(d, 'Close', '', () => { box.remove(); ideasBox = null; }));
+      box.appendChild(foot);
+      box._parent = host.parent;
+      host.parent.appendChild(box);
+      ideasBox = box;
+      host.say('🎲 Three ideas from the scene.');
+    }, 500);
   }
   const askStat = (win, act) => { // no telling word in the text: which stat is it?
     const a = (win || window).prompt('Which stat does "' + act + '" take?\n1 Strength   2 Intelligence   3 Charisma   4 Dexterity', '3');
@@ -6905,7 +6955,8 @@
         startTry(tin.value, chosen, host);
       };
       tin.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goTry(); } });
-      tryRow.append(tin, ...sb, fightBtn(d, '🎯 Try', 'Play it out: the stat you chose against the difficulty. Winning gives that stat experience, and the story tells how it went', goTry));
+      tryRow.append(tin, ...sb, fightBtn(d, '🎯 Try', 'Play it out: the stat you chose against the difficulty. Winning gives that stat experience, and the story tells how it went', goTry),
+        fightBtn(d, '🎲 Ideas', 'Not sure what to do? The AI reads the scene and offers three things you could try (one short AI call)', () => { box.remove(); openIdeas(host); }));
       foot.append(fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
@@ -7942,7 +7993,8 @@
       const ty = mk(TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'Your skill\'s damage type. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money. ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️', (e) => { e.stopPropagation(); rpgNextType(say); });
       const b = mk('📊 Stats', STATS.map((x) => x.icon + ' ' + x.n + ' ' + v[x.k] + ' (' + ((v.sx && v.sx[x.k]) || 0) + '/' + STAT.need(v[x.k]) + ' exp)').join(' · ') + ' – click for what each does, and to train', (e) => { e.stopPropagation(); openStatsCard({ d, parent: board, say }); });
       const tryB = mk('🎯 Try', 'Try something that is not a fight – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); tryHere(null); });
-      stats.append(a, ty, b, gearB, tryB);
+      const ideaB = mk('🎲 Ideas', 'The AI reads where the story stands and offers three things you could try, each with its stat and difficulty (one short AI call)', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
+      stats.append(a, ty, b, gearB, tryB, ideaB);
     };
     const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
       e.stopPropagation();
@@ -7957,6 +8009,11 @@
     // 👥 the other enemies of the same quest on this map, the nearest first
     const gangOf = (q) => (q.foe ? mapPeople().filter((x) => x.foe === q.foe && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
     // 🎯 an attempt on the map: on someone (from their card) or on nothing in particular (the 🎯 Try button)
+    const tryHost = (q) => ({ d, parent: board, say, closed: () => draw(), done: (f, msg) => {
+      expectReaction();
+      if (q) { const list = mapPeople(); const mine = list.find((x) => x.id === q.id); if (mine && !mine.met) { mine.met = 1; savePeople(list); } }
+      afterAct(msg);
+    } });
     const tryHere = (q) => {
       const win = d.defaultView || window;
       const t = win.prompt(q ? 'What do you try with ' + q.n + '?\ne.g. persuade ' + q.n + ' to let you in · steal ' + q.n + '\'s key · arm-wrestle ' + q.n : 'What do you try?\ne.g. sneak past the guard · pick the lock · solve the riddle on the door', q ? 'persuade ' + q.n + ' to ' : '');
@@ -7966,11 +8023,7 @@
       if (stat < 0) stat = askStat(win, act);
       if (stat < 0) return;
       closeCard();
-      startTry(act, stat, { d, parent: board, say, closed: () => draw(), done: (f, msg) => {
-        expectReaction();
-        if (q) { const list = mapPeople(); const mine = list.find((x) => x.id === q.id); if (mine && !mine.met) { mine.met = 1; savePeople(list); } }
-        afterAct(msg);
-      } }, q || null, mapPeople().map((x) => ({ ...x })));
+      startTry(act, stat, tryHost(q), q || null, mapPeople().map((x) => ({ ...x })));
     };
     const startFightHere = (q, n) => {
       closeCard();
@@ -8548,6 +8601,7 @@
       showChest();
       if (fight && fight.host.parent === board) board.appendChild(fight.el); // a fight in progress stays on the redrawn board
       if (gearBox && gearBox.parent === board) board.appendChild(gearBox.el); // and so does the open gear card
+      if (ideasBox && ideasBox._parent === board) board.appendChild(ideasBox); // …and the 🎲 ideas
       showStats();
       placePlayer();
       showMood();
