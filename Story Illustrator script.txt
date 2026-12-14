@@ -2136,7 +2136,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.32.0';
+const SCRIPT_VERSION = '3.33.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2919,13 +2919,18 @@ async function fightLine(raw: any) {
   if (!id) return;
   const clean = (v: any, n: number) => String(v || '').replace(/[\[\]{}<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
   const foes = clean(raw.foes, 120);
-  if (!foes) { await showMapAnswer(id, { err: 'no opponent given' }); return; }
+  const act = clean(raw.act, 140); // 🎯 an attempt that is not a fight: "persuade Tom to let her into the prison"
+  if (!foes && !act) { await showMapAnswer(id, { err: 'no opponent given' }); return; }
   if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
   try {
     const hero = await protagonist();
     const tail = (await storyLines()).join('\n').slice(-1500);
     const who = hero || 'the protagonist';
-    const facts = [
+    const facts = act ? [
+      who + ' tried to ' + act + ' and ' + (raw.won ? 'SUCCEEDED' : raw.gaveUp ? 'GAVE UP' : 'FAILED') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',
+      clean(raw.stat, 30) ? 'It was a matter of ' + clean(raw.stat, 30) + '.' : '',
+      foes ? 'The one it was tried on: ' + foes + '.' : '',
+    ].filter(Boolean).join('\n') : [
       who + ' fought ' + foes + (clean(raw.foeKind, 60) ? ' (' + clean(raw.foeKind, 60) + ')' : '') + ' and ' + (raw.won ? 'WON' : raw.gaveUp ? 'LOST by giving up and backing off' : 'LOST') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',
       clean(raw.hero, 80) ? who + ' fights with ' + clean(raw.hero, 80) + '.' : '',
       clean(raw.foe, 80) ? 'The opponent fights with ' + clean(raw.foe, 80) + '.' : '',
@@ -2933,15 +2938,17 @@ async function fightLine(raw: any) {
     ].filter(Boolean).join('\n');
     const response = await glmGenerate(
       [
-        { role: 'system', content: 'You write the next lines of an adventure story: a short passage that tells how a fight ended. You write only the passage itself – no preface, no notes, no quotation marks around it.' },
+        { role: 'system', content: 'You write the next lines of an adventure story: a short passage that tells how ' + (act ? 'something the protagonist tried turned out' : 'a fight ended') + '. You write only the passage itself – no preface, no notes, no quotation marks around it.' },
         { role: 'user', content:
           (tail ? 'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' : '') +
           (hero ? 'The protagonist is ' + hero + '.\n' : '') +
-          'What happened in the fight:\n' + facts + '\n\n' +
+          (act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + '\n\n' +
           'Write 1 or 2 sentences (at most 45 words) that tell this outcome as the next lines of the story.\n' +
           '- Use the same narration as the story so far: the same person ("you" or "she/he"), the same tense, the same tone.\n' +
-          '- Be concrete and physical: who struck whom, and who went down or gave way – e.g. the opponent\'s blow lands and the protagonist falls to the ground.\n' +
-          '- Keep to the place and the characters of the story. No new characters, no dialogue, nothing that happens after the fight.\n' +
+          (act ? '- Be concrete: what the protagonist did and what came of it. If it succeeded, the thing is achieved – e.g. the guard is persuaded, steps aside, and she walks into the prison. If it failed, show how it was refused or went wrong.\n' +
+            '- Keep to the place and the characters of the story. No new characters, no spoken lines in quotation marks, and stop right at the result.\n'
+          : '- Be concrete and physical: who struck whom, and who went down or gave way – e.g. the opponent\'s blow lands and the protagonist falls to the ground.\n' +
+            '- Keep to the place and the characters of the story. No new characters, no dialogue, nothing that happens after the fight.\n') +
           '- The outcome must be exactly the one given above.' },
       ] as any,
       { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 110 } as any,

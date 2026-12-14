@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.76.0
+// @version      4.77.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.76.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.77.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -903,6 +903,14 @@
     .nai-il-map-fight button.cdb{position:relative;overflow:hidden}
     .nai-il-map-fight button.cdb .cd{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(0,0,0,.6);pointer-events:none}
     .nai-il-map-fight button.rps.guard{background:#2a6f8f!important;border-color:#9fdcff!important}
+    .nai-il-map-fight .arena .thing{font-size:44px;line-height:1;align-self:center;filter:drop-shadow(0 0 6px rgba(255,227,110,.5))}
+    .nai-il-map-fight .arena .thing.hit{animation:nai-il-hit .5s ease-out 1}
+    .nai-il-map-fight .arena .thing.down{opacity:.35;filter:grayscale(1)}
+    .nai-il-map-fight .row.try{margin-top:6px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);flex-wrap:nowrap}
+    .nai-il-map-fight .row.try input{flex:1 1 auto;min-width:0}
+    .nai-il-map-fight button.stat{padding:6px 7px;opacity:.6}
+    .nai-il-map-fight button.stat.on{opacity:1;background:#3d5bd9;border-color:#9fb2ff}
+    .nai-il-statcard .gear small{display:block;opacity:.75;font-size:11px}
     .nai-il-map-fight .arena.many canvas.foe{width:40px;height:50px;cursor:pointer}
     .nai-il-map-fight .arena canvas.foe.aim{filter:drop-shadow(0 0 4px #ffe36e) drop-shadow(0 0 2px #ffe36e)}
     .nai-il-map-fight .hp.pick{cursor:pointer;border-radius:6px}
@@ -6169,8 +6177,32 @@
     gang: [1, 0.8, 0.7], gangPay: [1, 1.5, 2],
     atkCd: 1500, defCd: 1100, shield: 400, fire: 1700, flyMin: 450, flyMax: 1500 }; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies (each shot at a random speed between the two) // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
   // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
-  const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic']];
-  const typeMult = (a, b) => (a === b ? 1 : (a + 1) % 3 === b ? 2 : 0.5); // attacker a against defender b
+  const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic'],
+    ['strength', '💪', 'Strength'], ['intelligence', '🧠', 'Intelligence'], ['charisma', '💬', 'Charisma'], ['dexterity', '🤸', 'Dexterity']]; // 3–6: the stat of an attempt (no strong or weak)
+  const typeMult = (a, b) => (a > 2 || b > 2 || a === b ? 1 : (a + 1) % 3 === b ? 2 : 0.5); // attacker a against defender b
+  // 📊 Four stats. Each grows by being used (its own experience) or by training for money.
+  //   💪 Strength: your HP and melee damage · feats of force      🧠 Intelligence: magic damage · puzzles and knowledge
+  //   💬 Charisma: persuading, charming, bargaining               🤸 Dexterity: ranged damage · sneaking, stealing, climbing
+  // 🎯 An attempt ("persuade Tom to let you in") is played as the same timing game as a fight, with the stat that fits.
+  const STATS = [
+    { k: 'str', icon: '💪', n: 'Strength', verb: 'Push', does: 'your HP and melee damage; forcing, lifting, breaking' },
+    { k: 'int', icon: '🧠', n: 'Intelligence', verb: 'Think', does: 'magic damage; solving, studying, noticing' },
+    { k: 'cha', icon: '💬', n: 'Charisma', verb: 'Talk', does: 'persuading, charming, bargaining, bluffing' },
+    { k: 'dex', icon: '🤸', n: 'Dexterity', verb: 'Move', does: 'ranged damage; sneaking, stealing, climbing, dodging' },
+  ];
+  const STAT = { need: (v) => 30 * v, exp: (d) => 15 * d, ofType: ['str', 'dex', 'int'] }; // exp for one more point; exp for a win; the stat behind melee / ranged / magic
+  const STAT_WORDS = [
+    /\b(push|pull|lift|carry|break|smash|force|pry|wrestl|overpower|shove|drag|kick (?:down|in|open)|hold (?:back|down)|bend|tear|arm.?wrestl|intimidat|threaten)/i,
+    /\b(solve|decipher|decode|read|study|research|investigat|examin|inspect|analy[sz]e|figure out|work out|recall|remember|identif|recogni[sz]e|translate|repair|fix|craft|brew|hack|deduce|notice|search|find (?:out|a clue)|puzzle|riddle)/i,
+    /\b(persuad|convinc|charm|flirt|seduc|bargain|haggl|negotiat|bluff|lie to|deceiv|trick|calm|comfort|reassur|beg|plead|ask|talk (?:\w+ )?into|sweet.?talk|flatter|impress|befriend|inspire|rally|bribe|distract)/i,
+    /\b(sneak|steal|pickpocket|pick (?:the|a|his|her|their)? ?(?:lock|pocket)|lockpick|climb|dodge|jump|leap|hide|slip|balance|catch|grab|snatch|tiptoe|creep|vault|swing|juggle|disarm|untie|escape|squeeze|run|chase|outrun)/i,
+  ];
+  const statGuess = (text) => { for (const i of [2, 3, 1, 0]) if (STAT_WORDS[i].test(String(text || ''))) return i; return -1; };
+  function statAdd(v, k, gain) { // v with `gain` experience added to stat k: { v, up } – up = the new value when it rose
+    let val = v[k], exp = ((v.sx && v.sx[k]) || 0) + gain;
+    while (exp >= STAT.need(val)) { exp -= STAT.need(val); val++; }
+    return { v: { ...v, [k]: val, sx: { ...(v.sx || {}), [k]: exp } }, up: val > v[k] ? val : 0 };
+  }
   const typeWord = (m) => (m > 1 ? 'strong ×2' : m < 1 ? 'weak ×½' : 'even');
   const TYPE_WORDS = [
     /\b(knight|warrior|sword|blade|guard|soldier|smith|fighter|thug|bandit|brute|axe|spear|barbarian|monk|brawler|pirate|samurai|wolf|wolves|bear|boar|orc|goblin|ogre|troll|zombie|skeleton|rat)/i,
@@ -6209,7 +6241,8 @@
   const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; return { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
     type: v.type === 0 || v.type === 1 || v.type === 2 ? v.type : heroTypeGuess(),
     w: Math.max(0, Math.min(5, v.w | 0)), a: Math.max(0, Math.min(5, v.a | 0)), // 🎒 weapon and armor tier
-    lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0) }; }; // ⭐ level and experience
+    lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0), // ⭐ level and experience
+    int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; }; // 📊 the other stats, and each stat's experience
   const rpgWatch = new Set(); // whoever shows the numbers
   const rpgSet = (v) => { GM_setValue(rpgSlot(), v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
   const foeStr = (q) => { if ((q.foe || q.gang) && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
@@ -6237,7 +6270,7 @@
     { id: 'heal', n: 'Heal', icon: '💚', heal: 35, cost: 15, lvl: 4, key: 'r' },
   ];
   const heroHp = (v) => RPG.hp(v.str) + GEAR.armor.plus[v.a] + LEVEL.hp * (v.lvl - 1);
-  const heroDmg = (v) => RPG.dmg(v.str) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1);
+  const heroDmg = (v, type) => RPG.dmg(v[STAT.ofType[type === undefined ? v.type : type]]) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1); // melee ← Strength, ranged ← Dexterity, magic ← Intelligence
   const heroMana = (v) => 30 + LEVEL.mana * (v.lvl - 1);
   const spellsOf = (v) => SPELLS.filter((sp) => v.lvl >= sp.lvl);
   function rpgAddExp(v, gain) { // the level and experience after gaining some, and the spells learned on the way
@@ -6309,14 +6342,84 @@
     host.parent.appendChild(box);
     gearBox = { el: box, parent: host.parent };
   }
-  function rpgTrain(say) { // spend money on +1 Strength
+  function rpgTrain(say, k) { // spend money on +1 of a stat
+    const st = STATS.find((x) => x.k === (k || 'str'));
     const now = rpgGet();
-    const c = RPG.train(now.str);
-    if (now.money < c) { say('💰 Training costs ' + c + ' – you have ' + now.money + '. Win fights to earn more.'); return false; }
-    rpgSet({ ...now, str: now.str + 1, money: now.money - c });
-    say('💪 You trained: Strength ' + (now.str + 1) + ' – ' + heroHp({ ...now, str: now.str + 1 }) + ' HP, damage ' + heroDmg({ ...now, str: now.str + 1 }) + '. The next training costs ' + RPG.train(now.str + 1) + '.');
+    const c = RPG.train(now[st.k]);
+    if (now.money < c) { say('💰 Training ' + st.n + ' costs ' + c + ' – you have ' + now.money + '. Win fights to earn more.'); return false; }
+    rpgSet({ ...now, [st.k]: now[st.k] + 1, money: now.money - c });
+    say(st.icon + ' You trained: ' + st.n + ' ' + (now[st.k] + 1) + '. The next training costs ' + RPG.train(now[st.k] + 1) + '.');
     return true;
   }
+  // The stats card: the four stats, their experience, and training. host = { d, parent, say }
+  function openStatsCard(host) {
+    const d = host.d;
+    if (gearBox) { const same = gearBox.parent === host.parent && gearBox.kind === 'stats'; gearBox.el.remove(); gearBox = null; if (same) return; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear nai-il-statcard';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const paint = () => {
+      box.textContent = '';
+      const v = rpgGet();
+      const h = d.createElement('b');
+      h.textContent = '📊 Stats';
+      const st = d.createElement('div');
+      st.className = 'log';
+      st.textContent = 'A stat grows when you use it – fights and 🎯 attempts give it experience – or by training.  💰 ' + v.money;
+      box.append(h, st);
+      for (const s of STATS) {
+        const val = v[s.k], exp = (v.sx && v.sx[s.k]) || 0, cost = RPG.train(val);
+        const r = d.createElement('div');
+        r.className = 'gear';
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = s.icon + ' ' + s.n + ' ' + val;
+        const xp = d.createElement('span');
+        xp.className = 'pips';
+        xp.textContent = exp + '/' + STAT.need(val) + ' exp';
+        const fx = d.createElement('small');
+        fx.textContent = s.does;
+        a.append(nm, xp, fx);
+        const b = fightBtn(d, 'Train +1 · ' + cost + ' 💰', s.n + ' ' + val + ' → ' + (val + 1) + (v.money < cost ? ' – you have ' + v.money + ' money' : ''), () => { rpgTrain(host.say, s.k); paint(); });
+        b.disabled = v.money < cost;
+        if (v.money >= cost) b.className = 'rps';
+        r.append(a, b);
+        box.appendChild(r);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      foot.appendChild(fightBtn(d, 'Close', '', () => { box.remove(); gearBox = null; }));
+      box.appendChild(foot);
+    };
+    paint();
+    host.parent.appendChild(box);
+    gearBox = { el: box, parent: host.parent, kind: 'stats' };
+  }
+  // 🎯 Try something that is not a fight: "persuade Tom to let you into the prison". The stat comes from your words (or
+  // the one you chose); the one you try it on – if any – is found by name. Played as the timing game; no money at stake.
+  const tryClean = (text) => { const cd = readCastData() || (lb && lb.castData) || {}; const hero = String(cd.hero || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return String(text || '').replace(/\s+/g, ' ').trim().replace(new RegExp('^(?:(?:i|you|she|he|they' + (hero ? '|' + hero : '') + ')\\s+)?(?:(?:tr(?:y|ies|ied)|attempt(?:s|ed)?|want(?:s|ed)?)\\s+to\\s+)?', 'i'), '').replace(/[.!]+$/, '').slice(0, 120); };
+  function tryTarget(text, people) { // someone named in the text: from the scene's cast, or from the map
+    const t = ' ' + String(text || '').toLowerCase() + ' ';
+    const cd = readCastData() || (lb && lb.castData) || {};
+    const hero = String(cd.hero || '').trim().toLowerCase();
+    const list = [...(cd.c || []).map((c) => ({ n: String((c && c.n) || '').trim(), lore: !!(c && c.lb) })), ...(people || [])];
+    return list.find((p) => p.n && p.n.toLowerCase() !== hero && new RegExp('[^\\p{L}]' + p.n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^\\p{L}]', 'u').test(t)) || null;
+  }
+  function startTry(text, stat, host, person, people) {
+    const act = tryClean(text);
+    if (act.length < 3) return false;
+    const who = person || tryTarget(act, people);
+    const q = who ? { ...who, chal: 1 } : { n: 'The challenge', thing: 1, chal: 1 };
+    const d = who ? foeStr(q) : 1 + (parseInt(hashStr(act), 36) || act.length) % 3;
+    startFight(q, host, [], { stat, act, d });
+    return true;
+  }
+  const askStat = (win, act) => { // no telling word in the text: which stat is it?
+    const a = (win || window).prompt('Which stat does "' + act + '" take?\n1 Strength   2 Intelligence   3 Charisma   4 Dexterity', '3');
+    const i = parseInt(a, 10);
+    return i >= 1 && i <= 4 ? i - 1 : -1;
+  };
   function rpgNextType(say) { // learn another skill: melee → ranged → magic, for a little money
     const now = rpgGet();
     if (now.money < RPG.retype) { if (say) say('💰 Learning another skill costs ' + RPG.retype + ' – you have ' + now.money + '.'); return false; }
@@ -6369,7 +6472,8 @@
     const right = d.createElement('div');
     right.className = 'side';
     f.foes.forEach((e, j) => {
-      const c = spr(e.look || (e.look = looks.foeOf(e.q)), 'left', 'foe' + (e.hp <= 0 ? ' down' : f.over && !f.won ? ' win' : f.flash.foe === e ? ' hit' : '') + (!f.over && f.foes.length > 1 && j === f.target && e.hp > 0 ? ' aim' : ''));
+      const c = e.q.thing ? Object.assign(d.createElement('span'), { textContent: '🎯' }) : spr(e.look || (e.look = looks.foeOf(e.q)), 'left', 'foe' + (e.hp <= 0 ? ' down' : f.over && !f.won ? ' win' : f.flash.foe === e ? ' hit' : '') + (!f.over && f.foes.length > 1 && j === f.target && e.hp > 0 ? ' aim' : ''));
+      if (e.q.thing) c.className = 'thing' + (e.hp <= 0 ? ' down' : f.flash.foe === e ? ' hit' : '');
       c.title = e.n;
       if (!f.over && e.hp > 0 && f.foes.length > 1) c.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); });
       right.appendChild(c);
@@ -6407,9 +6511,9 @@
       head = 'You cast ' + spell.icon + ' ' + spell.n + ': +' + healed + ' HP';
     } else {
       m1 = typeMult(type, tg.type);
-      out = Math.max(1, Math.round(att.dmg * (spell ? spell.pow : 1) * m1 * roll()));
+      out = Math.max(1, Math.round((spell ? att.dmgBy[type] * spell.pow : att.dmg) * m1 * roll()));
       tg.hp = Math.max(0, tg.hp - out);
-      head = (spell ? 'You cast ' + spell.icon + ' ' + spell.n + ' ' + TYPES[type][1] + ': ' + out + ' to ' + tg.n : 'You ' + TYPES[type][1] + ' hit ' + tg.n + ' for ' + out) + (m1 === 1 ? '' : ' (' + typeWord(m1) + ')') + (tg.hp <= 0 ? '. ' + tg.n + ' is down' : '');
+      head = (spell ? 'You cast ' + spell.icon + ' ' + spell.n + ' ' + TYPES[type][1] + ': ' + out + ' to ' + tg.n : (f.mode ? 'You ' + TYPES[type][1] + ' press ' + (tg.q.thing ? 'on' : tg.n) + ': ' + out : 'You ' + TYPES[type][1] + ' hit ' + tg.n + ' for ' + out)) + (m1 === 1 ? '' : ' (' + typeWord(m1) + ')') + (tg.hp <= 0 ? (f.mode ? '' : '. ' + tg.n + ' is down') : '');
       f.flash.foe = tg;
     }
     f.atkReady = f.clock + RPG.atkCd;
@@ -6469,7 +6573,7 @@
         pop.textContent = '🛡 Blocked!';
         f.lane.appendChild(pop);
         win.setTimeout(() => pop.remove(), 600);
-        f.log = '🛡 You block ' + s.foe.n + '\'s ' + icon;
+        f.log = f.mode ? '🛡 You hold your ground ' + icon : '🛡 You block ' + s.foe.n + '\'s ' + icon;
         if (f.ui && f.ui.log) f.ui.log.textContent = f.log + '.';
         continue;
       }
@@ -6478,7 +6582,8 @@
       me.hp = Math.max(0, me.hp - back);
       f.taken++;
       f.flash.hero = true;
-      f.log = s.foe.n + ' ' + icon + ' hits you for ' + back + (m === 1 ? '' : ' (' + typeWord(m) + ')') + (me.hp <= 0 ? ' – you are knocked out' : '');
+      f.log = f.mode ? (s.foe.q.thing ? 'It' : s.foe.n) + ' ' + icon + ' ' + (s.foe.q.thing ? 'goes' : 'pushes') + ' against you: −' + back + (me.hp <= 0 ? ' – you cannot go on' : '')
+        : s.foe.n + ' ' + icon + ' hits you for ' + back + (m === 1 ? '' : ' (' + typeWord(m) + ')') + (me.hp <= 0 ? ' – you are knocked out' : '');
       redraw = true;
       if (me.hp <= 0) { fightEnd(false); return; }
     }
@@ -6489,6 +6594,17 @@
   function fightEnd(won) {
     const f = fight;
     const v = rpgGet();
+    if (f.mode) { // 🎯 an attempt: experience for its stat, nothing else at stake
+      const st = STATS[f.mode.stat];
+      const g = won ? STAT.exp(f.foes[0].s) : 0;
+      const r = statAdd(v, st.k, g);
+      if (g) rpgSet(r.v);
+      f.statGain = g; f.statUp = r.up; f.statOf = st;
+      f.over = true; f.won = won; f.gain = 0; f.loss = 0; f.hit = null; f.bonus = 0; f.expGain = 0; f.lvlUp = 0; f.learned = [];
+      f.shots = []; f.lane.textContent = '';
+      drawFight();
+      return;
+    }
     const pay = RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1];
     const gain = won ? Math.round(f.foes.reduce((a, e) => a + RPG.reward(e.s), 0) * pay) : 0;
     const expGain = won ? Math.round(f.foes.reduce((a, e) => a + LEVEL.exp(e.s), 0) * pay) : 0;
@@ -6503,7 +6619,12 @@
     // ⭐ experience for a win, and the levels it brings
     const { lvl, exp, learned } = rpgAddExp(v, expGain);
     f.expGain = expGain; f.lvlUp = lvl > v.lvl ? lvl : 0; f.learned = learned;
-    rpgSet({ ...v, money: v.money + gain + bonus - loss, foes, lvl, exp });
+    // 📊 …and for the stat behind your skill (melee ← Strength, ranged ← Dexterity, magic ← Intelligence)
+    const st = STATS.find((x) => x.k === STAT.ofType[v.type]);
+    const sg = won ? Math.round(f.foes.reduce((a, e) => a + STAT.exp(e.s), 0) * pay) : 0;
+    const r = statAdd({ ...v, money: v.money + gain + bonus - loss, foes, lvl, exp }, st.k, sg);
+    f.statGain = sg; f.statUp = r.up; f.statOf = st;
+    rpgSet(r.v);
     f.over = true; f.won = won; f.gain = gain; f.loss = loss;
     f.shots = []; f.lane.textContent = '';
     drawFight();
@@ -6519,19 +6640,19 @@
     const job = f.foes.every((e) => e.q.job && e.q.job === q.job && (e.q.foe || e.q.gang)) ? q.job : '';
     const whom = f.foes.length === 1 ? (q.foe && q.job ? q.n + ' the ' + q.job : q.n)
       : job ? 'the ' + f.foes.length + ' ' + questPlural({ count: 2, enemy: job }) + ' ' + fightFoeNames(f) : fightFoeNames(f);
-    let text = 'fight ' + whom + withWho + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
+    let text = f.mode ? 'try to ' + f.mode.act + ', and ' + (f.won ? 'succeed' : f.gaveUp ? 'give up' : 'fail') : 'fight ' + whom + withWho + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
     if (f.hit) text += f.hit.done ? '. That was the last one: the task is done' : '. ' + f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? questPlural(f.hit.quest) : f.hit.quest.enemy) + ' to go';
     if (story) text = 'You ' + text + '.';
     const ctl = findTurnControls(liveViewer());
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
     closeFight();
-    const msg = '⚔️ ' + (f.won ? 'You beat ' + fightFoeNames(f) + ' (+' + f.gain + ' 💰)' : fightFoeNames(f) + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…';
+    const msg = f.mode ? '🎯 ' + (f.won ? 'It worked' : 'It did not work') + '…' : '⚔️ ' + (f.won ? 'You beat ' + fightFoeNames(f) + ' (+' + f.gain + ' 💰)' : fightFoeNames(f) + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…';
     const plain = () => { // the short turn ("fight Bram and win"): the story's AI tells the rest
       if (!sendTurn(liveViewer(), text, kind)) { f.host.say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
       f.host.done(f, msg);
     };
     // ✍️ With script 3.31+ the AI reads the story and writes how the fight ended, as story text in the story's own voice
-    if (!scriptAtLeast(3, 31)) { plain(); return; }
+    if (!scriptAtLeast(3, f.mode ? 33 : 31)) { plain(); return; }
     const me = f.side[0];
     const v = rpgGet();
     const left = f.foes.reduce((a, e) => a + e.hp, 0) / f.foes.reduce((a, e) => a + e.max, 0);
@@ -6540,9 +6661,11 @@
     const foeTypes = [...new Set(f.foes.map((e) => TYPES[e.type][0] + (e.type === 2 ? '' : ' attacks')))].join(' and ');
     const note = f.hit ? (f.hit.done ? 'That was the last of the ' + questPlural({ count: 2, enemy: f.hit.quest.enemy }) + ': the task is done.' : f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? questPlural(f.hit.quest) : f.hit.quest.enemy) + ' ' + (f.hit.quest.left > 1 ? 'are' : 'is') + ' still out there.') : '';
     const id = 'f' + Date.now().toString(36);
-    if (!sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, foes: fightFoeNames(f), foeKind: f.foes.length > 1 && job ? f.foes.length + ' ' + questPlural({ count: 2, enemy: job }) : f.foes.length === 1 && q.job && (q.foe || q.gang) ? 'a ' + q.job : '',
+    if (f.mode ? !sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, act: f.mode.act, stat: STATS[f.mode.stat].n.toLowerCase(), foes: q.thing ? '' : q.n,
+      how: f.gaveUp ? '' : f.won ? (me.hp / me.max > 0.6 ? 'easily' : me.hp / me.max < 0.3 ? 'only just' : 'with some effort') : left < 0.3 ? 'after very nearly managing it' : left > 0.75 ? 'getting nowhere at all' : 'despite a good try' } })
+      : !sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, foes: fightFoeNames(f), foeKind: f.foes.length > 1 && job ? f.foes.length + ' ' + questPlural({ count: 2, enemy: job }) : f.foes.length === 1 && q.job && (q.foe || q.gang) ? 'a ' + q.job : '',
       how, hero: (v.w ? 'a ' + gearName('weapon', v.w, v.type).toLowerCase() + ' (' + TYPES[v.type][0] + ')' : TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note } })) { plain(); return; }
-    f.host.say('✍️ Writing how the fight ended…');
+    f.host.say(f.mode ? '✍️ Writing how it turned out…' : '✍️ Writing how the fight ended…');
     let n = 0;
     const timer = setInterval(() => {
       n++;
@@ -6563,7 +6686,7 @@
     f.ui = { atk: [], def: null, log: null, hero: null };
     const cool = (b, key) => { const i = d.createElement('i'); i.className = 'cd'; b.classList.add('cdb'); b.appendChild(i); if (key === 'def') f.ui.def = i; else f.ui.atk.push(i); return b; };
     const h = d.createElement('b');
-    h.textContent = '⚔️ You vs ' + fightFoeNames(f);
+    h.textContent = f.mode ? STATS[f.mode.stat].icon + ' ' + f.mode.act.charAt(0).toUpperCase() + f.mode.act.slice(1) : '⚔️ You vs ' + fightFoeNames(f);
     const row = (name, type, n, max, cls) => {
       const r = d.createElement('div'); r.className = 'hp' + (cls ? ' ' + cls : '') + (n <= 0 ? ' out' : '');
       const a = d.createElement('span'); a.textContent = name + ' ' + TYPES[type][1]; a.title = TYPES[type][2];
@@ -6581,11 +6704,12 @@
     const spells = d.createElement('div');
     spells.className = 'row spells';
     if (!f.over) {
-      log.textContent = f.log ? f.log + '.' : (many ? 'They shoot' : f.q.n + ' shoots') + ' at you: press 🛡 Defend just before a shot lands to block it. ⚔️ Attack whenever it is ready' + (many ? ' – click an enemy (or press T) to choose who you hit 🎯' : '') + '. ⚔️ beats 🏹, 🏹 beats ✨, ✨ beats ⚔️: strong deals double and takes half.';
+      log.textContent = f.log ? f.log + '.' : f.mode ? 'A test of ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].n + ' (' + rpgGet()[STATS[f.mode.stat].k] + ') against difficulty ' + f.foes[0].s + '. Press ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].verb + ' whenever it is ready to wear the resistance down, and 🛡 Defend just before something lands on you. Win: +' + STAT.exp(f.foes[0].s) + ' ' + STATS[f.mode.stat].n + ' experience. Nothing is lost if it fails.'
+        : (many ? 'They shoot' : f.q.n + ' shoots') + ' at you: press 🛡 Defend just before a shot lands to block it. ⚔️ Attack whenever it is ready' + (many ? ' – click an enemy (or press T) to choose who you hit 🎯' : '') + '. ⚔️ beats 🏹, 🏹 beats ✨, ✨ beats ⚔️: strong deals double and takes half.';
       {
         const a = f.side[0];
         const m = typeMult(a.type, tg.type);
-        const b = cool(fightBtn(d, TYPES[a.type][1] + ' Attack · ' + typeWord(m), 'Hit ' + tg.n + ' with ' + TYPES[a.type][2] + ': about ' + Math.round(a.dmg * m) + ' damage. Ready again after ' + RPG.atkCd / 1000 + ' s (key 1)', () => fightAttack()));
+        const b = cool(fightBtn(d, f.mode ? STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].verb : TYPES[a.type][1] + ' Attack · ' + typeWord(m), 'Hit ' + tg.n + ' with ' + TYPES[a.type][2] + ': about ' + Math.round(a.dmg * m) + ' damage. Ready again after ' + RPG.atkCd / 1000 + ' s (key 1)', () => fightAttack()));
         b.className += ' rps' + (m > 1 ? ' strong' : m < 1 ? ' weak' : '');
         const g = cool(fightBtn(d, '🛡 Defend', 'Raise your guard for a moment: a shot that lands while it is up does nothing. Ready again after ' + RPG.defCd / 1000 + ' s (key 2 or Space)', () => fightDefend()), 'def');
         g.className += ' rps guard';
@@ -6597,24 +6721,25 @@
       for (const sp of f.spells) {
         const m = sp.heal ? 1 : typeMult(sp.type, tg.type);
         const b = fightBtn(d, sp.icon + ' ' + sp.n + ' · ' + sp.cost + ' MP' + (sp.heal ? '' : ' · ' + TYPES[sp.type][1] + ' ' + typeWord(m)),
-          (sp.heal ? 'Gives you ' + sp.heal + ' HP back' : TYPES[sp.type][2] + ' damage, about ' + Math.round(me.dmg * sp.pow * m)) + ' for ' + sp.cost + ' mana; uses the Attack cooldown (key ' + sp.key.toUpperCase() + ')', () => fightAttack(sp));
+          (sp.heal ? 'Gives you ' + sp.heal + ' HP back' : TYPES[sp.type][2] + ' damage, about ' + Math.round(me.dmgBy[sp.type] * sp.pow * m)) + ' for ' + sp.cost + ' mana; uses the Attack cooldown (key ' + sp.key.toUpperCase() + ')', () => fightAttack(sp));
         cool(b);
         b.className += ' spell' + (m > 1 ? ' strong' : m < 1 ? ' weak' : '');
         b.disabled = me.hp <= 0 || me.mp < sp.cost || (sp.heal && me.hp >= me.max);
         spells.appendChild(b);
       }
     } else {
-      const grow = f.won ? ' ⭐ +' + f.expGain + ' exp.' + (f.lvlUp ? ' ⬆ Level ' + f.lvlUp + '! +' + LEVEL.hp + ' HP, +' + LEVEL.dmg + ' damage, +' + LEVEL.mana + ' mana' + (f.learned.length ? ', new spell: ' + f.learned.join(', ') : '') + '.' : '') : '';
+      const statLine = f.statGain ? ' ' + f.statOf.icon + ' +' + f.statGain + ' ' + f.statOf.n + ' exp.' + (f.statUp ? ' ⬆ ' + f.statOf.n + ' ' + f.statUp + '!' : '') : '';
+      const grow = f.mode ? '' : f.won ? ' ⭐ +' + f.expGain + ' exp.' + (f.lvlUp ? ' ⬆ Level ' + f.lvlUp + '! +' + LEVEL.hp + ' HP, +' + LEVEL.dmg + ' damage, +' + LEVEL.mana + ' mana' + (f.learned.length ? ', new spell: ' + f.learned.join(', ') : '') + '.' : '') : '';
       const group = f.won && many ? ' (' + f.foes.length + ' at once: ×' + RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1] + ')' : '';
-      log.textContent = (f.log ? f.log + '.  ' : '') + (f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
+      log.textContent = (f.log ? f.log + '.  ' : '') + (f.mode ? (f.won ? '✅ It works!' : f.gaveUp ? '🏳 You give it up.' : '❌ It does not work. Train ' + f.statOf.n + ', or hold your ground more often.') : f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
           : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.q.gang ? '' : f.q.n + ' will be stronger next time (💪 ' + (f.foes[0].s + 1) + ').')
-        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Block more shots, train, buy gear, or use a skill or spell that is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow + (f.blocked + f.taken ? '  🛡 Blocked ' + f.blocked + ' of ' + (f.blocked + f.taken) + ' shots.' : '');
+        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Block more shots, train, buy gear, or use a skill or spell that is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow + statLine + (f.blocked + f.taken ? '  🛡 Blocked ' + f.blocked + ' of ' + (f.blocked + f.taken) + ' shots.' : '');
       const go = fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
       btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story', () => { const host = f.host; closeFight(); host.closed(); }));
     }
     const rows = f.side.map((a) => row(a.me ? 'You' : '🛡 ' + a.n, a.type, a.hp, a.max, a.me ? '' : 'ally'));
-    { // 🔷 your mana, under your HP
+    if (!f.mode) { // 🔷 your mana, under your HP
       const me = f.side[0];
       const r = d.createElement('div'); r.className = 'hp mana';
       const a = d.createElement('span'); a.textContent = 'Mana';
@@ -6626,7 +6751,7 @@
     }
     const foeRows = f.foes.map((e, j) => {
       const aimed = many && !f.over && j === f.target && e.hp > 0;
-      const r = row((aimed ? '🎯 ' : '') + e.n, e.type, e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && !f.over && e.hp > 0 ? ' pick' : ''));
+      const r = row((aimed ? '🎯 ' : '') + (f.mode ? (e.q.thing ? 'Difficulty ' + e.s : e.n + ' resists') : e.n), e.type, e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && !f.over && e.hp > 0 ? ' pick' : ''));
       if (many && !f.over && e.hp > 0) { r.title = 'Aim at ' + e.n + ' (T: the next one)'; r.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); }); }
       return r;
     });
@@ -6638,7 +6763,7 @@
   }
   // q = who you fight; more = others who fight at their side (up to RPG.gang.length in all). In a group each one is a
   // little weaker (RPG.gang), and beating a group pays more (RPG.gangPay).
-  function startFight(q, host, more) {
+  function startFight(q, host, more, mode) {
     closeFight();
     const v = rpgGet();
     const all = [q, ...(more || [])].slice(0, RPG.gang.length);
@@ -6646,12 +6771,14 @@
     const box = host.d.createElement('div');
     box.className = 'nai-il-map-fight';
     for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
-    const me = { n: 'You', me: true, hp: heroHp(v), max: heroHp(v), dmg: heroDmg(v), type: v.type, mp: heroMana(v), mpMax: heroMana(v) };
-    const foes = all.map((p, j) => { const s = foeStr(p), hp = Math.round(RPG.foeHp(s) * g); return { q: p, n: p.n, hp, max: hp, dmg: RPG.foeDmg(s) * g, type: foeType(p), s, next: 1300 + j * Math.round(RPG.fire / all.length) }; });
+    const sv = mode ? v[STATS[mode.stat].k] : 0; // 🎯 an attempt is fought with its stat alone: no gear, no spells
+    const me = mode ? { n: 'You', me: true, hp: RPG.hp(sv) + LEVEL.hp * (v.lvl - 1), max: RPG.hp(sv) + LEVEL.hp * (v.lvl - 1), dmg: RPG.dmg(sv) + LEVEL.dmg * (v.lvl - 1), dmgBy: [], type: 3 + mode.stat, mp: 0, mpMax: 0 }
+      : { n: 'You', me: true, hp: heroHp(v), max: heroHp(v), dmg: heroDmg(v), dmgBy: [0, 1, 2].map((t) => heroDmg(v, t)), type: v.type, mp: heroMana(v), mpMax: heroMana(v) };
+    const foes = all.map((p, j) => { const s = mode ? mode.d : foeStr(p), hp = Math.round(RPG.foeHp(s) * g); return { q: p, n: p.n, hp, max: hp, dmg: RPG.foeDmg(s) * g, type: mode ? 3 + mode.stat : foeType(p), s, next: 1300 + j * Math.round(RPG.fire / all.length) }; });
     const lane = host.d.createElement('div');
     lane.className = 'lane';
     lane.appendChild(Object.assign(host.d.createElement('i'), { className: 'mark' }));
-    fight = { q, host, spells: spellsOf(v), side: [me, ...partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase()))], foes, target: 0, rounds: 0, log: '', over: false, el: box,
+    fight = { q, host, mode: mode || null, spells: mode ? [] : spellsOf(v), side: [me, ...partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase()))], foes, target: 0, rounds: 0, log: '', over: false, el: box,
       lane, shots: [], clock: 0, prev: 0, atkReady: 0, defReady: 0, shieldUntil: 0, blocked: 0, taken: 0, flash: { hero: false, foe: null }, ui: null };
     host.parent.appendChild(box);
     drawFight();
@@ -6695,10 +6822,10 @@
       const v = rpgGet();
       const cost = RPG.train(v.str);
       const h = d.createElement('b');
-      h.textContent = '⚔️ Fight – who?';
+      h.textContent = '⚔️ Fight – or 🎯 try something';
       const st = d.createElement('div');
       st.className = 'log';
-      st.textContent = 'You: ' + levelLine(v) + '  ·  💪 ' + v.str + ' (' + heroHp(v) + ' HP, damage ' + heroDmg(v) + ', ' + heroMana(v) + ' mana)  ·  💰 ' + v.money + '.  ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️: strong deals double, weak half.';
+      st.textContent = 'You: ' + levelLine(v) + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + ' (' + heroHp(v) + ' HP, damage ' + heroDmg(v) + ', ' + heroMana(v) + ' mana)  ·  💰 ' + v.money + '.  ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️: strong deals double, weak half.';
       const who = d.createElement('div');
       who.className = 'row';
       const cd = readCastData() || lb.castData || {};
@@ -6753,8 +6880,26 @@
       other.append(inp, fightBtn(d, '⚔️ Fight', 'Fight the one you named', goOther));
       const foot = d.createElement('div');
       foot.className = 'row';
-      const tr = fightBtn(d, 'Train +1 💪 (' + cost + ' 💰)', v.money >= cost ? 'Spend ' + cost + ' money: Strength ' + v.str + ' → ' + (v.str + 1) : 'Training costs ' + cost + ' money – you have ' + v.money, () => { rpgTrain(tell); paint(); });
-      tr.disabled = v.money < cost;
+      const tr = fightBtn(d, '📊 Stats', 'Strength, Intelligence, Charisma and Dexterity: their experience, and training for money', () => { box.remove(); openStatsCard({ d, parent: lb.center, say: tell }); });
+      // 🎯 try something that is not a fight
+      const tryRow = d.createElement('div');
+      tryRow.className = 'row try';
+      const tin = d.createElement('input');
+      tin.type = 'text';
+      tin.placeholder = '🎯 Try something, e.g. persuade Tom to let you into the prison';
+      tin.maxLength = 120;
+      let chosen = -1, byHand = false;
+      const sb = STATS.map((x, i) => { const b = fightBtn(d, x.icon, x.n + ' ' + v[x.k] + ': ' + x.does, () => { chosen = i; byHand = true; mark(); }); b.className = 'stat'; return b; });
+      const mark = () => sb.forEach((b, i) => b.classList.toggle('on', i === chosen));
+      tin.addEventListener('input', () => { if (!byHand) { chosen = statGuess(tin.value); mark(); } });
+      const goTry = () => {
+        if (tryClean(tin.value).length < 3) { tin.focus(); return; }
+        if (chosen < 0) { tell('🎯 Choose the stat it takes: 💪 Strength, 🧠 Intelligence, 💬 Charisma or 🤸 Dexterity.'); return; }
+        box.remove();
+        startTry(tin.value, chosen, host);
+      };
+      tin.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goTry(); } });
+      tryRow.append(tin, ...sb, fightBtn(d, '🎯 Try', 'Play it out: the stat you chose against the difficulty. Winning gives that stat experience, and the story tells how it went', goTry));
       foot.append(fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
@@ -6777,7 +6922,7 @@
         box.append(er);
       }
       if (seen.size || open.length) box.append(who);
-      box.append(other, foot);
+      box.append(other, tryRow, foot);
     };
     paint();
     lb.center.appendChild(box);
@@ -7596,6 +7741,7 @@
         questFor(q) ? mk(questFor(q).kind === 'deliver' ? '📦 Hand over ' + (questFor(q).item || 'the delivery') : '💬 Talk (quest)', 'Finishes the quest "' + questFor(q).title + '": +' + ERRAND[questFor(q).kind].money + ' money, +' + ERRAND[questFor(q).kind].exp + ' exp', () => personSend(q, 'talk'))
           : mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
         mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
+        q.foe ? '' : mk('🎯 Try…', 'Try something with ' + q.n + ' that is not a fight – persuade (💬 Charisma), steal from (🤸 Dexterity), outwit (🧠 Intelligence), overpower (💪 Strength). Played as the timing game; winning gives that stat experience', () => tryHere(q)),
         q.temp ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
         ...(q.temp ? [] : gangOf(q).slice(0, RPG.gang.length - 1).map((x, k) => mk('👥 Fight ' + (k + 2) + ' at once', 'Take on ' + q.n + ' and ' + (k + 1) + ' more ' + (k ? questPlural({ count: 2, enemy: q.job }) : q.job) + ' together. In a group each has ' + Math.round(RPG.gang[k + 1] * 100) + '% of their HP and damage, they all hit every round – and the win pays ×' + RPG.gangPay[k + 1], () => startFightHere(q, k + 2)))),
         q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
@@ -7763,16 +7909,13 @@
       const cost = RPG.train(v.str);
       stats.textContent = '';
       const a = d.createElement('span');
-      a.textContent = '⭐ ' + v.lvl + '  ·  💪 ' + v.str + '  ·  💰 ' + v.money;
+      a.textContent = '⭐ ' + v.lvl + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + '  ·  💰 ' + v.money;
       a.title = levelLine(v) + ' – winning fights gives experience. Strength ' + v.str + ', your level and your gear: ' + heroHp(v) + ' HP, about ' + heroDmg(v) + ' damage and ' + heroMana(v) + ' mana in a fight. Spells: ' + spellsOf(v).map((sp) => sp.icon + ' ' + sp.n).join(', ') + '. Money is won in fights and found in chests.';
       const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v.type) + ') and armor (' + gearName('armor', v.a, v.type) + ') – buy better ones', (e) => { e.stopPropagation(); openGearCard({ d, parent: board, say }); });
       const ty = mk(TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'Your skill\'s damage type. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money. ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️', (e) => { e.stopPropagation(); rpgNextType(say); });
-      const b = mk('Train +1 💪 (' + cost + ' 💰)', v.money >= cost ? 'Spend ' + cost + ' money: Strength ' + v.str + ' → ' + (v.str + 1) : 'Training costs ' + cost + ' money – you have ' + v.money + '. Win fights to earn more', (e) => {
-        e.stopPropagation();
-        rpgTrain(say);
-      });
-      b.disabled = v.money < cost;
-      stats.append(a, ty, b, gearB);
+      const b = mk('📊 Stats', STATS.map((x) => x.icon + ' ' + x.n + ' ' + v[x.k] + ' (' + ((v.sx && v.sx[x.k]) || 0) + '/' + STAT.need(v[x.k]) + ' exp)').join(' · ') + ' – click for what each does, and to train', (e) => { e.stopPropagation(); openStatsCard({ d, parent: board, say }); });
+      const tryB = mk('🎯 Try', 'Try something that is not a fight – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); tryHere(null); });
+      stats.append(a, ty, b, gearB, tryB);
     };
     const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
       e.stopPropagation();
@@ -7786,6 +7929,22 @@
     rpgWatch.add(onRpg);
     // 👥 the other enemies of the same quest on this map, the nearest first
     const gangOf = (q) => (q.foe ? mapPeople().filter((x) => x.foe === q.foe && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
+    // 🎯 an attempt on the map: on someone (from their card) or on nothing in particular (the 🎯 Try button)
+    const tryHere = (q) => {
+      const win = d.defaultView || window;
+      const t = win.prompt(q ? 'What do you try with ' + q.n + '?\ne.g. persuade ' + q.n + ' to let you in · steal ' + q.n + '\'s key · arm-wrestle ' + q.n : 'What do you try?\ne.g. sneak past the guard · pick the lock · solve the riddle on the door', q ? 'persuade ' + q.n + ' to ' : '');
+      const act = tryClean(t);
+      if (act.length < 3) return;
+      let stat = statGuess(act);
+      if (stat < 0) stat = askStat(win, act);
+      if (stat < 0) return;
+      closeCard();
+      startTry(act, stat, { d, parent: board, say, closed: () => draw(), done: (f, msg) => {
+        expectReaction();
+        if (q) { const list = mapPeople(); const mine = list.find((x) => x.id === q.id); if (mine && !mine.met) { mine.met = 1; savePeople(list); } }
+        afterAct(msg);
+      } }, q || null, mapPeople().map((x) => ({ ...x })));
+    };
     const startFightHere = (q, n) => {
       closeCard();
       startFight(q, { d, parent: board, say, closed: () => draw(), done: (f, msg) => {
