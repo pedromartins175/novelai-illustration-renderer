@@ -444,7 +444,7 @@ const stripEmphasis = (t: string) => t.replace(/[{}\[\]]/g, ''); // braces/brack
 
 // What the Base Prompt may contain – like NovelAI's image page, characters live only in their own boxes.
 const BASE_RULE =
-  'tags for the Base Prompt: ONLY the environment and image style – location, background, objects, time of day, ' +
+  'tags for the Base Prompt: ONLY the environment of the Location (never a different place than the Location says) – background, objects, time of day, ' +
   'weather, lighting, mood, camera angle / framing. NO characters at all: no 1girl / 2boys / solo, no names, ' +
   'no appearance, no clothing, no poses, no actions, no expressions';
 
@@ -593,9 +593,14 @@ async function placeKnown(): Promise<PlaceMem | null> {
   const k = await currentPlaceKey();
   if (!k) return null;
   const m = (await placeMemAll())[k];
-  return m && m.base ? m : null;
+  if (!m) return null;
+  const base = dropFiller(m.base); // a "same" kept by an older version is not part of the place
+  return base ? { ...m, base, now: dropFiller(m.now) } : null;
 }
-const tagList = (t: string) => String(t || '').split(',').map((x) => x.trim()).filter(Boolean);
+// Words the AI writes to say "nothing changed" ("same", "unchanged", "none") – answers to us, never image tags.
+const FILLER_TAG = /^(same|the same|same place|same location|same as before|as before|unchanged|no change|no changes|none|nothing|n\/a|na|-|—|–|\.\.\.|…)$/i;
+const tagList = (t: string) => String(t || '').split(',').map((x) => x.trim()).filter((x) => x && !FILLER_TAG.test(x.replace(/[.!]+$/, '')));
+const dropFiller = (t: string) => tagList(t).join(', ');
 // After a picture was planned: keep what the place looks like. `full` is a whole Base; `now` only what differs today.
 async function rememberPlace(full: string | null, now: string | null) {
   try {
@@ -614,7 +619,7 @@ async function rememberPlace(full: string | null, now: string | null) {
       if (!stay.length) return; // nothing lasting to remember
       all[k] = { n: name, loc, base: stay.join(', '), now: pass.join(', '), at: Date.now() };
     } else if (old) {
-      all[k] = { ...old, loc: loc || old.loc, now: now !== null ? now : old.now, at: Date.now() };
+      all[k] = { ...old, loc: loc || old.loc, base: dropFiller(old.base), now: dropFiller(now !== null ? now : old.now), at: Date.now() };
     } else return;
     const keys = Object.keys(all);
     if (keys.length > 60) for (const dead of keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).slice(0, keys.length - 60)) delete all[dead];
@@ -630,9 +635,9 @@ async function arriveAt(raw: any) {
   await presetSetValue('il-mapPlace', name);
   await presetSetValue('il-mapPlaceFresh', true);
   const mem = (await setting('il-placeMemory')) === false ? null : (await placeMemAll())[placeKeyOf(name)];
-  if (mem && mem.loc && mem.base) {
-    if ((await setting('il-autoLocation')) !== false) await api.v1.storage.set('il-location', mem.loc);
-    await api.v1.storage.set('il-scene', [mem.base, mem.now].filter(Boolean).join(', '));
+  if (mem && mem.loc && dropFiller(mem.base)) {
+    if ((await setting('il-autoLocation')) !== false) await api.v1.storage.set('il-location', dropFiller(mem.loc));
+    await api.v1.storage.set('il-scene', dropFiller([mem.base, mem.now].filter(Boolean).join(', ')));
     await presetSetValue('il-placeHint', { name, d, known: true });
     await status('📍 ' + name + ' – its background is remembered from your last visit (fewer AI tokens).');
   } else {
@@ -793,8 +798,8 @@ const POS_X: { [k: string]: number } = { 'far left': 0.1, left: 0.3, center: 0.5
 // 📏 Prompt budget. NovelAI V4/V4.5 read about 512 T5 tokens for the base prompt and all character prompts together,
 // and the longer the prompt, the less each tag counts – the art style in the prefix fades first. So the prompt is kept
 // under a target: when it is longer, the least important parts are left out first (extra scene details, the plain-words
-// sentences, the composition sentence, then the last look and outfit tags of the most crowded character). The prefix
-// (quality and style), the suffix, actions, interactions, camera and place are never cut. The length is an estimate.
+// sentences, the composition sentence, then the last outfit tags of the most dressed character). The prefix (quality and
+// style), the suffix, the characters' looks, actions, interactions, camera and place are never cut. The length is an estimate.
 function promptTokens(t: string): number {
   let n = 0;
   for (const w of String(t || '').match(/[A-Za-z]+|\d+|[^\sA-Za-z\d]/g) || []) n += /^[A-Za-z]+$/.test(w) ? Math.ceil(w.length / 6) : 1;
@@ -850,9 +855,9 @@ async function composeFinalPrompt(): Promise<string> {
   }
   await api.v1.storage.set('il-lastPositions', JSON.stringify(xs));
 
-  const location = cleanTags(stripEmphasis(String((await setting('il-location')) || '')));
-  const sceneTags = splitTags(baseOnly(cleanTags(stripEmphasis(String((await setting('il-scene')) || ''))), cast.map((c) => c.name)));
-  const camera = cleanTags(stripEmphasis(String((await setting('il-camera')) || '')));
+  const location = dropFiller(cleanTags(stripEmphasis(String((await setting('il-location')) || ''))));
+  const sceneTags = tagList(baseOnly(cleanTags(stripEmphasis(String((await setting('il-scene')) || ''))), cast.map((c) => c.name)));
+  const camera = dropFiller(cleanTags(stripEmphasis(String((await setting('il-camera')) || ''))));
   let composition = v4 && cast.length ? String((await setting('il-composition')) || '').trim() : '';
   const prefix = String((await setting('il-prefix')) || '');
   const suffix = String((await setting('il-suffix')) || '');
@@ -887,17 +892,16 @@ async function composeFinalPrompt(): Promise<string> {
     if (size() > budget.target && composition) { composition = ''; cut.push('the composition sentence'); }
     let trimmed = false;
     while (size() > budget.target) {
-      let best = -1, room = 0, which: 'look' | 'outfit' = 'look';
+      let best = -1, room = 0, which: 'outfit' = 'outfit';
       parts.forEach((p, k) => {
-        const lr = p.look.length - 6, or = p.outfit.length - 3; // the first look tags (body, hair, eyes) and outfit tags stay
-        if (lr > room) { best = k; room = lr; which = 'look'; }
+        const or = p.outfit.length - 3; // a character's looks are never cut; their first 3 outfit tags stay too
         if (or > room) { best = k; room = or; which = 'outfit'; }
       });
       if (best < 0) break;
       parts[best][which].pop();
       trimmed = true;
     }
-    if (trimmed) cut.push('the last look and outfit tags');
+    if (trimmed) cut.push('the last outfit tags');
   }
   const text = assemble();
   const after = size();
@@ -1220,7 +1224,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   // 📍 a place seen before: its background is given to the AI, which only writes what is different now
   const mem = correction ? null : await placeKnown();
   const baseAsk = mem
-    ? 'Base: <the word same, or ONLY what differs in the key moment from the known background as 2-5 tags (time of day, weather, lighting, mood, a changed object)>\n'
+    ? 'Base: <EITHER the single word same, OR only what differs in the key moment from the known background as 2-5 tags (time of day, weather, lighting, mood, a changed object) – never both>\n'
     : 'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n';
   const cam = await cameraAsk();
   // 🎯 The player's last turn was aimed at someone ("> You punch Bram.") – that is the interaction, if it is in this passage.
@@ -1401,11 +1405,11 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   if (mem) {
     const v = scene === null ? '' : baseOnly(scene, names);
     const tags = tagList(v);
-    if (scene === null || !tags.length || /^(same|unchanged|no change|none|nothing)$/i.test(v.trim())) { scene = [mem.base, mem.now].filter(Boolean).join(', '); }
+    if (scene === null || !tags.length) { scene = [mem.base, mem.now].filter(Boolean).join(', '); } // ("same" is already taken out by tagList)
     else if (tags.length <= 6) { nowOnly = tags.join(', '); scene = mem.base + ', ' + nowOnly; }
     else fullBase = v;
-  } else if (scene !== null) fullBase = baseOnly(scene, names);
-  if (scene !== null) await api.v1.storage.set('il-scene', baseOnly(scene, names));
+  } else if (scene !== null) fullBase = dropFiller(baseOnly(scene, names));
+  if (scene !== null) await api.v1.storage.set('il-scene', dropFiller(baseOnly(scene, names)));
   await rememberPlace(fullBase, nowOnly);
   // 🎬 the director's shot (shown in the panel) + camera tags + one-sentence composition for the Base Prompt
   await api.v1.storage.set('il-shot', shot || '');
@@ -1837,8 +1841,9 @@ function detectByKeywords(story: string, lore: LoreEntry[], hero = ''): Detected
 }
 
 const LOCATION_RULE =
-  'a short description of WHERE the scene takes place right now, as an image tag phrase ' +
-  '(e.g. "white modern convenience store", "forest clearing at night", "castle throne room") – no characters';
+  'a short description of WHERE the scene takes place right now, as an English image tag phrase that says what KIND of place ' +
+  'it is (e.g. "white modern convenience store", "forest clearing at night", "castle throne room") – no characters. If the ' +
+  'characters are in one room or part of a bigger place, name that room (e.g. "casino back office", not just "casino")';
 
 // ---- Sticky location: only replaced when the scene really moves somewhere else ----
 const LOCATION_STOP_WORDS = new Set(['the', 'and', 'with', 'from', 'into', 'inside', 'interior', 'exterior', 'outside',
@@ -1874,7 +1879,7 @@ async function locationQuestion(): Promise<{ intro: string; line: string }> {
     if (ph && ph.name) intro += ph.known && current
       ? 'The player has just gone to "' + ph.name + '" – that IS the current location given below. Answer SAME unless the passage clearly ends somewhere else.\n'
       : 'The player has just gone to "' + ph.name + '"' + (ph.d ? ' (' + ph.d + ')' : '') + '. Unless the passage clearly ends somewhere else, the Location is that place: ' +
-        'start with its name and describe it.\n';
+        'say in English image tags what kind of place it is (a name alone tells the image generator nothing), e.g. "casino hall, slot machines".\n';
   } catch (_) { /* no map */ }
   if (current) {
     intro += 'Current location: "' + current + '". Keep it unless the passage CLEARLY shows the scene is now somewhere else ' +
@@ -2219,7 +2224,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.37.0';
+const SCRIPT_VERSION = '3.38.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3936,7 +3941,7 @@ async function detectAndPlan(story: string) {
     'Composition: <ONE sentence without names and without commas describing the whole picture, ' +
     'e.g. a cat girl leaps onto a tavern table and slashes at a bandit>\n' +
     (mem
-      ? 'Base: <if your Location is SAME: the word same, or ONLY what differs in the key moment from the known background "' + mem.base + '" as 2-5 tags ' +
+      ? 'Base: <if your Location is SAME: EITHER the single word same, OR only what differs in the key moment from the known background "' + mem.base + '" as 2-5 tags – never both ' +
         '(time of day, weather, lighting, mood, a changed object). If the Location changed: ' + BASE_RULE + ' – as it looks in the key moment>\n'
       : 'Base: <' + BASE_RULE + ' – as it looks in the key moment>\n') +
     'Then, for EVERY character of your Present and New lines, numbered 1, 2, 3… in the order you listed them (N = that number):\n' +
@@ -4748,7 +4753,7 @@ function buildPanelContent(): any[] {
   ...check('Add NovelAI quality tags', 'il-qualityToggle'),
   ...area('Base Prompt prefix (quality / art style tags – no characters)', 'il-prefix'),
   ...check('📏 Keep the prompt short so the art style keeps its weight: when a scene makes the prompt long, the least important parts are ' +
-           'left out first (extra scene details, the plain-words sentences, then the last look and outfit tags). The prefix, actions, camera and place are never cut', 'il-promptTrim'),
+           'left out first (extra scene details, the plain-words sentences, then the last outfit tags). The prefix, the characters\' looks, actions, camera and place are never cut', 'il-promptTrim'),
   ...num('📏 Prompt length target in tokens (0 = automatic: 320 for V4 / V4.5, 420 for V5 Curated, 600 for V5 Full). Lower = the style is stronger, but fewer details', 'il-promptBudget'),
   ...txt('Suffix', 'il-suffix'),
   ...area('Negative prompt', 'il-negative'),
