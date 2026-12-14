@@ -259,6 +259,20 @@ function cleanTags(s: string): string {
 
 // ---------------------------------------------------------------
 // Lorebook: find the characters that appear in the passage
+// 👗 An outfit is clothes and worn accessories only. The AI sometimes puts the character's looks in it too ("long blue
+// hair, green eyes, cat ears, school uniform"), which the Look field already holds – those tags are taken out here.
+// Accessories worn on the body stay ("hair ribbon", "eyepatch", "cat ear headband", "earrings").
+const BODY_TAG = /\b(\d*(girl|boy|other)s?|solo|hair|haired|bangs|fringe|ponytail|twintails|pigtails|braids?|braided|ahoge|sidelocks|hair ?bun|eyes|eyed|pupils|eyelashes|eyebrows|heterochromia|skin|skinned|tanned|pale|freckles|ears?|tail|horns?|wings?|fangs?|muzzle|snout|fur|furry|scales|breasts?|cleavage|chest|abs|muscular|muscles|slim|slender|petite|curvy|plump|chubby|thin|skinny|thick thighs|wide hips|tall|short stature|body|figure|build|face|facial|lips|nose|beard|mustache|moustache|stubble|scars?|tattoos?|birthmark|mole|young|old|adult|teen(age)?|child|elderly|aged|mature|\d+s|years? old|cat ?girl|fox ?girl|wolf ?girl|dog ?girl|bunny ?girl|kemonomimi|elf|elven|dwarf|demon|vampire|human)\b/i;
+const WORN_TAG = /(ribbon|bow|band|clip|pin|ornament|scrunchie|flower|hat|cap\b|hood|helmet|crown|tiara|veil|bonnet|headwear|headdress|headgear|earring|piercing|eyepatch|patch|glasses|eyewear|goggles|mask|monocle|blindfold|makeup|lipstick|eyeshadow|nail polish|choker|collar|necklace|pendant|scarf|cover|wrap|warmer|gloves?|jewel|accessor|sleeves?|strap|harness|armor|armour|shoes|boots|socks|stockings|pantyhose|tights|bandage|cloth|clothes|clothing|dress|shirt|robe|cloak|coat|jacket|uniform|outfit|costume|kimono|apron|vest|skirt|pants|shorts|bikini|swimsuit|leotard|bodysuit|corset|belt|bra\b|panties|underwear|lingerie|sweater|hoodie|tunic|gown|suit|tie\b|wear|worn)/i;
+function outfitOnly(outfit: string, look?: string): string {
+  const inLook = new Set(String(look || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean));
+  return String(outfit || '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter((t) => t && !inLook.has(t.toLowerCase()) && (WORN_TAG.test(t) || !BODY_TAG.test(t)))
+    .join(', ');
+}
+
 // ---------------------------------------------------------------
 type LoreCharacter = { name: string; text: string; appearance: string; outfit: string };
 
@@ -1207,7 +1221,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     baseAsk +
     cast.map((_, k) =>
       'In shot ' + (k + 1) + ': <yes, or no if ' + names[k] + ' is not visible in the key moment>\n' +
-      (follows[k] ? 'Outfit ' + (k + 1) + ': <same, or the full outfit of ' + names[k] + ' in the key moment as clothing tags, e.g. white nightgown, barefoot>\n' : '') +
+      (follows[k] ? 'Outfit ' + (k + 1) + ': <same, or the full outfit of ' + names[k] + ' in the key moment as clothing tags, e.g. white nightgown, barefoot – clothes and worn accessories only, never hair, eyes, body or species features>\n' : '') +
       'Position ' + (k + 1) + ': <far left, left, center, right or far right>\n' +
       (light ? '' :
       'Doing ' + (k + 1) + ': <ONE short sentence without the name and without commas: what ' + names[k] + ' is doing ' +
@@ -1270,7 +1284,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     const of = /^\s*\**outfit\s*(\d+)\**\s*:\s*(.*)$/i.exec(line);
     if (of) {
       const v = of[2].replace(/\*/g, '').trim();
-      outfits[Number(of[1]) - 1] = /^(same|unchanged|no change|none|nothing|-|n\/a)\b/i.test(v) ? '' : cleanTags(stripEmphasis(v));
+      outfits[Number(of[1]) - 1] = /^(same|unchanged|no change|none|nothing|-|n\/a)\b/i.test(v) ? '' : outfitOnly(cleanTags(stripEmphasis(v)));
       continue;
     }
     const bm = /^\s*(scene|base(\s*prompt)?)\s*:\s*(.*)$/i.exec(line);
@@ -1339,8 +1353,10 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   if (follow) {
     const changed: string[] = [];
     for (let k = 0; k < cast.length; k++) {
-      const now = follows[k] ? outfits[k] : '';
-      if (!now || now.toLowerCase() === String(cast[k].m.outfit || '').toLowerCase()) continue;
+      const was = String(cast[k].m.outfit || '');
+      const tidy = outfitOnly(was, cast[k].m.prompt); // an older outfit that still holds looks is tidied too
+      const now = (follows[k] ? outfitOnly(outfits[k], cast[k].m.prompt) : '') || (tidy !== was && !(await outfitRuleOf(names[k])).l ? tidy : '');
+      if (!now || now.toLowerCase() === was.toLowerCase()) continue;
       await api.v1.storage.set(sk(cast[k].i, 'outfit'), now);
       changed.push(names[k] + ' → ' + now);
     }
@@ -1509,7 +1525,7 @@ async function appearanceFor(c: LoreEntry): Promise<string> {
         { role: 'system', content:
           'Convert the character description into image-generator tags. Answer in EXACTLY two lines:\n' +
           'Look: <ONLY physical appearance: start with 1girl, 1boy or 1other, then body, species features, hair, eyes – NO clothing>\n' +
-          'Outfit: <the clothing and accessories they wear, as tags, or none>' },
+          'Outfit: <ONLY the clothing and accessories they wear, as tags – nothing from the Look line – or none>' },
         { role: 'user', content: (await guidelinesFor(c.name + '\n' + c.text)) + c.name + ':\n' + source.slice(0, 3000) },
       ] as any,
       { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 250 } as any,
@@ -1519,10 +1535,10 @@ async function appearanceFor(c: LoreEntry): Promise<string> {
     const raw = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     const look = /^\s*look\s*:\s*(.*)$/im.exec(raw);
     const outfit = /^\s*outfit\s*:\s*(.*)$/im.exec(raw);
-    if (outfit && !/^(none|nothing|-)\.?$/i.test(outfit[1].trim())) {
-      outfitCache.set(c.name + '\n' + c.text, cleanTags(stripEmphasis(outfit[1])));
-    }
     const tags = cleanTags(stripEmphasis(look ? look[1] : raw.split('\n')[0]));
+    if (outfit && !/^(none|nothing|-)\.?$/i.test(outfit[1].trim())) {
+      outfitCache.set(c.name + '\n' + c.text, outfitOnly(cleanTags(stripEmphasis(outfit[1])), tags));
+    }
     if (tags) return tags;
   } catch (e) {
     logError('reading ' + c.name + '’s look', e);
@@ -1880,9 +1896,9 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
     'in the story or in the lists above has.\n';
   const format =
     lq.line + '\n' +
-    'Present: <name from the known list> | <outfit tags>\n' +
+    'Present: <name from the known list> | <outfit tags: clothes and worn accessories only – no hair, eyes, body or species features>\n' +
     '(one "Present:" line per known character in the scene)\n' +
-    'New: <proper NAME> | <how the story refers to them, e.g. the bartender> | <appearance tags starting with 1girl / 1boy / 1other, then body, hair, eyes – NO clothing> | <outfit tags>\n' +
+    'New: <proper NAME> | <how the story refers to them, e.g. the bartender> | <appearance tags starting with 1girl / 1boy / 1other, then body, hair, eyes – NO clothing> | <outfit tags: clothes and worn accessories only>\n' +
     '(one "New:" line per present character who is NOT in the known list; at most ' + max + ' characters in total)';
   return { head, rules, format, guide };
 }
@@ -1917,7 +1933,7 @@ async function parseDetect(raw: string, lore: LoreEntry[]): Promise<DetectResult
     const pm = /^\s*present\s*:\s*(.*)$/i.exec(line);
     if (pm) {
       const [namePart, outfitPart] = pm[1].split('|');
-      const outfit = outfitPart ? cleanTags(stripEmphasis(outfitPart)) : '';
+      const outfit = outfitPart ? outfitOnly(cleanTags(stripEmphasis(outfitPart))) : '';
       // "Present: A, B" (no outfit) is accepted too
       const names = outfitPart ? [namePart] : namePart.split(',');
       for (const name of names) {
@@ -1940,7 +1956,7 @@ async function parseDetect(raw: string, lore: LoreEntry[]): Promise<DetectResult
       let alias = li >= 2 ? bits[1].replace(/^["']|["']$/g, '').trim() : '';
       if (/^(none|-|n\/a|same)$/i.test(alias)) alias = '';
       const look = cleanTags(stripEmphasis(bits[li] || ''));
-      const outfit = cleanTags(stripEmphasis(bits[li + 1] || ''));
+      const outfit = outfitOnly(cleanTags(stripEmphasis(bits[li + 1] || '')), look);
       const c = findLore(lore, name) || (alias ? findLore(lore, alias) : null); // GLM sometimes lists a known character as "new"
       if (c) { addKnown(c, outfit); continue; }
       if (!look) continue;
@@ -2140,7 +2156,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.35.0';
+const SCRIPT_VERSION = '3.36.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2496,7 +2512,7 @@ async function generateOutfit(i: number, hintIn?: string) {
           'Design ONE outfit for the character that fits what is happening in the latest story text (place, weather, occasion, activity), ' +
           'their personality and their body. Answer with Danbooru-style clothing tags only: garments, colors, materials, accessories, footwear. ' +
           'No body features (hair, eyes, skin, body type), no poses, no background, no character names. 4 to 12 tags, comma separated. ' +
-          'Answer with exactly two lines:\nName: <2-4 word name for the outfit>\nOutfit: <tags>' + (guide ? '\n\n' + guide : '') },
+          'Answer with exactly two lines:\nName: <2-4 word name for the outfit>\nOutfit: <tags – clothes and worn accessories only, never hair, eyes or body>' + (guide ? '\n\n' + guide : '') },
         { role: 'user', content:
           (recent ? 'Latest story text:\n"""\n' + recent + '\n"""\n\n' : '') +
           'Character: ' + who +
@@ -2516,7 +2532,7 @@ async function generateOutfit(i: number, hintIn?: string) {
       return r ? r[1].trim() : '';
     };
     let outfit = line('Outfit') || raw.split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
-    outfit = outfit.replace(/^["'`]+|["'`.]+$/g, '').replace(/\s*,\s*/g, ', ').trim();
+    outfit = outfitOnly(outfit.replace(/^["'`]+|["'`.]+$/g, '').replace(/\s*,\s*/g, ', ').trim(), m.prompt);
     if (!outfit) { await status('✨ The AI did not return an outfit – try again.'); return; }
     const name = line('Name').replace(/^["'`]+|["'`.]+$/g, '').slice(0, 40);
     await writeSlot(i, { ...(await readSlot(i)), outfit, auto: false });
