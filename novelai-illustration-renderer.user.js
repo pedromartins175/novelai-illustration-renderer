@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.77.0
+// @version      4.78.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.77.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.78.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -898,6 +898,8 @@
     .nai-il-map-fight .arena .lane{position:absolute;inset:0;pointer-events:none}
     .nai-il-map-fight .arena .lane .mark{position:absolute;left:17%;top:22%;bottom:12%;border-left:2px dashed rgba(255,255,255,.3)}
     .nai-il-map-fight .arena .lane .shot{position:absolute;left:86%;font-size:22px;line-height:1;transform:translate(-50%,-50%);filter:drop-shadow(0 0 3px #000) drop-shadow(0 0 6px rgba(255,120,90,.8))}
+    .nai-il-map-fight .arena .lane .shot.fierce{font-size:30px;filter:drop-shadow(0 0 2px #fff) drop-shadow(0 0 7px #ff2a2a) drop-shadow(0 0 12px #ff2a2a)}
+    .nai-il-map-fight .arena .lane .shot.fierce::after{content:'💥';position:absolute;left:62%;top:-38%;font-size:15px}
     .nai-il-map-fight .arena .lane .pop{position:absolute;left:7%;top:4px;font:700 13px sans-serif;color:#9fe0ff;white-space:nowrap;animation:nai-il-pop .35s ease-out 1}
     .nai-il-map-fight .arena canvas.me.shield{filter:drop-shadow(0 0 3px #7fd0ff) drop-shadow(0 0 7px #7fd0ff)}
     .nai-il-map-fight button.cdb{position:relative;overflow:hidden}
@@ -6175,7 +6177,8 @@
   const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, party: 0, swing: 0.4, retype: 20,
     hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12,
     gang: [1, 0.8, 0.7], gangPay: [1, 1.5, 2],
-    atkCd: 1500, defCd: 1100, shield: 400, fire: 1700, flyMin: 450, flyMax: 1500 }; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies (each shot at a random speed between the two) // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
+    atkCd: 1500, defCd: 1100, shield: 400, fire: 1700, flyMin: 450, flyMax: 1500,
+    fierce: 0.22, fiercePow: 1.6 }; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies (each shot at a random speed between the two). 💥 fierce: the chance that a shot cannot be blocked, and how much harder it hits – luck, so a fight can be lost // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
   // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
   const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic'],
     ['strength', '💪', 'Strength'], ['intelligence', '🧠', 'Intelligence'], ['charisma', '💬', 'Charisma'], ['dexterity', '🤸', 'Dexterity']]; // 3–6: the stat of an attempt (no strong or weak)
@@ -6550,12 +6553,13 @@
     const d = f.host.d;
     f.foes.forEach((e, j) => { // 🏹 each one shoots in their own rhythm
       if (e.hp <= 0 || c < e.next) return;
+      const fierce = Math.random() < RPG.fierce; // 💥 now and then one that no guard stops
       const el = d.createElement('span');
-      el.className = 'shot';
+      el.className = 'shot' + (fierce ? ' fierce' : '');
       el.textContent = TYPES[e.type][1];
       el.style.top = (38 + j * 16) + '%';
       f.lane.appendChild(el);
-      f.shots.push({ foe: e, t0: c, t1: c + RPG.flyMin + Math.random() * (RPG.flyMax - RPG.flyMin), el });
+      f.shots.push({ foe: e, t0: c, t1: c + RPG.flyMin + Math.random() * (RPG.flyMax - RPG.flyMin), el, fierce });
       e.next = c + RPG.fire * (0.8 + Math.random() * 0.4);
     });
     let redraw = false;
@@ -6566,7 +6570,7 @@
       f.shots.splice(f.shots.indexOf(s), 1);
       if (s.foe.hp <= 0) continue; // the shot of someone you just brought down fizzles
       const icon = TYPES[s.foe.type][1];
-      if (c < f.shieldUntil) { // 🛡 blocked
+      if (c < f.shieldUntil && !s.fierce) { // 🛡 blocked
         f.blocked++;
         const pop = d.createElement('span');
         pop.className = 'pop';
@@ -6578,11 +6582,13 @@
         continue;
       }
       const m = typeMult(s.foe.type, me.type);
-      const back = Math.max(1, Math.round(s.foe.dmg * m * (1 + (Math.random() * 2 - 1) * RPG.swing)));
+      const back = Math.max(1, Math.round(s.foe.dmg * m * (s.fierce ? RPG.fiercePow : 1) * (1 + (Math.random() * 2 - 1) * RPG.swing)));
       me.hp = Math.max(0, me.hp - back);
       f.taken++;
+      if (s.fierce) f.fierce++;
       f.flash.hero = true;
-      f.log = f.mode ? (s.foe.q.thing ? 'It' : s.foe.n) + ' ' + icon + ' ' + (s.foe.q.thing ? 'goes' : 'pushes') + ' against you: −' + back + (me.hp <= 0 ? ' – you cannot go on' : '')
+      f.log = f.mode ? (s.foe.q.thing ? 'It' : s.foe.n) + ' ' + icon + ' ' + (s.fierce ? '💥 ' + (s.foe.q.thing ? 'goes badly wrong' : 'catches you off guard') : s.foe.q.thing ? 'goes against you' : 'pushes against you') + ': −' + back + (me.hp <= 0 ? ' – you cannot go on' : '')
+        : s.fierce ? s.foe.n + ' ' + icon + ' 💥 ' + (c < f.shieldUntil ? 'breaks through your guard' : 'lands a fierce hit') + ': ' + back + (m === 1 ? '' : ' (' + typeWord(m) + ')') + (me.hp <= 0 ? ' – you are knocked out' : '')
         : s.foe.n + ' ' + icon + ' hits you for ' + back + (m === 1 ? '' : ' (' + typeWord(m) + ')') + (me.hp <= 0 ? ' – you are knocked out' : '');
       redraw = true;
       if (me.hp <= 0) { fightEnd(false); return; }
@@ -6704,8 +6710,8 @@
     const spells = d.createElement('div');
     spells.className = 'row spells';
     if (!f.over) {
-      log.textContent = f.log ? f.log + '.' : f.mode ? 'A test of ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].n + ' (' + rpgGet()[STATS[f.mode.stat].k] + ') against difficulty ' + f.foes[0].s + '. Press ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].verb + ' whenever it is ready to wear the resistance down, and 🛡 Defend just before something lands on you. Win: +' + STAT.exp(f.foes[0].s) + ' ' + STATS[f.mode.stat].n + ' experience. Nothing is lost if it fails.'
-        : (many ? 'They shoot' : f.q.n + ' shoots') + ' at you: press 🛡 Defend just before a shot lands to block it. ⚔️ Attack whenever it is ready' + (many ? ' – click an enemy (or press T) to choose who you hit 🎯' : '') + '. ⚔️ beats 🏹, 🏹 beats ✨, ✨ beats ⚔️: strong deals double and takes half.';
+      log.textContent = f.log ? f.log + '.' : f.mode ? 'A test of ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].n + ' (' + rpgGet()[STATS[f.mode.stat].k] + ') against difficulty ' + f.foes[0].s + '. Press ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].verb + ' whenever it is ready to wear the resistance down, and 🛡 Defend just before something lands on you – a red 💥 one cannot be stopped. Win: +' + STAT.exp(f.foes[0].s) + ' ' + STATS[f.mode.stat].n + ' experience. Nothing is lost if it fails.'
+        : (many ? 'They shoot' : f.q.n + ' shoots') + ' at you: press 🛡 Defend just before a shot lands to block it – a red, glowing 💥 shot cannot be blocked. ⚔️ Attack whenever it is ready' + (many ? ' – click an enemy (or press T) to choose who you hit 🎯' : '') + '. ⚔️ beats 🏹, 🏹 beats ✨, ✨ beats ⚔️: strong deals double and takes half.';
       {
         const a = f.side[0];
         const m = typeMult(a.type, tg.type);
@@ -6733,7 +6739,7 @@
       const group = f.won && many ? ' (' + f.foes.length + ' at once: ×' + RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1] + ')' : '';
       log.textContent = (f.log ? f.log + '.  ' : '') + (f.mode ? (f.won ? '✅ It works!' : f.gaveUp ? '🏳 You give it up.' : '❌ It does not work. Train ' + f.statOf.n + ', or hold your ground more often.') : f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
           : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.q.gang ? '' : f.q.n + ' will be stronger next time (💪 ' + (f.foes[0].s + 1) + ').')
-        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Block more shots, train, buy gear, or use a skill or spell that is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow + statLine + (f.blocked + f.taken ? '  🛡 Blocked ' + f.blocked + ' of ' + (f.blocked + f.taken) + ' shots.' : '');
+        : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Block more shots, train, buy gear, or use a skill or spell that is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow + statLine + (f.blocked + f.taken ? '  🛡 Blocked ' + f.blocked + ' of ' + (f.blocked + f.taken) + ' shots' + (f.fierce ? ' (' + f.fierce + ' 💥 could not be blocked)' : '') + '.' : '');
       const go = fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
       btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story', () => { const host = f.host; closeFight(); host.closed(); }));
@@ -6779,7 +6785,7 @@
     lane.className = 'lane';
     lane.appendChild(Object.assign(host.d.createElement('i'), { className: 'mark' }));
     fight = { q, host, mode: mode || null, spells: mode ? [] : spellsOf(v), side: [me, ...partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase()))], foes, target: 0, rounds: 0, log: '', over: false, el: box,
-      lane, shots: [], clock: 0, prev: 0, atkReady: 0, defReady: 0, shieldUntil: 0, blocked: 0, taken: 0, flash: { hero: false, foe: null }, ui: null };
+      lane, shots: [], clock: 0, prev: 0, atkReady: 0, defReady: 0, shieldUntil: 0, blocked: 0, taken: 0, fierce: 0, flash: { hero: false, foe: null }, ui: null };
     host.parent.appendChild(box);
     drawFight();
     { const f = fight; (host.d.defaultView || window).requestAnimationFrame((t) => fightTick(f, t)); }
