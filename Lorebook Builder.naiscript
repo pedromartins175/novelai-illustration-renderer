@@ -4,7 +4,7 @@ id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
 updatedAt: 1797090000000
-version: 1.9.0
+version: 1.10.0
 author: Claude
 description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook.
 memoryLimit: 8
@@ -36,6 +36,7 @@ const K = {
     raw: "lb-rawtext",
     filter: "lb-edit-filter",
     brief: "lb-brief",
+    facts: "lb-facts",
     main: "lb-main",
 };
 
@@ -189,8 +190,8 @@ async function aiWrite(targets: FieldName[], onlyEmpty: boolean): Promise<void> 
     };
 
     const system =
-        "You write entries for a NovelAI Lorebook. Write concise, concrete, vivid prose in third person, present tense. " +
-        "No lists, no markdown, no commentary. Answer only with the requested fields, each on its own line starting with its label and a colon.";
+        "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " " +
+        "Answer only with the requested fields, each on its own line starting with its label and a colon.";
 
     const user = [
         `Entry type: ${kind}`,
@@ -266,8 +267,32 @@ async function setMain(name: string, on: boolean): Promise<void> {
 async function shortEntries(): Promise<boolean> {
     return (await api.v1.storage.get(K.brief)) !== false;
 }
+// 📋 Plain facts instead of prose: comma-separated notes in a flat voice. Prose in the Lorebook is pasted into what the
+// AI reads and leaks into its writing style; facts give it nothing to imitate.
+async function plainFacts(): Promise<boolean> {
+    return (await api.v1.storage.get(K.facts)) !== false;
+}
+const PROSE_STYLE = "Write concise, concrete, vivid prose in third person, present tense. No lists, no markdown, no commentary.";
+const FACTS_STYLE =
+    "Write plain reference notes, NOT prose: short phrases separated by commas, in a flat neutral voice, on one line per label. " +
+    "No flowing sentences, no figurative language, no adjectives for effect, no mood-setting – only facts a writer must not get wrong. " +
+    "No markdown, no bullet points, no commentary.";
+async function styleLine(): Promise<string> {
+    return (await plainFacts()) ? FACTS_STYLE : PROSE_STYLE;
+}
 type Detail = { personality: string; appearance: string; location: string; world: string; each: string };
 async function detailFor(main: boolean): Promise<Detail> {
+    if (await plainFacts()) {
+        const n = main ? "6 to 9" : (await shortEntries()) ? "3 to 5" : "5 to 8";
+        const v = main ? "7 to 10" : (await shortEntries()) ? "4 to 6" : "6 to 8";
+        return {
+            personality: n + " plain facts, comma-separated: who they are first (role, relation to the protagonist), then temperament, how they speak" + (main ? ", what they want, who matters to them" : ""),
+            appearance: v + " plain visual facts, comma-separated: age, build, hair, eyes" + (main ? ", face, skin, usual clothes, distinguishing marks" : " and the one thing that stands out"),
+            location: v + " plain facts, comma-separated: what it is, where it is, what it is like, who is found there",
+            world: (main ? "8 to 12" : "6 to 9") + " plain facts, comma-separated: the setting, its rules or magic, its powers and factions, its tone",
+            each: n + " short comma-separated facts",
+        };
+    }
     if (main) {
         return {
             personality: "3 to 4 sentences: temperament, values, quirks, how they speak and treat others, what they want and who matters to them",
@@ -443,13 +468,14 @@ async function checkStory(automatic: boolean): Promise<void> {
         const otherNames = entries.filter((e) => !touched.includes(e)).map((e) => e.displayName).filter(Boolean).slice(0, 80);
 
         const updShort = await shortEntries();
+        const updFacts = await plainFacts();
         const updDet = await detailFor(false);
         const updMains = entries.filter((e) => /^\s*Character\s*:/i.test(String(e.text))).map((e) => String(e.displayName || "")).filter(Boolean);
         const mainSet = await mainNames();
         for (let i = updMains.length - 1; i >= 0; i--) if (!mainSet.includes(updMains[i].trim().toLowerCase())) updMains.splice(i, 1);
         const system =
-            "You keep a NovelAI Lorebook up to date with a story. Lorebook entries are short reference notes: concise, concrete " +
-            "prose in third person, present tense. You only record LASTING facts, never a log of events.";
+            "You keep a NovelAI Lorebook up to date with a story. Lorebook entries are short reference notes. " + (updFacts ? FACTS_STYLE : "Concise, concrete prose in third person, present tense.") +
+            " You only record LASTING facts, never a log of events.";
         const user = [
             "Lorebook entries that appear in the new part of the story:\n" +
                 (touched.length
@@ -468,8 +494,9 @@ async function checkStory(automatic: boolean): Promise<void> {
                 "- NEW entries only for a named character or place that is clearly important from now on and has no entry. " +
                 'A character entry is "Character: <name>", then "Personality: …" and "Physical appearance: …" lines (' + updDet.each +
                 ' each) and an "Outfit note: …" line (one short line: what they wear in which situation). A location or world entry is "Location: <name>" or "World: <name>", then ' +
-                (updShort ? "1 to 2 short sentences" : "2 to 4 sentences") + ".\n" +
-                (updMains.length ? "- Main characters of this story (their entries may be fuller, 3 to 4 sentences per label): " + updMains.join(", ") + ".\n" : "") +
+                (updFacts ? updDet.location : updShort ? "1 to 2 short sentences" : "2 to 4 sentences") + ".\n" +
+                (updFacts ? "- An entry written as comma-separated facts stays that way: add or replace facts, never turn it into sentences.\n" : "") +
+                (updMains.length ? "- Main characters of this story (their entries may be fuller, " + (updFacts ? "6 to 9 facts" : "3 to 4 sentences") + " per label): " + updMains.join(", ") + ".\n" : "") +
                 "- At most 4 updates and 2 new entries – the most important ones. Most of the time little or nothing changes.",
             "Answer in EXACTLY this format, nothing else:\n" +
                 "### UPDATE | <entry name, exactly as given>\nWhy: <what changed, max 12 words>\n<the full new text of the entry>\n" +
@@ -1014,6 +1041,165 @@ function outfitNotesSection(): UIPart {
 }
 
 // ---------------------------------------------------------------------------
+// ✂️ Shorten the entries that already exist
+// Rewrites long entries made in the builder's format into the short form the options above ask for (plain facts, or
+// short sentences): the lasting facts stay, the decorative prose goes. The first line and the lines Story Illustrator
+// relies on are kept exactly. A few entries per press (one AI call each); the last run can be undone.
+// ---------------------------------------------------------------------------
+const SHORT_PER_RUN = 6;
+const SHORT_DONE = "lb-short-done"; // per story: ids already shortened (so a press never rewrites the same entry twice)
+const SHORT_UNDO = "lb-short-undo"; // per story: the texts the last run replaced
+let shortBusy = false;
+let shortStatus = "";
+
+function entryBody(text: string): string { // what the AI wrote: without the first line and the kept lines
+    return String(text || "").split("\n").slice(1).filter((l) => !TAG_LINE.test(l)).join("\n").trim();
+}
+async function entriesToShorten(): Promise<any[]> {
+    let done: string[] = [];
+    try { done = (await api.v1.storyStorage.get(SHORT_DONE)) || []; } catch { done = []; }
+    const out: any[] = [];
+    for (const e of await api.v1.lorebook.entries()) {
+        const text = String(e.text || "");
+        if (!typeOfEntry(text, "") || done.includes(e.id)) continue;
+        const limit = /^\s*Character\s*:/i.test(text) && (await isMain(String(e.displayName || ""))) ? 520 : 260;
+        if (entryBody(text).length > limit) out.push(e);
+    }
+    return out;
+}
+async function shortenOne(entry: any): Promise<string> { // the new text, or "" when the AI gave nothing better
+    const old = String(entry.text || "").replace(/\r/g, "").trim();
+    const first = old.split("\n")[0].trim();
+    const kind = typeOfEntry(old, "") as EntryType;
+    const det = await detailFor(kind === "character" && (await isMain(String(entry.displayName || ""))));
+    const shape =
+        kind === "character"
+            ? `Keep the labels "Personality:" and "Physical appearance:" (each on its own line), ${det.each} each.`
+            : "After the first line write " + (kind === "world" ? det.world : det.location) + ".";
+    let answer = "";
+    const params = await api.v1.generationParameters.get();
+    params.max_tokens = 260;
+    await api.v1.generate(
+        [
+            { role: "system" as const, content: "You tidy entries of a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the full new text of the entry. /nothink" },
+            {
+                role: "user" as const,
+                content:
+                    `Rewrite this Lorebook entry in the short form.\n"""\n${old.slice(0, 2400)}\n"""\n\n` +
+                    "Keep every LASTING fact a writer must not get wrong: who or what it is, role, relations to other characters, " +
+                    "looks and distinguishing marks, abilities, where it is. Drop mood-setting, repetition, decorative wording and events of the story.\n" +
+                    `Its first line stays exactly "${first}". ${shape} ` +
+                    'Copy any line starting with "Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged. Invent nothing.',
+            },
+        ],
+        params,
+        (data: any, final: boolean) => {
+            if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
+        },
+        "background"
+    );
+    const text = answer.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*"""\s*|\s*"""\s*$/g, "").replace(/\*\*/g, "").trim();
+    if (!text || text.length < 12) return "";
+    const fixed = !text.startsWith(first) ? first + "\n" + text.replace(/^\s*(Character|Location|World)\s*:.*\n?/i, "") : text;
+    const next = keepTagLines(old, fixed);
+    const body = entryBody(next);
+    if (body.length < 12 || body.length >= entryBody(old).length) return ""; // not shorter: leave the entry alone
+    if (kind === "character" && /^\s*Physical appearance\s*:/im.test(old) && !/^\s*Physical appearance\s*:\s*\S/im.test(next)) return ""; // the look must survive
+    return next;
+}
+async function shortenEntries(): Promise<void> {
+    if (shortBusy) return;
+    shortBusy = true;
+    shortStatus = "✂️ Looking for long entries…";
+    await renderPanel();
+    try {
+        const long = await entriesToShorten();
+        if (!long.length) { shortStatus = "✂️ No long entries left – everything in the builder's format is already short."; return; }
+        const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to rewrite the long Lorebook entries.");
+        if (!granted) { shortStatus = "Permission denied - nothing was changed."; return; }
+        const batch = long.slice(0, SHORT_PER_RUN);
+        let done: string[] = [];
+        try { done = (await api.v1.storyStorage.get(SHORT_DONE)) || []; } catch { done = []; }
+        const undo: { id: string; name: string; text: string }[] = [];
+        const changed: string[] = [], kept: string[] = [];
+        let before = 0, after = 0;
+        for (const e of batch) {
+            shortStatus = "✂️ Shortening " + e.displayName + "… (" + (changed.length + kept.length + 1) + " of " + batch.length + ")";
+            await renderPanel();
+            let next = "";
+            try { next = await shortenOne(e); } catch (err) { api.v1.error("Lorebook Builder: could not shorten " + e.displayName, err); }
+            if (next) {
+                undo.push({ id: e.id, name: String(e.displayName || ""), text: String(e.text) });
+                await api.v1.lorebook.updateEntry(e.id, { text: next });
+                before += String(e.text).length; after += next.length;
+                changed.push(String(e.displayName || ""));
+            } else kept.push(String(e.displayName || ""));
+            done.push(e.id);
+        }
+        try { await api.v1.storyStorage.set(SHORT_DONE, done.slice(-400)); } catch { /* not kept */ }
+        if (undo.length) { try { await api.v1.storyStorage.set(SHORT_UNDO, undo); } catch { /* no undo then */ } }
+        const left = long.length - batch.length;
+        shortStatus =
+            (changed.length ? "✂️ Shortened " + changed.join(", ") + ": " + before + " → " + after + " characters." : "✂️ Nothing was changed.") +
+            (kept.length ? " Left as they were (the AI gave nothing shorter): " + kept.join(", ") + "." : "") +
+            (left > 0 ? " " + left + " more long " + (left === 1 ? "entry" : "entries") + " – press the button again." : "") +
+            (changed.length ? " Not happy? ↩ Undo brings the old texts back." : "");
+        await refreshEntryList();
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder shorten error:", err);
+        shortStatus = "Shortening failed: " + (err?.message || err);
+    } finally {
+        shortBusy = false;
+        await renderPanel();
+    }
+}
+async function undoShorten(): Promise<void> {
+    let undo: any[] = [];
+    try { undo = (await api.v1.storyStorage.get(SHORT_UNDO)) || []; } catch { undo = []; }
+    if (!Array.isArray(undo) || !undo.length) { shortStatus = "There is nothing to undo."; await renderPanel(); return; }
+    const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to restore the Lorebook entries.");
+    if (!granted) return;
+    const names: string[] = [];
+    let done: string[] = [];
+    try { done = (await api.v1.storyStorage.get(SHORT_DONE)) || []; } catch { done = []; }
+    for (const u of undo) {
+        try { await api.v1.lorebook.updateEntry(u.id, { text: u.text }); names.push(u.name); done = done.filter((x) => x !== u.id); }
+        catch (err) { api.v1.error("Lorebook Builder: could not restore " + u.name, err); }
+    }
+    try { await api.v1.storyStorage.set(SHORT_UNDO, []); await api.v1.storyStorage.set(SHORT_DONE, done); } catch { /* ignore */ }
+    shortStatus = names.length ? "↩ Restored: " + names.join(", ") + "." : "Nothing could be restored – see the script log.";
+    await renderPanel();
+}
+function shortenSection(): UIPart {
+    const content: UIPart[] = [
+        {
+            type: "text",
+            text: "Rewrites the long entries you already have into the short form chosen below (plain facts, or short sentences): the facts stay, " +
+                "the decorative prose goes. Long prose in the Lorebook leaks into the AI's writing style and takes room from your story. " +
+                "Lines Story Illustrator reads (Outfit note, Image tags…) are kept. " + SHORT_PER_RUN + " entries per press, one AI call each.",
+            noTemplate: true,
+            style: { fontSize: "12px", opacity: "0.8", marginBottom: "6px" },
+        } as UIPart,
+        {
+            type: "row",
+            spacing: "start",
+            content: [
+                { type: "button", text: shortBusy ? "✂️ Shortening…" : "✂️ Shorten my long entries", callback: shortenEntries, disabled: shortBusy, disabledWhileCallbackRunning: true, style: { fontWeight: "bold" } } as UIPart,
+                { type: "button", text: "↩ Undo", callback: undoShorten, disabled: shortBusy, disabledWhileCallbackRunning: true } as UIPart,
+            ],
+        } as UIPart,
+    ];
+    if (shortStatus) content.push({ type: "text", text: shortStatus, noTemplate: true, style: { marginTop: "6px", fontStyle: "italic" } } as UIPart);
+    return {
+        type: "collapsibleSection",
+        title: "✂️ Shorten entries",
+        initialCollapsed: !shortStatus,
+        content,
+        style: { marginBottom: "12px" },
+    } as UIPart;
+}
+
+// ---------------------------------------------------------------------------
 // ✏️ Edit an entry that already exists
 // Pick it from the list: its parts are loaded into the form below, where you can change them
 // (or let the AI rewrite a field) and save. Lines the form has no field for - such as
@@ -1298,6 +1484,7 @@ async function renderPanel(): Promise<void> {
         beginningSection(),
         updateSection(),
         outfitNotesSection(),
+        shortenSection(),
         await editSection(),
         ...(editId
             ? []
@@ -1347,14 +1534,19 @@ async function renderPanel(): Promise<void> {
         ...(currentType === "character" && !editRaw
             ? [{
                   type: "checkboxInput",
-                  label: "⭐ Main character – the AI writes a fuller description (3 to 4 sentences each)",
+                  label: "⭐ Main character – the AI writes a fuller description (about twice as much per field)",
                   storageKey: K.main,
               } as UIPart]
             : []),
         {
             type: "checkboxInput",
-            label: "Short entries – the AI writes 1 sentence per field (untick for 2 to 4 sentences)",
+            label: "Short entries – the AI writes little per field: 3 to 5 facts, or 1 sentence (untick for more)",
             storageKey: K.brief,
+        } as UIPart,
+        {
+            type: "checkboxInput",
+            label: "📋 Plain facts, not prose – comma-separated notes (\"prison guard, 40s, heavy build, grey beard\"). Keeps the Lorebook from colouring the AI's writing style; untick for sentences",
+            storageKey: K.facts,
         } as UIPart,
         {
             type: "checkboxInput",
@@ -1447,8 +1639,8 @@ async function writeFromBrief(type: EntryType, name: string, brief: string): Pro
                 {
                     role: "system" as const,
                     content:
-                        "You write entries for a NovelAI Lorebook. Write concise, concrete, vivid prose in third person, present tense. " +
-                        "No lists, no markdown, no commentary. Answer only with the requested fields, each on its own line starting with its label and a colon. /nothink",
+                        "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " " +
+                        "Answer only with the requested fields, each on its own line starting with its label and a colon. /nothink",
                 },
                 { role: "user" as const, content: user },
             ],
@@ -1497,8 +1689,7 @@ async function mergeBrief(name: string, old: string, brief: string): Promise<str
                 {
                     role: "system" as const,
                     content:
-                        "You write entries for a NovelAI Lorebook. Concise, concrete, vivid prose in third person, present tense. No lists, no markdown, " +
-                        "no commentary. Answer only with the full new text of the entry. /nothink",
+                        "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the full new text of the entry. /nothink",
                 },
                 {
                     role: "user" as const,
@@ -1506,8 +1697,8 @@ async function mergeBrief(name: string, old: string, brief: string): Promise<str
                         `The author's idea for "${name}" (develop it - keep every fact of it and add fitting detail):\n"""\n${brief}\n"""\n\n` +
                         `The entry as it is now (keep its facts that still fit the idea; where they disagree, the idea wins):\n"""\n${old}\n"""\n\n` +
                         (lore ? `Other Lorebook entries of this story (stay consistent with them):\n${lore}\n\n` : "") +
-                        `Write the entry's FULL new text. Its first line stays exactly "${first}". ${shape} Do not just repeat the idea - write it out as a ` +
-                        'proper description. Copy any line starting with "Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.',
+                        `Write the entry's FULL new text. Its first line stays exactly "${first}". ${shape} ` + ((await plainFacts()) ? "Do not just repeat the idea - work it into the facts. " : "Do not just repeat the idea - write it out as a proper description. ") +
+                        'Copy any line starting with "Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.',
                 },
             ],
             params,
@@ -1599,6 +1790,7 @@ function listenForRequests(): void {
     if (saved === "world" || saved === "character" || saved === "location") currentType = saved;
     await api.v1.storage.setIfAbsent(U.every, 10);
     await api.v1.storage.setIfAbsent(K.brief, true); // short entries unless unticked
+    await api.v1.storage.setIfAbsent(K.facts, true); // plain facts unless unticked
     const pov = await api.v1.storage.get(B.pov);
     if (pov === "second" || pov === "third" || pov === "first") beginPov = pov;
     const len = await api.v1.storage.get(B.length);
