@@ -117,6 +117,8 @@ const DEFAULTS: { [k: string]: any } = {
   'il-autoIllustrate': false,
   'il-vnLayers': false,
   'il-autoEvery': 1,
+  'il-promptTrim': true, // 📏 keep the image prompt under a length, so the style keeps its weight
+  'il-promptBudget': 0, // 0 = automatic for the image model
   'il-holdCut': true, // ✂️ automatic pictures wait one generation when the text stops mid-sentence
   'il-useLorebook': true,
   'il-charPrompts': true,
@@ -788,6 +790,25 @@ function finalMarkdown(text: string): string {
 // 🎬 Where a character stands in the picture (NovelAI V4+ character positions, 0.1–0.9).
 const POS_X: { [k: string]: number } = { 'far left': 0.1, left: 0.3, center: 0.5, right: 0.7, 'far right': 0.9 };
 
+// 📏 Prompt budget. NovelAI V4/V4.5 read about 512 T5 tokens for the base prompt and all character prompts together,
+// and the longer the prompt, the less each tag counts – the art style in the prefix fades first. So the prompt is kept
+// under a target: when it is longer, the least important parts are left out first (extra scene details, the plain-words
+// sentences, the composition sentence, then the last look and outfit tags of the most crowded character). The prefix
+// (quality and style), the suffix, actions, interactions, camera and place are never cut. The length is an estimate.
+function promptTokens(t: string): number {
+  let n = 0;
+  for (const w of String(t || '').match(/[A-Za-z]+|\d+|[^\sA-Za-z\d]/g) || []) n += /^[A-Za-z]+$/.test(w) ? Math.ceil(w.length / 6) : 1;
+  return n;
+}
+async function promptBudget(model: string): Promise<{ target: number; max: number }> {
+  const v5full = /^nai-diffusion-5-full/.test(model), v5 = /^nai-diffusion-5/.test(model), v3 = /^nai-diffusion-3/.test(model);
+  const max = v5full ? 1471 : v5 ? 703 : v3 ? 225 : 512;
+  const own = Math.floor(Number(await setting('il-promptBudget')) || 0);
+  const auto = v5full ? 600 : v5 ? 420 : v3 ? 180 : 320;
+  return { target: Math.min(max, own > 0 ? Math.max(80, own) : auto), max };
+}
+const splitTags = (s: string) => String(s || '').split(',').map((t) => t.trim()).filter(Boolean);
+
 async function composeFinalPrompt(): Promise<string> {
   const perCharacter = !!(await setting('il-charPrompts'));
   const v4 = !/^nai-diffusion-3/.test(await imageModelId()); // V4 and newer read sentences and numeric emphasis
@@ -810,12 +831,16 @@ async function composeFinalPrompt(): Promise<string> {
     else { extra[i].push('source#' + verb); extra[j].push('target#' + verb); }
   });
   // Action first and a little stronger, then the plain-words sentence, then looks – the pose must win over the description.
-  const chars: CharPrompt[] = cast.map((c, i) => {
+  const parts = cast.map((c, i) => {
     const action = cleanTags(stripEmphasis(c.action));
-    const strong = action ? (v4 ? '1.15::' + action + '::' : '{' + action + '}') : '';
-    const doing = v4 && c.doing ? c.doing : '';
-    const rest = mergeTags([...extra[i], c.prompt, c.outfit, cleanTags(stripEmphasis(c.extra))]);
-    return { p: [strong, doing, rest].filter(Boolean).join(', '), u: c.uc };
+    return {
+      strong: action ? (v4 ? '1.15::' + action + '::' : '{' + action + '}') : '',
+      doing: v4 && c.doing ? c.doing : '',
+      verbs: extra[i],
+      look: splitTags(c.prompt),
+      outfit: splitTags(c.outfit),
+      more: splitTags(cleanTags(stripEmphasis(c.extra))),
+    };
   });
   // Positions: the director's choice; characters without one go to the free spots, spread across the picture.
   const xs: (number | null)[] = cast.map((c) => (c.pos && POS_X[c.pos] !== undefined ? POS_X[c.pos] : null));
@@ -826,22 +851,60 @@ async function composeFinalPrompt(): Promise<string> {
   await api.v1.storage.set('il-lastPositions', JSON.stringify(xs));
 
   const location = cleanTags(stripEmphasis(String((await setting('il-location')) || '')));
-  const scene = baseOnly(cleanTags(stripEmphasis(String((await setting('il-scene')) || ''))), cast.map((c) => c.name));
+  const sceneTags = splitTags(baseOnly(cleanTags(stripEmphasis(String((await setting('il-scene')) || ''))), cast.map((c) => c.name)));
   const camera = cleanTags(stripEmphasis(String((await setting('il-camera')) || '')));
-  const composition = v4 && cast.length ? String((await setting('il-composition')) || '').trim() : '';
-  let base = [composition, mergeTags([camera, location, scene])].filter(Boolean).join(', ');
-  let charPrompts = chars;
-  if (!perCharacter) {
-    base = mergeTags([base, ...chars.map((c) => c.p)]);
-    charPrompts = [];
+  let composition = v4 && cast.length ? String((await setting('il-composition')) || '').trim() : '';
+  const prefix = String((await setting('il-prefix')) || '');
+  const suffix = String((await setting('il-suffix')) || '');
+  const noOne = !cast.length && (await setting('il-noExtras')) !== false;
+  const assemble = (): string => {
+    const chars: CharPrompt[] = cast.map((c, i) => {
+      const p = parts[i];
+      const rest = mergeTags([...p.verbs, p.look.join(', '), p.outfit.join(', '), p.more.join(', ')]);
+      return { p: [p.strong, p.doing, rest].filter(Boolean).join(', '), u: c.uc };
+    });
+    let base = [composition, mergeTags([camera, location, sceneTags.join(', ')])].filter(Boolean).join(', ');
+    let charPrompts = chars;
+    if (!perCharacter) {
+      base = mergeTags([base, ...chars.map((c) => c.p)]);
+      charPrompts = [];
+    }
+    // Nobody in the scene → ask for pure scenery so the image model doesn't invent people.
+    if (noOne) base = mergeTags([base, 'no humans']);
+    base = mergeTags([prefix, base, suffix]);
+    return formatPromptText(base, charPrompts);
+  };
+  // 📏 keep it under the budget, so the style keeps its weight
+  const budget = await promptBudget(await imageModelId());
+  const quality = (await setting('il-qualityToggle')) ? 18 : 0; // NovelAI's own quality tags, added when the picture is made
+  const size = () => promptTokens(assemble().replace(/^(Base Prompt|Character \d+( UC)?):/gm, '')) + quality;
+  const before = size();
+  const cut: string[] = [];
+  if ((await setting('il-promptTrim')) !== false && before > budget.target) {
+    if (sceneTags.length > 4) { while (sceneTags.length > 4 && size() > budget.target) sceneTags.pop(); cut.push('scene details'); }
+    if (size() > budget.target && parts.some((p) => p.more.length)) { parts.forEach((p) => { p.more = []; }); cut.push('extra character tags'); }
+    if (size() > budget.target && parts.some((p) => p.doing)) { parts.forEach((p) => { p.doing = ''; }); cut.push('the plain-words sentences'); }
+    if (size() > budget.target && composition) { composition = ''; cut.push('the composition sentence'); }
+    let trimmed = false;
+    while (size() > budget.target) {
+      let best = -1, room = 0, which: 'look' | 'outfit' = 'look';
+      parts.forEach((p, k) => {
+        const lr = p.look.length - 6, or = p.outfit.length - 3; // the first look tags (body, hair, eyes) and outfit tags stay
+        if (lr > room) { best = k; room = lr; which = 'look'; }
+        if (or > room) { best = k; room = or; which = 'outfit'; }
+      });
+      if (best < 0) break;
+      parts[best][which].pop();
+      trimmed = true;
+    }
+    if (trimmed) cut.push('the last look and outfit tags');
   }
-  // Nobody in the scene → ask for pure scenery so the image model doesn't invent people.
-  if (!cast.length && (await setting('il-noExtras')) !== false) base = mergeTags([base, 'no humans']);
-  base = mergeTags([String((await setting('il-prefix')) || ''), base, String((await setting('il-suffix')) || '')]);
-
-  const text = formatPromptText(base, charPrompts);
+  const text = assemble();
+  const after = size();
+  await api.v1.storage.set('il-promptLen', { n: after, was: before, target: budget.target, max: budget.max, cut });
   await api.v1.storage.set('il-lastPrompt', text);
-  try { await api.v1.ui.updateParts([{ id: 'il-final', text: finalMarkdown(text) } as any]); } catch (_) { /* window closed */ }
+  const lenLine = '\n\n📏 _~' + after + ' of ' + budget.max + ' tokens' + (cut.length ? ' – shortened from ~' + before + ' (target ' + budget.target + '): left out ' + cut.join(', ') : after > budget.target ? ' – over the target of ' + budget.target + ' (shortening is off)' : '') + (after > budget.max ? ' ⚠️ NovelAI will cut the end off' : '') + '_';
+  try { await api.v1.ui.updateParts([{ id: 'il-final', text: finalMarkdown(text) + lenLine } as any]); } catch (_) { /* window closed */ }
   try { await api.v1.ui.updateParts([{ id: 'il-cast-data', text: await castLine() } as any]); } catch (_) { /* window closed */ }
   return text;
 }
@@ -2156,7 +2219,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.36.0';
+const SCRIPT_VERSION = '3.37.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4684,6 +4747,9 @@ function buildPanelContent(): any[] {
   note('Samplers: k_euler_ancestral, k_euler, k_dpmpp_2s_ancestral, k_dpmpp_2m_sde, k_dpmpp_2m, k_dpmpp_sde'),
   ...check('Add NovelAI quality tags', 'il-qualityToggle'),
   ...area('Base Prompt prefix (quality / art style tags – no characters)', 'il-prefix'),
+  ...check('📏 Keep the prompt short so the art style keeps its weight: when a scene makes the prompt long, the least important parts are ' +
+           'left out first (extra scene details, the plain-words sentences, then the last look and outfit tags). The prefix, actions, camera and place are never cut', 'il-promptTrim'),
+  ...num('📏 Prompt length target in tokens (0 = automatic: 320 for V4 / V4.5, 420 for V5 Curated, 600 for V5 Full). Lower = the style is stronger, but fewer details', 'il-promptBudget'),
   ...txt('Suffix', 'il-suffix'),
   ...area('Negative prompt', 'il-negative'),
   ...check('Keep extra people out (adds "extra people, crowd…" to Undesired Content; "no humans" when nobody is in the scene)', 'il-noExtras'),
