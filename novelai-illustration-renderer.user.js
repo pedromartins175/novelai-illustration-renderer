@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.78.0
+// @version      4.79.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -456,7 +456,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.78.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.79.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -7051,14 +7051,35 @@
   }
   setInterval(updateMapButton, 2000);
   window.addEventListener('beforeunload', () => { if (mapUi && mapUi.win) { try { mapUi.win.close(); } catch (e) { /* ignore */ } } });
+  // ✍️ A turn told by the AI: with script 3.34+ the script reads the end of the story and writes what you do ("go to the
+  // Casino") as one or two sentences of story that grow out of what was just happening, then continues. If the script is
+  // older, or the AI gives nothing usable, the plain turn is sent as before. ev = { event, about }. True when it was handed over.
+  function sendLively(plain, kind, ev) {
+    if (!ev || !ev.event || !scriptAtLeast(3, 34) || !findTurnControls(liveViewer())) return sendTurn(liveViewer(), plain, kind);
+    const hint = takeHint(); // 💡 the hint rides along
+    const id = 't' + Date.now().toString(36);
+    const back = () => { if (hint) GM_setValue('sceneHint', hint); sendTurn(liveViewer(), plain, kind); };
+    if (!sendCastRequest({ fightline: { id, event: String(ev.event).slice(0, 160), about: String(ev.about || '').slice(0, 200), hint } })) { if (hint) GM_setValue('sceneHint', hint); return sendTurn(liveViewer(), plain, kind); }
+    let n = 0;
+    const timer = setInterval(() => {
+      n++;
+      const ans = readMapAnswer(id);
+      if (!ans && n < 60) return;
+      clearInterval(timer);
+      if (!(ans && ans.ok)) back();
+    }, 500);
+    return true;
+  }
   // Sends the move to the story; returns a message for the user.
   function travelTo(tile) {
     const story = vnInputMode() === 'storyteller';
-    const verb = MAP_LEVELS[mapMeta().level].verb;
-    const text = mapSay(tile.n, tile.msg) || (story ? 'You ' + verb + tile.n + '.' : verb + tile.n);
+    const meta = mapMeta();
+    const verb = MAP_LEVELS[meta.level].verb;
+    const own = mapSay(tile.n, tile.msg); // your own words for this place are sent as they are
+    const text = own || (story ? 'You ' + verb + tile.n + '.' : verb + tile.n);
     const ctl = findTurnControls(liveViewer());
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
-    if (!sendTurn(liveViewer(), text, kind)) return 'Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.';
+    if (!(own ? sendTurn(liveViewer(), text, kind) : sendLively(text, kind, { event: verb + tile.n + (meta.level === 'inside' && meta.name ? ' (a part of ' + meta.name + ')' : ''), about: tile.d || '' }))) return 'Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.';
     const m = getMap();
     m.here = tile.id;
     setMap(m);
@@ -8281,7 +8302,7 @@
       const ctl = findTurnControls(liveViewer());
       const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
       closeCard();
-      if (!sendTurn(liveViewer(), text, kind)) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
+      if (!sendLively(text, kind, { event: text.replace(/^You /, '').replace(/\.$/, '') })) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
       expectReaction();
       const problem = mapZoomOut(); // the map around it (made the first time)
       if (problem) { say(problem); return; }

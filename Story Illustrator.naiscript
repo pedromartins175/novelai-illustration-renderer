@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797208100659
-version: 3.33.0
+updatedAt: 1797212541647
+version: 3.34.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -2147,7 +2147,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.33.0';
+const SCRIPT_VERSION = '3.34.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2931,13 +2931,18 @@ async function fightLine(raw: any) {
   const clean = (v: any, n: number) => String(v || '').replace(/[\[\]{}<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
   const foes = clean(raw.foes, 120);
   const act = clean(raw.act, 140); // 🎯 an attempt that is not a fight: "persuade Tom to let her into the prison"
-  if (!foes && !act) { await showMapAnswer(id, { err: 'no opponent given' }); return; }
+  const event = clean(raw.event, 160); // 🗺 something the protagonist simply does: "go to the Casino"
+  if (!foes && !act && !event) { await showMapAnswer(id, { err: 'no opponent given' }); return; }
   if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
   try {
     const hero = await protagonist();
     const tail = (await storyLines()).join('\n').slice(-1500);
     const who = hero || 'the protagonist';
-    const facts = act ? [
+    const facts = event ? [
+      'The protagonist now does this: ' + event + '.',
+      clean(raw.about, 200) ? 'About it: ' + clean(raw.about, 200) : '',
+      clean(raw.hint, 200) ? 'Where the scene should go: ' + clean(raw.hint, 200) : '',
+    ].filter(Boolean).join('\n') : act ? [
       who + ' tried to ' + act + ' and ' + (raw.won ? 'SUCCEEDED' : raw.gaveUp ? 'GAVE UP' : 'FAILED') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',
       clean(raw.stat, 30) ? 'It was a matter of ' + clean(raw.stat, 30) + '.' : '',
       foes ? 'The one it was tried on: ' + foes + '.' : '',
@@ -2949,18 +2954,20 @@ async function fightLine(raw: any) {
     ].filter(Boolean).join('\n');
     const response = await glmGenerate(
       [
-        { role: 'system', content: 'You write the next lines of an adventure story: a short passage that tells how ' + (act ? 'something the protagonist tried turned out' : 'a fight ended') + '. You write only the passage itself – no preface, no notes, no quotation marks around it.' },
+        { role: 'system', content: 'You write the next lines of an adventure story: a short passage that tells how ' + (event ? 'the protagonist does something, growing out of what was just happening' : act ? 'something the protagonist tried turned out' : 'a fight ended') + '. You write only the passage itself – no preface, no notes, no quotation marks around it.' },
         { role: 'user', content:
           (tail ? 'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' : '') +
           (hero ? 'The protagonist is ' + hero + '.\n' : '') +
-          (act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + '\n\n' +
-          'Write 1 or 2 sentences (at most 45 words) that tell this outcome as the next lines of the story.\n' +
+          (event ? 'What happens next:\n' : act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + '\n\n' +
+          'Write 1 or 2 sentences (at most 45 words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
           '- Use the same narration as the story so far: the same person ("you" or "she/he"), the same tense, the same tone.\n' +
-          (act ? '- Be concrete: what the protagonist did and what came of it. If it succeeded, the thing is achieved – e.g. the guard is persuaded, steps aside, and she walks into the prison. If it failed, show how it was refused or went wrong.\n' +
+          (event ? '- Tie it to what was just happening: how the protagonist breaks off or finishes what they were doing, why they go or do it now, a small detail of the way, the first impression on getting there.\n' +
+            '- Keep to the characters of the story. No new named characters, no spoken lines in quotation marks, and stop at the moment it is done (on arriving) – do not tell what happens next.\n'
+          : act ? '- Be concrete: what the protagonist did and what came of it. If it succeeded, the thing is achieved – e.g. the guard is persuaded, steps aside, and she walks into the prison. If it failed, show how it was refused or went wrong.\n' +
             '- Keep to the place and the characters of the story. No new characters, no spoken lines in quotation marks, and stop right at the result.\n'
           : '- Be concrete and physical: who struck whom, and who went down or gave way – e.g. the opponent\'s blow lands and the protagonist falls to the ground.\n' +
             '- Keep to the place and the characters of the story. No new characters, no dialogue, nothing that happens after the fight.\n') +
-          '- The outcome must be exactly the one given above.' },
+          (event ? '- The protagonist must really do exactly what is given above.' : '- The outcome must be exactly the one given above.') },
       ] as any,
       { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 110 } as any,
       undefined,
@@ -2971,7 +2978,7 @@ async function fightLine(raw: any) {
     if (sentences) line = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim(); // whole sentences only, two at most
     else line = '';
     if (line.length < 15 || line.length > 420) { await showMapAnswer(id, { err: 'the AI gave no usable text' }); return; }
-    if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds the outcome of the fight to the story.'))) { await showMapAnswer(id, { err: 'permission to edit the story was not granted' }); return; }
+    if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds what happens to the story.'))) { await showMapAnswer(id, { err: 'permission to edit the story was not granted' }); return; }
     await api.v1.document.appendParagraph({ text: line } as any);
     await api.v1.storage.set('il-turnHint', '');
     await showMapAnswer(id, { ok: true, line });
