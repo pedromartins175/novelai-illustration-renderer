@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797205608903
-version: 3.31.0
+updatedAt: 1797206559511
+version: 3.32.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -128,6 +128,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-autoIllustrate': false,
   'il-vnLayers': false,
   'il-autoEvery': 1,
+  'il-holdCut': true, // ✂️ automatic pictures wait one generation when the text stops mid-sentence
   'il-useLorebook': true,
   'il-charPrompts': true,
   'il-maxCharacters': 6,
@@ -2146,7 +2147,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.31.0';
+const SCRIPT_VERSION = '3.32.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4642,6 +4643,8 @@ function buildPanelContent(): any[] {
   ...num('…only every N generations (1 = every time)', 'il-autoEvery'),
   ...check('⏭ …and only when the scene changes: while the place and the people stay the same no picture is made and no AI tokens ' +
            'are used (at most 3 turns in a row, then one is drawn anyway). 🎨 Generate image still draws any moment', 'il-autoChange'),
+  ...check('✂️ …and wait for the rest when the text stops in the middle of a sentence ("Selka entered the inn and"): the picture is made ' +
+           'after the next generation, from both parts together (it waits once at most; no AI tokens used)', 'il-holdCut'),
   ...check('🎮 Text Adventure: add the turns sent from the viewer and the map the same way as the actions you type in NovelAI\'s own ' +
            'adventure box (with Xialong those are sent to the AI as instructions). Learned from your story – type one action in NovelAI first', 'il-taMark'),
   note('Automatic mode detects the scene, builds the prompt and generates the image by itself. ' +
@@ -4731,6 +4734,18 @@ try {
 // ---------------------------------------------------------------
 let autoCounter = 0;
 let lastAutoStory = '';
+let heldCut = 0; // ✂️ how many generations in a row the picture waited because the text stopped mid-sentence
+
+// ✂️ Does the text stop in the middle of a sentence? ("Selka entered the inn and") The AI writes a limited amount per
+// generation, so an action can be cut in two; a finished sentence ends in . ! ? … (or a dash), with or without a closing quote.
+function cutMidSentence(story: string): boolean {
+  const lines = String(story || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const last = lines.length ? lines[lines.length - 1] : '';
+  if (!last || /^>/.test(last)) return false; // nothing, or one of your own adventure actions
+  const t = last.replace(/[\s*_]+$/g, '');
+  if (!/[\p{L}\p{N}]/u.test(t)) return false; // a divider such as ***
+  return !/[.!?…~。！？—–]["“”'’»)\]]*$/.test(t) && !/["”»]$/.test(t);
+}
 
 async function autoIllustrate() {
   try {
@@ -4738,9 +4753,17 @@ async function autoIllustrate() {
     if (busy) return; // our own AI calls, or a step already running
     autoCounter++;
     const every = Math.max(1, Math.floor(Number(await setting('il-autoEvery')) || 1));
-    if (autoCounter % every !== 0) return;
+    if (autoCounter % every !== 0 && !heldCut) return; // (a picture that waited for the rest of a sentence is due now)
     const story = await readStory();
     if (!story || story === lastAutoStory) return; // nothing new (e.g. a cancelled generation)
+    // ✂️ the text stops mid-sentence: wait for the next generation (once), so the whole action gets one picture
+    if ((await setting('il-holdCut')) !== false && heldCut < 1 && cutMidSentence(story)) {
+      heldCut++;
+      await status('✂️ The text stops in the middle of a sentence – the picture waits for the next part, so the whole action is in it. 🎨 Generate image draws it now.');
+      return;
+    }
+    if (heldCut) autoCounter = 0; // the "every N generations" count starts again from the picture that waited
+    heldCut = 0;
     lastAutoStory = story;
     lastStoryText = story;
     if ((await setting('il-autoChange')) === true && (await setting('il-engine')) !== 'none') {
