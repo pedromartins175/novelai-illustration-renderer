@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.85.0
+// @version      4.86.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -457,7 +457,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.85.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.86.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -6744,6 +6744,117 @@
       host.say('🛒 ' + ans.shop + ' has ' + ans.items.length + ' things for sale.');
     }, 500);
   }
+  // 💾 Save game / 📂 Load game: this story's maps (with their people and chests), stats, inventory and quests are
+  // kept in this browser only. Saved INTO the story (through the NovelAI script), they travel with the story to other
+  // devices. Sent and read back in pieces, because the script's request box and answers hold only so much.
+  const GAME_PIECE = 3500;
+  const gameAtSlot = () => 'gameAt:' + (storyKey() || 'none');
+  function gameBundle() {
+    const st = mapStore();
+    const k = storyKey() || '';
+    const ids = mapMine(st).map((r) => r.id);
+    for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && ids.includes(r.parent) && !ids.includes(r.id)) { ids.push(r.id); grew = true; } }
+    return { v: 1, at: Date.now(), cur: st.link[k] || '', maps: st.list.filter((r) => ids.includes(r.id)), rpg: GM_getValue(rpgSlot(), null), inv: invGet(), quests: getQuests() };
+  }
+  function gameApply(b) {
+    const st = mapStore();
+    const k = storyKey() || '';
+    const mine = mapMine(st).map((r) => r.id);
+    for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && mine.includes(r.parent) && !mine.includes(r.id)) { mine.push(r.id); grew = true; } }
+    st.list = st.list.filter((r) => !mine.includes(r.id)).concat((b.maps || []).filter((r) => r && r.id).map((r) => ({ ...r, story: k })));
+    if (b.cur && st.list.some((r) => r.id === b.cur)) { st.link[k] = b.cur; st.last = b.cur; }
+    GM_setValue('maps', st);
+    if (b.rpg) rpgSet(b.rpg);
+    invSet(Array.isArray(b.inv) ? b.inv : []);
+    setQuests(Array.isArray(b.quests) ? b.quests : []);
+    GM_setValue(gameAtSlot(), b.at || Date.now());
+  }
+  const gameWhen = (at) => { try { return new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); } catch (_) { return String(at); } };
+  // done(err) – err is '' when saved
+  function gameSaveNow(say, done) {
+    if (!scriptAtLeast(3, 45)) { say('💾 Saving into the story needs Story Illustrator 3.45 or newer – import the newest script.'); return; }
+    const b = gameBundle();
+    const json = JSON.stringify(b);
+    const id = 'g' + Date.now().toString(36);
+    const n = Math.max(1, Math.ceil(json.length / GAME_PIECE));
+    for (let k = 0; k < n; k++) if (!sendCastRequest({ gamesave: { id, part: k, of: n, data: json.slice(k * GAME_PIECE, (k + 1) * GAME_PIECE) } })) { say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+    say('💾 Saving the game into the story (' + Math.round(json.length / 1024) + ' KB' + (n > 1 ? ', ' + n + ' pieces' : '') + ')…');
+    let t = 0;
+    const timer = setInterval(() => {
+      t++;
+      const ans = readMapAnswer(id);
+      if (!ans && t < 20 + n * 2) return;
+      clearInterval(timer);
+      if (ans && ans.ok) { GM_setValue(gameAtSlot(), b.at); say('💾 Saved into the story: ' + mapMine(mapStore()).length + ' map(s), stats, ' + b.inv.length + ' thing(s) in the bag and ' + b.quests.filter((q) => !q.done).length + ' open quest(s). Open this story on another device and press 📂 Load.'); if (done) done(''); }
+      else { const err = ans && ans.err ? ans.err : 'the NovelAI script did not answer'; say('💾 Not saved: ' + err + '.'); if (done) done(err); }
+    }, 1000);
+  }
+  // Reads the save of this story; got(bundle or null, err)
+  function gameRead(got) {
+    if (!scriptAtLeast(3, 45)) { got(null, 'it needs Story Illustrator 3.45 or newer'); return; }
+    const base = 'l' + Date.now().toString(36);
+    const pieces = [];
+    const ask = (part) => {
+      const id = base + 'p' + part;
+      if (!sendCastRequest({ gameload: { id, part } })) { got(null, 'the NovelAI script is not reachable'); return; }
+      let t = 0;
+      const timer = setInterval(() => {
+        t++;
+        const ans = readMapAnswer(id);
+        if (!ans && t < 30) return;
+        clearInterval(timer);
+        if (!ans) { got(null, 'the NovelAI script did not answer'); return; }
+        if (ans.none) { got(null, ''); return; }
+        pieces[part] = String(ans.data || '');
+        if (part + 1 < ans.of) { ask(part + 1); return; }
+        try { const b = JSON.parse(pieces.join('')); b.at = b.at || ans.at; got(b, ''); } catch (_) { got(null, 'the save could not be read'); }
+      }, 250);
+    };
+    ask(0);
+  }
+  // The card that asks before a save replaces what this browser has. host = { d, parent, say, done? }
+  function gameOffer(host, b, why) {
+    const d = host.d;
+    if (gearBox) { gearBox.el.remove(); gearBox = null; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const h = d.createElement('b');
+    h.textContent = '📂 Saved game in this story';
+    const roots = (b.maps || []).filter((r) => !r.parent);
+    const st = d.createElement('div');
+    st.className = 'log';
+    st.textContent = (why ? why + ' ' : '') + 'Saved ' + gameWhen(b.at) + ': ' + roots.length + ' map(s)' + (roots.length ? ' (' + roots.map((r) => r.name).slice(0, 4).join(', ') + ')' : '') +
+      ', level ' + ((b.rpg && b.rpg.lvl) || 1) + ', 💰 ' + ((b.rpg && b.rpg.money) || 0) + ', ' + (b.inv || []).length + ' thing(s) in the bag. Loading it replaces the maps, stats, inventory and quests of this story in this browser.';
+    const row = d.createElement('div');
+    row.className = 'row';
+    const close = () => { box.remove(); gearBox = null; };
+    const bLoad = fightBtn(d, '📂 Load it', '', () => { close(); gameApply(b); host.say('📂 Loaded the game saved ' + gameWhen(b.at) + '.'); if (host.done) host.done(); });
+    bLoad.className = 'rps';
+    row.append(bLoad, fightBtn(d, 'Not now', '', close));
+    box.append(h, st, row);
+    host.parent.appendChild(box);
+    gearBox = { el: box, parent: host.parent, kind: 'game' };
+  }
+  function gameLoadNow(host) {
+    host.say('📂 Reading the saved game from the story…');
+    gameRead((b, err) => {
+      if (!b) { host.say(err ? '📂 Could not load: ' + err + '.' : '📂 This story has no saved game yet – press 💾 Save on the device where you played.'); return; }
+      gameOffer(host, b, '');
+    });
+  }
+  // Opening the map: is there a save in the story that is newer than what this browser last saved or loaded?
+  const gameChecked = new Set();
+  function gameCheck(host) {
+    const k = storyKey() || '';
+    if (!k || gameChecked.has(k) || !scriptAtLeast(3, 45)) return;
+    gameChecked.add(k);
+    gameRead((b) => {
+      if (!b || !(b.at > (GM_getValue(gameAtSlot(), 0) || 0) + 1000)) return;
+      if ((storyKey() || '') !== k) return;
+      gameOffer(host, b, 'This story has a newer saved game – probably from another device.');
+    });
+  }
   function openStatsCard(host) {
     const d = host.d;
     if (gearBox) { const same = gearBox.parent === host.parent && gearBox.kind === 'stats'; gearBox.el.remove(); gearBox = null; if (same) return; }
@@ -7345,7 +7456,9 @@
       tryRow.append(tin, ...sb, fightBtn(d, '🎯 Try', 'Play it out: the stat you chose against the difficulty. Winning gives that stat experience, and the story tells how it went', goTry),
         fightBtn(d, '🎲 Ideas', 'Not sure what to do? The AI reads the scene and offers three things you could try (one short AI call)', () => { box.remove(); openIdeas(host); }));
       foot.append(fightBtn(d, '👜 Inventory', 'What you carry – things from the story and from shops; ✨ use one and the story goes on with it', () => { box.remove(); openInvCard({ d, parent: lb.center, say: tell }); }),
-        fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
+        fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }),
+        fightBtn(d, '💾 Save', 'Save this story\'s maps, stats, inventory and quests into the story, for your other devices', () => { box.remove(); gameSaveNow(tell); }),
+        fightBtn(d, '📂 Load', 'Load the game saved in this story', () => { box.remove(); gameLoadNow({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
       const errands = questsOpen().filter(questIsErrand); // 💬 📦 the people your quests send you to
@@ -9522,6 +9635,12 @@
     };
     const bWorld = mk('🌍 World builder', 'Build a whole world step by step with the AI: the world, then its cities, then what is inside each city. It talks you through it and shows each step on the map', openWorldBuilder);
     head.insertBefore(bWorld, bClose);
+    const gameHost = () => ({ d, parent: board, say, done: () => { selected = ''; editor.style.display = 'none'; try { fillPick(); } catch (_) { /* no list */ } draw(); } });
+    const bSaveGame = mk('💾 Save', 'Save this story\'s maps, stats, inventory and quests INTO the story, so you can go on with them on another device (📂 Load there)', () => gameSaveNow(say));
+    const bLoadGame = mk('📂 Load', 'Load the game saved in this story – from another device, or an earlier save', () => gameLoadNow(gameHost()));
+    head.insertBefore(bSaveGame, bClose);
+    head.insertBefore(bLoadGame, bClose);
+    setTimeout(() => { if (mapUi) gameCheck(gameHost()); }, 2500); // a newer save from another device? offer it
     if (flips) head.insertBefore(mk('🎬 Scene', 'Show the picture and the story (key M) – the map is one click away there', () => afterAct('')), bClose);
     // 📍 The map follows the story: when the scene moves to a place that is on this map, you are put there.
     let lastLoc = null;
