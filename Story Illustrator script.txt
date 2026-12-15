@@ -1031,6 +1031,10 @@ async function applyCastEdit() {
       await tryIdeas(req.options);
       return;
     }
+    if (req.heroclass && typeof req.heroclass === 'object') {
+      await heroClass(req.heroclass);
+      return;
+    }
     if (req.fightline && typeof req.fightline === 'object') {
       await fightLine(req.fightline);
       return;
@@ -2261,7 +2265,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.46.0';
+const SCRIPT_VERSION = '3.47.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3377,6 +3381,52 @@ async function fightLine(raw: any) {
 // 🎲 What could the protagonist try right now? The AI reads the end of the story and suggests three attempts that grow
 // out of the scene, each with the stat it takes and how hard it is. The viewer shows them as buttons; picking one is
 // played as the timing game. One short AI call.
+// 🎭 A class for the protagonist (RPG Maker style), picked by the AI from their Lorebook entry and the story.
+// raw = { id, hero, classes: [{ id, n, w: [weapon kinds], about }] } → { ok, cls, wk, why }
+async function heroClass(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const list: any[] = (Array.isArray(raw.classes) ? raw.classes : []).filter((c: any) => c && c.id).slice(0, 12).map((c: any) => ({
+      id: String(c.id).replace(/[^\w-]/g, '').slice(0, 20), n: String(c.n || c.id).slice(0, 24),
+      w: (Array.isArray(c.w) ? c.w : []).map((x: any) => String(x).replace(/[^\w ]/g, '').slice(0, 16)).filter(Boolean).slice(0, 5),
+      about: String(c.about || '').replace(/\s+/g, ' ').slice(0, 120) }));
+    if (!list.length) { await showMapAnswer(id, { err: 'no classes to choose from' }); return; }
+    const hero = String((raw && raw.hero) || '').trim().slice(0, 40) || await protagonist();
+    let who = '';
+    try { const e = hero ? findLore(await listLoreCharacters(), hero) : null; if (e) who = String(e.prose || e.text || '').slice(0, 1500); } catch (_) { /* no lorebook */ }
+    const tail = (await storyLines()).join('\n').slice(-1200);
+    if (!who && tail.trim().length < 40) { await showMapAnswer(id, { err: 'there is no Lorebook entry for ' + (hero || 'the protagonist') + ' and not enough story yet' }); return; }
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a role-playing game made from a story. You give the protagonist the character class that fits them best. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (who ? 'The protagonist' + (hero ? ', ' + hero : '') + ', as the Lorebook describes them:\n' + q + '\n' + who + '\n' + q + '\n\n' : 'The protagonist is ' + (hero || 'the main character') + '.\n\n') +
+          (tail.trim() ? 'The end of the story so far:\n' + q + '\n' + tail + '\n' + q + '\n\n' : '') +
+          'The classes (id: name – weapons – what they are):\n' + list.map((c) => c.id + ': ' + c.n + ' – ' + c.w.join(', ') + ' – ' + c.about).join('\n') + '\n\n' +
+          'Pick the ONE class that fits this character best – their job, skills, fighting style and personality – and the one weapon of that class they would carry.\n' +
+          'Answer in EXACTLY this format, one line:\nClass: <id> | Weapon: <one weapon of that class> | <why, 8 to 16 words>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 70 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const m = /class\s*:?\s*\**\s*([\w-]+)\s*\**\s*\|\s*weapon\s*:?\s*\**\s*([\w ]+?)\s*\**\s*(?:\|\s*(.+))?$/im.exec(text);
+    let c = m ? list.find((x) => x.id.toLowerCase() === m[1].toLowerCase() || x.n.toLowerCase() === m[1].toLowerCase()) : null;
+    if (!c) c = list.find((x) => new RegExp('\\b(' + x.id + '|' + x.n + ')\\b', 'i').test(text)) || null;
+    if (!c) { await showMapAnswer(id, { err: 'the AI gave no usable class' }); return; }
+    const wq = m ? m[2].trim().toLowerCase() : '';
+    const wk = c.w.find((w: string) => wq && (wq === w.toLowerCase() || wq.includes(w.toLowerCase()) || w.toLowerCase().includes(wq))) || c.w[0] || '';
+    const why = (m && m[3] ? m[3] : '').replace(/[*_"“”\[\]{}<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    await showMapAnswer(id, { ok: true, cls: c.id, wk, why });
+  } catch (e: any) {
+    await showMapAnswer(id, { err: 'the AI could not pick a class: ' + String((e && e.message) || e).slice(0, 80) });
+  }
+}
+
 async function tryIdeas(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;

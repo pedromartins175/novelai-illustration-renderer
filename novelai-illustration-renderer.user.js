@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.90.0
+// @version      4.91.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -896,6 +896,11 @@
     .nai-il-map-statmenu{display:none;position:absolute;left:0;top:calc(100% + 4px);flex-direction:column;align-items:stretch;gap:4px;padding:6px;
       background:rgba(14,17,27,.97);border:1px solid rgba(255,255,255,.28);border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.6)}
     .nai-il-map-stats.open .nai-il-map-statmenu{display:flex}
+    .nai-il-gear .kinds{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+    .nai-il-gear .kinds button{font-size:11px!important;padding:2px 7px!important}
+    .nai-il-gear .kinds button.on{background:#3b5bdb!important;color:#fff!important}
+    .nai-il-classes .gear.on{outline:1px solid #ffd54a}
+    .nai-il-classes .gear.pick{outline:2px solid #8ce99a}
     .nai-il-map-statmenu button{text-align:left;font:600 13px sans-serif!important;padding:6px 10px!important}
     .nai-il-map-fight{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(420px,92%);background:rgba(14,17,27,.97);color:#fff;
       border:1px solid rgba(255,227,110,.7);border-radius:14px;padding:14px 16px;font:14px sans-serif;box-shadow:0 10px 34px rgba(0,0,0,.7);text-align:center}
@@ -6488,6 +6493,8 @@
     w: Math.max(0, Math.min(5, v.w | 0)), a: Math.max(0, Math.min(5, v.a | 0)), // 🎒 weapon and armor tier
     lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0), // ⭐ level and experience
     int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; // 📊 the other stats, and each stat's experience
+    o.cls = v.cls || ''; o.wk = v.wk || ''; o.ak = v.ak || ''; o.wn = v.wn || ''; o.an = v.an || '';
+    { const cl = classOf(o); if (cl) { if (!cl.w.includes(o.wk)) { o.wk = cl.w[0]; o.wn = ''; } if (!cl.a.includes(o.ak)) { o.ak = cl.a[cl.a.length - 1]; o.an = ''; } o.type = WEAPONS[o.wk].t; } else { o.cls = ''; } }
     o.cond = Array.isArray(v.cond) ? v.cond.filter((c) => c && STATS.some((x) => x.k === c.k)).slice(0, 6) : []; // 🩹 wounds: −2 on that stat's rolls until you rest
     const max = heroHp(o);
     o.hp = typeof v.hp === 'number' ? Math.max(1, Math.min(max, Math.round(v.hp))) : max; // ❤️ stays between fights
@@ -6506,7 +6513,102 @@
     armor: { icon: '🛡', plus: [0, 12, 26, 42, 60, 80], price: [0, 30, 70, 130, 210, 310], unit: 'HP',
       names: ['Plain clothes', 'Padded cloth', 'Leather armor', 'Chain mail', 'Plate armor', 'Dragon scale'] },
   };
-  const gearName = (kind, tier, type) => (kind === 'weapon' ? GEAR.weapon.names[type][tier] : GEAR.armor.names[tier]);
+  // 🎭 Classes (RPG Maker style). A class decides which weapons and armor you can use and gives +2 on every roll of its
+  // skill stat. The weapon decides the attack: its type (melee / ranged / magic) and the stat it rolls (a dagger rolls
+  // Dexterity, an axe Strength, a staff Intelligence, a lute Charisma). Tiers (★ 1–5) and prices stay as in GEAR – a
+  // class only gives them names. Armor weight: robe 0.6 × the armor's HP, light 0.8 ×, medium 1 ×, heavy 1.3 × but −2 on
+  // Dexterity rolls. Without a class everything works as before (the skill's type and the old gear names).
+  const WEAPONS = {
+    sword: { n: 'Sword', t: 0, k: 'str', names: ['Bare hands', 'Rusty sword', 'Iron sword', 'Steel sword', 'Knight\'s blade', 'Dragon blade'] },
+    axe: { n: 'Axe', t: 0, k: 'str', names: ['Bare hands', 'Hatchet', 'Iron axe', 'Steel battleaxe', 'Runed axe', 'Dragon cleaver'] },
+    spear: { n: 'Spear', t: 0, k: 'str', names: ['Bare hands', 'Wooden spear', 'Iron spear', 'Steel halberd', 'Runed lance', 'Dragon lance'] },
+    mace: { n: 'Mace', t: 0, k: 'str', names: ['Bare hands', 'Wooden club', 'Iron mace', 'Steel flail', 'Blessed mace', 'Holy hammer'] },
+    dagger: { n: 'Dagger', t: 0, k: 'dex', names: ['Bare hands', 'Rusty knife', 'Iron dagger', 'Steel stiletto', 'Shadow dagger', 'Assassin\'s fang'] },
+    rapier: { n: 'Rapier', t: 0, k: 'dex', names: ['Bare hands', 'Practice foil', 'Iron rapier', 'Steel rapier', 'Duelist\'s rapier', 'Starlight rapier'] },
+    fists: { n: 'Fist weapon', t: 0, k: 'str', names: ['Bare hands', 'Hand wraps', 'Iron knuckles', 'Steel claws', 'Tiger claws', 'Dragon fists'] },
+    bow: { n: 'Bow', t: 1, k: 'dex', names: ['Thrown stones', 'Sling', 'Short bow', 'Longbow', 'Elven bow', 'Wind bow'] },
+    crossbow: { n: 'Crossbow', t: 1, k: 'dex', names: ['Thrown stones', 'Hand crossbow', 'Light crossbow', 'Heavy crossbow', 'Repeating crossbow', 'Siege crossbow'] },
+    staff: { n: 'Staff', t: 2, k: 'int', names: ['Sparks', 'Walking staff', 'Oak staff', 'Crystal staff', 'Arcane staff', 'Archmage staff'] },
+    wand: { n: 'Wand', t: 2, k: 'int', names: ['Sparks', 'Apprentice wand', 'Ash wand', 'Crystal wand', 'Runed wand', 'Wand of stars'] },
+    instrument: { n: 'Instrument', t: 2, k: 'cha', names: ['Humming', 'Old lute', 'Fine lute', 'Silver harp', 'Enchanted lyre', 'Harp of ages'] },
+  };
+  const ARMORS = {
+    robe: { n: 'Robe', hp: 0.6, names: ['Plain clothes', 'Linen robe', 'Wool robe', 'Silk robe', 'Runed robe', 'Archmage robe'] },
+    light: { n: 'Light armor', hp: 0.8, names: ['Plain clothes', 'Padded vest', 'Leather armor', 'Studded leather', 'Shadow leather', 'Night silk armor'] },
+    medium: { n: 'Medium armor', hp: 1, names: ['Plain clothes', 'Hide armor', 'Chain shirt', 'Scale mail', 'Enchanted mail', 'Dragon scale'] },
+    heavy: { n: 'Heavy armor', hp: 1.3, dex: -2, names: ['Plain clothes', 'Ring mail', 'Chain mail', 'Plate armor', 'Enchanted plate', 'Dragon plate'] },
+  };
+  const CLASSES = [
+    { id: 'warrior', n: 'Warrior', icon: '⚔️', w: ['sword', 'axe', 'spear', 'mace'], a: ['light', 'medium', 'heavy'], skill: 'str', about: 'front-line fighter; any blade, axe, spear or mace, any armor' },
+    { id: 'paladin', n: 'Paladin', icon: '🛡️', w: ['sword', 'mace'], a: ['medium', 'heavy'], skill: 'cha', about: 'holy knight; sword or mace, heavy armor, a commanding presence' },
+    { id: 'assassin', n: 'Assassin', icon: '🗡️', w: ['dagger'], a: ['light'], skill: 'dex', about: 'silent killer from the shadows; daggers and light armor only' },
+    { id: 'ranger', n: 'Ranger', icon: '🏹', w: ['bow', 'crossbow', 'dagger'], a: ['light', 'medium'], skill: 'dex', about: 'hunter and scout; bows, crossbows and a knife' },
+    { id: 'mage', n: 'Mage', icon: '🔮', w: ['staff', 'wand'], a: ['robe'], skill: 'int', about: 'spellcaster and scholar; staffs and wands, robes only' },
+    { id: 'cleric', n: 'Cleric', icon: '🕯️', w: ['mace', 'staff'], a: ['robe', 'light', 'medium'], skill: 'int', about: 'priest and healer; mace or staff, up to medium armor' },
+    { id: 'monk', n: 'Monk', icon: '👊', w: ['fists', 'spear'], a: ['robe', 'light'], skill: 'str', about: 'martial artist; fists or a spear, robes or light armor' },
+    { id: 'bard', n: 'Bard', icon: '🎻', w: ['instrument', 'rapier', 'dagger'], a: ['light'], skill: 'cha', about: 'performer and charmer; songs as magic, rapier or dagger, light armor' },
+  ];
+  const CLASS_SKILL = 2; // +2 on every roll of the class's skill stat
+  const classOf = (v) => (v && v.cls ? CLASSES.find((c) => c.id === v.cls) || null : null);
+  // the stat behind your attack: the weapon's (with a class), else the skill's
+  const heroStat = (v) => (classOf(v) ? WEAPONS[v.wk].k : STAT.ofType[v.type]);
+  // a gear name: with a class by weapon kind / armor weight (or the name of the thing you equipped from your bag)
+  const gearName = (kind, tier, vt) => {
+    const v = vt && typeof vt === 'object' ? vt : null;
+    if (v && classOf(v)) {
+      if (kind === 'weapon') return v.wn && tier === v.w ? v.wn : WEAPONS[v.wk].names[tier];
+      return v.an && tier === v.a ? v.an : ARMORS[v.ak].names[tier];
+    }
+    const type = v ? v.type : vt;
+    return kind === 'weapon' ? GEAR.weapon.names[type][tier] : GEAR.armor.names[tier];
+  };
+  // things found in the story that can be worn or wielded: their kind and a tier from the words
+  const GEAR_WORDS = [[/cross\s*bow/i, 'crossbow'], [/\bbow\b|longbow|shortbow/i, 'bow'], [/dagger|knife|stiletto|dirk|kunai|tanto/i, 'dagger'], [/rapier|\bfoil\b|epee|épée/i, 'rapier'],
+    [/sword|blade|sabre|saber|katana|scimitar|cutlass/i, 'sword'], [/\baxe|hatchet|cleaver/i, 'axe'], [/spear|lance|halberd|pike|trident|glaive/i, 'spear'], [/mace|hammer|club|flail|morning\s*star/i, 'mace'],
+    [/knuckle|claws?\b|cestus/i, 'fists'], [/staff|stave/i, 'staff'], [/wand/i, 'wand'], [/lute|harp|lyre|flute|violin|fiddle|mandolin|ocarina/i, 'instrument']];
+  const ARMOR_WORDS = [[/robe|vestment/i, 'robe'], [/plate|cuirass|breastplate|full armou?r/i, 'heavy'], [/chain|scale|mail|hide armou?r|brigandine/i, 'medium'], [/leather (armou?r|jerkin|vest|tunic|coat|cuirass|bracers)|padded (armou?r|vest|jacket)|jerkin|gambeson|light armou?r/i, 'light']];
+  const gearTier = (t) => (/legendary|dragon|ancient|divine|god/i.test(t) ? 5 : /enchant|rune|magic|shadow|elven|silver|mithril|blessed|holy/i.test(t) ? 4 : /steel|fine|master|sharp/i.test(t) ? 3 : /iron|bronze|sturdy/i.test(t) ? 2 : 1);
+  const gearFromItem = (it) => {
+    const t = it.n + ' ' + (it.d || '');
+    const wk = (GEAR_WORDS.find(([re]) => re.test(it.n)) || [])[1];
+    if (wk) return { kind: 'weapon', wk, tier: gearTier(t) };
+    const ak = /book|tome|bag|pouch|map|scroll|letter|boots?|gloves?|hat|cap|strap|belt/i.test(it.n) ? '' : (ARMOR_WORDS.find(([re]) => re.test(it.n)) || [])[1];
+    if (ak) return { kind: 'armor', ak, tier: gearTier(t) };
+    return null;
+  };
+  // equip a thing from the bag: it becomes your weapon or armor (its tier from its words, at least the one you had)
+  function gearEquip(it, say) {
+    const g = gearFromItem(it);
+    const v = rpgGet();
+    const cl = classOf(v);
+    if (!g) return false;
+    if (cl && g.kind === 'weapon' && !cl.w.includes(g.wk)) { say('🎭 A ' + cl.n + ' cannot use a ' + WEAPONS[g.wk].n.toLowerCase() + ' – only ' + cl.w.map((w) => WEAPONS[w].n.toLowerCase()).join(', ') + '.'); return false; }
+    if (cl && g.kind === 'armor' && !cl.a.includes(g.ak)) { say('🎭 A ' + cl.n + ' cannot wear ' + ARMORS[g.ak].n.toLowerCase() + ' – only ' + cl.a.map((a) => ARMORS[a].n.toLowerCase()).join(', ') + '.'); return false; }
+    const name = it.n.charAt(0).toUpperCase() + it.n.slice(1);
+    if (g.kind === 'weapon') {
+      const tier = Math.max(v.w, g.tier);
+      rpgSet({ ...v, w: tier, wk: g.wk, wn: name, ...(cl ? {} : { type: WEAPONS[g.wk].t }) });
+      say('🗡 You equip the ' + it.n + ' (' + WEAPONS[g.wk].n.toLowerCase() + ', ★' + tier + ': +' + GEAR.weapon.plus[tier] + ' damage, rolls ' + statOf(WEAPONS[g.wk].k).n + ').');
+    } else {
+      const tier = Math.max(v.a, g.tier);
+      rpgSet({ ...v, a: tier, ak: g.ak, an: name });
+      say('🛡 You put on the ' + it.n + ' (' + ARMORS[g.ak].n.toLowerCase() + ', ★' + tier + ').');
+    }
+    invLose(it.n);
+    return true;
+  }
+  // set a class: weapon and armor keep their tier and become this class's kinds
+  function classSet(id, wk, say) {
+    const cl = CLASSES.find((c) => c.id === id);
+    const v = rpgGet();
+    if (!cl) { rpgSet({ ...v, cls: '', wn: '', an: '' }); if (say) say('🎭 No class: your skill is ' + TYPES[v.type][2] + ' again.'); return; }
+    const w = cl.w.includes(wk) ? wk : cl.w.includes(v.wk) ? v.wk : cl.w[0];
+    const a = cl.a.includes(v.ak) ? v.ak : cl.a[cl.a.length - 1];
+    const keepW = cl.w.includes(v.wk) && w === v.wk, keepA = cl.a.includes(v.ak);
+    rpgSet({ ...v, cls: cl.id, wk: w, ak: a, type: WEAPONS[w].t, wn: keepW ? v.wn : '', an: keepA ? v.an : '' });
+    const n = rpgGet();
+    if (say) say(cl.icon + ' ' + cl.n + ': ' + gearName('weapon', n.w, n) + ' and ' + gearName('armor', n.a, n) + '. +' + CLASS_SKILL + ' on every ' + statOf(cl.skill).n + ' roll.');
+  }
   // ⭐ Levels: winning a fight gives experience (15 × the opponent's strength); a level needs 40 × the level you have.
   // Each level: +4 HP, +1 damage, +4 mana, and a new spell at levels 2, 3 and 4.
   const LEVEL = { exp: (foe) => 15 * foe, need: (lvl) => 40 * lvl, hp: 4, dmg: 1, mana: 4 };
@@ -6518,8 +6620,8 @@
     { id: 'arrow', n: 'Arcane arrow', icon: '🎯', type: 1, cost: 12, pow: 1.3, lvl: 3, key: 'e' },
     { id: 'heal', n: 'Heal', icon: '💚', heal: 35, cost: 15, lvl: 4, key: 'r' },
   ];
-  const heroHp = (v) => RPG.hp(v.str) + GEAR.armor.plus[v.a] + LEVEL.hp * (v.lvl - 1);
-  const heroDmg = (v, type) => RPG.dmg(v[STAT.ofType[type === undefined ? v.type : type]]) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1); // melee ← Strength, ranged ← Dexterity, magic ← Intelligence
+  const heroHp = (v) => RPG.hp(v.str) + Math.round(GEAR.armor.plus[v.a] * (classOf(v) ? ARMORS[v.ak].hp : 1)) + LEVEL.hp * (v.lvl - 1);
+  const heroDmg = (v, type) => RPG.dmg(v[type === undefined ? heroStat(v) : STAT.ofType[type]]) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1); // melee ← Strength, ranged ← Dexterity, magic ← Intelligence
   const heroMana = (v) => 30 + LEVEL.mana * (v.lvl - 1);
   const spellsOf = (v) => SPELLS.filter((sp) => v.lvl >= sp.lvl);
   // 🎲 Dice, ❤️ lasting HP and 🩹 wounds (see RPG.dice)
@@ -6536,6 +6638,9 @@
     const lv = Math.floor((v.lvl - 1) / 2);
     if (lv) parts.push(['⭐ level', lv]);
     for (const e of extra || []) if (e[1]) parts.push(e);
+    const cl = classOf(v);
+    if (cl && cl.skill === k) parts.push([cl.icon + ' ' + cl.n, CLASS_SKILL]);
+    if (cl && k === 'dex' && ARMORS[v.ak].dex) parts.push(['🛡 heavy armor', ARMORS[v.ak].dex]);
     const w = woundsOn(v, k);
     if (w) parts.push(['🩹 wound' + (w > 1 ? 's' : ''), -RPG.dice.wound * w]);
     if (hurtBad(v)) parts.push(['❤️ badly hurt', -RPG.dice.hurt]);
@@ -6572,11 +6677,83 @@
     const tier = now[key] + 1;
     if (tier > 5) { say('That is the best ' + kind + ' there is.'); return false; }
     const cost = GEAR[kind].price[tier];
-    if (now.money < cost) { say('💰 ' + gearName(kind, tier, now.type) + ' costs ' + cost + ' – you have ' + now.money + '.'); return false; }
-    rpgSet({ ...now, [key]: tier, money: now.money - cost });
-    say(GEAR[kind].icon + ' You bought ' + gearName(kind, tier, now.type) + ' (tier ' + tier + '): +' + GEAR[kind].plus[tier] + ' ' + GEAR[kind].unit + ' in fights.');
+    if (now.money < cost) { say('💰 ' + gearName(kind, tier, now) + ' costs ' + cost + ' – you have ' + now.money + '.'); return false; }
+    rpgSet({ ...now, [key]: tier, money: now.money - cost, ...(kind === 'weapon' ? { wn: '' } : { an: '' }) });
+    say(GEAR[kind].icon + ' You bought ' + gearName(kind, tier, now) + ' (tier ' + tier + '): +' + GEAR[kind].plus[tier] + ' ' + GEAR[kind].unit + ' in fights.');
     return true;
   }
+  // 🎭 The class card: the eight classes, ✨ the AI's pick from the protagonist's Lorebook entry, and no class. host = { d, parent, say }
+  function openClassCard(host) {
+    const d = host.d;
+    if (gearBox) { const same = gearBox.parent === host.parent && gearBox.kind === 'class'; gearBox.el.remove(); gearBox = null; if (same) return; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear nai-il-classes';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    let pick = null, asking = false, err = '';
+    const paint = () => {
+      box.textContent = '';
+      const v = rpgGet();
+      const cur = classOf(v);
+      const h = d.createElement('b');
+      h.textContent = '🎭 Class' + (cur ? ': ' + cur.icon + ' ' + cur.n : '');
+      const st = d.createElement('div');
+      st.className = 'log';
+      st.textContent = 'A class decides the weapons and armor you can use, and gives +' + CLASS_SKILL + ' on every roll of its skill. Your weapon decides the attack: a dagger rolls 🤸 Dexterity, an axe 💪 Strength, a staff 🧠 Intelligence. Weapon and armor keep their ★ tier when you change.' +
+        (asking ? '  ✨ The AI is reading the Lorebook and the story…' : err ? '  ⚠️ ' + err : pick ? '  ✨ The AI suggests ' + (CLASSES.find((c) => c.id === pick.cls) || {}).n + (pick.why ? ': ' + pick.why : '') + '.' : '');
+      box.append(h, st);
+      if (!asking && scriptAtLeast(3, 47)) {
+        const ai = fightBtn(d, '✨ Let the AI pick from the story', 'One short AI call: it reads your protagonist\'s Lorebook entry and the story, and picks the class and weapon that fit', () => {
+          asking = true; err = ''; pick = null; paint();
+          const id = 'hc' + Date.now().toString(36);
+          const c = readCastData();
+          if (!sendCastRequest({ heroclass: { id, hero: (c && c.hero) || '', classes: CLASSES.map((x) => ({ id: x.id, n: x.n, w: x.w, about: x.about })) } })) { asking = false; err = 'keep the script\'s 🎨 Illustration panel open'; paint(); return; }
+          let n = 0;
+          const wait = () => {
+            if (!box.isConnected) return;
+            const got = readMapAnswer(id);
+            if (got && got.ok) { asking = false; pick = got; paint(); return; }
+            if (got && got.err) { asking = false; err = got.err; paint(); return; }
+            if (++n > 60) { asking = false; err = 'the AI did not answer'; paint(); return; }
+            (d.defaultView || window).setTimeout(wait, 1000);
+          };
+          (d.defaultView || window).setTimeout(wait, 1500);
+        });
+        const row = d.createElement('div');
+        row.className = 'row';
+        row.appendChild(ai);
+        box.appendChild(row);
+      }
+      for (const cl of CLASSES) {
+        const r = d.createElement('div');
+        r.className = 'gear' + (cur && cur.id === cl.id ? ' on' : '') + (pick && pick.cls === cl.id ? ' pick' : '');
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = cl.icon + ' ' + cl.n + (pick && pick.cls === cl.id ? '  ✨' : '');
+        const fx = d.createElement('small');
+        fx.textContent = cl.w.map((w) => WEAPONS[w].n + ' (' + statOf(WEAPONS[w].k).icon + ')').join(', ') + ' · ' + cl.a.map((x) => ARMORS[x].n.toLowerCase()).join(', ') + ' · +' + CLASS_SKILL + ' ' + statOf(cl.skill).icon + ' ' + statOf(cl.skill).n;
+        a.append(nm, fx);
+        r.appendChild(a);
+        if (!cur || cur.id !== cl.id) {
+          const b = fightBtn(d, 'Choose', cl.about, () => { classSet(cl.id, pick && pick.cls === cl.id ? pick.wk : '', host.say); paint(); });
+          if (pick && pick.cls === cl.id) b.className = 'rps';
+          r.appendChild(b);
+        } else { const on = d.createElement('small'); on.textContent = 'your class'; r.appendChild(on); }
+        box.appendChild(r);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      if (cur) foot.appendChild(fightBtn(d, 'No class', 'Play without a class: the old skills (melee / ranged / magic) and gear names', () => { classSet('', '', host.say); paint(); }));
+      else foot.appendChild(fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'Without a class: click to learn the next skill (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(host.say); paint(); }));
+      foot.appendChild(fightBtn(d, '🎒 Gear', 'Your weapon and armor', () => { box.remove(); gearBox = null; openGearCard(host); }));
+      foot.appendChild(fightBtn(d, 'Close', '', () => { box.remove(); gearBox = null; }));
+      box.appendChild(foot);
+    };
+    paint();
+    host.parent.appendChild(box);
+    gearBox = { el: box, parent: host.parent, kind: 'class' };
+  }
+  const classLabel = (v) => { const cl = classOf(v); return cl ? cl.icon + ' ' + cl.n : '🎭 Class'; };
+  const classTip = (v) => { const cl = classOf(v); return cl ? cl.n + ' with ' + gearName('weapon', v.w, v) + ' (' + TYPES[v.type][2] + ', rolls ' + statOf(heroStat(v)).n + ') and ' + gearName('armor', v.a, v) + ' – click to see or change the class' : 'Pick a class (Warrior, Assassin, Mage…) – or let the AI pick one from the story. Now: ' + TYPES[v.type][2] + ' without a class'; };
   // The gear card: what you carry and what the next tier costs. host = { d, parent, say }
   let gearBox = null; // the open gear card: { el, parent }
   function openGearCard(host) {
@@ -6592,7 +6769,9 @@
       h.textContent = '🎒 Gear';
       const st = d.createElement('div');
       st.className = 'log';
-      st.textContent = 'In a fight you have ' + heroHp(v) + ' HP and deal about ' + heroDmg(v) + ' damage.  💰 ' + v.money;
+      const cl = classOf(v);
+      st.textContent = (cl ? cl.icon + ' ' + cl.n + ': ' + cl.w.map((w) => WEAPONS[w].n.toLowerCase()).join(', ') + ' · ' + cl.a.map((x) => ARMORS[x].n.toLowerCase()).join(', ') + '. Your weapon rolls ' + statOf(heroStat(v)).n + '. ' : '') +
+        'In a fight you have ' + heroHp(v) + ' HP and deal about ' + heroDmg(v) + ' damage.  💰 ' + v.money + (cl ? '' : '  · 🎭 Pick a class for weapons and armor of your own.');
       box.append(h, st);
       for (const kind of ['weapon', 'armor']) {
         const g = GEAR[kind];
@@ -6601,7 +6780,7 @@
         r.className = 'gear';
         const a = d.createElement('div');
         const nm = d.createElement('strong');
-        nm.textContent = g.icon + ' ' + gearName(kind, tier, v.type);
+        nm.textContent = g.icon + ' ' + gearName(kind, tier, v);
         const pips = d.createElement('span');
         pips.className = 'pips';
         pips.textContent = '★'.repeat(tier) + '☆'.repeat(5 - tier);
@@ -6609,10 +6788,25 @@
         const fx = d.createElement('small');
         fx.textContent = tier ? '+' + g.plus[tier] + ' ' + g.unit : 'no bonus';
         a.append(nm, pips, fx);
+        if (cl && (kind === 'weapon' ? cl.w : cl.a).length > 1) { // switch the kind: same ★ tier, free
+          const sw = d.createElement('div');
+          sw.className = 'kinds';
+          for (const x of kind === 'weapon' ? cl.w : cl.a) {
+            const on = (kind === 'weapon' ? v.wk : v.ak) === x;
+            const b = fightBtn(d, kind === 'weapon' ? WEAPONS[x].n : ARMORS[x].n, kind === 'weapon' ? 'Fight with a ' + WEAPONS[x].n.toLowerCase() + ': ' + TYPES[WEAPONS[x].t][2] + ', rolls ' + statOf(WEAPONS[x].k).n + ' (same ★ tier, free)' : ARMORS[x].n + ': ' + Math.round(ARMORS[x].hp * 100) + '% of the armor\'s HP' + (ARMORS[x].dex ? ', ' + ARMORS[x].dex + ' on Dexterity rolls' : '') + ' (same ★ tier, free)', () => {
+              const n = rpgGet();
+              rpgSet(kind === 'weapon' ? { ...n, wk: x, wn: '', type: WEAPONS[x].t } : { ...n, ak: x, an: '' });
+              paint();
+            });
+            if (on) b.className = 'on';
+            sw.appendChild(b);
+          }
+          a.appendChild(sw);
+        }
         r.appendChild(a);
         if (tier < 5) {
           const cost = g.price[tier + 1];
-          const b = fightBtn(d, 'Buy ' + gearName(kind, tier + 1, v.type) + ' · ' + cost + ' 💰', 'Tier ' + (tier + 1) + ': +' + g.plus[tier + 1] + ' ' + g.unit + ' (now +' + g.plus[tier] + ')' + (v.money < cost ? ' – you have ' + v.money + ' money' : ''), () => { rpgBuy(kind, host.say); paint(); });
+          const b = fightBtn(d, 'Buy ' + gearName(kind, tier + 1, v) + ' · ' + cost + ' 💰', 'Tier ' + (tier + 1) + ': +' + g.plus[tier + 1] + ' ' + g.unit + ' (now +' + g.plus[tier] + ')' + (v.money < cost ? ' – you have ' + v.money + ' money' : ''), () => { rpgBuy(kind, host.say); paint(); });
           b.disabled = v.money < cost;
           if (v.money >= cost) b.className = 'rps';
           r.appendChild(b);
@@ -6621,6 +6815,7 @@
       }
       const foot = d.createElement('div');
       foot.className = 'row';
+      foot.appendChild(fightBtn(d, classLabel(v), classTip(v), () => { box.remove(); gearBox = null; openClassCard(host); }));
       foot.appendChild(fightBtn(d, 'Close', '', () => { box.remove(); gearBox = null; }));
       box.appendChild(foot);
     };
@@ -6645,7 +6840,7 @@
   const invGet = () => { const l = GM_getValue(invSlot(), []); return Array.isArray(l) ? l : []; };
   const invSet = (l) => ownSet('inv', l.slice(-40));
   const INV_ICONS = [[/book|tome|journal|diary|grimoire/i, '📖'], [/scroll|letter|note|map|parchment/i, '📜'], [/key/i, '🗝️'], [/potion|elixir|vial|flask|tonic|draught/i, '🧪'],
-    [/sword|dagger|knife|blade|axe/i, '🗡️'], [/ring|necklace|amulet|pendant|jewel|gem/i, '💍'], [/coin|purse|gold/i, '💰'], [/bread|apple|food|meat|cheese|ration/i, '🍞'],
+    [/sword|dagger|knife|blade|axe/i, '🗡️'], [/armou?r\b|chain ?mail|plate armou?r|robe|jerkin|gambeson|cuirass/i, '🛡️'], [/ring|necklace|amulet|pendant|jewel|gem/i, '💍'], [/coin|purse|gold/i, '💰'], [/bread|apple|food|meat|cheese|ration/i, '🍞'],
     [/herb|flower|leaf|root/i, '🌿'], [/rope/i, '🪢'], [/lantern|torch|candle|lamp/i, '🏮'], [/bottle|wine|ale|sake/i, '🍶']];
   const invIcon = (it) => it.icon || (INV_ICONS.find(([re]) => re.test(it.n + ' ' + (it.d || ''))) || [0, '📦'])[1];
   // the same thing under a shorter or longer name ("old book" = "Old leather book"): every word of one is in the other
@@ -6764,7 +6959,16 @@
         const drop = fightBtn(d, '🗑', 'Take it out of the inventory (the story is not told)', () => { invLose(it.n); paint(); });
         const btns = d.createElement('div');
         btns.className = 'inv-btns';
-        btns.append(use, drop);
+        btns.append(use);
+        const g = gearFromItem(it);
+        if (g) { // 🗡 / 🛡 something to wield or wear
+          const cl = classOf(rpgGet());
+          const fits = !cl || (g.kind === 'weapon' ? cl.w.includes(g.wk) : cl.a.includes(g.ak));
+          const eq = fightBtn(d, g.kind === 'weapon' ? '🗡 Equip' : '🛡 Wear', (g.kind === 'weapon' ? WEAPONS[g.wk].n + ', rolls ' + statOf(WEAPONS[g.wk].k).n : ARMORS[g.ak].n) + ', ★' + g.tier + (fits ? ' – it becomes your ' + g.kind : ' – a ' + cl.n + ' cannot use it'), () => { if (gearEquip(it, host.say)) paint(); });
+          eq.disabled = !fits;
+          btns.appendChild(eq);
+        }
+        btns.appendChild(drop);
         r.append(a, btns);
         box.appendChild(r);
       }
@@ -7308,7 +7512,7 @@
     const { lvl, exp, learned } = rpgAddExp(v, expGain);
     f.expGain = expGain; f.lvlUp = lvl > v.lvl ? lvl : 0; f.learned = learned;
     // 📊 …and for the stat behind your skill (melee ← Strength, ranged ← Dexterity, magic ← Intelligence)
-    const st = STATS.find((x) => x.k === STAT.ofType[v.type]);
+    const st = STATS.find((x) => x.k === heroStat(v));
     const sg = won ? Math.round(f.foes.reduce((a, e) => a + STAT.exp(e.s), 0) * pay) : 0;
     const r = statAdd({ ...v, money: v.money + gain + bonus - loss, foes, lvl, exp }, st.k, sg);
     f.statGain = sg; f.statUp = r.up; f.statOf = st;
@@ -7356,7 +7560,7 @@
     if (f.mode ? !sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, act: f.mode.act, stat: STATS[f.mode.stat].n.toLowerCase(), foes: q.thing ? '' : q.n, setbacks: costs,
       how: f.gaveUp ? '' : f.won ? (me.hp / me.max > 0.6 ? 'easily' : me.hp / me.max < 0.3 ? 'only just' : 'with some effort') : left < 0.3 ? 'after very nearly managing it' : left > 0.75 ? 'getting nowhere at all' : 'despite a good try' } })
       : !sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, foes: fightFoeNames(f), foeKind: f.foes.length > 1 && job ? f.foes.length + ' ' + questPlural({ count: 2, enemy: job }) : f.foes.length === 1 && q.job && (q.foe || q.gang) ? 'a ' + q.job : '',
-      setbacks: costs, how, hero: (v.w ? 'a ' + gearName('weapon', v.w, v.type).toLowerCase() + ' (' + TYPES[v.type][0] + ')' : TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note } })) { plain(); return; }
+      setbacks: costs, how, hero: (classOf(v) ? 'a ' + classOf(v).n.toLowerCase() + ', ' : '') + (v.w ? 'a ' + gearName('weapon', v.w, v).toLowerCase() + ' (' + TYPES[v.type][0] + ')' : TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note } })) { plain(); return; }
     f.host.say(f.mode ? '✍️ Writing how it turned out…' : '✍️ Writing how the fight ended…');
     let n = 0;
     const timer = setInterval(() => {
@@ -7496,8 +7700,8 @@
         f.dice = { k: STATS[mode.stat].k, dc: RPG.dice.task(mode.d), bonus: diceBonus(v, STATS[mode.stat].k, []) };
       } else {
         const m = typeMult(v.type, foes[0].type);
-        f.dice = { k: STAT.ofType[v.type], dc: RPG.dice.fight(Math.max(...foes.map((e) => e.s))) + RPG.dice.crowd * (foes.length - 1),
-          bonus: diceBonus(v, STAT.ofType[v.type], [['🗡 ' + gearName('weapon', v.w, v.type), v.w], [TYPES[v.type][1] + ' ' + (m > 1 ? 'strong' : 'weak'), m > 1 ? RPG.dice.edge : m < 1 ? -RPG.dice.edge : 0]]) };
+        f.dice = { k: heroStat(v), dc: RPG.dice.fight(Math.max(...foes.map((e) => e.s))) + RPG.dice.crowd * (foes.length - 1),
+          bonus: diceBonus(v, heroStat(v), [['🗡 ' + gearName('weapon', v.w, v), v.w], [TYPES[v.type][1] + ' ' + (m > 1 ? 'strong' : 'weak'), m > 1 ? RPG.dice.edge : m < 1 ? -RPG.dice.edge : 0]]) };
         me.hp = v.hp; me.max = heroHp(v);
         f.side = [me];
       }
@@ -7533,7 +7737,7 @@
   // 💀 What a loss costs: the AI picks the one that fits the story (script 3.46+); else a wound. Each: { text, pay(name) → message }
   function setbackOptions(f) {
     const v = rpgGet();
-    const k = f.mode ? STATS[f.mode.stat].k : STAT.ofType[v.type];
+    const k = f.mode ? STATS[f.mode.stat].k : heroStat(v);
     const st = statOf(k);
     const out = [];
     const amt = Math.max(2, Math.round(v.money * RPG.rob));
@@ -7684,7 +7888,7 @@
       foot.append(fightBtn(d, '👜 Inventory', 'What you carry – things from the story and from shops; ✨ use one and the story goes on with it', () => { box.remove(); openInvCard({ d, parent: lb.center, say: tell }); }),
         fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }),
         fightBtn(d, '💾 Save', 'Save this story\'s maps, stats, inventory and quests into the story, for your other devices', () => { box.remove(); gameSaveNow(tell); }),
-        fightBtn(d, '📂 Load', 'Load the game saved in this story', () => { box.remove(); gameLoadNow({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
+        fightBtn(d, '📂 Load', 'Load the game saved in this story', () => { box.remove(); gameLoadNow({ d, parent: lb.center, say: tell }); }), fightBtn(d, classLabel(v), classTip(v), () => { box.remove(); openClassCard({ d, parent: lb.center, say: tell }); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
       const errands = questsOpen().filter(questIsErrand); // 💬 📦 the people your quests send you to
@@ -8811,8 +9015,8 @@
       const a = d.createElement('span');
       a.textContent = '⭐ ' + v.lvl + '  ·  ❤️ ' + v.hp + (v.cond.length ? ' 🩹' + (v.cond.length > 1 ? v.cond.length : '') : '') + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + '  ·  💰 ' + v.money;
       a.title = levelLine(v) + ' – winning fights gives experience. Strength ' + v.str + ', your level and your gear: ' + heroHp(v) + ' HP, about ' + heroDmg(v) + ' damage and ' + heroMana(v) + ' mana in a fight. Spells: ' + spellsOf(v).map((sp) => sp.icon + ' ' + sp.n).join(', ') + '. Money is won in fights and found in chests.';
-      const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v.type) + ') and armor (' + gearName('armor', v.a, v.type) + ') – buy better ones', (e) => { e.stopPropagation(); openGearCard({ d, parent: board, say }); });
-      const ty = mk(TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'Your skill\'s damage type. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money. ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️', (e) => { e.stopPropagation(); rpgNextType(say); });
+      const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v) + ') and armor (' + gearName('armor', v.a, v) + ') – buy better ones', (e) => { e.stopPropagation(); openGearCard({ d, parent: board, say }); });
+      const ty = mk(classLabel(v), classTip(v), (e) => { e.stopPropagation(); openClassCard({ d, parent: board, say }); });
       const b = mk('📊 Stats', STATS.map((x) => x.icon + ' ' + x.n + ' ' + v[x.k] + ' (' + ((v.sx && v.sx[x.k]) || 0) + '/' + STAT.need(v[x.k]) + ' exp)').join(' · ') + ' – click for what each does, and to train', (e) => { e.stopPropagation(); openStatsCard({ d, parent: board, say }); });
       const tryB = mk('🎯 Try', 'Try something that is not a fight – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); tryHere(null); });
       const ideaB = mk('🎲 Ideas', 'The AI reads where the story stands and offers three things you could try, each with its stat and difficulty (one short AI call)', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
