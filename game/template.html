@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Living World – a NovelAI story game (prototype)</title>
+<style>
+  :root { --bg:#0e1120; --panel:#161a2e; --line:rgba(255,255,255,.14); --text:#e9e7f5; --dim:#a7a4bd; --gold:#ffd54a; --blue:#3b5bdb; --red:#e03131; --green:#2f9e44; }
+  * { box-sizing:border-box }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif }
+  button { font:600 14px system-ui,sans-serif; color:var(--text); background:#262b47; border:1px solid var(--line); border-radius:10px; padding:8px 12px; cursor:pointer; touch-action:manipulation }
+  button:hover:not(:disabled) { background:#313760 } button:disabled { opacity:.45; cursor:default }
+  button.main { background:var(--blue); border-color:#5c7cfa } button.red { background:#7a1f1f } button.small { padding:4px 9px; font-size:12px }
+  input,textarea,select { font:15px system-ui,sans-serif; color:var(--text); background:#0b0e1a; border:1px solid var(--line); border-radius:10px; padding:9px 11px; width:100% }
+  textarea { resize:vertical; min-height:64px }
+  label { display:block; margin:12px 0 4px; color:var(--dim); font-size:13px }
+  .hide { display:none !important }
+  #setup { max-width:620px; margin:0 auto; padding:18px 16px 60px }
+  #setup h1 { font-size:22px; margin:6px 0 2px } #setup p { color:var(--dim); margin:6px 0 }
+  .note { font-size:13px; color:var(--dim); background:#12162a; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:12px 0 }
+  .classes { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:6px }
+  .classes button { text-align:left; font-weight:500 } .classes button.on { outline:2px solid var(--gold) }
+  #game { display:flex; flex-direction:column; height:100dvh; max-width:1100px; margin:0 auto }
+  #top { display:flex; gap:8px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); flex-wrap:wrap; font-size:14px }
+  #top .grow { flex:1 } #clock { font-weight:700 } #hero { color:var(--dim) }
+  @media (max-width:600px) { #top { font-size:13px; gap:6px; padding:6px 8px } #top button { padding:4px 8px; font-size:12px } #top .lbl { display:none } }
+  #mapwrap { position:relative; flex:0 0 auto } #map { display:block; width:100%; height:auto; touch-action:none; background:#3d7a35 }
+  #busy { position:absolute; left:8px; top:8px; background:rgba(14,17,32,.85); border:1px solid var(--line); border-radius:9px; padding:4px 9px; font-size:13px }
+  #pic { display:block; width:100%; max-height:42vh; object-fit:contain; background:#000; border-bottom:1px solid var(--line) }
+  #log { flex:1; overflow-y:auto; padding:10px 12px; border-top:1px solid var(--line) }
+  #log p { margin:0 0 10px } #log .sys { color:var(--dim); font-size:13px } #log .ev { color:#ffc078 } #log .you { color:#91a7ff } #log .say { color:#b2f2bb } #log .err { color:#ff8787; font-size:13px }
+  #bar { display:flex; gap:6px; flex-wrap:wrap; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); border-top:1px solid var(--line); background:var(--panel) }
+  #bar .do { display:flex; gap:6px; width:100% } #bar .do input { flex:1 }
+  #card { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); width:min(560px,94vw); max-height:88dvh; overflow-y:auto; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; box-shadow:0 18px 50px rgba(0,0,0,.6); z-index:20 }
+  #card h2 { margin:0 0 8px; font-size:17px }
+  .hp { display:flex; align-items:center; gap:8px; margin:5px 0; font-size:13px } .hp span:first-child { width:46%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .barx { flex:1; height:16px; background:#0b0e1a; border-radius:8px; position:relative; overflow:hidden; border:1px solid var(--line) }
+  .barx i { position:absolute; inset:0 auto 0 0; background:var(--green) } .barx i.low { background:var(--red) } .barx.mp i { background:#4c6ef5 }
+  .barx em { position:absolute; inset:0; text-align:center; font-style:normal; font-size:11px; line-height:16px }
+  .hp.aim span:first-child { color:var(--gold) } .hp.pick { cursor:pointer }
+  .flog { white-space:pre-line; font-size:13px; background:#0b0e1a; border-radius:10px; padding:8px 10px; margin:8px 0; min-height:60px }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px }
+  .skills button { font-size:12px } .skills button.strong { border-color:#40c057 } .skills button.weak { border-color:#fa5252 }
+  .chat { max-height:40dvh; overflow-y:auto; margin:6px 0 } .chat p { margin:0 0 8px } .chat .me { color:#91a7ff } .chat .them { color:#b2f2bb }
+  #scrim { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:19 }
+  @media (min-width:900px) { #game { display:grid; grid-template-columns:1.25fr 1fr; grid-template-rows:auto 1fr auto; height:100dvh }
+    #top { grid-column:1 / 3 } #mapwrap { grid-column:1; grid-row:2; align-self:start } #side { grid-column:2; grid-row:2 / 4; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line) } #bar { grid-column:1; grid-row:3 } }
+  #side { display:contents }
+  @media (min-width:900px) { #side { display:flex } }
+</style>
+</head>
+<body>
+
+<div id="setup">
+  <h1>🌍 Living World</h1>
+  <p>A prototype story game: a small world that goes on by itself – the clock runs, people go to work and home, things happen – and NovelAI's AI tells it all. Turn-based fights, classes and creatures as in the Story Illustrator.</p>
+  <div class="note">🔑 It uses your NovelAI subscription through NovelAI's API. Make a <b>Persistent API Token</b> on novelai.net: ⚙️ Settings → Account → <i>Get Persistent API Token</i>, and paste it here. It is kept only in this browser. Type <b>demo</b> instead to try the game without the AI (canned texts).<br><br>
+  ⚠️ An account writes one thing at a time: don't let the NovelAI site generate while you play.</div>
+  <label for="tok">Persistent API Token</label>
+  <input id="tok" type="password" placeholder="pst-… (or demo)" autocomplete="off">
+  <label for="model">Text model</label>
+  <input id="model" value="glm-4-6">
+  <label for="world">The world (a few words – the AI makes the town, its places and people)</label>
+  <textarea id="world" placeholder="e.g. a misty fishing village at the edge of a haunted forest, smugglers and old superstitions"></textarea>
+  <label for="hname">Your character's name</label>
+  <input id="hname" placeholder="e.g. Selka">
+  <label for="habout">Who they are</label>
+  <textarea id="habout" placeholder="e.g. a blue-haired cat girl, a hired blade of the Night Guild, quiet and curious"></textarea>
+  <label>Class</label>
+  <div class="classes" id="classes"></div>
+  <div class="row"><button class="main" id="start">✨ Make the world</button><button id="cont" class="hide">▶ Continue your world</button><button id="imp">📂 Load a save file</button></div>
+  <p class="sys" id="setupMsg"></p>
+  <input type="file" id="impFile" accept=".json,application/json" class="hide">
+</div>
+
+<div id="game" class="hide">
+  <div id="top"><span id="clock"></span><span id="hero" class="grow"></span><button class="small" id="bHero">📊<span class="lbl"> Hero</span></button><button class="small" id="bSave">💾<span class="lbl"> Save file</span></button><button class="small" id="bMenu">⚙️</button></div>
+  <div id="mapwrap"><canvas id="map" width="1000" height="700"></canvas><div id="busy" class="hide">✍️ The AI is writing…</div></div>
+  <div id="side"><img id="pic" class="hide" alt=""><div id="log"></div></div>
+  <div id="bar">
+    <button id="bEnter">🚪 Enter</button><button id="bLook">👀 Look around</button><button id="bTalk">💬 Talk</button><button id="bFight">⚔️ Fight</button><button id="bRest">🛏 Rest</button><button id="bWait">⏳ Wait 1 h</button><button id="bPic">🎨 Picture</button>
+    <div class="do"><input id="doIn" placeholder="✍️ What do you do? e.g. look for tracks near the river" maxlength="200"><button class="main" id="bDo">Do</button></div>
+  </div>
+</div>
+<div id="scrim" class="hide"></div>
+<div id="card" class="hide"></div>
+
+<script>
+'use strict';
+// ════════════════════════════════════════════════════════════════════════════════
+// Living World – prototype. One page, no server: the world lives in this browser
+// (localStorage), the AI is NovelAI's (text: GLM through the OpenAI-style API,
+// pictures: the image API), reached with your Persistent API Token.
+// ════════════════════════════════════════════════════════════════════════════════
+const $ = (id) => document.getElementById(id);
+const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model';
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+let S = null; // the saved world
+
+// ───────────── the game rules (the same as the Story Illustrator's) ─────────────
+const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic']];
+const typeMult = (a, b) => (a === b ? 1 : (a + 1) % 3 === b ? 2 : 0.5);
+const typeWord = (m) => (m > 1 ? 'strong ×2' : m < 1 ? 'weak ×½' : 'even');
+const STATS = [{ k: 'str', icon: '💪', n: 'Strength' }, { k: 'int', icon: '🧠', n: 'Intelligence' }, { k: 'cha', icon: '💬', n: 'Charisma' }, { k: 'dex', icon: '🤸', n: 'Dexterity' }];
+const RPG = { hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, inn: 10, potion: 40 };
+const LEVEL = { exp: (lv) => 10 + 5 * lv, need: (lvl) => 30 + 12 * lvl, max: 100, hp: 4, dmg: 1, mana: 4 };
+const foeLevel = (lvl, s) => clamp(lvl + 3 * (s - 2), 1, LEVEL.max);
+const foeScale = (lv) => 1 + (lv - 1) / 15;
+const TURN = { foeHit: 0.7, smash: 2.2, guard: 0.5, crit: 1.5, mpTurn: 2, mpGuard: 0.1, flee: 0.45, potion: 0.3, intents: [['attack', 0.6], ['charge', 0.2], ['guard', 0.2]] };
+/*CLASSES*/
+const CLASS_TYPE = { warrior: 0, paladin: 0, assassin: 0, monk: 0, ranger: 1, mage: 2, cleric: 2, bard: 2 };
+const CLASS_STAT = { warrior: 'str', paladin: 'str', assassin: 'dex', monk: 'str', ranger: 'dex', mage: 'int', cleric: 'int', bard: 'cha' };
+const SK = (id, n, icon, lvl, mp, o) => ({ id, n, icon, lvl, mp, ...o });
+/*SKILLS*/
+const STATES = { poison: ['☠️', 'poisoned'], stun: ['💫', 'stunned'], sleep: ['💤', 'asleep'], mark: ['🔻', 'marked'] };
+const BUFFS = { atk: ['💪', 'attack up ×1.5'], shield: ['🛡️', 'damage taken ×0.5'], evade: ['💨', 'enemies miss'], regen: ['💚', '+8 % HP each turn'] };
+/*BEASTS*/
+const BEAST_NAMES = ['Fang', 'Ash', 'Bramble', 'Thorn', 'Moss', 'Ember', 'Grim', 'Shade', 'Rook', 'Flint', 'Briar', 'Cinder', 'Gloom', 'Hollow', 'Fern', 'Sable', 'Bristle', 'Talon', 'Murk', 'Rime', 'Pebble', 'Nettle', 'Soot', 'Quill', 'Rust', 'Tusk', 'Gnarl', 'Dusk', 'Hush', 'Scar'];
+const BIOMES = [['forest', /forest|wood|grove|jungle|thicket|glade|wild/i], ['cave', /cave|cavern|mine\b|dungeon|tunnel|lair|grotto/i], ['swamp', /swamp|marsh|bog|fen\b|mire/i],
+  ['mountain', /mountain|peak|cliff|crag|highland|hills?\b/i], ['plains', /field|meadow|plain|grassland|prairie/i], ['beach', /beach|coast|shore|\bsea\b|island|reef|cove/i],
+  ['desert', /desert|dune|sand|oasis|wasteland/i], ['snow', /snow|\bice\b|frost|glacier|tundra|frozen/i], ['ruins', /ruin|grave|cemetery|crypt|tomb|haunted/i], ['dark', /dark|cursed|abyss|shadow/i]];
+const biomesOf = (t) => BIOMES.filter(([, re]) => re.test(t)).map(([k]) => k);
+const heroHp = (h) => RPG.hp(h.str) + LEVEL.hp * (h.lvl - 1) + (h.armor || 0) * 12;
+const heroAtk = (h, type) => RPG.dmg(h[type === undefined || type === CLASS_TYPE[h.cls] ? CLASS_STAT[h.cls] : ['str', 'dex', 'int'][type]]) + (h.weapon || 0) * 4 + LEVEL.dmg * (h.lvl - 1);
+const heroMp = (h) => 30 + LEVEL.mana * (h.lvl - 1);
+const skillsOf = (h) => SKILLS[h.cls].filter((s) => h.lvl >= s.lvl);
+
+// ───────────── network: NovelAI's API, directly or through the bridge userscript ─────────────
+const bridge = { ok: false, n: 0, wait: new Map() };
+window.addEventListener('message', (e) => {
+  const m = e.data || {};
+  if (m.lwBridge) { bridge.ok = true; return; }
+  if (m.lwRes && bridge.wait.has(m.lwRes.id)) { bridge.wait.get(m.lwRes.id)(m.lwRes); bridge.wait.delete(m.lwRes.id); }
+});
+window.postMessage({ lwHello: 1 }, '*');
+function viaBridge(url, body, binary) {
+  return new Promise((resolve, reject) => {
+    const id = 'r' + (++bridge.n);
+    bridge.wait.set(id, (r) => (r.error ? reject(new Error(r.error)) : resolve(r)));
+    window.postMessage({ lwReq: { id, url, body, binary, token: S ? S.token : localStorage.getItem(TOKEN) } }, '*');
+    setTimeout(() => { if (bridge.wait.has(id)) { bridge.wait.delete(id); reject(new Error('Timed out')); } }, 180000);
+  });
+}
+async function post(url, body, binary) { // { status, text } or { status, b64 }
+  const token = localStorage.getItem(TOKEN) || '';
+  if (bridge.ok) return viaBridge(url, body, binary);
+  let res;
+  try {
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
+  } catch (e) {
+    throw new Error('The browser could not reach NovelAI (' + e.message + '). Install the small "Living World bridge" userscript in Violentmonkey (see the ⚙️ menu) and reload.');
+  }
+  if (binary) { const buf = await res.arrayBuffer(); return { status: res.status, buf }; }
+  return { status: res.status, text: await res.text() };
+}
+const apiError = (st, t) => (st === 401 || st === 403 ? 'NovelAI did not accept the token – make a new Persistent API Token and paste it in ⚙️.'
+  : st === 402 ? 'Not enough Anlas / no subscription for this.' : st === 429 ? 'NovelAI is busy, or the account is already generating (the NovelAI site?). Try again in a moment.'
+    : 'NovelAI answered ' + st + ': ' + String(t || '').slice(0, 160));
+
+// one AI call at a time (an account can only generate one thing at once)
+let aiChain = Promise.resolve(), aiBusy = 0;
+function ai(kind, messages, opts) {
+  const run = async () => {
+    aiBusy++; busyShow();
+    try {
+      if (isDemo()) { await new Promise((r) => setTimeout(r, 350)); return demoAi(kind, messages); }
+      const last = messages[messages.length - 1];
+      const msgs = messages.slice(0, -1).concat([{ role: last.role, content: last.content + '\n/nothink' }]);
+      const r = await post('https://text.novelai.net/oa/v1/chat/completions', { model: S.model || 'glm-4-6', messages: msgs, max_tokens: (opts && opts.max) || 220, temperature: (opts && opts.temp) || 0.8 });
+      if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.text));
+      let j; try { j = JSON.parse(r.text); } catch (e) { throw new Error('NovelAI sent something that is not JSON: ' + String(r.text).slice(0, 120)); }
+      const c = j.choices && j.choices[0];
+      return String((c && ((c.message && c.message.content) || c.text)) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*<\/?think>\s*/gi, '').trim();
+    } finally { aiBusy--; busyShow(); }
+  };
+  const p = aiChain.then(run, run);
+  aiChain = p.catch(() => {});
+  return p;
+}
+const busyShow = () => $('busy').classList.toggle('hide', !aiBusy);
+const isDemo = () => (localStorage.getItem(TOKEN) || '').trim().toLowerCase() === 'demo';
+const jsonIn = (t) => { const m = String(t).match(/\{[\s\S]*\}/); if (!m) return null; try { return JSON.parse(m[0]); } catch (e) { try { return JSON.parse(m[0].replace(/,\s*([}\]])/g, '$1')); } catch (e2) { return null; } } };
+
+// ───────────── demo AI: canned answers, to try the game without a token ─────────────
+function demoAi(kind, messages) {
+  const u = messages[messages.length - 1].content;
+  if (kind === 'world') return JSON.stringify({ name: 'Mistral Cove', about: 'a misty fishing village between grey cliffs and the Whisperwood, where smugglers trade at night',
+    places: [{ name: 'The Salty Lantern', kind: 'tavern', desc: 'a low smoky tavern full of fishermen' }, { name: 'Harbor Market', kind: 'market', desc: 'stalls of fish, rope and gossip' },
+      { name: 'Old Chapel', kind: 'temple', desc: 'a crooked chapel with a cracked bell' }, { name: 'Brann\'s Forge', kind: 'smithy', desc: 'a hot forge by the docks' },
+      { name: 'Watch House', kind: 'guard post', desc: 'where the town watch drinks more than it watches' }, { name: 'Whisperwood', kind: 'forest', desc: 'dark pines and mist, said to be haunted' }],
+    people: [{ name: 'Maren', job: 'innkeeper', about: 'warm, nosy, knows every rumor', home: 'The Salty Lantern', work: 'The Salty Lantern' },
+      { name: 'Brann', job: 'blacksmith', about: 'gruff, honest, owes money to smugglers', home: 'Brann\'s Forge', work: 'Brann\'s Forge' },
+      { name: 'Ilse', job: 'fishmonger', about: 'sharp-tongued, secretly a smuggler\'s lookout', home: 'Harbor Market', work: 'Harbor Market' },
+      { name: 'Father Odo', job: 'priest', about: 'tired old priest who fears the forest', home: 'Old Chapel', work: 'Old Chapel' },
+      { name: 'Captain Rhys', job: 'watch captain', about: 'lazy and bribable', home: 'Watch House', work: 'Watch House' }] });
+  if (kind === 'event') return JSON.stringify(pick([{ text: 'A ship with black sails slips into the harbor without lights.', place: 'Harbor Market' }, { text: 'The chapel bell rings once, though no one is near it.', place: 'Old Chapel' }, { text: 'Brann shouts at two strangers outside his forge.', place: 'Brann\'s Forge' }]));
+  if (kind === 'talk') return pick(['"Not many visitors this time of day," they say, glancing at the door.', '"You didn\'t hear it from me, but the forest has been louder at night."', '"Buy something or move along – I\'m busy."']);
+  if (kind === 'tags') return 'harbor, fishing village, fog, wooden docks, lanterns, night, 1girl, cat girl, blue hair, cloak, from behind, wide shot';
+  if (/fight/.test(kind)) return 'Steel flashed in the mist, and when it was over the only sound left was the sea.';
+  const m = u.match(/What the player does: (.+)/);
+  return (m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) + '. ' : '') + pick(['The fog rolls in from the sea, thick enough to taste salt.', 'Somewhere a door bangs, and a dog starts barking.', 'A gull screams overhead; the town smells of tar and fish.']);
+}
+
+// ───────────── making the world ─────────────
+const ICONS = [[/tavern|inn|bar|pub/i, '🍺'], [/market|shop|store|stall/i, '🛒'], [/temple|chapel|church|shrine/i, '⛪'], [/forge|smith/i, '⚒️'], [/guard|watch|barrack|jail/i, '🛡️'],
+  [/forest|wood|grove/i, '🌲'], [/cave|mine/i, '🕳️'], [/harbor|dock|port|pier/i, '⚓'], [/house|home|cottage|hut/i, '🏠'], [/castle|keep|manor|hall/i, '🏰'], [/farm|field|mill/i, '🌾'],
+  [/library|school|tower/i, '📚'], [/swamp|marsh/i, '🪷'], [/ruin|grave|crypt/i, '🪦'], [/mountain|cliff|peak/i, '⛰️'], [/beach|cove|shore/i, '🏖️']];
+const iconFor = (t) => (ICONS.find(([re]) => re.test(t)) || [0, '📍'])[1];
+const WILD = (p) => biomesOf(p.name + ' ' + p.kind).length > 0 && !/tavern|inn|market|shop|house|temple|chapel|forge|smith/i.test(p.kind);
+async function makeWorld(idea, hero) {
+  let w = null;
+  try {
+    const t = await ai('world', [
+      { role: 'system', content: 'You design small, lively settings for an interactive story game. You answer with JSON only.' },
+      { role: 'user', content: 'Make a small town for this idea: ' + (idea || 'a quiet village at the edge of a dark forest') + '\nThe protagonist: ' + hero.name + ' – ' + (hero.about || 'an adventurer') +
+        '\n\nGive 6 or 7 places (a tavern or inn, a market, and at least ONE wild place outside town such as a forest, cave, swamp, ruins or shore where creatures live) and 5 people with UNIQUE proper names, each with a job, a short personality with a secret or a want, a home and a workplace (both from the places).\n' +
+        'Answer with JSON only, in this form: {"name":"…","about":"one sentence","places":[{"name":"…","kind":"tavern","desc":"one short sentence"}],"people":[{"name":"…","job":"…","about":"…","home":"<place name>","work":"<place name>"}]}' },
+    ], { max: 900, temp: 0.9 });
+    w = jsonIn(t);
+  } catch (e) { logLine('⚠️ ' + e.message, 'err'); }
+  if (!w || !Array.isArray(w.places) || w.places.length < 3) { if (w !== null) logLine('⚠️ The AI\'s town could not be read – using the demo town.', 'err'); w = JSON.parse(demoAi('world', [{ content: '' }])); }
+  const places = w.places.slice(0, 8).map((p, i) => ({ id: 'pl' + i, name: String(p.name || 'Place ' + (i + 1)).slice(0, 40), kind: String(p.kind || '').slice(0, 30), desc: String(p.desc || '').slice(0, 160) }));
+  if (!places.some(WILD)) places.push({ id: 'pl' + places.length, name: 'The Old Woods', kind: 'forest', desc: 'old trees, moss and mist just outside town' });
+  // town places on a grid around a square; wild places along the edge
+  const town = places.filter((p) => !WILD(p)), wild = places.filter(WILD);
+  const slots = [[14, 8], [42, 6], [68, 8], [14, 40], [68, 40], [42, 52], [14, 54], [68, 54]];
+  town.forEach((p, i) => { const s = slots[i % slots.length]; Object.assign(p, { x: s[0], y: s[1], w: 16, h: 11 }); });
+  wild.forEach((p, i) => Object.assign(p, { wild: biomesOf(p.name + ' ' + p.kind + ' ' + p.desc), x: i % 2 ? 1 : 88, y: 18 + (i >> 1) * 36, w: 11, h: 30 }));
+  const byName = (n) => places.find((p) => p.name.toLowerCase() === String(n || '').toLowerCase()) || places.find((p) => String(n || '').toLowerCase().includes(p.name.toLowerCase().split(' ').pop()));
+  const people = (w.people || []).slice(0, 7).map((q, i) => {
+    const work = byName(q.work) || pick(town), home = byName(q.home) || work;
+    return { id: 'np' + i, name: String(q.name || 'Stranger').slice(0, 30), job: String(q.job || '').slice(0, 30), about: String(q.about || '').slice(0, 200), home: home.id, work: work.id, x: 50, y: 40, mem: [], c: pick(['#ffa94d', '#74c0fc', '#b197fc', '#63e6be', '#ff8787', '#ffe066', '#e599f7']) };
+  });
+  return { name: String(w.name || 'The Town').slice(0, 40), about: String(w.about || '').slice(0, 200), places, people };
+}
+function newHero(name, about, cls) {
+  const h = { name: name || 'Selka', about: about || '', cls, lvl: 1, exp: 0, str: 3, int: 3, cha: 3, dex: 3, money: 30, weapon: 1, armor: 1, inv: [{ n: 'Healing potion' }] };
+  h[CLASS_STAT[cls]] += 2;
+  h.hp = heroHp(h);
+  return h;
+}
+
+// ───────────── time and the world going on ─────────────
+const hourOf = () => Math.floor(S.time / 60) % 24;
+const clockText = () => { const d = Math.floor(S.time / 1440) + 1, h = hourOf(), m = S.time % 60; return 'Day ' + d + ' · ' + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ' ' + (h < 5 || h >= 21 ? '🌙' : h < 7 ? '🌅' : h >= 18 ? '🌇' : '☀️'); };
+const partOfDay = () => { const h = hourOf(); return h < 5 || h >= 21 ? 'night' : h < 7 ? 'dawn' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'; };
+const placeById = (id) => S.world.places.find((p) => p.id === id);
+const tavern = () => S.world.places.find((p) => /tavern|inn|bar|pub/i.test(p.kind + ' ' + p.name));
+function whereIs(q) { // a person's place at this hour: work by day, the tavern some evenings, home at night
+  const h = hourOf();
+  if (h >= 8 && h < 18) return q.work;
+  if (h >= 18 && h < 22) { const t = tavern(); return t && (q.id.charCodeAt(2) + Math.floor(S.time / 1440)) % 3 === 0 ? t.id : q.home; }
+  return q.home;
+}
+const awake = (q) => { const h = hourOf(); return h >= 6 && h < 23; };
+function spot(p, k) { const r = p.wild ? 0.5 : 1; return { x: p.x + p.w / 2 + ((k * 37) % 11 - 5) * r, y: p.y + p.h + 3 + ((k * 13) % 5) }; }
+function advance(min) { // time passes; people move; now and then something happens
+  const before = S.time;
+  S.time += Math.max(1, Math.round(min));
+  if (Math.floor(before / 60) !== Math.floor(S.time / 60)) for (const [k, q] of S.world.people.entries()) { q.at = whereIs(q); const s = spot(placeById(q.at), k); q.tx = s.x; q.ty = s.y; }
+  if (S.time >= S.nextEvent) { S.nextEvent = S.time + 240 + Math.floor(Math.random() * 180); worldEvent(); }
+  spawnBeasts();
+  save(); paintTop();
+}
+async function worldEvent() {
+  try {
+    const t = await ai('event', [
+      { role: 'system', content: 'You are the hidden game master of a living town in an interactive story. You invent small happenings that make the world feel alive. JSON only.' },
+      { role: 'user', content: ctx(true) + '\n\nInvent ONE small thing that happens somewhere in town right now, by itself, fitting the time of day and the people (a rumor, an arrival, a quarrel, a strange sound, a festival, a theft…). It can involve one of the people. Answer with JSON only: {"text":"one sentence, present tense","place":"<one of the place names>"}' },
+    ], { max: 120, temp: 1 });
+    const j = jsonIn(t);
+    if (!j || !j.text) return;
+    const p = S.world.places.find((x) => x.name.toLowerCase() === String(j.place || '').toLowerCase());
+    S.events.push({ t: S.time, text: String(j.text).slice(0, 200), place: p ? p.id : '' });
+    S.events = S.events.slice(-12);
+    if (p) p.news = { text: String(j.text).slice(0, 200), until: S.time + 180 };
+    logLine('📣 ' + (p ? p.name + ': ' : '') + j.text, 'ev');
+    save();
+  } catch (e) { /* a missed event is fine */ }
+}
+function spawnBeasts() {
+  for (const p of S.world.places.filter((x) => x.wild)) {
+    const have = S.beasts.filter((b) => b.place === p.id);
+    if (have.length >= 3 || (p.beastAt && S.time - p.beastAt < 240)) continue;
+    const kinds = BEASTS.filter((b) => b.where.some((w) => p.wild.includes(w)));
+    if (!kinds.length) continue;
+    p.beastAt = S.time;
+    const b = pick(kinds), used = new Set(S.beasts.map((x) => x.n.split(' ')[0]));
+    const nm = pick(BEAST_NAMES.filter((n) => !used.has(n)) .concat(['Nameless']));
+    S.beasts.push({ id: 'b' + Date.now().toString(36) + have.length, n: nm + ' the ' + b.k, k: b.k, s: b.s, place: p.id, x: p.x + 2 + Math.random() * (p.w - 4), y: p.y + 3 + Math.random() * (p.h - 6) });
+  }
+}
+
+// ───────────── what the AI is told ─────────────
+function nearPlace() { const h = S.pos; return S.world.places.find((p) => h.x > p.x - 4 && h.x < p.x + p.w + 4 && h.y > p.y - 4 && h.y < p.y + p.h + 7) || null; }
+const peopleAt = (p) => (p ? S.world.people.filter((q) => q.at === p.id && (awake(q) || q.at === q.home)) : []);
+function ctx(world) {
+  const h = S.hero, p = world ? null : nearPlace();
+  const cls = CLASSES.find((c) => c.id === h.cls);
+  const lines = ['Setting: ' + S.world.name + ' – ' + S.world.about,
+    'Time: day ' + (Math.floor(S.time / 1440) + 1) + ', ' + partOfDay() + ' (' + clockText().split('· ')[1].slice(0, 5) + ').',
+    'Protagonist: ' + h.name + ', a level ' + h.lvl + ' ' + cls.n.toLowerCase() + (h.about ? ' – ' + h.about : '') + '. Carries: ' + (h.inv.map((i) => i.n).join(', ') || 'nothing much') + '.'];
+  if (world) lines.push('Places: ' + S.world.places.map((x) => x.name + ' (' + x.kind + ')').join(', ') + '.', 'People: ' + S.world.people.map((q) => q.name + ', ' + q.job + ' – ' + q.about + '; now at ' + (placeById(q.at) || {}).name).join(' | ') + '.');
+  else {
+    lines.push('Where: ' + (p ? p.name + ' (' + p.kind + ') – ' + p.desc + (p.news && p.news.until > S.time ? ' Recently: ' + p.news.text : '') : 'out in the streets of the town') + '.');
+    const here = peopleAt(p);
+    if (here.length) lines.push('Here: ' + here.map((q) => q.name + ' (' + q.job + (awake(q) ? '' : ', asleep') + ') – ' + q.about).join(' | ') + '.');
+    const bs = p ? S.beasts.filter((b) => b.place === p.id) : [];
+    if (bs.length) lines.push('Creatures nearby: ' + bs.map((b) => b.n).join(', ') + '.');
+  }
+  const recent = S.log.filter((l) => l.k !== 'sys' && l.k !== 'err').slice(-8).map((l) => l.t);
+  if (recent.length) lines.push('The story so far (latest last):\n' + recent.join('\n'));
+  return lines.join('\n');
+}
+const NARRATOR = () => 'You are the narrator of an interactive story game. Write in English, third person, past tense, about ' + S.hero.name + '. ' +
+  'Write vivid but short: 2 to 4 sentences, no lists, no headings, no choices for the player. Keep to the facts given (places, people, time of day). Never write what ' + S.hero.name + ' says or decides beyond what the player asked. Let the world react: people have their own moods and business.';
+async function narrate(what, kind, opts) {
+  try {
+    const t = await ai(kind || 'narrate', [{ role: 'system', content: NARRATOR() }, { role: 'user', content: ctx() + '\n\nWhat the player does: ' + what + '\n\nWrite what happens next.' }], opts);
+    const clean = t.replace(/^["\s]+|["\s]+$/g, '').trim();
+    if (clean) logLine(clean, 'story');
+    return clean;
+  } catch (e) { logLine('⚠️ ' + e.message, 'err'); return ''; }
+}
+
+// ───────────── the log ─────────────
+function logLine(text, k) {
+  S.log.push({ t: text, k: k || 'story', at: S.time });
+  S.log = S.log.slice(-200);
+  paintLog(); save();
+}
+function paintLog() {
+  const el = $('log');
+  el.innerHTML = S.log.slice(-60).map((l) => '<p class="' + ({ sys: 'sys', ev: 'ev', you: 'you', say: 'say', err: 'err' }[l.k] || '') + '">' + esc(l.t) + '</p>').join('');
+  el.scrollTop = el.scrollHeight;
+}
+function paintTop() {
+  const h = S.hero, cls = CLASSES.find((c) => c.id === h.cls);
+  $('clock').textContent = clockText();
+  $('hero').textContent = cls.icon + ' ' + h.name + ' Lv ' + h.lvl + ' · ❤️ ' + h.hp + '/' + heroHp(h) + ' · 💰 ' + h.money;
+  const p = nearPlace(), q = nearPerson(), b = nearBeast();
+  $('bEnter').disabled = !p; $('bEnter').textContent = p ? '🚪 ' + (p.wild ? 'Explore ' : 'Enter ') + p.name : '🚪 Enter';
+  $('bTalk').disabled = !q; $('bTalk').textContent = q ? '💬 ' + q.name : '💬 Talk';
+  $('bFight').disabled = !b; $('bFight').textContent = b ? '⚔️ ' + b.n : '⚔️ Fight';
+  const rest = p && (/tavern|inn/i.test(p.kind + p.name));
+  $('bRest').textContent = rest ? '🛏 Room · ' + RPG.inn + ' 💰' : '🏕 Rest';
+}
+const save = () => { try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) { /* full */ } };
+
+// ───────────── the map ─────────────
+const cv = $('map'), g = cv.getContext('2d');
+const W = 100, H = 70; // map units
+const toPx = (x, y) => [x / W * cv.width, y / H * cv.height];
+function draw() {
+  if (!S) return;
+  g.fillStyle = '#4b8a3f'; g.fillRect(0, 0, cv.width, cv.height);
+  // roads from the square to every town place
+  g.strokeStyle = '#b8a27a'; g.lineWidth = 14; g.lineCap = 'round';
+  const sq = toPx(50, 36);
+  for (const p of S.world.places) { const [x, y] = toPx(p.x + p.w / 2, p.y + p.h); g.beginPath(); g.moveTo(sq[0], sq[1]); g.lineTo(x, y); g.stroke(); }
+  g.fillStyle = '#cdbb94'; g.beginPath(); g.arc(sq[0], sq[1], 34, 0, 7); g.fill();
+  for (const p of S.world.places) {
+    const [x, y] = toPx(p.x, p.y), [w, h] = [p.w / W * cv.width, p.h / H * cv.height];
+    if (p.wild) { g.fillStyle = '#2b5a2a'; g.fillRect(x, y, w, h); g.font = '22px serif'; for (let k = 0; k < 9; k++) g.fillText(iconFor(p.kind + p.name) === '🌲' ? '🌲' : iconFor(p.kind + p.name), x + (k * 37) % Math.max(10, w - 20), y + 24 + (k * 53) % Math.max(10, h - 24)); }
+    else { g.fillStyle = '#8c6a4f'; g.fillRect(x, y, w, h); g.fillStyle = '#a63e2e'; g.fillRect(x - 4, y - 6, w + 8, h * 0.45); g.font = '30px serif'; g.textAlign = 'center'; g.fillText(iconFor(p.kind + ' ' + p.name), x + w / 2, y + h * 0.85); g.textAlign = 'left'; }
+    label(p.name + (p.news && p.news.until > S.time ? ' ❗' : ''), x + w / 2, y + h + 18, '#fff');
+  }
+  for (const b of S.beasts) { const [x, y] = toPx(b.x, b.y); g.font = '30px serif'; g.textAlign = 'center'; g.fillText((BEAST_BY[b.k] || {}).icon || '🐾', x, y); g.textAlign = 'left'; label(b.n, x, y + 16, '#ffc9c9'); }
+  for (const q of S.world.people) {
+    if (!awake(q) && q.at === q.home) continue; // asleep at home
+    const [x, y] = toPx(q.x, q.y);
+    g.fillStyle = q.c; g.beginPath(); g.arc(x, y, 11, 0, 7); g.fill(); g.strokeStyle = '#111'; g.lineWidth = 2; g.stroke();
+    label(q.name, x, y + 26, '#fff');
+  }
+  { const [x, y] = toPx(S.pos.x, S.pos.y); g.fillStyle = '#ffd54a'; g.beginPath(); g.arc(x, y, 13, 0, 7); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 3; g.stroke(); label(S.hero.name, x, y - 20, '#ffd54a'); }
+  // the light of the hour
+  const hr = hourOf();
+  const dark = hr < 5 || hr >= 21 ? 0.5 : hr < 7 || hr >= 19 ? 0.25 : 0;
+  if (dark) { g.fillStyle = 'rgba(10,15,50,' + dark + ')'; g.fillRect(0, 0, cv.width, cv.height); }
+}
+function label(t, x, y, c) { g.font = '600 17px system-ui,sans-serif'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,.75)'; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); g.textAlign = 'left'; }
+let target = null, last = 0, moved = 0;
+function tick(t) {
+  const dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
+  if (S && !fight && !cardOpen()) {
+    if (target) {
+      const dx = target.x - S.pos.x, dy = target.y - S.pos.y, d = Math.hypot(dx, dy), step = 22 * dt;
+      if (d <= step) { S.pos.x = target.x; S.pos.y = target.y; target = null; } else { S.pos.x += dx / d * step; S.pos.y += dy / d * step; }
+      moved += Math.min(d, step);
+      if (moved >= 4) { advance(moved / 2); moved = 0; }
+      paintTop();
+    }
+    for (const q of S.world.people) if (q.tx !== undefined) { q.x += (q.tx - q.x) * Math.min(1, dt * 1.5); q.y += (q.ty - q.y) * Math.min(1, dt * 1.5); }
+    draw();
+  }
+  requestAnimationFrame(tick);
+}
+cv.addEventListener('pointerdown', (e) => {
+  if (!S || fight) return;
+  const r = cv.getBoundingClientRect();
+  target = { x: clamp((e.clientX - r.left) / r.width * W, 1, W - 1), y: clamp((e.clientY - r.top) / r.height * H, 1, H - 1) };
+});
+const keys = { ArrowUp: [0, -3], ArrowDown: [0, 3], ArrowLeft: [-3, 0], ArrowRight: [3, 0] };
+document.addEventListener('keydown', (e) => {
+  if (!S || fight || cardOpen() || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (keys[e.key]) { e.preventDefault(); const [dx, dy] = keys[e.key]; target = { x: clamp(S.pos.x + dx, 1, W - 1), y: clamp(S.pos.y + dy, 1, H - 1) }; }
+  if (e.key === 'e' || e.key === 'E') $('bEnter').click();
+});
+const near = (a, r) => Math.hypot(a.x - S.pos.x, a.y - S.pos.y) < r;
+const nearPerson = () => S.world.people.filter((q) => (awake(q) || q.at !== q.home) && near(q, 7)).sort((a, b) => Math.hypot(a.x - S.pos.x, a.y - S.pos.y) - Math.hypot(b.x - S.pos.x, b.y - S.pos.y))[0] || null;
+const nearBeast = () => S.beasts.find((b) => near(b, 7)) || null;
+
+// ───────────── actions ─────────────
+async function act(what, min, kind) { logLine('▸ ' + what, 'you'); advance(min || 10); return narrate(what, kind); }
+$('bEnter').onclick = () => { const p = nearPlace(); if (!p) return; act((p.wild ? 'explore ' : 'go into ') + p.name, 10); };
+$('bLook').onclick = () => act('look around and take in the scene', 5);
+$('bWait').onclick = () => { logLine('⏳ An hour passes.', 'sys'); advance(60); };
+$('bDo').onclick = () => { const v = $('doIn').value.trim(); if (!v) { $('doIn').focus(); return; } $('doIn').value = ''; act(v, 15); };
+$('doIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('bDo').click(); });
+$('bRest').onclick = () => {
+  const h = S.hero, p = nearPlace();
+  if (p && /tavern|inn/i.test(p.kind + p.name)) {
+    if (h.money < RPG.inn) { logLine('🛏 A room costs ' + RPG.inn + ' 💰 – you have ' + h.money + '.', 'sys'); return; }
+    h.money -= RPG.inn; h.hp = heroHp(h);
+    const wake = (Math.floor(S.time / 1440) + (hourOf() >= 7 ? 1 : 0)) * 1440 + 7 * 60;
+    advance(wake - S.time); act('take a room for the night and sleep until morning', 1);
+  } else { h.hp = Math.min(heroHp(h), h.hp + Math.ceil((heroHp(h) - h.hp) / 2)); advance(60); act('sit down somewhere quiet and rest for an hour', 1); }
+};
+$('bTalk').onclick = () => { const q = nearPerson(); if (q) openTalk(q); };
+$('bFight').onclick = () => { const b = nearBeast(); if (b) startFight(b); };
+$('bPic').onclick = () => picture();
+$('bHero').onclick = () => openHero();
+$('bSave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = (S.world.name || 'world').replace(/[^\w -]/g, '') + ' save.json'; a.click(); };
+$('bMenu').onclick = () => openMenu();
+
+// 💬 talking: the person answers in character, and remembers
+function openTalk(q) {
+  const box = openCard();
+  const paint = () => {
+    box.innerHTML = '<h2>💬 ' + esc(q.name) + ' <small style="color:var(--dim);font-weight:400">· ' + esc(q.job) + '</small></h2><div class="chat">' + q.mem.slice(-10).map((m) => '<p class="' + (m.me ? 'me' : 'them') + '">' + esc((m.me ? S.hero.name + ': ' : q.name + ': ') + m.t) + '</p>').join('') + '</div>' +
+      '<div class="row"><input id="say" placeholder="Say something… (empty: greet)" maxlength="200"></div><div class="row"><button class="main" id="sayGo">Say</button><button id="sayEnd">Leave</button></div>';
+    const chat = box.querySelector('.chat'); chat.scrollTop = chat.scrollHeight;
+    const go = async () => {
+      const said = $('say').value.trim() || 'Hello.';
+      q.mem.push({ me: 1, t: said }); paint(); advance(5);
+      try {
+        const t = await ai('talk', [
+          { role: 'system', content: 'You play ' + q.name + ', ' + q.job + ' in ' + S.world.name + '. Personality: ' + q.about + '. Stay in character, with your own mood, wants and secrets – you are not eager to help a stranger for free, and you may lie. Answer with 1 to 3 sentences of what you say (with a short action in *asterisks* if you like). English only.' },
+          { role: 'user', content: ctx() + '\n\nYour talk with ' + S.hero.name + ' so far:\n' + q.mem.slice(-12).map((m) => (m.me ? S.hero.name : q.name) + ': ' + m.t).join('\n') + '\n\nWhat do you answer?' },
+        ], { max: 160, temp: 0.9 });
+        const said2 = t.replace(new RegExp('^\\s*' + q.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), '').trim();
+        q.mem.push({ t: said2 }); q.mem = q.mem.slice(-30);
+        logLine(q.name + ': ' + said2, 'say');
+      } catch (e) { q.mem.push({ t: '(…) ⚠️ ' + e.message }); }
+      save(); if (cardOpen()) paint();
+    };
+    $('sayGo').onclick = go; $('say').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); $('sayEnd').onclick = closeCard;
+    setTimeout(() => $('say') && $('say').focus(), 0);
+  };
+  paint();
+}
+
+// 🎨 a picture of the moment (NovelAI's image API)
+async function picture() {
+  const last = S.log.filter((l) => l.k === 'story').slice(-1)[0];
+  if (!last) { logLine('🎨 Nothing to draw yet – do something first.', 'sys'); return; }
+  try {
+    const tags = await ai('tags', [{ role: 'system', content: 'You turn a scene into image generation tags for an anime-style illustration. Answer with one line of 15 to 30 comma-separated English tags only.' },
+      { role: 'user', content: 'The protagonist: ' + S.hero.name + ' – ' + S.hero.about + '\nTime: ' + partOfDay() + '\nScene: ' + last.t + '\n\nTags (setting, lighting, the protagonist\'s looks, what is happening, camera):' }], { max: 120, temp: 0.6 });
+    if (isDemo()) { logLine('🎨 (demo) The picture would be made from: ' + tags, 'sys'); return; }
+    logLine('🎨 Drawing…', 'sys');
+    const body = { input: tags + ', very aesthetic, masterpiece, no text', model: 'nai-diffusion-4-5-full', action: 'generate', parameters: { params_version: 3, width: 1216, height: 832, scale: 5, sampler: 'k_euler_ancestral', steps: 28, n_samples: 1, seed: Math.floor(Math.random() * 4294967295), ucPreset: 0, qualityToggle: true, noise_schedule: 'karras', negative_prompt: 'lowres, bad anatomy, text, watermark',
+      v4_prompt: { caption: { base_caption: tags, char_captions: [] }, use_coords: false, use_order: true }, v4_negative_prompt: { caption: { base_caption: 'lowres, bad anatomy, text, watermark', char_captions: [] }, legacy_uc: false } } };
+    const r = await post('https://image.novelai.net/ai/generate-image', body, true);
+    if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.buf ? new TextDecoder().decode(r.buf) : r.text));
+    const buf = r.buf || Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)).buffer;
+    const img = $('pic'); img.src = URL.createObjectURL(await firstFileFromZip(buf)); img.classList.remove('hide');
+  } catch (e) { logLine('⚠️ ' + e.message, 'err'); }
+}
+async function firstFileFromZip(buffer) {
+  const view = new DataView(buffer);
+  if (view.getUint32(0, true) !== 0x04034b50) return new Blob([buffer], { type: 'image/png' });
+  const method = view.getUint16(8, true);
+  let compSize = view.getUint32(18, true);
+  const start = 30 + view.getUint16(26, true) + view.getUint16(28, true);
+  if (compSize === 0) for (let i = buffer.byteLength - 22; i >= 0; i--) if (view.getUint32(i, true) === 0x06054b50) { compSize = view.getUint32(view.getUint32(i + 16, true) + 20, true); break; }
+  const data = new Uint8Array(buffer, start, compSize);
+  if (method === 0) return new Blob([data], { type: 'image/png' });
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Blob([await new Response(stream).arrayBuffer()], { type: 'image/png' });
+}
+
+// ───────────── turn-based fights ─────────────
+let fight = null;
+const pickIntent = (e) => {
+  if (e.charged) return 'smash';
+  if (e.skills.length && !e.justSkill && Math.random() < 0.3) { const fit = e.skills.filter((s) => !(s.heal && !s.pow && e.hp >= e.max * 0.7) && !(s.buff && e.buff[s.buff.k])); if (fit.length) { e.next = pick(fit); e.justSkill = true; return 'skill'; } }
+  e.justSkill = false;
+  let r = Math.random(); for (const [k, p] of TURN.intents) if ((r -= p) < 0) return k; return 'attack';
+};
+const INTENT = { skill: ['✨', 'uses a skill'], attack: ['🗡', 'attacks'], charge: ['💢', 'winds up a heavy blow'], smash: ['💥', 'SMASH ×' + TURN.smash], guard: ['🛡', 'guards (takes half)'] };
+const intentOf = (e) => (e.intent === 'skill' && e.next ? [e.next.icon, 'uses ' + e.next.n] : INTENT[e.intent]);
+function startFight(b) {
+  const h = S.hero, kind = BEAST_BY[b.k], lv = foeLevel(h.lvl, b.s), sc = foeScale(lv);
+  const hp = Math.round(RPG.foeHp(b.s) * sc);
+  const me = { hp: h.hp, max: heroHp(h), mp: heroMp(h), mpMax: heroMp(h), type: CLASS_TYPE[h.cls], dex: h.dex, buff: {}, st: {} };
+  me.dmgBy = [0, 1, 2].map((t) => heroAtk(h, t));
+  const e = { b, n: b.n, lv, hp, max: hp, dmg: Math.round(RPG.foeDmg(b.s) * sc * TURN.foeHit), type: kind.type, cls: kind.cls, icon: kind.icon, st: {}, buff: {}, skills: SKILLS[kind.cls].filter((s, i) => !i || s.lvl <= lv) };
+  e.intent = pickIntent(e);
+  fight = { me, e, n: 1, log: ['⚔️ ' + b.n + ' blocks your way.'], start: h.hp };
+  logLine('⚔️ ' + h.name + ' faces ' + b.n + '.', 'sys');
+  drawFight();
+}
+function hitFoe(skill) {
+  const { me, e } = fight;
+  const type = !skill || skill.type === 'w' ? me.type : skill.type;
+  let pow = skill ? skill.pow || 0 : 1;
+  if (skill && skill.exec && e.hp / e.max < skill.exec[0]) pow *= skill.exec[1];
+  let n = me.dmgBy[type] * pow * typeMult(type, e.type) * (0.85 + Math.random() * 0.3);
+  const crit = Math.random() < 0.05 + 0.01 * me.dex + (skill && skill.crit || 0);
+  if (crit) n *= TURN.crit;
+  if (me.buff.atk) n *= 1.5; if (e.st.mark) n *= 1.5; if (e.intent === 'guard') n *= TURN.guard; if (e.buff.shield) n *= 0.5;
+  if (e.buff.evade && Math.random() < 0.75) return { n: 0, miss: true };
+  n = Math.max(1, Math.round(n)); e.hp = Math.max(0, e.hp - n); delete e.st.sleep;
+  return { n, crit, m: typeMult(type, e.type) };
+}
+const word = (r) => (r.miss ? ' – it dodges!' : (r.m > 1 ? ' – strong!' : r.m < 1 ? ' – weak…' : '') + (r.crit ? ' Critical!' : ''));
+const flog = (t) => { fight.log.push(t); fight.log = fight.log.slice(-6); };
+function turn(kind, skill, item) {
+  const f = fight; if (!f || f.over) return;
+  const { me, e } = f;
+  me.guard = false;
+  if (me.st.stun || me.st.sleep) flog((me.st.stun ? '💫 You are stunned' : '💤 You are asleep') + ' and lose your turn.');
+  else if (kind === 'flee') { if (Math.random() < TURN.flee + 0.03 * me.dex) { f.fled = true; return endFight(); } flog('🏃 You try to run – cut off.'); }
+  else if (kind === 'guard') { me.guard = true; const gm = Math.round(me.mpMax * TURN.mpGuard); me.mp = Math.min(me.mpMax, me.mp + gm); flog('🛡 You guard (+' + gm + ' MP).'); }
+  else if (kind === 'item') { const hh = Math.min(me.max - me.hp, Math.max(RPG.potion, Math.round(me.max * TURN.potion))); me.hp += hh; S.hero.inv.splice(S.hero.inv.indexOf(item), 1); flog('🧪 ' + item.n + ': +' + hh + ' ❤️'); }
+  else if (kind === 'attack') { const r = hitFoe(); flog('⚔️ You hit: ' + r.n + word(r)); }
+  else if (skill) {
+    if (me.mp < skill.mp) return; me.mp -= skill.mp;
+    const parts = [];
+    if (skill.cost) { const c = Math.round(me.max * skill.cost); me.hp = Math.max(1, me.hp - c); parts.push('−' + c + ' ❤️'); }
+    if (skill.pow) { let sum = 0, r = {}; for (let k = 0; k < (skill.hits || 1) && e.hp > 0; k++) { r = hitFoe(skill); sum += r.n; } parts.push(sum + word(r)); }
+    if (skill.state && e.hp > 0 && Math.random() < (skill.state.p || 1)) { e.st[skill.state.k] = skill.state.t; parts.push(STATES[skill.state.k][0] + ' ' + STATES[skill.state.k][1]); }
+    if (skill.heal) { const hh = Math.min(me.max - me.hp, Math.round(me.max * skill.heal)); me.hp += hh; parts.push('+' + hh + ' ❤️'); }
+    if (skill.cure) me.st = {};
+    if (skill.buff) { me.buff[skill.buff.k] = skill.buff.t + 1; parts.push(BUFFS[skill.buff.k][0] + ' ' + BUFFS[skill.buff.k][1]); }
+    if (skill.mpGain) { const gm = Math.round(me.mpMax * skill.mpGain); me.mp = Math.min(me.mpMax, me.mp + gm); parts.push('+' + gm + ' MP'); }
+    flog(skill.icon + ' ' + skill.n + ': ' + parts.join(', '));
+  }
+  if (e.hp <= 0) return endFight(true);
+  // its turn
+  if (e.st.stun || e.st.sleep) flog((e.st.stun ? '💫 ' : '💤 ') + e.n + ' cannot act.');
+  else if (e.intent === 'charge') e.charged = true;
+  else if (e.intent !== 'guard') {
+    const sk = e.intent === 'skill' ? e.next : null, smash = e.intent === 'smash';
+    e.charged = false;
+    let done = false;
+    if (sk) {
+      const parts = [];
+      if (sk.heal) { const hh = Math.min(e.max - e.hp, Math.round(e.max * sk.heal)); e.hp += hh; parts.push('+' + hh + ' HP'); }
+      if (sk.buff) { e.buff[sk.buff.k] = sk.buff.t + 1; parts.push(BUFFS[sk.buff.k][0] + ' ' + BUFFS[sk.buff.k][1]); }
+      if (!sk.pow && !sk.state) { flog(sk.icon + ' ' + e.n + ' – ' + sk.n + ': ' + parts.join(', ')); done = true; }
+    }
+    if (!done) {
+      if (me.buff.evade) flog('💨 ' + e.n + ' misses you.');
+      else {
+        let n = 0;
+        if (!sk || sk.pow) {
+          n = e.dmg * (smash ? TURN.smash : sk ? sk.pow * (sk.hits || 1) : 1) * (0.85 + Math.random() * 0.3) * typeMult(sk && sk.type !== 'w' ? sk.type : e.type, me.type);
+          if (e.buff.atk) n *= 1.5; if (me.st.mark) n *= 1.5; if (me.guard) n *= TURN.guard; if (me.buff.shield) n *= 0.5;
+          n = Math.max(1, Math.round(n)); me.hp = Math.max(0, me.hp - n); delete me.st.sleep;
+        }
+        if (sk && sk.state && me.hp > 0 && Math.random() < (sk.state.p || 0.7)) me.st[sk.state.k] = sk.state.t + (/poison|mark/.test(sk.state.k) ? 0 : 1);
+        flog((sk ? sk.icon + ' ' + e.n + ' – ' + sk.n : smash ? '💥 ' + e.n + ' smashes you' : '🗡 ' + e.n + ' hits you') + (n ? ': ' + n : '') + (me.guard && n ? ' (guarded)' : ''));
+      }
+    }
+  }
+  if (e.st.poison) { const p = Math.max(1, Math.round(e.max * 0.08)); e.hp = Math.max(0, e.hp - p); flog('☠️ ' + e.n + ' −' + p); }
+  for (const o of [e.st, e.buff, me.st, me.buff]) for (const k of Object.keys(o)) if (--o[k] <= 0) delete o[k];
+  if (me.st.poison) { const p = Math.max(1, Math.round(me.max * 0.06)); me.hp = Math.max(0, me.hp - p); flog('☠️ Poison −' + p); }
+  if (me.buff.regen) me.hp = Math.min(me.max, me.hp + Math.round(me.max * 0.08));
+  if (e.buff.regen) e.hp = Math.min(e.max, e.hp + Math.round(e.max * 0.08));
+  me.mp = Math.min(me.mpMax, me.mp + TURN.mpTurn);
+  if (me.hp <= 0) return endFight(false);
+  if (e.hp <= 0) return endFight(true);
+  e.intent = pickIntent(e); f.n++;
+  drawFight();
+}
+function endFight(won) {
+  const f = fight, h = S.hero;
+  h.hp = Math.max(1, f.me.hp);
+  f.over = true; f.won = !!won;
+  let msg = '';
+  if (f.fled) msg = '🏃 You got away.';
+  else if (won) {
+    const gain = 8 + f.e.b.s * 6, exp = LEVEL.exp(f.e.lv);
+    h.money += gain; h.exp += exp;
+    const learned = [];
+    while (h.lvl < LEVEL.max && h.exp >= LEVEL.need(h.lvl)) { h.exp -= LEVEL.need(h.lvl); h.lvl++; for (const s of SKILLS[h.cls]) if (s.lvl === h.lvl) learned.push(s.icon + ' ' + s.n); }
+    S.beasts = S.beasts.filter((b) => b.id !== f.e.b.id);
+    msg = '🏆 You win! +' + gain + ' 💰, +' + exp + ' exp.';
+    f.learned = learned;
+  } else {
+    const lost = Math.round(h.money * 0.25); h.money -= lost;
+    msg = '💀 You lose' + (lost ? ' and ' + lost + ' 💰 is gone' : '') + '. You come to, hurt, some time later.';
+    advance(60);
+  }
+  f.msg = msg + ' ❤️ ' + h.hp + '/' + heroHp(h) + '.' + (f.learned && f.learned.length ? ' ⬆ Level ' + h.lvl + '! New skill: ' + f.learned.join(', ') + '.' : '');
+  logLine(f.msg, 'sys'); advance(10); drawFight();
+  // the story tells how it went
+  const how = f.fled ? 'got away from' : won ? (f.me.hp / f.me.max > 0.6 ? 'easily beat' : 'barely beat') : 'lost against';
+  narrate(h.name + ' ' + how + ' ' + f.e.n + ' (a ' + f.e.b.k + ') after ' + f.n + ' turns' + (won ? '' : '; it left them hurt and robbed') + '. Tell the end of the fight.', 'fight', { max: 140 });
+}
+function drawFight() {
+  const f = fight, { me, e } = f;
+  const box = openCard(true);
+  const bar = (label, n, max, cls, tail) => '<div class="hp ' + (cls || '') + '"><span>' + esc(label) + '</span><span class="barx ' + (cls === 'mana' ? 'mp' : '') + '"><i class="' + (cls !== 'mana' && n / max <= 0.3 ? 'low' : '') + '" style="width:' + clamp(n / max * 100, 0, 100) + '%"></i><em>' + n + ' / ' + max + (tail ? '  ' + tail : '') + '</em></span></div>';
+  const cls = CLASSES.find((c) => c.id === e.cls);
+  let html = '<h2>⚔️ ' + esc(S.hero.name) + ' vs ' + esc(e.n) + (f.over ? '' : ' · turn ' + f.n) + '</h2>' +
+    bar('You ' + TYPES[me.type][1], me.hp, me.max, '', Object.keys(me.buff).map((k) => BUFFS[k][0]).concat(Object.keys(me.st).map((k) => STATES[k][0])).join(' ')) + bar('MP', me.mp, me.mpMax, 'mana') +
+    bar(e.icon + ' ' + e.n + ' Lv ' + e.lv + ' ' + TYPES[e.type][1] + ' · ' + cls.n, e.hp, e.max, 'foe', Object.keys(e.st).map((k) => STATES[k][0]).join('') + ' ' + (f.over || e.hp <= 0 ? '' : e.st.stun || e.st.sleep ? '💫' : intentOf(e)[0]));
+  html += '<div class="flog">' + esc(f.log.slice(-4).join('\n') + (f.over ? '\n' + f.msg : e.st.stun || e.st.sleep ? '' : '\nNext: ' + intentOf(e)[0] + ' ' + e.n + ' ' + intentOf(e)[1] + '.')) + '</div>';
+  box.innerHTML = html;
+  const row = document.createElement('div'); row.className = 'row';
+  const btn = (t, fn, tip, cl) => { const b = document.createElement('button'); b.textContent = t; if (tip) b.title = tip; if (cl) b.className = cl; b.onclick = fn; row.appendChild(b); return b; };
+  if (f.over) { btn('Close', () => { fight = null; closeCard(); paintTop(); }, '', 'main'); box.appendChild(row); return; }
+  const m = typeMult(me.type, e.type);
+  btn(TYPES[me.type][1] + ' Attack · ' + typeWord(m), () => turn('attack'), 'About ' + Math.round(me.dmgBy[me.type] * m) + ' damage', 'main');
+  btn('🛡 Guard', () => turn('guard'), 'Half damage this turn, some MP back');
+  const pot = S.hero.inv.find((i) => /potion|elixir|tonic|salve|herb|bandage/i.test(i.n));
+  if (pot) btn('🧪 ' + pot.n, () => turn('item', null, pot)).disabled = me.hp >= me.max;
+  btn('🏃 Flee', () => turn('flee'));
+  box.appendChild(row);
+  const sk = document.createElement('div'); sk.className = 'row skills';
+  for (const s of skillsOf(S.hero)) {
+    const b = document.createElement('button');
+    const sm = s.pow ? typeMult(s.type === 'w' ? me.type : s.type, e.type) : 1;
+    b.textContent = s.icon + ' ' + s.n + ' · ' + s.mp + ' MP'; b.className = sm > 1 ? 'strong' : sm < 1 ? 'weak' : '';
+    b.disabled = me.mp < s.mp; b.onclick = () => turn('skill', s); sk.appendChild(b);
+  }
+  const nx = SKILLS[S.hero.cls].find((s) => s.lvl > S.hero.lvl);
+  if (nx) { const l = document.createElement('small'); l.style.cssText = 'opacity:.7;align-self:center'; l.textContent = '🔒 ' + nx.icon + ' ' + nx.n + ' at Lv ' + nx.lvl; sk.appendChild(l); }
+  box.appendChild(sk);
+}
+
+// ───────────── cards ─────────────
+function openCard(keep) { $('scrim').classList.remove('hide'); const c = $('card'); c.classList.remove('hide'); if (!keep) c.innerHTML = ''; return c; }
+function closeCard() { $('scrim').classList.add('hide'); $('card').classList.add('hide'); }
+const cardOpen = () => !$('card').classList.contains('hide');
+$('scrim').onclick = () => { if (!fight) closeCard(); };
+function openHero() {
+  const h = S.hero, cls = CLASSES.find((c) => c.id === h.cls), box = openCard();
+  box.innerHTML = '<h2>' + cls.icon + ' ' + esc(h.name) + ' – ' + cls.n + ' Lv ' + h.lvl + '</h2><p class="sys">' + esc(h.about) + '</p>' +
+    '<p>⭐ ' + (h.lvl >= LEVEL.max ? 'the highest level' : h.exp + ' / ' + LEVEL.need(h.lvl) + ' exp') + ' · ❤️ ' + h.hp + '/' + heroHp(h) + ' · MP ' + heroMp(h) + ' · 💰 ' + h.money + '</p>' +
+    '<p>' + STATS.map((s) => s.icon + ' ' + s.n + ' ' + h[s.k]).join(' · ') + '</p><p>🎒 ' + (h.inv.map((i) => i.n).join(', ') || 'nothing') + '</p>' +
+    '<p><b>Skills</b><br>' + SKILLS[h.cls].map((s) => (h.lvl >= s.lvl ? '' : '🔒 ') + s.icon + ' ' + s.n + ' (Lv ' + s.lvl + ', ' + s.mp + ' MP)').join('<br>') + '</p>' +
+    '<p><b>People you know</b><br>' + (S.world.people.filter((q) => q.mem.length).map((q) => esc(q.name) + ' – ' + esc(q.job)).join('<br>') || 'nobody yet') + '</p>' +
+    '<div class="row"><button class="main" id="hClose">Close</button></div>';
+  $('hClose').onclick = closeCard;
+}
+function openMenu() {
+  const box = openCard();
+  box.innerHTML = '<h2>⚙️ Settings</h2><label>Persistent API Token</label><input id="mTok" type="password" value="' + esc(localStorage.getItem(TOKEN) || '') + '"><label>Text model</label><input id="mModel" value="' + esc(S.model || 'glm-4-6') + '">' +
+    '<div class="note">Connection: ' + (isDemo() ? 'demo (no AI)' : bridge.ok ? '🔌 through the Violentmonkey bridge' : 'direct') + '. If the browser cannot reach NovelAI, install <a href="novelai-game-bridge.user.js" style="color:#91a7ff">the Living World bridge</a> in Violentmonkey and reload this page.</div>' +
+    '<div class="row"><button class="main" id="mOk">Save</button><button id="mTest">🔌 Test the AI</button><button class="red" id="mNew">🗑 New world</button><button id="mClose">Close</button></div><p id="mMsg" class="sys"></p>';
+  $('mOk').onclick = () => { localStorage.setItem(TOKEN, $('mTok').value.trim()); S.model = $('mModel').value.trim() || 'glm-4-6'; localStorage.setItem(MODEL, S.model); save(); closeCard(); };
+  $('mTest').onclick = async () => { localStorage.setItem(TOKEN, $('mTok').value.trim()); S.model = $('mModel').value.trim() || 'glm-4-6'; $('mMsg').textContent = 'Asking…'; try { const t = await ai('test', [{ role: 'user', content: 'Say hello in five words.' }], { max: 30 }); $('mMsg').textContent = '✅ ' + t; } catch (e) { $('mMsg').textContent = '⚠️ ' + e.message; } };
+  $('mNew').onclick = () => { if (!confirm('Start over? This world is deleted (save a file first if you want to keep it).')) return; localStorage.removeItem(SAVE); location.reload(); };
+  $('mClose').onclick = closeCard;
+}
+
+// ───────────── start ─────────────
+let chosen = 'assassin';
+function paintClasses() {
+  $('classes').innerHTML = '';
+  for (const c of CLASSES) { const b = document.createElement('button'); b.textContent = c.icon + ' ' + c.n; b.title = c.about; if (c.id === chosen) b.className = 'on'; b.onclick = () => { chosen = c.id; paintClasses(); }; $('classes').appendChild(b); }
+}
+function begin() {
+  $('setup').classList.add('hide'); $('game').classList.remove('hide');
+  for (const [k, q] of S.world.people.entries()) { q.at = whereIs(q); const s = spot(placeById(q.at), k); if (q.tx === undefined) { q.x = s.x; q.y = s.y; } q.tx = s.x; q.ty = s.y; }
+  paintLog(); paintTop(); draw();
+}
+$('start').onclick = async () => {
+  const tok = $('tok').value.trim();
+  if (!tok) { $('setupMsg').textContent = 'Paste your Persistent API Token first (or type demo).'; return; }
+  localStorage.setItem(TOKEN, tok); localStorage.setItem(MODEL, $('model').value.trim() || 'glm-4-6');
+  const hero = newHero($('hname').value.trim(), $('habout').value.trim(), chosen);
+  S = { v: 1, model: $('model').value.trim() || 'glm-4-6', time: 8 * 60, nextEvent: 9 * 60, log: [], events: [], beasts: [], hero, pos: { x: 50, y: 40 }, world: { name: '', about: '', places: [], people: [] } };
+  $('setupMsg').textContent = '✨ The AI is making ' + (hero.name) + '\'s world…'; $('start').disabled = true;
+  S.world = await makeWorld($('world').value.trim(), hero);
+  $('start').disabled = false;
+  S.log.push({ t: '🌍 ' + S.world.name + ' – ' + S.world.about, k: 'sys', at: S.time });
+  S.log.push({ t: 'Tap the map (or use the arrow keys) to walk. Near a place: 🚪 Enter. Near someone: 💬 Talk. Out in the wild: ⚔️ creatures. Or type anything in ✍️ and press Do. The town goes on by itself – people go to work and home, and things happen.', k: 'sys', at: S.time });
+  spawnBeasts(); save(); begin();
+  narrate(hero.name + ' arrives in ' + S.world.name + ' in the morning', 'narrate', { max: 200 });
+};
+$('cont').onclick = () => { begin(); };
+$('imp').onclick = () => $('impFile').click();
+$('impFile').onchange = async () => { const f = $('impFile').files[0]; if (!f) return; try { const j = JSON.parse(await f.text()); if (!j.world || !j.hero) throw new Error('not a Living World save'); S = j; save(); if (!localStorage.getItem(TOKEN)) { $('setupMsg').textContent = 'Loaded – paste your token above, then ▶ Continue.'; $('cont').classList.remove('hide'); return; } begin(); } catch (e) { $('setupMsg').textContent = '⚠️ ' + e.message; } };
+(() => {
+  paintClasses();
+  $('tok').value = localStorage.getItem(TOKEN) || ''; $('model').value = localStorage.getItem(MODEL) || 'glm-4-6';
+  try { const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.world && s.hero) { S = s; $('cont').classList.remove('hide'); $('cont').textContent = '▶ Continue ' + s.hero.name + ' in ' + s.world.name; } } catch (e) { /* none */ }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
