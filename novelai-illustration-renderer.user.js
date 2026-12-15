@@ -896,6 +896,8 @@
     .nai-il-map-statmenu{display:none;position:absolute;left:0;top:calc(100% + 4px);flex-direction:column;align-items:stretch;gap:4px;padding:6px;
       background:rgba(14,17,27,.97);border:1px solid rgba(255,255,255,.28);border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.6)}
     .nai-il-map-stats.open .nai-il-map-statmenu{display:flex}
+    .nai-il-map-fight .turnlog{white-space:pre-line;line-height:1.35}
+    .nai-il-map-fight .spells .next{opacity:.7;align-self:center}
     .nai-il-gear .kinds{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
     .nai-il-gear .kinds button{font-size:11px!important;padding:2px 7px!important}
     .nai-il-gear .kinds button.on{background:#3b5bdb!important;color:#fff!important}
@@ -6611,7 +6613,12 @@
   }
   // ⭐ Levels: winning a fight gives experience (15 × the opponent's strength); a level needs 40 × the level you have.
   // Each level: +4 HP, +1 damage, +4 mana, and a new spell at levels 2, 3 and 4.
-  const LEVEL = { exp: (foe) => 15 * foe, need: (lvl) => 40 * lvl, hp: 4, dmg: 1, mana: 4 };
+  // up to level 100: a level needs 30 + 12 × the level you have; a win gives 10 + 5 × the enemy's level. An enemy's level
+  // follows yours by its strength (💪 1: 3 below you, 2: yours, 3: 3 above, 4: 6 above…) and so do its HP and damage
+  // (× 1 + (level − 1) / 15, a little faster than you, as your gear and stats grow too) – about three fights a level.
+  const LEVEL = { exp: (lv) => 10 + 5 * lv, need: (lvl) => 30 + 12 * lvl, max: 100, hp: 4, dmg: 1, mana: 4 };
+  const foeLevel = (lvl, s) => Math.max(1, Math.min(LEVEL.max, lvl + 3 * (s - 2)));
+  const foeScale = (lv) => 1 + (lv - 1) / 15;
   // 🔮 Spells cost mana (full again in every fight) and hit with a type of their own – whatever your skill is. The opponent
   // still hits back against your skill's type. Heal gives HP back instead of attacking.
   const SPELLS = [
@@ -6624,8 +6631,231 @@
   const heroDmg = (v, type) => RPG.dmg(v[type === undefined ? heroStat(v) : STAT.ofType[type]]) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1); // melee ← Strength, ranged ← Dexterity, magic ← Intelligence
   const heroMana = (v) => 30 + LEVEL.mana * (v.lvl - 1);
   const spellsOf = (v) => SPELLS.filter((sp) => v.lvl >= sp.lvl);
+  // ⚔️ Turn-based fights (RPG Maker style; the default – 🎲 dice and ⏱ timed can be chosen in 📊 Stats). Each turn you
+  // pick ⚔️ Attack, a ✨ skill (costs MP), 🛡 Guard (half damage, some MP back), 🧪 an item that heals, or 🏃 Flee; then
+  // every enemy does what it showed: 🗡 attack, 💢 wind up (next turn a 💥 smash, ×2.2 – guard or stun it), or 🛡 guard
+  // (takes half). Damage = your attack × the skill × strong/weak (⚔️ > 🏹 > ✨ > ⚔️) × 0.85–1.15, a critical hit ×1.5
+  // (5 % + 1 % per Dexterity). ❤️ HP is kept after the fight, MP is full at the start of each.
+  const TURN = { foeHit: 0.7, smash: 2.2, guard: 0.5, crit: 1.5, mpTurn: 2, mpGuard: 0.1, flee: 0.45, potion: 0.3,
+    intents: [['attack', 0.6], ['charge', 0.2], ['guard', 0.2]] };
+  // 🧪 a healing thing: 30 % of your HP (at least RPG.potion)
+  const potionHeal = (max) => Math.max(RPG.potion, Math.round(max * TURN.potion));
+  // ✨ Skills. type: 0 melee, 1 ranged, 2 magic, 'w' = your weapon's. pow: × your attack; all: every enemy; hits: several
+  // blows; heal: share of your HP; buff: { k: atk | shield | evade | regen, t: turns }; state on the enemy: { k: poison |
+  // stun | sleep | mark, t: turns, p: chance }; crit: extra critical chance; exec: × pow when the enemy is below that share.
+  const SK = (id, n, icon, lvl, mp, o) => ({ id, n, icon, lvl, mp, ...o });
+  const SKILLS = {
+    warrior: [SK('power', 'Power Strike', '💪', 1, 6, { type: 'w', pow: 1.8 }), SK('cleave', 'Cleave', '🌀', 8, 10, { type: 'w', pow: 1.0, all: 1 }),
+      SK('warcry', 'War Cry', '📯', 20, 12, { buff: { k: 'atk', t: 3 } }), SK('wind', 'Second Wind', '💨', 40, 15, { heal: 0.35 }), SK('berserk', 'Berserk', '😤', 70, 20, { type: 'w', pow: 3.0, cost: 0.1 })],
+    paladin: [SK('holy', 'Holy Strike', '✝️', 1, 6, { type: 2, pow: 1.6 }), SK('heal', 'Heal', '💚', 8, 12, { heal: 0.4 }),
+      SK('wall', 'Shield Wall', '🛡️', 20, 12, { buff: { k: 'shield', t: 3 } }), SK('smite', 'Smite', '⚡', 40, 18, { type: 2, pow: 2.6 }), SK('grace', 'Divine Grace', '🌟', 70, 35, { heal: 1, cure: 1 })],
+    assassin: [SK('backstab', 'Backstab', '🔪', 1, 6, { type: 'w', pow: 2.0, crit: 0.3 }), SK('poison', 'Poison Blade', '🧪', 8, 10, { type: 'w', pow: 0.8, state: { k: 'poison', t: 3 } }),
+      SK('smoke', 'Smoke Bomb', '💨', 20, 12, { buff: { k: 'evade', t: 2 } }), SK('shadow', 'Shadow Strike', '🌑', 40, 18, { type: 'w', pow: 2.0, crit: 1 }), SK('mark', 'Death Mark', '💀', 70, 25, { type: 'w', pow: 1.5, exec: [0.35, 5] })],
+    ranger: [SK('aimed', 'Aimed Shot', '🎯', 1, 6, { type: 1, pow: 2.0 }), SK('multi', 'Multishot', '🏹', 8, 10, { type: 1, pow: 0.9, all: 1 }),
+      SK('snare', 'Snare', '🪤', 20, 12, { type: 1, pow: 0.6, state: { k: 'stun', t: 1 } }), SK('hunt', 'Hunter\'s Mark', '🔻', 40, 12, { type: 1, pow: 0.5, state: { k: 'mark', t: 3 } }), SK('rain', 'Arrow Rain', '🌧️', 70, 24, { type: 1, pow: 1.7, all: 1 })],
+    mage: [SK('fire', 'Fireball', '🔥', 1, 7, { type: 2, pow: 2.0 }), SK('frost', 'Frost Nova', '❄️', 8, 12, { type: 2, pow: 0.9, all: 1, state: { k: 'stun', t: 1, p: 0.3 } }),
+      SK('barrier', 'Barrier', '🔷', 20, 12, { buff: { k: 'shield', t: 3 } }), SK('chain', 'Chain Lightning', '⚡', 40, 20, { type: 2, pow: 1.5, all: 1 }), SK('meteor', 'Meteor', '☄️', 70, 32, { type: 2, pow: 4.0 })],
+    cleric: [SK('heal', 'Heal', '💚', 1, 10, { heal: 0.4 }), SK('light', 'Holy Light', '🌞', 8, 8, { type: 2, pow: 1.7 }),
+      SK('bless', 'Blessing', '🙏', 20, 12, { buff: { k: 'atk', t: 3 } }), SK('sanct', 'Sanctuary', '⛪', 40, 15, { buff: { k: 'regen', t: 4 }, cure: 1 }), SK('judge', 'Judgment', '⚖️', 70, 26, { type: 2, pow: 3.2 })],
+    monk: [SK('flurry', 'Flurry', '👊', 1, 6, { type: 'w', pow: 0.7, hits: 3 }), SK('focus', 'Inner Focus', '🧘', 8, 0, { buff: { k: 'atk', t: 2 }, mpGain: 0.3 }),
+      SK('palm', 'Stunning Palm', '🖐️', 20, 12, { type: 'w', pow: 1.2, state: { k: 'stun', t: 1 } }), SK('iron', 'Iron Body', '🪨', 40, 12, { buff: { k: 'shield', t: 3 } }), SK('hundred', 'Hundred Fists', '💥', 70, 26, { type: 'w', pow: 0.6, hits: 6 })],
+    bard: [SK('inspire', 'Inspire', '🎺', 1, 6, { buff: { k: 'atk', t: 3 } }), SK('lullaby', 'Lullaby', '💤', 8, 10, { state: { k: 'sleep', t: 2 } }),
+      SK('discord', 'Discord', '🎶', 20, 12, { type: 2, pow: 1.2, all: 1 }), SK('mend', 'Song of Healing', '🎵', 40, 14, { buff: { k: 'regen', t: 4 } }), SK('finale', 'Grand Finale', '🎼', 70, 28, { type: 2, pow: 2.2, all: 1 })],
+    none: [SK('fire', 'Fireball', '🔥', 1, 12, { type: 2, pow: 1.3 }), SK('blade', 'Spirit blade', '🗡', 2, 12, { type: 0, pow: 1.3 }),
+      SK('arrow', 'Arcane arrow', '🎯', 3, 12, { type: 1, pow: 1.3 }), SK('heal', 'Heal', '💚', 4, 15, { heal: 0.35 })],
+  };
+  const skillList = (v) => SKILLS[(classOf(v) || { id: 'none' }).id];
+  const skillsOf = (v) => skillList(v).filter((s) => v.lvl >= s.lvl);
+  const STATES = { poison: ['☠️', 'poisoned'], stun: ['💫', 'stunned'], sleep: ['💤', 'asleep'], mark: ['🔻', 'marked'] };
+  const BUFFS = { atk: ['💪', 'attack up ×1.5'], shield: ['🛡️', 'damage taken ×0.5'], evade: ['💨', 'enemies miss'], regen: ['💚', '+8 % HP each turn'] };
+  const fightMode = () => { const m = GM_getValue('fightMode', ''); return m === 'dice' || m === 'timed' || m === 'turns' ? m : GM_getValue('fightTimed', false) ? 'timed' : 'turns'; };
+  const FIGHT_MODES = { turns: '⚔️ Turn-based', dice: '🎲 One dice roll', timed: '⏱ Timed' };
+  const pickIntent = (e) => {
+    if (e.charged) return 'smash';
+    let r = Math.random();
+    for (const [k, p] of TURN.intents) { if ((r -= p) < 0) return k; }
+    return 'attack';
+  };
+  const INTENT = { attack: ['🗡', 'attacks'], charge: ['💢', 'winds up a heavy blow'], smash: ['💥', 'SMASH ×' + TURN.smash], guard: ['🛡', 'guards (takes half)'] };
+  function turnStart(f, v) { // the fight becomes turn-based
+    const me = f.side[0];
+    me.hp = v.hp; me.max = heroHp(v); me.mp = me.mpMax = heroMana(v);
+    me.buff = {}; me.dex = v.dex;
+    me.dmgBy = [0, 1, 2].map((t) => (t === v.type ? heroDmg(v) : heroDmg(v, t))); // your weapon's attack, and the others' for skills of another type
+    f.side = [me];
+    f.spells = [];
+    for (const e of f.foes) { e.dmg = Math.round(e.dmg * TURN.foeHit); e.st = {}; e.intent = pickIntent(e); }
+    f.turn = { n: 1, log: ['⚔️ ' + fightFoeNames(f) + (f.foes.length > 1 ? ' face you.' : ' faces you.') + ' Choose what to do.'], skills: skillsOf(v), start: v.hp, busy: false };
+  }
+  const tlog = (f, line) => { f.turn.log.push(line); if (f.turn.log.length > 6) f.turn.log.shift(); };
+  function turnHit(f, e, skill) { // your blow on one enemy: the damage done
+    const me = f.side[0];
+    const type = !skill || skill.type === 'w' ? me.type : skill.type;
+    let pow = skill ? skill.pow || 0 : 1;
+    if (skill && skill.exec && e.hp / e.max < skill.exec[0]) pow *= skill.exec[1];
+    let n = me.dmgBy[type] * pow * typeMult(type, e.type) * (0.85 + Math.random() * 0.3);
+    const critP = 0.05 + 0.01 * (me.dex || 0) + (skill && skill.crit || 0);
+    const crit = Math.random() < critP;
+    if (crit) n *= TURN.crit;
+    if (me.buff.atk) n *= 1.5;
+    if (e.st.mark) n *= 1.5;
+    if (e.intent === 'guard') n *= TURN.guard;
+    n = Math.max(1, Math.round(n));
+    e.hp = Math.max(0, e.hp - n);
+    if (e.st.sleep) delete e.st.sleep; // a blow wakes it
+    return { n, crit, m: typeMult(type, e.type) };
+  }
+  function turnAct(kind, skill, item) { // your turn, then theirs
+    const f = fight;
+    if (!f || f.over || !f.turn || f.turn.busy) return;
+    const me = f.side[0];
+    const live = () => f.foes.filter((e) => e.hp > 0);
+    let tg = f.foes[f.target] && f.foes[f.target].hp > 0 ? f.foes[f.target] : live()[0];
+    const word = (r) => (r.m > 1 ? ' – strong!' : r.m < 1 ? ' – weak…' : '') + (r.crit ? ' Critical!' : '');
+    me.guard = false;
+    if (kind === 'flee') {
+      if (Math.random() < TURN.flee + 0.03 * (me.dex || 0)) { f.fled = true; tlog(f, '🏃 You get away.'); turnFinish(f, null); return; }
+      tlog(f, '🏃 You try to run – they cut you off.');
+    } else if (kind === 'guard') {
+      me.guard = true;
+      const g = Math.round(me.mpMax * TURN.mpGuard);
+      me.mp = Math.min(me.mpMax, me.mp + g);
+      tlog(f, '🛡 You guard (+' + g + ' MP).');
+    } else if (kind === 'item') {
+      const h = Math.min(me.max - me.hp, potionHeal(me.max));
+      me.hp += h;
+      invLose(item.n);
+      tlog(f, invIcon(item) + ' You use the ' + item.n + ': +' + h + ' ❤️.');
+    } else if (kind === 'attack') {
+      const r = turnHit(f, tg);
+      tlog(f, '⚔️ You hit ' + tg.n + ': ' + r.n + word(r));
+    } else if (skill) {
+      if (me.mp < skill.mp) return;
+      me.mp -= skill.mp;
+      const parts = [];
+      if (skill.cost) { const c = Math.round(me.max * skill.cost); me.hp = Math.max(1, me.hp - c); parts.push('−' + c + ' ❤️'); }
+      if (skill.pow) {
+        for (const e of skill.all ? live() : [tg]) {
+          let sum = 0, crit = false, m = 1;
+          for (let k = 0; k < (skill.hits || 1) && e.hp > 0; k++) { const r = turnHit(f, e, skill); sum += r.n; crit = crit || r.crit; m = r.m; }
+          parts.push(e.n + ' ' + sum + word({ m, crit }));
+        }
+      }
+      if (skill.state) for (const e of skill.all ? live() : [tg]) if (e.hp > 0 && Math.random() < (skill.state.p || 1)) { e.st[skill.state.k] = skill.state.t; parts.push(e.n + ' ' + STATES[skill.state.k][0] + ' ' + STATES[skill.state.k][1]); }
+      if (skill.heal) { const h = Math.min(me.max - me.hp, Math.round(me.max * skill.heal)); me.hp += h; parts.push('+' + h + ' ❤️'); }
+      if (skill.cure) { const w = rpgGet(); if (w.cond.length) { rpgSet({ ...w, cond: w.cond.slice(1) }); parts.push('🩹 ' + w.cond[0].n + ' healed'); } }
+      if (skill.buff) { me.buff[skill.buff.k] = skill.buff.t + 1; parts.push(BUFFS[skill.buff.k][0] + ' ' + BUFFS[skill.buff.k][1]); }
+      if (skill.mpGain) { const g = Math.round(me.mpMax * skill.mpGain); me.mp = Math.min(me.mpMax, me.mp + g); parts.push('+' + g + ' MP'); }
+      tlog(f, skill.icon + ' ' + skill.n + ': ' + parts.join(', ') + '.');
+    }
+    if (!live().length) { turnFinish(f, true); return; }
+    // their turn
+    for (const e of live()) {
+      if (e.st.stun || e.st.sleep) { tlog(f, (e.st.stun ? '💫 ' : '💤 ') + e.n + ' cannot act.'); if (e.intent === 'smash') e.charged = true; continue; }
+      if (e.intent === 'charge') { e.charged = true; continue; }
+      if (e.intent === 'guard') continue;
+      const smash = e.intent === 'smash';
+      e.charged = false;
+      if (me.buff.evade) { tlog(f, '💨 ' + e.n + ' misses you.'); continue; }
+      let n = e.dmg * (smash ? TURN.smash : 1) * (0.85 + Math.random() * 0.3) * typeMult(e.type, me.type);
+      if (me.guard) n *= TURN.guard;
+      if (me.buff.shield) n *= 0.5;
+      n = Math.max(1, Math.round(n));
+      me.hp = Math.max(0, me.hp - n);
+      tlog(f, (smash ? '💥 ' + e.n + ' smashes you: ' : '🗡 ' + e.n + ' hits you: ') + n + (me.guard ? ' (guarded)' : ''));
+      if (me.hp <= 0) break;
+    }
+    // the end of the round
+    for (const e of live()) {
+      if (e.st.poison) { const p = Math.max(1, Math.round(e.max * 0.08)); e.hp = Math.max(0, e.hp - p); tlog(f, '☠️ ' + e.n + ' takes ' + p + ' poison.'); }
+      for (const k of Object.keys(e.st)) if (--e.st[k] <= 0) delete e.st[k];
+    }
+    if (me.buff.regen && me.hp > 0) { const h = Math.min(me.max - me.hp, Math.round(me.max * 0.08)); me.hp += h; if (h) tlog(f, '💚 +' + h + ' ❤️'); }
+    for (const k of Object.keys(me.buff)) if (--me.buff[k] <= 0) delete me.buff[k];
+    me.mp = Math.min(me.mpMax, me.mp + TURN.mpTurn);
+    if (me.hp <= 0) { turnFinish(f, false); return; }
+    if (!live().length) { turnFinish(f, true); return; }
+    for (const e of live()) e.intent = pickIntent(e);
+    if (!f.foes[f.target] || f.foes[f.target].hp <= 0) f.target = f.foes.indexOf(live()[0]);
+    f.turn.n++;
+    drawFight();
+  }
+  function turnFinish(f, won) {
+    const me = f.side[0];
+    const v = rpgGet();
+    rpgSet({ ...v, hp: Math.max(1, me.hp) }); // ❤️ kept after the fight
+    f.hpLoss = Math.max(0, f.turn.start - Math.max(1, me.hp));
+    f.log = '⚔️ ' + f.turn.n + ' turn' + (f.turn.n > 1 ? 's' : '');
+    if (f.fled) { // no reward, no cost
+      f.over = true; f.won = false; f.gain = 0; f.loss = 0; f.hit = null; f.bonus = 0; f.expGain = 0; f.lvlUp = 0; f.learned = []; f.statGain = 0; f.paid = true;
+      drawFight();
+      return;
+    }
+    fightEnd(!!won);
+  }
+  function drawTurn() { // the turn-based fight, while it lasts
+    const f = fight;
+    const d = f.host.d;
+    const box = f.el;
+    box.textContent = '';
+    const me = f.side[0];
+    const many = f.foes.length > 1;
+    const tg = fightAim(f);
+    const h = d.createElement('b');
+    h.textContent = '⚔️ You vs ' + fightFoeNames(f) + '  ·  turn ' + f.turn.n;
+    const bar = (label, n, max, cls, tail) => {
+      const r = d.createElement('div'); r.className = 'hp' + (cls ? ' ' + cls : '') + (n <= 0 && cls !== 'mana' ? ' out' : '');
+      const a = d.createElement('span'); a.textContent = label;
+      const b = d.createElement('span'); b.className = 'bar';
+      const fill = d.createElement('i'); fill.style.width = Math.max(0, Math.min(100, n / max * 100)) + '%'; if (cls !== 'mana' && n / max <= 0.3) fill.className = 'low';
+      const num = d.createElement('em'); num.textContent = n + ' / ' + max + (tail ? '  ' + tail : '');
+      b.append(fill, num); r.append(a, b);
+      return r;
+    };
+    const buffs = Object.keys(me.buff).map((k) => BUFFS[k][0] + me.buff[k]).join(' ');
+    const rows = [bar('You ' + TYPES[me.type][1], me.hp, me.max, '', buffs), bar('MP', me.mp, me.mpMax, 'mana')];
+    const foeRows = f.foes.map((e, j) => {
+      const aimed = many && j === f.target && e.hp > 0;
+      const states = Object.keys(e.st).map((k) => STATES[k][0]).join('');
+      const intent = e.hp > 0 ? (e.st.stun || e.st.sleep ? (e.st.stun ? '💫' : '💤') : INTENT[e.intent][0]) : '';
+      const r = bar((aimed ? '🎯 ' : '') + e.n + ' Lv ' + e.lv + ' ' + TYPES[e.type][1], e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && e.hp > 0 ? ' pick' : ''), states + ' ' + intent);
+      r.title = e.hp > 0 ? e.n + ' ' + (e.st.stun ? 'is stunned' : e.st.sleep ? 'is asleep' : INTENT[e.intent][1]) + (states ? ' · ' + Object.keys(e.st).map((k) => STATES[k][1] + ' ' + e.st[k]).join(', ') : '') : 'down';
+      if (many && e.hp > 0) r.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); });
+      return r;
+    });
+    const next = f.foes.filter((e) => e.hp > 0 && !e.st.stun && !e.st.sleep).map((e) => INTENT[e.intent][0] + ' ' + e.n + ' ' + INTENT[e.intent][1]).join(' · ');
+    const log = d.createElement('div');
+    log.className = 'log turnlog';
+    log.textContent = f.turn.log.slice(-4).join('\n') + (next ? '\nNext: ' + next + '.' : '');
+    const btns = d.createElement('div');
+    btns.className = 'row';
+    const m = typeMult(me.type, tg.type);
+    const atk = fightBtn(d, TYPES[me.type][1] + ' Attack · ' + typeWord(m), 'Hit ' + tg.n + ' with ' + TYPES[me.type][2] + ': about ' + Math.round(me.dmgBy[me.type] * m * (me.buff.atk ? 1.5 : 1)) + ' damage (key 1)', () => turnAct('attack'));
+    atk.className = 'rps' + (m > 1 ? ' strong' : m < 1 ? ' weak' : '');
+    const guard = fightBtn(d, '🛡 Guard', 'Take half damage this turn – a 💥 smash too – and get ' + Math.round(me.mpMax * TURN.mpGuard) + ' MP back (key 2)', () => turnAct('guard'));
+    guard.className = 'rps guard';
+    btns.append(atk, guard);
+    const items = invGet().filter((it) => HEAL_WORDS.test(it.n + ' ' + (it.d || '')));
+    if (items.length) { const it = items[0]; const b = fightBtn(d, '🧪 ' + it.n + (items.length > 1 ? ' (' + items.length + ')' : ''), 'Drink or use it: +' + potionHeal(me.max) + ' ❤️, used up', () => turnAct('item', null, it)); b.disabled = me.hp >= me.max; btns.appendChild(b); }
+    btns.appendChild(fightBtn(d, '🏃 Flee', 'Try to get away (' + Math.round(Math.min(1, TURN.flee + 0.03 * (me.dex || 0)) * 100) + '%): no reward and no cost; if it fails, they get a free turn', () => turnAct('flee')));
+    const sk = d.createElement('div');
+    sk.className = 'row spells';
+    f.turn.skills.forEach((s, i) => {
+      const sm = s.pow ? typeMult(s.type === 'w' ? me.type : s.type, tg.type) : 1;
+      const what = [s.pow ? (s.hits ? s.hits + ' × ' : '') + Math.round(s.pow * 100) + '% ' + TYPES[s.type === 'w' ? me.type : s.type][2] + (s.all ? ' on all' : '') : '', s.heal ? '+' + Math.round(s.heal * 100) + '% ❤️' : '',
+        s.buff ? BUFFS[s.buff.k][1] + ' for ' + s.buff.t + ' turns' : '', s.state ? STATES[s.state.k][1] + (s.state.p ? ' (' + Math.round(s.state.p * 100) + '%)' : '') + ' ' + s.state.t + ' turn' + (s.state.t > 1 ? 's' : '') : '',
+        s.crit ? (s.crit >= 1 ? 'always critical' : '+' + Math.round(s.crit * 100) + '% critical') : '', s.exec ? '×' + s.exec[1] + ' below ' + Math.round(s.exec[0] * 100) + '% HP' : '', s.cost ? 'costs ' + Math.round(s.cost * 100) + '% ❤️' : '', s.mpGain ? '+' + Math.round(s.mpGain * 100) + '% MP' : ''].filter(Boolean).join(', ');
+      const b = fightBtn(d, s.icon + ' ' + s.n + ' · ' + s.mp + ' MP', what + ' (key ' + (i + 3) + ')', () => turnAct('skill', s));
+      b.className = 'spell' + (sm > 1 ? ' strong' : sm < 1 ? ' weak' : '');
+      b.disabled = me.mp < s.mp || (s.heal && !s.pow && !s.buff && me.hp >= me.max);
+      sk.appendChild(b);
+    });
+    const nx = skillList(rpgGet()).find((s) => s.lvl > rpgGet().lvl);
+    if (nx) { const l = d.createElement('small'); l.className = 'next'; l.textContent = '🔒 ' + nx.icon + ' ' + nx.n + ' at Lv ' + nx.lvl; sk.appendChild(l); }
+    box.append(h, ...rows, ...foeRows, log, btns, sk);
+  }
   // 🎲 Dice, ❤️ lasting HP and 🩹 wounds (see RPG.dice)
-  const diceOn = () => !GM_getValue('fightTimed', false);
+  const diceOn = () => fightMode() !== 'timed'; // 🎯 attempts are dice rolls unless the timed game is chosen
   const WOUND_NAMES = { str: 'Bruised ribs', int: 'Dazed', cha: 'Shaken', dex: 'Twisted ankle' };
   const statOf = (k) => STATS.find((x) => x.k === k);
   const woundsOn = (v, k) => v.cond.filter((c) => c.k === k).length;
@@ -6667,10 +6897,11 @@
   function rpgAddExp(v, gain) { // the level and experience after gaining some, and the spells learned on the way
     let lvl = v.lvl, exp = v.exp + gain;
     const learned = [];
-    while (exp >= LEVEL.need(lvl)) { exp -= LEVEL.need(lvl); lvl++; for (const sp of SPELLS) if (sp.lvl === lvl) learned.push(sp.icon + ' ' + sp.n); }
+    while (lvl < LEVEL.max && exp >= LEVEL.need(lvl)) { exp -= LEVEL.need(lvl); lvl++; for (const sp of skillList(v)) if (sp.lvl === lvl) learned.push(sp.icon + ' ' + sp.n); }
+    if (lvl >= LEVEL.max) exp = 0;
     return { lvl, exp, learned };
   }
-  const levelLine = (v) => '⭐ Lv ' + v.lvl + ' (' + v.exp + '/' + LEVEL.need(v.lvl) + ' exp)';
+  const levelLine = (v) => '⭐ Lv ' + v.lvl + (v.lvl >= LEVEL.max ? ' (the highest)' : ' (' + v.exp + '/' + LEVEL.need(v.lvl) + ' exp)');
   function rpgBuy(kind, say) { // the next tier of the weapon or the armor
     const now = rpgGet();
     const key = kind === 'weapon' ? 'w' : 'a';
@@ -7228,7 +7459,8 @@
       }
       const foot = d.createElement('div');
       foot.className = 'row';
-      const bMode = fightBtn(d, diceOn() ? '⏱ Timed fights: off' : '⏱ Timed fights: on', diceOn() ? 'Fights and attempts are one 🎲 roll with the odds shown. Switch on for the timed Attack / Defend game' : 'Fights are the timed Attack / Defend game. Switch off for 🎲 dice rolls', () => { GM_setValue('fightTimed', diceOn()); paint(); });
+      const modes = Object.keys(FIGHT_MODES);
+      const bMode = fightBtn(d, 'Fights: ' + FIGHT_MODES[fightMode()], '⚔️ Turn-based: attack, skills, guard, items, turn by turn · 🎲 One dice roll with the odds shown · ⏱ Timed: the Attack / Defend game. Click for the next', () => { GM_setValue('fightMode', modes[(modes.indexOf(fightMode()) + 1) % modes.length]); paint(); });
       foot.append(bMode, fightBtn(d, 'Close', '', () => { box.remove(); gearBox = null; }));
       box.appendChild(foot);
     };
@@ -7499,8 +7731,8 @@
     }
     const pay = RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1];
     const gain = won ? Math.round(f.foes.reduce((a, e) => a + RPG.reward(e.s), 0) * pay) : 0;
-    const expGain = won ? Math.round(f.foes.reduce((a, e) => a + LEVEL.exp(e.s), 0) * pay) : 0;
-    const loss = won || f.dice ? 0 : Math.floor(v.money / 2); // 🎲 with dice a loss costs a setback instead
+    const expGain = won ? Math.round(f.foes.reduce((a, e) => a + LEVEL.exp(e.lv || foeLevel(v.lvl, e.s)), 0) * pay) : 0;
+    const loss = won || f.dice || f.turn ? 0 : Math.floor(v.money / 2); // 🎲 with dice a loss costs a setback instead
     const foes = { ...v.foes };
     let hit = null, bonus = 0; // 📜 quest enemies: the quest counts down, and its last one pays the bonus
     if (won) for (const e of f.foes) {
@@ -7539,7 +7771,8 @@
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
     closeFight();
     const msg = f.mode ? '🎯 ' + (f.won ? 'It worked' : 'It did not work') + '…' : '⚔️ ' + (f.won ? 'You beat ' + fightFoeNames(f) + ' (+' + f.gain + ' 💰)' : fightFoeNames(f) + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…';
-    const lost = f.dice && !f.won;
+    const lost = (f.dice || f.turn) && !f.won && !f.fled;
+    if (f.fled) f.gaveUp = true;
     if (lost) f.costs = setbackOptions(f);
     const plain = () => { // the short turn ("fight Bram and win"): the story's AI tells the rest
       const cost = payCost(f);
@@ -7574,6 +7807,7 @@
   }
   function drawFight() {
     const f = fight;
+    if (f.turn && !f.over) { drawTurn(); return; }
     const d = f.host.d;
     const box = f.el;
     box.textContent = '';
@@ -7635,22 +7869,23 @@
       }
     } else {
       const statLine = f.statGain ? ' ' + f.statOf.icon + ' +' + f.statGain + ' ' + f.statOf.n + ' exp.' + (f.statUp ? ' ⬆ ' + f.statOf.n + ' ' + f.statUp + '!' : '') : '';
-      const grow = f.mode ? '' : f.won ? ' ⭐ +' + f.expGain + ' exp.' + (f.lvlUp ? ' ⬆ Level ' + f.lvlUp + '! +' + LEVEL.hp + ' HP, +' + LEVEL.dmg + ' damage, +' + LEVEL.mana + ' mana' + (f.learned.length ? ', new spell: ' + f.learned.join(', ') : '') + '.' : '') : '';
+      const grow = f.mode ? '' : f.won ? ' ⭐ +' + f.expGain + ' exp.' + (f.lvlUp ? ' ⬆ Level ' + f.lvlUp + '! +' + LEVEL.hp + ' HP, +' + LEVEL.dmg + ' damage, +' + LEVEL.mana + ' MP' + (f.learned.length ? ', new skill: ' + f.learned.join(', ') : '') + '.' : '') : '';
       const group = f.won && many ? ' (' + f.foes.length + ' at once: ×' + RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1] + ')' : '';
       log.textContent = (f.log ? f.log + '.  ' : '') + (f.mode ? (f.won ? '✅ It works!' : f.gaveUp ? '🏳 You give it up.' : '❌ It does not work. Train ' + f.statOf.n + ', or hold your ground more often.') : f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
           : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.q.gang ? '' : f.q.n + ' will be stronger next time (💪 ' + (f.foes[0].s + 1) + ').')
         : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Block more shots, train, buy gear, or use a skill or spell that is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow + statLine + (f.blocked + f.taken ? '  🛡 Blocked ' + f.blocked + ' of ' + (f.blocked + f.taken) + ' shots' + (f.fierce ? ' (' + f.fierce + ' 💥 could not be blocked)' : '') + '.' : '');
-      if (f.dice) {
+      if (f.dice || f.turn) {
         const hpTxt = f.mode ? '' : ' −' + (f.hpLoss || 0) + ' ❤️ (now ' + rpgGet().hp + '/' + heroHp(rpgGet()) + ').';
         log.textContent = f.log + (/!$/.test(f.log) ? '  ' : '.  ') + (f.mode ? (f.won ? '✅ It works!' : '❌ It does not work.') : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '.' + (f.hit ? ' ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.') : '') : '💀 You lose.') +
           hpTxt + grow + statLine + (f.won ? '' : ' It costs you something more – 📖 the story tells what: gold, a thing you carry, or a wound.');
+        if (f.fled) log.textContent = f.log + '.  🏃 You got away – no reward, no cost.' + hpTxt;
       }
       const go = fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
-      btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story' + (f.dice && !f.won ? ' (a loss then costs a wound)' : ''), () => { const host = f.host; const m = payCost(f); closeFight(); if (m) host.say(m.trim()); host.closed(); }));
+      btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story' + ((f.dice || f.turn) && !f.won && !f.fled ? ' (a loss then costs a wound)' : ''), () => { const host = f.host; const m = payCost(f); closeFight(); if (m) host.say(m.trim()); host.closed(); }));
     }
     const rows = f.side.map((a) => row(a.me ? 'You' : '🛡 ' + a.n, a.type, a.hp, a.max, a.me ? '' : 'ally'));
-    if (!f.mode && !f.dice) { // 🔷 your mana, under your HP
+    if (!f.mode && !f.dice && !f.turn) { // 🔷 your mana, under your HP
       const me = f.side[0];
       const r = d.createElement('div'); r.className = 'hp mana';
       const a = d.createElement('span'); a.textContent = 'Mana';
@@ -7667,7 +7902,7 @@
       return r;
     });
     f.ui.log = log;
-    if (f.dice) box.append(h, ...(f.mode ? [] : rows), ...foeRows, log, btns);
+    if (f.dice || f.turn) box.append(h, ...(f.mode ? [] : rows), ...foeRows, log, btns);
     else box.append(h, fightArena(f), ...rows, ...foeRows, log, btns);
     if (spells.children.length) box.appendChild(spells);
     f.flash = { hero: false, foe: null };
@@ -7686,13 +7921,15 @@
     const sv = mode ? v[STATS[mode.stat].k] : 0; // 🎯 an attempt is fought with its stat alone: no gear, no spells
     const me = mode ? { n: 'You', me: true, hp: RPG.hp(sv) + LEVEL.hp * (v.lvl - 1), max: RPG.hp(sv) + LEVEL.hp * (v.lvl - 1), dmg: RPG.dmg(sv) + LEVEL.dmg * (v.lvl - 1), dmgBy: [], type: 3 + mode.stat, mp: 0, mpMax: 0 }
       : { n: 'You', me: true, hp: heroHp(v), max: heroHp(v), dmg: heroDmg(v), dmgBy: [0, 1, 2].map((t) => heroDmg(v, t)), type: v.type, mp: heroMana(v), mpMax: heroMana(v) };
-    const foes = all.map((p, j) => { const s = mode ? mode.d : foeStr(p), hp = Math.round(RPG.foeHp(s) * g); return { q: p, n: p.n, hp, max: hp, dmg: RPG.foeDmg(s) * g, type: mode ? 3 + mode.stat : foeType(p), s, next: 1300 + j * Math.round(RPG.fire / all.length) }; });
+    const timed = fightMode() === 'timed'; // ⏱ the timed game keeps its own numbers
+    const foes = all.map((p, j) => { const s = mode ? mode.d : foeStr(p), lv = mode ? 1 : foeLevel(v.lvl, s), sc = mode || timed ? 1 : foeScale(lv), hp = Math.round(RPG.foeHp(s) * g * sc); return { q: p, n: p.n, hp, max: hp, dmg: RPG.foeDmg(s) * g * sc, type: mode ? 3 + mode.stat : foeType(p), s, lv, next: 1300 + j * Math.round(RPG.fire / all.length) }; });
     const lane = host.d.createElement('div');
     lane.className = 'lane';
     lane.appendChild(Object.assign(host.d.createElement('i'), { className: 'mark' }));
     fight = { q, host, mode: mode || null, spells: mode ? [] : spellsOf(v), side: [me, ...partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase()))], foes, target: 0, rounds: 0, log: '', over: false, el: box,
       lane, shots: [], clock: 0, prev: 0, atkReady: 0, defReady: 0, shieldUntil: 0, blocked: 0, taken: 0, fierce: 0, flash: { hero: false, foe: null }, ui: null };
     host.parent.appendChild(box);
+    if (!mode && fightMode() === 'turns') { turnStart(fight, v); drawFight(); return; }
     if (diceOn()) { // 🎲 one roll instead of the timed fight
       const f = fight;
       f.spells = [];
@@ -7760,7 +7997,7 @@
     return out;
   }
   function payCost(f, pick, name) { // once per lost roll
-    if (!f.dice || f.won || f.paid) return '';
+    if (!(f.dice || f.turn) || f.won || f.paid || f.fled) return '';
     f.paid = true;
     const opts = f.costs || setbackOptions(f);
     const o = opts[(pick | 0) - 1] || opts.find((x) => x.wound);
@@ -7780,6 +8017,7 @@
   }
   function fightKey(e) { // 1 attacks, 2 or Space defends, Q W E R cast, T aims, Enter continues; true when the key was the fight's
     if (!fight) return false;
+    if (!fight.over && fight.turn) { const i = '1234567'.indexOf(e.key); if (i === 0) { turnAct('attack'); return true; } if (i === 1) { turnAct('guard'); return true; } if (i >= 2 && fight.turn.skills[i - 2]) { turnAct('skill', fight.turn.skills[i - 2]); return true; } return false; }
     if (!fight.over && fight.dice) { if (e.key === '1' || e.key === 'Enter') { diceRoll(); return true; } return false; }
     if (!fight.over && e.key === '1') { fightAttack(); return true; }
     if (!fight.over && (e.key === '2' || e.key === ' ')) { fightDefend(); return true; }
