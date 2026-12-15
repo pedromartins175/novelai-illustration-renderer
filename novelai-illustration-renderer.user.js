@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.93.0
+// @version      4.94.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -8369,6 +8369,52 @@
     mapBtn.classList.toggle('on', !!mapUi);
   }
   setInterval(updateMapButton, 2000);
+  // 📖 New chapter (Story Illustrator 3.50+): the script asks, through its panel, for the game to be saved into the story
+  // before it packs the chapter up ("chs"); in the new chapter ("chap") the saved game is taken over by itself – as a copy
+  // with maps of its own, so playing on in the new chapter never changes the old one.
+  const chapter = { saving: '', loading: '' };
+  function chapterSay(msg) { tellViewer(msg); if (mapUi && mapUi.say) mapUi.say(msg); }
+  function chapterCopy(b) {
+    const fresh = {};
+    (b.maps || []).forEach((r, i) => { if (r && r.id) fresh[r.id] = 'm' + Date.now().toString(36) + 'c' + i; });
+    const maps = (b.maps || []).filter((r) => r && r.id).map((r) => {
+      const c = JSON.parse(JSON.stringify(r));
+      c.id = fresh[r.id];
+      c.parent = r.parent && fresh[r.parent] ? fresh[r.parent] : '';
+      for (const t of c.tiles || []) { if (t.sub && fresh[t.sub]) t.sub = fresh[t.sub]; else delete t.sub; }
+      return c;
+    });
+    const own = {};
+    for (const id of Object.keys(b.own || {})) if (fresh[id]) own[fresh[id]] = b.own[id];
+    return { ...b, maps, own, cur: fresh[b.cur] || (maps.find((r) => !r.parent) || {}).id || '', at: Date.now() };
+  }
+  function chapterWatch() {
+    const cd = readCastData();
+    if (!cd) return;
+    // ① the old chapter: save now
+    if (cd.chs && cd.chs !== chapter.saving && GM_getValue('chSaved', '') !== cd.chs) {
+      chapter.saving = cd.chs;
+      const n = cd.chs;
+      gameSaveNow(chapterSay, (err) => { GM_setValue('chSaved', n); sendCastRequest({ chaptersaved: { n, err: err || '' } }); });
+    }
+    // ② the new chapter: take the game over, once, while this story has no maps of its own
+    const k = storyKey() || '';
+    if (cd.chap && k && storyKeySolid && chapter.loading !== k && !GM_getValue('chapLoaded:' + k, false)) {
+      if (mapMine(mapStore()).length) { GM_setValue('chapLoaded:' + k, true); return; }
+      chapter.loading = k;
+      gameRead((b, err) => {
+        if (err) { chapter.loading = ''; return; } // the script is not reachable yet: try again later
+        if ((storyKey() || '') !== k) { chapter.loading = ''; return; }
+        GM_setValue('chapLoaded:' + k, true);
+        if (!b) return;
+        gameApply(chapterCopy(b));
+        const roots = (b.maps || []).filter((r) => !r.parent).length;
+        chapterSay('📖 Chapter ' + (cd.chap.n || '') + ': ' + roots + ' map(s), level ' + ((b.rpg && b.rpg.lvl) || 1) + ', 💰 ' + ((b.rpg && b.rpg.money) || 0) + ', ' +
+          (b.inv || []).length + ' thing(s) in the bag and the open quests carried over from the last chapter.');
+      });
+    }
+  }
+  setInterval(() => { try { chapterWatch(); } catch (e) { /* next time */ } }, 3000);
   window.addEventListener('beforeunload', () => { if (mapUi && mapUi.win) { try { mapUi.win.close(); } catch (e) { /* ignore */ } } });
   // ✍️ A turn told by the AI: with script 3.34+ the script reads the end of the story and writes what you do ("go to the
   // Casino") as one or two sentences of story that grow out of what was just happening, then continues. If the script is

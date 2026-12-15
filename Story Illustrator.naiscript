@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797368138325
-version: 3.49.0
+updatedAt: 1797369673731
+version: 3.50.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -971,6 +971,8 @@ async function castLine(): Promise<string> {
     sv: SCRIPT_VERSION,
     md: String((await api.v1.storyStorage.getOrDefault('il-mood', '')) || ''), // 🌗 the mood set in the Author's Note
     sid: await storyTag(), // 📖 which story this is – the renderer keeps maps, scenes and pictures per story by it
+    chs: String((await api.v1.storyStorage.getOrDefault('il-chSave', '')) || ''), // 📖 "save the game now" – a new chapter is being made
+    chap: (await api.v1.storyStorage.getOrDefault('il-chapterOf', null)) || undefined, // 📖 this story is a new chapter: take over the saved game
   });
 }
 
@@ -1066,6 +1068,10 @@ async function applyCastEdit() {
     }
     if (req.gameload) {
       await gameLoad(req.gameload);
+      return;
+    }
+    if (req.chaptersaved) { // 📖 the map saved the game for the new chapter
+      await api.v1.storyStorage.set('il-chSaved', { n: String(req.chaptersaved.n || ''), err: String(req.chaptersaved.err || '').slice(0, 80) });
       return;
     }
     if (req.items) {
@@ -2281,7 +2287,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.49.0';
+const SCRIPT_VERSION = '3.50.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -5193,6 +5199,191 @@ function summaryParts(): any[] {
   ];
 }
 
+
+// ---------------------------------------------------------------
+// 📖 New chapter – the story goes on in a fresh, empty story that keeps everything
+// ---------------------------------------------------------------
+// A script cannot make a new story by itself, so it happens in two steps:
+// ① In the story that ends: 📖 New chapter brings the 📜 summary up to the end, asks the map (renderer) to save its maps,
+//   stats, bag and quests into the story, and packs up Memory (with the summary), the Author's Note, the Lorebook and this
+//   story's own Illustrator data (characters' looks, outfits, wardrobe, places, names, mood, the saved game…).
+// ② In the new story (made with NovelAI's Duplicate, or a New Story): the same button sets it up as "<title> - Chapter N":
+//   empty text, everything above copied in, and the map takes over the saved game by itself.
+// The old story is never changed, except its summary and saved game being brought up to date.
+const CH_PACKET = 'il-chapterPacket'; // account storage: it must travel to the other story
+const CH_SKIP = /^(il-storyTag|il-sum|il-chSave|il-chSaved|il-chapterOf|il-chapter)$|Mark$/i; // kept per story, not copied
+let chRunning = false;
+let chConfirmUntil = 0;
+
+async function chStatus(text: string) {
+  const time = new Date().toTimeString().slice(0, 5);
+  try { await api.v1.ui.updateParts([{ id: 'il-ch-status', text: text + '  (' + time + ')' } as any]); } catch (_) { /* sidebar closed */ }
+  await status(text);
+}
+const chBase = (title: string) => String(title || '').replace(/\s*[-–—:]\s*Chapter\s+\d+\s*$/i, '').trim() || 'Story';
+const chHead = (full: string) => normalizeWithMap(full).out.slice(0, 300);
+async function chStoryId(): Promise<string> { try { return String((await (api.v1 as any).story.id()) || ''); } catch (_) { return ''; } }
+async function chTitle(): Promise<string> { try { return String((await (api.v1 as any).story.title.get()) || ''); } catch (_) { return ''; } }
+async function chPacket(): Promise<any> { try { const p = await api.v1.storage.get(CH_PACKET); return p && typeof p === 'object' && p.n ? p : null; } catch (_) { return null; } }
+async function pushCastData() { try { await api.v1.ui.updateParts([{ id: 'il-cast-data', text: await castLine() } as any]); } catch (_) { /* panel closed */ } }
+
+// Can this story take the waiting chapter? Not the story it came from, and no text of its own: empty, or a copy of that story.
+async function chCanReceive(p: any): Promise<{ ok: boolean; why: string; clear: boolean }> {
+  if (!p) return { ok: false, why: '', clear: false };
+  const id = await chStoryId();
+  if (id && id === p.from) return { ok: false, why: 'this is the story the chapter was made from', clear: false };
+  const of: any = await api.v1.storyStorage.get('il-chapterOf');
+  if (of && (!of.id || of.id === id)) return { ok: false, why: 'this story is already a chapter', clear: false }; // (a Duplicate of a chapter carries its mark: that one is not this story)
+  const full = (await storyLines()).join('\n').trim();
+  if (!full) return { ok: true, why: '', clear: false };
+  // the text of a copy is removed only when the stories can be told apart for sure – never the original's
+  if (id && p.from && p.head && chHead(full).slice(0, 200) === String(p.head).slice(0, 200)) return { ok: true, why: '', clear: true };
+  return { ok: false, why: 'this story already has its own text', clear: false };
+}
+
+// What the 📖 button says here.
+async function showChapter() {
+  let text = '📖 New chapter', line = '📖 Ends this chapter: the next one starts empty, with the summary, Memory, Lorebook, looks, maps, stats and bag carried over.';
+  try {
+    const p = await chPacket();
+    const n = Math.max(1, Number(await api.v1.storyStorage.get('il-chapter')) || 1);
+    const can = await chCanReceive(p);
+    if (can.ok) {
+      text = '📖 Make this story Chapter ' + p.n + ' of "' + p.base + '"';
+      line = '📖 Chapter ' + p.n + ' of "' + p.base + '" is waiting. Press the button to set it up here' + (can.clear ? ' – this copy\'s text is removed (the original story stays as it is).' : '.');
+    } else if (p && p.from === (await chStoryId())) {
+      line = '📖 Chapter ' + p.n + ' is ready. Now: ① in NovelAI\'s story list, Duplicate this story (or start a New Story) ② open it ③ press 📖 there.';
+    } else if (n > 1) line = '📖 This is Chapter ' + n + '. 📖 New chapter ends it and gets Chapter ' + (n + 1) + ' ready.';
+  } catch (_) { /* keep the plain button */ }
+  try { await api.v1.ui.updateParts([{ id: 'il-ch-btn', text } as any, { id: 'il-ch-status', text: line } as any]); } catch (_) { /* sidebar closed */ }
+}
+
+async function chapterButton() {
+  if (chRunning) { await chStatus('📖 Already working – see the line above.'); return; }
+  chRunning = true;
+  try {
+    const p = await chPacket();
+    const can = await chCanReceive(p);
+    if (can.ok) await chapterReceive(p, can.clear);
+    else if (p && p.from !== (await chStoryId()) && Date.now() > chConfirmUntil) {
+      // a chapter of another story is still waiting: don't replace it by accident
+      chConfirmUntil = Date.now() + 8000;
+      await chStatus('📖 Chapter ' + p.n + ' of "' + p.base + '" is still waiting for its new story' + (can.why ? ' (' + can.why + ')' : '') +
+        '. Press 📖 again within 8 seconds to end THIS story\'s chapter instead.');
+    } else { chConfirmUntil = 0; await chapterPrepare(); }
+  } catch (e: any) {
+    logError('the new chapter', e);
+    await chStatus('❌ New chapter: ' + (e && e.message ? e.message : String(e)));
+  } finally {
+    chRunning = false;
+  }
+}
+
+// ① The story that ends.
+async function chapterPrepare() {
+  const full = (await storyLines()).join('\n').trim();
+  if (!full) { await chStatus('📖 This story is empty – write a chapter first.'); return; }
+  const title = await chTitle();
+  const n = Math.max(1, Number(await api.v1.storyStorage.get('il-chapter')) || 1) + 1;
+  // the summary, up to the last line (it waits for AI tokens when it must)
+  await chStatus('📖 Step 1 of 3: bringing the 📜 summary up to the end of the story…');
+  await updateSummary('manual');
+  const pts = await sumPoints();
+  const sum = pts.length ? String(pts[pts.length - 1].text || '') : '';
+  // the map saves its maps, stats, bag and quests into this story
+  await chStatus('📖 Step 2 of 3: asking the map to save the maps, stats, bag and quests into the story…');
+  const nonce = 'c' + Date.now().toString(36);
+  await api.v1.storyStorage.set('il-chSave', nonce);
+  await pushCastData();
+  let saved = '';
+  for (let k = 0; k < 45; k++) {
+    await waitMs(1000);
+    const v: any = await api.v1.storyStorage.get('il-chSaved');
+    if (v && v.n === nonce) { saved = v.err ? 'err:' + v.err : 'ok'; break; }
+    if (k % 10 === 9) await pushCastData();
+  }
+  await api.v1.storyStorage.set('il-chSave', '');
+  await pushCastData();
+  // everything else
+  await chStatus('📖 Step 3 of 3: packing Memory, Author\'s Note, Lorebook and the Illustrator data…');
+  let memory = '', an = '';
+  try { memory = String((await (api.v1 as any).memory.get()) || ''); } catch (_) { memory = ''; }
+  try { an = String((await (api.v1 as any).an.get()) || ''); } catch (_) { an = ''; }
+  if (sum && (await setting('il-sumMemory')) !== false) {
+    const block = '[ Story so far: ' + sum + ' ]';
+    memory = SUM_BLOCK_RE.test(memory) ? memory.replace(SUM_BLOCK_RE, () => block) : (memory.trim() ? memory.replace(/\s+$/, '') + '\n\n' : '') + block;
+  }
+  let cats: any[] = [], entries: any[] = [];
+  try { cats = (await api.v1.lorebook.categories()) || []; } catch (_) { cats = []; }
+  try { entries = (await api.v1.lorebook.entries()) || []; } catch (_) { entries = []; }
+  const store: Record<string, any> = {};
+  try {
+    for (const k of (await (api.v1.storyStorage as any).list()) || []) {
+      if (CH_SKIP.test(String(k))) continue;
+      const v = await api.v1.storyStorage.get(k);
+      if (v !== undefined) store[k] = v;
+    }
+  } catch (e) { logError('reading this story\'s Illustrator data', e); }
+  const packet = { n, base: chBase(title), title, from: await chStoryId(), at: Date.now(), head: chHead(full), memory, an, sum,
+    lore: { cats: JSON.parse(JSON.stringify(cats)), entries: JSON.parse(JSON.stringify(entries)) }, store, game: !!store[GAME_KEY] };
+  await api.v1.storage.set(CH_PACKET, packet);
+  await showChapter();
+  await chStatus('✅ Chapter ' + n + ' is ready (' + entries.length + ' Lorebook entries, ' + Object.keys(store).length + ' Illustrator items' +
+    (saved === 'ok' ? ', maps and stats saved' : saved ? ', but the map could not save: ' + saved.slice(4) : store[GAME_KEY] ? ', the map did not answer – its last saved game goes along' : ', no map saved – keep the map open next time') +
+    '). Now: ① in NovelAI\'s story list, Duplicate this story (or start a New Story) ② open it ③ press 📖 in this panel there.');
+}
+
+// ② The new story.
+async function chapterReceive(p: any, clear: boolean) {
+  for (const [perm, why] of [['storyEdit', 'Story Illustrator sets the title, Memory and Author\'s Note of the new chapter.'],
+    ['documentEdit', 'Story Illustrator empties this copy of the story for the new chapter.'], ['lorebookEdit', 'Story Illustrator copies the Lorebook into the new chapter.']] as [string, string][]) {
+    if (perm === 'documentEdit' && !clear) continue;
+    if (!(await api.v1.permissions.request(perm as any, why))) { await chStatus('📖 Permission was not granted (' + perm + ') – nothing was changed.'); return; }
+  }
+  const title = p.base + ' - Chapter ' + p.n;
+  await chStatus('📖 Setting up "' + title + '"…');
+  if (clear) {
+    const all: any[] = await api.v1.document.scan();
+    const ids = all.map((s: any) => s.sectionId).filter(Boolean);
+    if (ids.length) await api.v1.document.removeParagraphs(ids);
+  }
+  try { await (api.v1 as any).story.title.set(title); } catch (e) { logError('setting the chapter title', e); }
+  await (api.v1 as any).memory.set(String(p.memory || ''));
+  await (api.v1 as any).an.set(String(p.an || ''));
+  // the Lorebook: copied unless this story has one already (a Duplicate keeps it)
+  let lore = 0;
+  const have: any[] = (await api.v1.lorebook.entries()) || [];
+  if (!have.length && p.lore) {
+    const catId: Record<string, string> = {};
+    const haveCats: any[] = (await api.v1.lorebook.categories()) || [];
+    for (const c of p.lore.cats || []) {
+      const same = haveCats.find((x: any) => String(x.name || '').toLowerCase() === String(c.name || '').toLowerCase());
+      if (same) { catId[c.id] = same.id; continue; }
+      const copy = { ...c }; delete copy.id;
+      try { const made: any = await api.v1.lorebook.createCategory(copy); catId[c.id] = made && (made.id || made); } catch (e) { logError('copying a lorebook category', e); }
+    }
+    for (const e of p.lore.entries || []) {
+      const copy = { ...e }; delete copy.id;
+      if (copy.category) { if (catId[copy.category]) copy.category = catId[copy.category]; else delete copy.category; }
+      try { await api.v1.lorebook.createEntry(copy); lore++; } catch (err) { logError('copying a lorebook entry', err); }
+    }
+  }
+  // this story's own Illustrator data, then what makes it a chapter of its own
+  for (const k of Object.keys(p.store || {})) await api.v1.storyStorage.set(k, p.store[k]);
+  try { await api.v1.storyStorage.remove('il-storyTag'); } catch (_) { await api.v1.storyStorage.set('il-storyTag', ''); } // a new tag: the map keeps this chapter apart
+  await api.v1.storyStorage.set('il-chapter', p.n);
+  await api.v1.storyStorage.set('il-chapterOf', { n: p.n, base: p.base, at: Date.now(), game: !!p.game, id: await chStoryId() });
+  await api.v1.storyStorage.set('il-sum', p.sum ? [{ tail: '', text: String(p.sum), at: Date.now() }] : []);
+  await api.v1.storage.set(CH_PACKET, null); // used
+  loreChars = await listLoreCharacters();
+  await pushCastData();
+  await refreshCast();
+  await showSummary();
+  await showChapter();
+  await chStatus('✅ This is now "' + title + '": empty, with the summary in Memory' + (lore ? ', ' + lore + ' Lorebook entries copied' : have.length ? ', its Lorebook kept' : '') +
+    ', the characters\' looks and outfits' + (p.game ? ', and the map takes over the maps, stats, bag and quests when it opens' : '') + '. Write the first lines – or press ▶ Continue story.');
+}
+
 // ---------------------------------------------------------------
 // UI  (registered FIRST, so the button appears even if something later fails)
 // ---------------------------------------------------------------
@@ -5352,6 +5543,8 @@ function buildPanelContent(): any[] {
   { type: 'text', id: 'il-status', text: 'Ready.', noTemplate: true },
   { type: 'text', id: 'il-tokens', text: '🪙 AI tokens: …', noTemplate: true },
   { type: 'button', text: '▶ Continue story', callback: () => { continueStory(); } },
+  { type: 'button', id: 'il-ch-btn', text: '📖 New chapter', callback: () => { chapterButton(); } },
+  { type: 'text', id: 'il-ch-status', text: '📖 …', noTemplate: true },
   ...area('Last prompt (editable)', 'il-lastPrompt'),
 
   ...castParts(),
@@ -5440,6 +5633,7 @@ async function rebuildPanel() {
   await refreshAllDropdowns();
   await refreshCast();
   await showSummary();
+  await showChapter();
   await status('Loaded ' + loreChars.length + ' lorebook characters.');
 }
 
@@ -5460,6 +5654,7 @@ async function rebuildPanel() {
     await refreshAllDropdowns();
     await refreshCast();
     await showSummary();
+    await showChapter();
   } catch (e) {
     logError('sidebar panel', e);
   }
