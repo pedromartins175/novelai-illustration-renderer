@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.84.1
+// @version      4.85.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -457,7 +457,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.84.1';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.85.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -7980,6 +7980,7 @@
         resolve(ans ? !!ans.has : null);
       }, 250);
     });
+    const LORE_WAIT = { first: 4000, every: 3000, tries: 20 }; // ms – about a minute at most before going anyway
     // The box that asks for a few words about a place that has no Lorebook entry yet.
     let askInp = null; // the text box of a Lorebook question, while one is on screen
     const asking = () => !!askInp && askInp.isConnected && editor.style.display !== 'none';
@@ -7989,26 +7990,26 @@
       editor.style.display = 'flex';
       const text = d.createElement('label');
       text.style.cssText = 'flex:1 1 100%;text-align:center;opacity:1;font-size:13px';
-      text.textContent = '📚 "' + t.n + '" has no Lorebook entry yet. Describe it in a few words – the Lorebook Builder writes the entry from your idea:';
+      text.textContent = '📚 "' + t.n + '" has no Lorebook entry yet. Describe it in a few words – the Lorebook Builder writes the entry from your idea, and you go there as soon as it is written:';
       const inp = d.createElement('input');
       inp.type = 'text';
       inp.placeholder = 'e.g. small wooden cottage at the edge of town, always smells of fish';
       inp.value = t.d || '';
       inp.style.flex = '3 1 260px';
       askInp = inp;
-      const finish = (msg) => { askInp = null; editor.style.display = 'none'; editor.textContent = ''; if (msg) say(msg); if (done) done(); };
+      const finish = (msg, made) => { askInp = null; editor.style.display = 'none'; editor.textContent = ''; if (msg) say(msg); if (done) done(!!made); };
       const create = () => {
         const desc = inp.value.trim();
         if (!desc) { inp.focus(); say('Type a few words first – or press Skip.'); return; }
         if (!sendCastRequest({ lore: { type: 'location', name: t.n, desc, update: true } })) { say('📚 Not sent to the Lorebook: ' + CAST_MISSING); return; }
         noteTile(mapId, t.id, { d: desc, lore: 1 });
-        finish('📚 Sent – the Lorebook Builder is writing the entry for "' + t.n + '".');
+        finish('📚 Sent – the Lorebook Builder is writing the entry for "' + t.n + '".', true);
         if (mapUi) draw();
       };
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(''); } });
       const bGo = mk('📚 Create entry', 'The Lorebook Builder writes the entry from these words', create);
       bGo.classList.add('on');
-      const bSkip = mk('Skip', 'Not now – it asks again the next time you go there', () => finish(''));
+      const bSkip = mk('Skip', 'Go without an entry – it asks again the next time you go there', () => finish(''));
       const bNever = mk('Not for this place', 'Never ask again for this place', () => { noteTile(mapId, t.id, { lore: 'no' }); finish('"' + t.n + '" will not be asked about again.'); });
       editor.append(text, inp, bGo, bSkip, bNever);
       setTimeout(() => inp.focus(), 50);
@@ -8201,18 +8202,34 @@
     const visit = (t) => {
       movePlayerTo(t);
     const meta0 = mapMeta();
-    const go = (ask) => {
+    const travel = () => {
       const problem = travelTo(t);
       if (problem) { say(problem); return; }
       expectReaction();
       tellPlace((meta0.level === 'inside' && meta0.name ? meta0.name + ' – ' : '') + t.n, t.d);
-      if (ask) { // a place without a Lorebook entry: ask for a few words (the map stays until answered)
-        say('🚶 Going to ' + t.n + '…');
-        draw();
-        askLore(meta0.id, t, () => { if (mapUi && mapUi.el === el && (flips || (!mapUi.win && !storyOn))) afterAct('🚶 Going to ' + t.n + '…'); });
-        return;
-      }
       afterAct('🚶 Going to ' + t.n + '…'); // its own window – or the map with the story beside it – stays open
+    };
+    const go = (ask) => {
+      if (!ask) { travel(); return; }
+      // 📚 a place without a Lorebook entry: ask for a few words first, and go there only once the entry is written,
+      // so the story already knows the place when Selka arrives (Skip goes at once, without an entry)
+      draw();
+      askLore(meta0.id, t, (made) => {
+        if (!mapUi || mapUi.el !== el) return;
+        if (!made) { travel(); return; }
+        say('📚 Writing the Lorebook entry for "' + t.n + '" – you go there as soon as it is ready…');
+        let n = 0;
+        const wait = () => {
+          if (!mapUi || mapUi.el !== el) return;
+          loreKnown(t.n).then((has) => {
+            n++;
+            if (has === true || has === null) { travel(); return; } // written (or an older script that cannot tell)
+            if (n >= LORE_WAIT.tries) { say('📚 The entry for "' + t.n + '" is taking long – going there now.'); travel(); return; }
+            (el.ownerDocument.defaultView || window).setTimeout(wait, LORE_WAIT.every);
+          });
+        };
+        (el.ownerDocument.defaultView || window).setTimeout(wait, LORE_WAIT.first);
+      });
     };
     // rooms never get a Lorebook entry; places already sent or switched off are not asked about
     if (meta0.level === 'inside' || t.lore || busyAsking) { go(false); return; }
