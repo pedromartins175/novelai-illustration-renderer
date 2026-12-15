@@ -42,6 +42,8 @@
   .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px }
   .skills button { font-size:12px } .skills button.strong { border-color:#40c057 } .skills button.weak { border-color:#fa5252 }
   .chat { max-height:40dvh; overflow-y:auto; margin:6px 0 } .chat p { margin:0 0 8px } .chat .me { color:#91a7ff } .chat .them { color:#b2f2bb }
+  .gal { display:grid; grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:6px } .gal img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; cursor:pointer }
+  #card img.big { width:100%; border-radius:10px } .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 10px } select { font:15px system-ui; color:var(--text); background:#0b0e1a; border:1px solid var(--line); border-radius:10px; padding:9px; width:100% }
   #scrim { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:19 }
   @media (min-width:900px) { #game { display:grid; grid-template-columns:1.25fr 1fr; grid-template-rows:auto 1fr auto; height:100dvh }
     #top { grid-column:1 / 3 } #mapwrap { grid-column:1; grid-row:2; align-self:start } #side { grid-column:2; grid-row:2 / 4; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line) } #bar { grid-column:1; grid-row:3 } }
@@ -78,7 +80,7 @@
   <div id="mapwrap"><canvas id="map" width="1000" height="700"></canvas><div id="busy" class="hide">✍️ The AI is writing…</div></div>
   <div id="side"><img id="pic" class="hide" alt=""><div id="log"></div></div>
   <div id="bar">
-    <button id="bEnter">🚪 Enter</button><button id="bLook">👀 Look around</button><button id="bTalk">💬 Talk</button><button id="bFight">⚔️ Fight</button><button id="bRest">🛏 Rest</button><button id="bWait">⏳ Wait 1 h</button><button id="bPic">🎨 Picture</button>
+    <button id="bEnter">🚪 Enter</button><button id="bLook">👀 Look around</button><button id="bTalk">💬 Talk</button><button id="bFight">⚔️ Fight</button><button id="bRest">🛏 Rest</button><button id="bWait">⏳ Wait 1 h</button><button id="bPic">🎨 Picture</button><button id="bGal">🖼</button><button id="bPicSet" title="Picture settings">🎨⚙️</button>
     <div class="do"><input id="doIn" placeholder="✍️ What do you do? e.g. look for tracks near the river" maxlength="200"><button class="main" id="bDo">Do</button></div>
   </div>
 </div>
@@ -93,7 +95,7 @@
 // pictures: the image API), reached with your Persistent API Token.
 // ════════════════════════════════════════════════════════════════════════════════
 const $ = (id) => document.getElementById(id);
-const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model', LW_VERSION = '0.4';
+const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model', LW_VERSION = '0.5';
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -258,6 +260,7 @@ function demoAi(kind, messages) {
   if (kind === 'event') return JSON.stringify(pick([{ text: 'A ship with black sails slips into the harbor without lights.', place: 'Harbor Market' }, { text: 'The chapel bell rings once, though no one is near it.', place: 'Old Chapel' }, { text: 'Brann shouts at two strangers outside his forge.', place: 'Brann\'s Forge' }]));
   if (kind === 'talk' && window.__emptyTalk) return '';
   if (kind === 'talk') return pick(['"Not many visitors this time of day," they say, glancing at the door.', '"You didn\'t hear it from me, but the forest has been louder at night."', '"Buy something or move along – I\'m busy."']);
+  if (kind === 'picplan') return JSON.stringify({ camera: 'upper body, from side', setting: 'harbor, wooden docks, fog, lanterns, evening', chars: [{ name: (S && S.hero.name) || 'Selka', action: 'looking over shoulder, wary', pos: 'center', look: '1girl, cat girl, blue hair, yellow eyes', outfit: 'dark cloak, leather armor' }] });
   if (kind === 'tags') return 'harbor, fishing village, fog, wooden docks, lanterns, night, 1girl, cat girl, blue hair, cloak, from behind, wide shot';
   if (/fight/.test(kind)) return 'Steel flashed in the mist, and when it was over the only sound left was the sea.';
   const m = u.match(/What the player does: (.+)/);
@@ -381,7 +384,7 @@ async function narrate(what, kind, opts) {
   try {
     const t = await ai(kind || 'narrate', [{ role: 'system', content: NARRATOR() }, { role: 'user', content: ctx() + '\n\nWhat the player does: ' + what + '\n\nWrite what happens next.' }], opts);
     const clean = t.replace(/^["\s]+|["\s]+$/g, '').trim();
-    if (clean) logLine(clean, 'story');
+    if (clean) { logLine(clean, 'story'); const a = img().auto; if (a === 'story' || (a === 'places' && /^(go into|explore) /.test(what)) || (a === 'fights' && kind === 'fight')) picture(); }
     return clean;
   } catch (e) { logLine('⚠️ ' + e.message, 'err'); return ''; }
 }
@@ -493,6 +496,8 @@ $('bRest').onclick = () => {
 $('bTalk').onclick = () => { const q = nearPerson(); if (q) openTalk(q); };
 $('bFight').onclick = () => { const b = nearBeast(); if (b) startFight(b); };
 $('bPic').onclick = () => picture();
+$('bGal').onclick = () => openGallery();
+$('bPicSet').onclick = () => openPicSettings();
 $('bHero').onclick = () => openHero();
 $('bSave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = (S.world.name || 'world').replace(/[^\w -]/g, '') + ' save.json'; a.click(); };
 $('bMenu').onclick = () => openMenu();
@@ -504,7 +509,7 @@ function openTalk(q) {
   const paint = () => {
     box.innerHTML = '<h2>💬 ' + esc(q.name) + ' <small style="color:var(--dim);font-weight:400">· ' + esc(q.job) + '</small></h2><div class="chat">' + q.mem.slice(-10).map((m) => '<p class="' + (m.me ? 'me' : 'them') + '">' + esc((m.me ? S.hero.name + ': ' : q.name + ': ') + m.t) + '</p>').join('') +
       (waiting ? '<p class="sys">… ' + esc(q.name) + ' is answering' + (aiBusy > 1 ? ' (after the AI finishes what it is writing)' : '') + '</p>' : '') + (talkErr ? '<p class="err" style="color:#ff8787">⚠️ ' + esc(talkErr) + '</p>' : '') + '</div>' +
-      '<div class="row"><input id="say" placeholder="Say something… (empty: greet)" maxlength="200"></div><div class="row"><button class="main" id="sayGo">Say</button><button id="sayEnd">Leave</button></div>';
+      '<div class="row"><input id="say" placeholder="Say something… (empty: greet)" maxlength="200"></div><div class="row"><button class="main" id="sayGo">Say</button><button id="sayEnd">Leave</button><button id="sayLooks">👤 Looks</button></div>';
     const chat = box.querySelector('.chat'); chat.scrollTop = chat.scrollHeight;
     const go = async () => {
       if (waiting) return;
@@ -522,28 +527,212 @@ function openTalk(q) {
       waiting = false;
       save(); if (cardOpen()) paint();
     };
-    $('sayGo').onclick = go; $('say').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); $('sayEnd').onclick = closeCard;
+    $('sayGo').onclick = go; $('say').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); $('sayEnd').onclick = closeCard; $('sayLooks').onclick = () => openLooks(q, q.name);
     setTimeout(() => $('say') && $('say').focus(), 0);
   };
   paint();
 }
 
-// 🎨 a picture of the moment (NovelAI's image API)
-async function picture() {
+// ════════════════ 🎨 Pictures – the Story Illustrator's image settings, in full ════════════════
+const IMG_MODELS = [['nai-diffusion-5-full', 'V5 Full'], ['nai-diffusion-5-curated', 'V5 Curated'], ['nai-diffusion-4-5-full', 'V4.5 Full'], ['nai-diffusion-4-5-curated', 'V4.5 Curated'],
+  ['nai-diffusion-4-full', 'V4 Full'], ['nai-diffusion-4-curated', 'V4 Curated'], ['nai-diffusion-3', 'V3 Anime'], ['nai-diffusion-3-furry', 'V3 Furry'], ['custom', 'Custom (type the id)']];
+const IMG_SIZES = [['portrait', 'Portrait (832×1216)', 832, 1216], ['landscape', 'Landscape (1216×832)', 1216, 832], ['square', 'Square (1024×1024)', 1024, 1024],
+  ['portrait-large', 'Portrait Large (1024×1536)', 1024, 1536], ['landscape-large', 'Landscape Large (1536×1024)', 1536, 1024], ['square-large', 'Square Large (1472×1472)', 1472, 1472],
+  ['portrait-small', 'Portrait Small (512×768)', 512, 768], ['landscape-small', 'Landscape Small (768×512)', 768, 512], ['square-small', 'Square Small (640×640)', 640, 640],
+  ['wallpaper-portrait', 'Wallpaper Portrait (1088×1920)', 1088, 1920], ['wallpaper-landscape', 'Wallpaper Landscape (1920×1088)', 1920, 1088]];
+const IMG_SAMPLERS = ['k_euler_ancestral', 'k_euler', 'k_dpmpp_2s_ancestral', 'k_dpmpp_2m_sde', 'k_dpmpp_2m', 'k_dpmpp_sde'];
+const IMG_NOISE = ['karras', 'exponential', 'polyexponential'];
+const FRAMINGS = ['close-up', 'portrait', 'upper body', 'cowboy shot', 'full body', 'wide shot'];
+const IMG_DEFAULTS = { model: 'nai-diffusion-4-5-full', custom: '', size: 'landscape', steps: 28, scale: 5, rescale: 0, sampler: 'k_euler_ancestral', noise: 'karras', seed: '', quality: true, ucPreset: 0,
+  prefix: 'masterpiece, best quality, ', suffix: '', negative: 'lowres, bad anatomy, bad hands, text, watermark, blurry, worst quality',
+  style: 'mixed', length: 'medium', framing: 'auto', charPrompts: true, positions: true, maxChars: 4, review: false, auto: 'off' };
+const img = () => Object.assign({}, IMG_DEFAULTS, S.img || {});
+const imgModel = () => { const m = img(); return m.model === 'custom' ? (m.custom || 'nai-diffusion-4-5-full') : m.model; };
+const imgSize = () => IMG_SIZES.find((x) => x[0] === img().size) || IMG_SIZES[1];
+const imgFree = () => { const [, , w, h] = imgSize(); return w * h <= 1024 * 1024 && img().steps <= 28; };
+const promptTokens = (t) => { let n = 0; for (const w of String(t || '').match(/[A-Za-z]+|\d+|[^\sA-Za-z\d]/g) || []) n += /^[A-Za-z]+$/.test(w) ? Math.ceil(w.length / 6) : 1; return n; };
+const promptBudget = (m) => (/^nai-diffusion-5-full/.test(m) ? 1471 : /^nai-diffusion-5/.test(m) ? 703 : /^nai-diffusion-3/.test(m) ? 225 : 512);
+const shape = () => { const m = img(); return {
+  base: m.length === 'short' ? '4 to 6 tags – only what matters most' : m.length === 'detailed' ? '14 to 20 tags – the place, objects, light, weather and mood in detail' : '8 to 12 tags',
+  action: m.length === 'short' ? '2 to 3 tags' : m.length === 'detailed' ? '5 to 8 tags' : '3 to 5 tags',
+  words: m.length === 'short' ? 'at most 12 words' : m.length === 'detailed' ? '20 to 35 words' : 'at most 20 words' }; };
+// who can be in the picture: you, the people here, the creature you fight
+function picCast() {
+  const p = nearPlace();
+  const out = [{ key: 'hero', name: S.hero.name, about: S.hero.about, ref: S.hero }];
+  for (const q of peopleAt(p).concat(S.world.people.filter((q) => near(q, 9) && !peopleAt(p).includes(q)))) out.push({ key: q.id, name: q.name, about: q.job + ' – ' + q.about, ref: q });
+  const b = fight ? fight.e.b : nearBeast();
+  if (b) out.push({ key: b.id, name: b.n, about: 'a ' + b.k + ' (a creature)', ref: b, beast: 1 });
+  return out;
+}
+// one AI call plans the picture: the camera, the place as seen, and each character's looks, outfit, action and position
+async function planPicture() {
+  const m = img(), sh = shape();
+  const last = S.log.filter((l) => l.k === 'story' || l.k === 'say').slice(-3).map((l) => l.t).join('\n');
+  const cast = picCast();
+  const natural = m.style === 'natural', tags = m.style === 'tags';
+  const framing = m.framing !== 'auto' ? 'Use exactly this framing: ' + m.framing + '.' :
+    'Choose the FRAMING by what the moment shows – do not default to one: close-up or portrait for a face, an emotion, a small object; upper body for talking; cowboy shot when hands or hips matter; full body for movement and fights; wide shot for a place, a crowd or arriving somewhere.';
+  const who = cast.map((c) => '- ' + c.name + ': ' + c.about + (c.ref.look ? ' · looks: ' + c.ref.look : ' · looks: NOT KNOWN YET') + (c.ref.outfit ? ' · wears: ' + c.ref.outfit + (c.ref.lockOutfit ? ' (locked – keep it)' : '') : '')).join('\n');
+  const t = await ai('picplan', [
+    { role: 'system', content: 'You plan ONE anime-style illustration of the current moment of a story, for the NovelAI Diffusion image model. You answer with JSON only.' },
+    { role: 'user', content: 'Place: ' + ((nearPlace() || {}).name || 'the streets of ' + S.world.name) + ' – ' + ((nearPlace() || {}).desc || S.world.about) + '\nTime: ' + partOfDay() + '\n' +
+      'The moment to draw (the latest story text):\n"""\n' + (last || 'arriving in town') + '\n"""\n\nCharacters who could be in it:\n' + who + '\n\n' +
+      framing + '\n' +
+      'camera: the framing and one camera angle, as tags (e.g. "upper body, from side").\n' +
+      'setting: ' + (natural ? 'ONE sentence (' + sh.words + ') describing the place as seen, the light and the mood.' : sh.base + ' about the place as seen in this picture, the light, time of day, weather – English danbooru-style tags.') + '\n' +
+      'chars: only the characters who are VISIBLE in this moment (at most ' + m.maxChars + '), each with: name; action: ' + (natural && !tags ? 'ONE sentence (' + sh.words + ') of what they do and their expression' : sh.action + ' – pose, expression, what they do') + '; pos: left, center or right; ' +
+      'look: ONLY for "NOT KNOWN YET": their lasting appearance as tags – begin with 1girl / 1boy / 1other, then hair, eyes, body, species (no clothes); outfit: ONLY if their clothes are not known or clearly changed – clothes and accessories only, as tags.\n' +
+      'Answer with JSON only: {"camera":"…","setting":"…","chars":[{"name":"…","action":"…","pos":"center","look":"","outfit":""}]}' },
+  ], { max: 600, temp: 0.6 });
+  const j = jsonIn(t);
+  if (!j) throw new Error('The AI\'s picture plan could not be read – try again.');
+  const chars = [];
+  for (const c of (Array.isArray(j.chars) ? j.chars : []).slice(0, m.maxChars)) {
+    const who2 = cast.find((x) => x.name.toLowerCase() === String(c.name || '').toLowerCase()) || cast.find((x) => String(c.name || '').toLowerCase().includes(x.name.toLowerCase().split(' ')[0]));
+    if (!who2) continue;
+    if (c.look && !who2.ref.look) who2.ref.look = String(c.look).slice(0, 300); // remembered: the same face every time
+    if (c.outfit && !who2.ref.lockOutfit) who2.ref.outfit = String(c.outfit).slice(0, 300);
+    chars.push({ name: who2.name, look: who2.ref.look || '', outfit: who2.ref.outfit || '', action: String(c.action || '').slice(0, 300), pos: /left/i.test(c.pos) ? 'left' : /right/i.test(c.pos) ? 'right' : 'center' });
+  }
+  save();
+  return { camera: String(j.camera || '').slice(0, 120), setting: String(j.setting || '').slice(0, 500), chars };
+}
+// the plan → NovelAI's request (as in the Story Illustrator: prefix + camera + setting + suffix; one prompt per character)
+function composePicture(plan) {
+  const m = img(), model = imgModel(), v3 = /^nai-diffusion-3/.test(model);
+  const charP = (c) => [c.look, c.outfit, c.action].filter(Boolean).join(', ');
+  let base = [String(m.prefix || '').replace(/,\s*$/, ''), plan.camera, plan.setting].filter(Boolean).join(', ');
+  const chars = plan.chars.map((c) => ({ name: c.name, p: charP(c), x: c.pos === 'left' ? 0.25 : c.pos === 'right' ? 0.75 : 0.5, y: 0.5 }));
+  if (v3 || !m.charPrompts) { base = [base, ...chars.map((c) => c.p)].filter(Boolean).join(', '); chars.length = 0; }
+  if (m.suffix) base = base + ', ' + String(m.suffix).replace(/^,\s*/, '');
+  return { base, chars, negative: m.negative };
+}
+function picRequest(pr, seed) {
+  const m = img(), model = imgModel(), [, , w, h] = imgSize();
+  const parameters = { params_version: 3, width: w, height: h, scale: +m.scale, sampler: m.sampler, steps: +m.steps, n_samples: 1, seed, ucPreset: +m.ucPreset, qualityToggle: !!m.quality,
+    cfg_rescale: +m.rescale, noise_schedule: m.noise, sm: false, sm_dyn: false, dynamic_thresholding: false, legacy: false, legacy_v3_extend: false, add_original_image: true, controlnet_strength: 1, negative_prompt: pr.negative };
+  if (!/^nai-diffusion-3/.test(model)) {
+    const coords = m.positions && pr.chars.length > 0;
+    const at = (c) => (coords ? { x: c.x, y: c.y } : { x: 0.5, y: 0.5 });
+    Object.assign(parameters, { use_coords: coords, characterPrompts: pr.chars.map((c) => ({ prompt: c.p, uc: '', center: at(c), enabled: true })),
+      v4_prompt: { caption: { base_caption: pr.base, char_captions: pr.chars.map((c) => ({ char_caption: c.p, centers: [at(c)] })) }, use_coords: coords, use_order: true },
+      v4_negative_prompt: { caption: { base_caption: pr.negative, char_captions: pr.chars.map(() => ({ char_caption: '', centers: [{ x: 0.5, y: 0.5 }] })) }, legacy_uc: false } });
+  }
+  return { input: pr.base, model, action: 'generate', parameters };
+}
+// 🖼 the gallery: pictures kept in this browser (IndexedDB), with their prompt and seed
+const gal = { db: null };
+function galDb() { return gal.db || (gal.db = new Promise((res, rej) => { const r = indexedDB.open('lw-pictures', 1); r.onupgradeneeded = () => r.result.createObjectStore('pics', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); }
+async function galPut(rec) { const db = await galDb(); return new Promise((res) => { const tx = db.transaction('pics', 'readwrite'); tx.objectStore('pics').put(rec); tx.oncomplete = res; tx.onerror = res; }); }
+async function galAll() { const db = await galDb(); return new Promise((res) => { const r = db.transaction('pics').objectStore('pics').getAll(); r.onsuccess = () => res((r.result || []).sort((a, b) => b.at - a.at)); r.onerror = () => res([]); }); }
+async function galDel(id) { const db = await galDb(); return new Promise((res) => { const tx = db.transaction('pics', 'readwrite'); tx.objectStore('pics').delete(id); tx.oncomplete = res; }); }
+let picBusy = false;
+async function picture(again) { // again: { pr, seed } – the same prompt (and seed) once more
+  if (picBusy) return;
   const last = S.log.filter((l) => l.k === 'story').slice(-1)[0];
-  if (!last) { logLine('🎨 Nothing to draw yet – do something first.', 'sys'); return; }
+  if (!last && !again) { logLine('🎨 Nothing to draw yet – do something first.', 'sys'); return; }
+  picBusy = true;
   try {
-    const tags = await ai('tags', [{ role: 'system', content: 'You turn a scene into image generation tags for an anime-style illustration. Answer with one line of 15 to 30 comma-separated English tags only.' },
-      { role: 'user', content: 'The protagonist: ' + S.hero.name + ' – ' + S.hero.about + '\nTime: ' + partOfDay() + '\nScene: ' + last.t + '\n\nTags (setting, lighting, the protagonist\'s looks, what is happening, camera):' }], { max: 120, temp: 0.6 });
-    if (isDemo()) { logLine('🎨 (demo) The picture would be made from: ' + tags, 'sys'); return; }
-    logLine('🎨 Drawing…', 'sys');
-    const body = { input: tags + ', very aesthetic, masterpiece, no text', model: 'nai-diffusion-4-5-full', action: 'generate', parameters: { params_version: 3, width: 1216, height: 832, scale: 5, sampler: 'k_euler_ancestral', steps: 28, n_samples: 1, seed: Math.floor(Math.random() * 4294967295), ucPreset: 0, qualityToggle: true, noise_schedule: 'karras', negative_prompt: 'lowres, bad anatomy, text, watermark',
-      v4_prompt: { caption: { base_caption: tags, char_captions: [] }, use_coords: false, use_order: true }, v4_negative_prompt: { caption: { base_caption: 'lowres, bad anatomy, text, watermark', char_captions: [] }, legacy_uc: false } } };
-    const r = await post('https://image.novelai.net/ai/generate-image', body, true);
-    if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.buf ? new TextDecoder().decode(r.buf) : r.text));
+    let pr = again && again.pr;
+    if (!pr) { logLine('🎨 Planning the picture…', 'sys'); pr = composePicture(await planPicture()); }
+    if (img().review && !(again && again.ok)) { picBusy = false; openReview(pr); return; }
+    const m = img();
+    const seed = again && again.seed !== undefined ? again.seed : /^\d+$/.test(String(m.seed).trim()) ? +String(m.seed).trim() : Math.floor(Math.random() * 4294967295);
+    if (isDemo()) { logLine('🎨 (demo) Would draw with ' + imgModel() + ', ' + imgSize()[1] + ', seed ' + seed + ':\n' + pr.base + (pr.chars.length ? '\n' + pr.chars.map((c) => c.name + ' (' + c.x + '): ' + c.p).join('\n') : ''), 'sys'); lastPic = { pr, seed }; return; }
+    logLine('🎨 Drawing…' + (imgFree() ? '' : ' (this size / step count costs Anlas)'), 'sys');
+    const r = await post('https://image.novelai.net/ai/generate-image', picRequest(pr, seed), true);
+    if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.buf ? new TextDecoder().decode(r.buf) : r.b64 ? atob(r.b64) : r.text));
     const buf = r.buf || Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)).buffer;
-    const img = $('pic'); img.src = URL.createObjectURL(await firstFileFromZip(buf)); img.classList.remove('hide');
-  } catch (e) { logLine('⚠️ ' + e.message, 'err'); }
+    const blob = await firstFileFromZip(buf);
+    showPic(blob);
+    lastPic = { pr, seed };
+    await galPut({ id: 'p' + Date.now(), at: Date.now(), blob, pr, seed, model: imgModel(), size: imgSize()[0], when: clockText(), text: last ? last.t : '' });
+    S.log[S.log.length - 1] = { t: '🎨 Drawn (seed ' + seed + ') – 🖼 Gallery has it.', k: 'sys', at: S.time }; paintLog(); save();
+  } catch (e) { logLine('⚠️ ' + e.message, 'err'); } finally { picBusy = false; }
+}
+let lastPic = null;
+const showPic = (blob) => { const i = $('pic'); i.src = URL.createObjectURL(blob); i.classList.remove('hide'); };
+function openReview(pr) { // ✏️ see and change the prompt before it is drawn
+  const box = openCard();
+  const tok = () => promptTokens($('rvBase').value + ' ' + [...box.querySelectorAll('.rvChar')].map((x) => x.value).join(' '));
+  box.innerHTML = '<h2>✏️ The picture\'s prompt</h2><label>Base prompt</label><textarea id="rvBase" rows="4">' + esc(pr.base) + '</textarea>' +
+    pr.chars.map((c, i) => '<label>' + esc(c.name) + ' (' + (c.x < 0.4 ? 'left' : c.x > 0.6 ? 'right' : 'center') + ')</label><textarea class="rvChar" data-i="' + i + '" rows="3">' + esc(c.p) + '</textarea>').join('') +
+    '<label>Negative</label><textarea id="rvNeg" rows="2">' + esc(pr.negative) + '</textarea><label>Seed (empty: random)</label><input id="rvSeed" value="' + esc(String(img().seed || '')) + '">' +
+    '<p class="sys" id="rvTok"></p><div class="row"><button class="main" id="rvGo">🎨 Draw</button><button id="rvNo">Cancel</button></div>';
+  const upd = () => { const n = tok(), max = promptBudget(imgModel()); $('rvTok').textContent = '📏 ~' + n + ' of ' + max + ' tokens' + (n > max ? ' – ⚠️ NovelAI will cut the end off' : '') + ' · ' + imgModel() + ' · ' + imgSize()[1] + (imgFree() ? ' · free on Opus' : ' · costs Anlas'); };
+  box.addEventListener('input', upd); upd();
+  $('rvNo').onclick = closeCard;
+  $('rvGo').onclick = () => {
+    const p2 = { base: $('rvBase').value.trim(), negative: $('rvNeg').value.trim(), chars: pr.chars.map((c, i) => ({ ...c, p: box.querySelector('.rvChar[data-i="' + i + '"]').value.trim() })) };
+    const sd = $('rvSeed').value.trim();
+    closeCard(); picture({ pr: p2, seed: /^\d+$/.test(sd) ? +sd : undefined, ok: true });
+  };
+}
+async function openGallery() {
+  const box = openCard();
+  box.innerHTML = '<h2>🖼 Gallery</h2><p class="sys">Loading…</p>';
+  const all = await galAll();
+  box.innerHTML = '<h2>🖼 Gallery <small style="color:var(--dim);font-weight:400">· ' + all.length + ' in this browser</small></h2><div class="gal"></div><div class="row"><button id="gClose">Close</button></div>';
+  const g2 = box.querySelector('.gal');
+  for (const r of all) {
+    const im = document.createElement('img'); im.src = URL.createObjectURL(r.blob); im.title = r.when + ' · seed ' + r.seed;
+    im.onclick = () => openPicView(r); g2.appendChild(im);
+  }
+  if (!all.length) g2.innerHTML = '<p class="sys">No pictures yet – press 🎨 Picture.</p>';
+  $('gClose').onclick = closeCard;
+}
+function openPicView(r) {
+  const box = openCard();
+  box.innerHTML = '<h2>🖼 ' + esc(r.when) + '</h2><img class="big" src="' + URL.createObjectURL(r.blob) + '"><p class="sys">' + esc(r.model) + ' · ' + esc(r.size) + ' · seed ' + r.seed + '</p><p class="sys" style="white-space:pre-wrap">' + esc(r.pr.base + (r.pr.chars.length ? '\n' + r.pr.chars.map((c) => c.name + ': ' + c.p).join('\n') : '')) + '</p>' +
+    '<div class="row"><button class="main" id="pvSame">🔁 Same seed again</button><button id="pvNew">🔄 New seed</button><button id="pvEdit">✏️ Edit and draw</button><button id="pvSave">⬇ Save</button><button class="red" id="pvDel">🗑</button><button id="pvBack">◀ Gallery</button></div>';
+  $('pvSame').onclick = () => { closeCard(); picture({ pr: r.pr, seed: r.seed, ok: true }); };
+  $('pvNew').onclick = () => { closeCard(); picture({ pr: r.pr, ok: true }); };
+  $('pvEdit').onclick = () => openReview(r.pr);
+  $('pvSave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = 'Living World ' + r.id + '.png'; a.click(); };
+  $('pvDel').onclick = async () => { await galDel(r.id); openGallery(); };
+  $('pvBack').onclick = () => openGallery();
+}
+function openPicSettings() { // ⚙️ every image setting
+  const m = img(), box = openCard();
+  const sel = (id, list, v) => '<select id="' + id + '">' + list.map((o) => { const [k, n] = Array.isArray(o) ? o : [o, o]; return '<option value="' + esc(k) + '"' + (String(k) === String(v) ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select>';
+  const chk = (id, v, t) => '<label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="' + id + '" style="width:auto"' + (v ? ' checked' : '') + '> ' + t + '</label>';
+  box.innerHTML = '<h2>🎨 Picture settings</h2>' +
+    '<label>Image model</label>' + sel('psModel', IMG_MODELS, m.model) + '<input id="psCustom" placeholder="custom model id" value="' + esc(m.custom) + '" style="margin-top:6px' + (m.model === 'custom' ? '' : ';display:none') + '">' +
+    '<label>Size</label>' + sel('psSize', IMG_SIZES.map((x) => [x[0], x[1]]), m.size) +
+    '<div class="grid2"><div><label>Steps</label><input id="psSteps" type="number" min="1" max="50" value="' + m.steps + '"></div><div><label>Prompt guidance</label><input id="psScale" type="number" step="0.1" min="0" max="10" value="' + m.scale + '"></div>' +
+    '<div><label>Prompt guidance rescale</label><input id="psRescale" type="number" step="0.02" min="0" max="1" value="' + m.rescale + '"></div><div><label>Seed (empty: random)</label><input id="psSeed" value="' + esc(m.seed) + '"></div>' +
+    '<div><label>Sampler</label>' + sel('psSampler', IMG_SAMPLERS, m.sampler) + '</div><div><label>Noise schedule</label>' + sel('psNoise', IMG_NOISE, m.noise) + '</div>' +
+    '<div><label>Undesired content preset</label>' + sel('psUc', [[0, 'Heavy'], [1, 'Light'], [2, 'Human focus'], [3, 'None']], m.ucPreset) + '</div><div><label>Characters at most</label><input id="psMax" type="number" min="1" max="6" value="' + m.maxChars + '"></div></div>' +
+    chk('psQuality', m.quality, 'Add quality tags (NovelAI\'s quality toggle)') +
+    '<label>Prefix (before the prompt)</label><input id="psPrefix" value="' + esc(m.prefix) + '"><label>Suffix (at the end – e.g. your style tags)</label><input id="psSuffix" value="' + esc(m.suffix) + '" placeholder="e.g. -1::flat color::, 1.2::absurdres, very aesthetic::">' +
+    '<label>Negative prompt</label><textarea id="psNeg" rows="2">' + esc(m.negative) + '</textarea>' +
+    '<div class="grid2"><div><label>Prompt style</label>' + sel('psStyle', [['tags', 'Tags'], ['mixed', 'Mixed: tags + action sentences'], ['natural', 'Natural language']], m.style) + '</div><div><label>Prompt length</label>' + sel('psLen', [['short', 'Short'], ['medium', 'Medium'], ['detailed', 'Detailed']], m.length) + '</div>' +
+    '<div><label>Camera framing</label>' + sel('psFraming', [['auto', 'The AI picks (varied)']].concat(FRAMINGS.map((x) => [x, x])), m.framing) + '</div><div><label>Draw by itself</label>' + sel('psAuto', [['off', 'Off – only 🎨 Picture'], ['story', 'After every story text'], ['places', 'When entering a place'], ['fights', 'At the end of fights']], m.auto) + '</div></div>' +
+    chk('psChars', m.charPrompts, 'A separate prompt for each character (V4 and newer)') + chk('psPos', m.positions, 'Place the characters left / center / right as the AI plans') + chk('psReview', m.review, 'Show me the prompt before drawing (✏️ edit it)') +
+    '<p class="sys" id="psFree"></p><div class="row"><button class="main" id="psOk">Save</button><button id="psReset">Defaults</button><button id="psClose">Close</button></div>';
+  const free = () => { const s = IMG_SIZES.find((x) => x[0] === $('psSize').value); const ok = s[2] * s[3] <= 1024 * 1024 && +$('psSteps').value <= 28; $('psFree').textContent = ok ? '✅ Free on Opus (normal size, 28 steps or less).' : '⚠️ Costs Anlas: ' + (s[2] * s[3] > 1024 * 1024 ? 'a large size' : '') + (+$('psSteps').value > 28 ? ' more than 28 steps' : '') + '.'; };
+  box.addEventListener('input', free); box.addEventListener('change', free); free();
+  $('psModel').onchange = () => { $('psCustom').style.display = $('psModel').value === 'custom' ? '' : 'none'; };
+  $('psOk').onclick = () => {
+    S.img = { model: $('psModel').value, custom: $('psCustom').value.trim(), size: $('psSize').value, steps: clamp(+$('psSteps').value || 28, 1, 50), scale: clamp(+$('psScale').value || 5, 0, 10), rescale: clamp(+$('psRescale').value || 0, 0, 1),
+      seed: $('psSeed').value.trim(), sampler: $('psSampler').value, noise: $('psNoise').value, ucPreset: +$('psUc').value, maxChars: clamp(+$('psMax').value || 4, 1, 6), quality: $('psQuality').checked,
+      prefix: $('psPrefix').value, suffix: $('psSuffix').value, negative: $('psNeg').value, style: $('psStyle').value, length: $('psLen').value, framing: $('psFraming').value, auto: $('psAuto').value,
+      charPrompts: $('psChars').checked, positions: $('psPos').checked, review: $('psReview').checked };
+    save(); closeCard(); logLine('🎨 Picture settings saved: ' + imgModel() + ', ' + imgSize()[1] + (imgFree() ? '' : ' (costs Anlas)') + '.', 'sys');
+  };
+  $('psReset').onclick = () => { S.img = {}; save(); openPicSettings(); };
+  $('psClose').onclick = closeCard;
+}
+// 👤 looks and outfits: what each character looks like in every picture
+function openLooks(ref, name, isHero) {
+  const box = openCard();
+  box.innerHTML = '<h2>👤 ' + esc(name) + ' in pictures</h2><label>Looks (lasting: 1girl / 1boy, hair, eyes, body, species – no clothes)</label><textarea id="lkLook" rows="3" placeholder="the AI fills this the first time ' + esc(name) + ' is drawn">' + esc(ref.look || '') + '</textarea>' +
+    '<label>Outfit (clothes and accessories)</label><textarea id="lkOut" rows="2">' + esc(ref.outfit || '') + '</textarea>' +
+    '<label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="lkLock" style="width:auto"' + (ref.lockOutfit ? ' checked' : '') + '> 🔒 Keep this outfit (the AI does not change it)</label>' +
+    '<div class="row"><button class="main" id="lkOk">Save</button><button id="lkClose">Close</button></div>';
+  $('lkOk').onclick = () => { ref.look = $('lkLook').value.trim(); ref.outfit = $('lkOut').value.trim(); ref.lockOutfit = $('lkLock').checked; save(); closeCard(); };
+  $('lkClose').onclick = closeCard;
 }
 async function firstFileFromZip(buffer) {
   const view = new DataView(buffer);
@@ -712,7 +901,12 @@ function drawFight() {
 }
 
 // ───────────── cards ─────────────
-function openCard(keep) { $('scrim').classList.remove('hide'); const c = $('card'); c.classList.remove('hide'); if (!keep) c.innerHTML = ''; return c; }
+function openCard(keep) { // a fresh card each time (no listeners left from the last one); a fight redraws its own
+  $('scrim').classList.remove('hide');
+  let c = $('card');
+  if (!keep) { const n = c.cloneNode(false); c.replaceWith(n); c = n; }
+  c.classList.remove('hide'); return c;
+}
 function closeCard() { $('scrim').classList.add('hide'); $('card').classList.add('hide'); }
 const cardOpen = () => !$('card').classList.contains('hide');
 $('scrim').onclick = () => { if (!fight) closeCard(); };
@@ -723,8 +917,9 @@ function openHero() {
     '<p>' + STATS.map((s) => s.icon + ' ' + s.n + ' ' + h[s.k]).join(' · ') + '</p><p>🎒 ' + (h.inv.map((i) => i.n).join(', ') || 'nothing') + '</p>' +
     '<p><b>Skills</b><br>' + SKILLS[h.cls].map((s) => (h.lvl >= s.lvl ? '' : '🔒 ') + s.icon + ' ' + s.n + ' (Lv ' + s.lvl + ', ' + s.mp + ' MP)').join('<br>') + '</p>' +
     '<p><b>People you know</b><br>' + (S.world.people.filter((q) => q.mem.length).map((q) => esc(q.name) + ' – ' + esc(q.job)).join('<br>') || 'nobody yet') + '</p>' +
-    '<div class="row"><button class="main" id="hClose">Close</button></div>';
+    '<div class="row"><button id="hLooks">👤 Looks in pictures</button><button class="main" id="hClose">Close</button></div>';
   $('hClose').onclick = closeCard;
+  $('hLooks').onclick = () => openLooks(S.hero, S.hero.name, true);
 }
 function openMenu() {
   const box = openCard();
