@@ -160,19 +160,27 @@ const apiError = (st, t) => (st === 401 || st === 403 ? 'NovelAI did not accept 
     : 'NovelAI answered ' + st + ': ' + String(t || '').slice(0, 160));
 
 // one AI call at a time (an account can only generate one thing at once)
-let aiChain = Promise.resolve(), aiBusy = 0;
+let aiChain = Promise.resolve(), aiBusy = 0, lastRaw = null;
 function ai(kind, messages, opts) {
   const run = async () => {
     aiBusy++; busyShow();
     try {
-      if (isDemo()) { await new Promise((r) => setTimeout(r, 350)); return demoAi(kind, messages); }
+      if (isDemo()) { await new Promise((r) => setTimeout(r, 350)); const t = demoAi(kind, messages); if (!t) throw new Error('The AI gave an empty answer – try again.'); return t; }
       const last = messages[messages.length - 1];
       const msgs = messages.slice(0, -1).concat([{ role: last.role, content: last.content + '\n/nothink' }]);
-      const r = await post('https://text.novelai.net/oa/v1/chat/completions', { model: S.model || 'glm-4-6', messages: msgs, max_tokens: (opts && opts.max) || 220, temperature: (opts && opts.temp) || 0.8 });
-      if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.text));
-      let j; try { j = JSON.parse(r.text); } catch (e) { throw new Error('NovelAI sent something that is not JSON: ' + String(r.text).slice(0, 120)); }
-      const c = j.choices && j.choices[0];
-      return String((c && ((c.message && c.message.content) || c.text)) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*<\/?think>\s*/gi, '').trim();
+      let max = (opts && opts.max) || 220, out = '', why = '';
+      for (let tryN = 0; tryN < 2 && !out; tryN++, max *= 2) { // an empty answer (the model "thought" its tokens away): once more, with more room
+        const r = await post('https://text.novelai.net/oa/v1/chat/completions', { model: (S && S.model) || 'glm-4-6', messages: msgs, max_tokens: max, temperature: (opts && opts.temp) || 0.8 });
+        lastRaw = { kind, at: new Date().toLocaleTimeString(), status: r.status, text: String(r.text || '').slice(0, 3000) };
+        if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.text));
+        let j; try { j = JSON.parse(r.text); } catch (e) { throw new Error('NovelAI sent something that is not JSON: ' + String(r.text).slice(0, 120)); }
+        const c = j.choices && j.choices[0];
+        why = (c && c.finish_reason) || '';
+        out = String((c && ((c.message && c.message.content) || c.text)) || '')
+          .replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').replace(/^\s*<\/?think>\s*/gi, '').trim();
+      }
+      if (!out) throw new Error('The AI gave an empty answer' + (why ? ' (' + why + ')' : '') + ' – try again. ⚙️ → 🐞 shows what NovelAI sent.');
+      return out;
     } finally { aiBusy--; busyShow(); }
   };
   const p = aiChain.then(run, run);
@@ -196,6 +204,7 @@ function demoAi(kind, messages) {
       { name: 'Father Odo', job: 'priest', about: 'tired old priest who fears the forest', home: 'Old Chapel', work: 'Old Chapel' },
       { name: 'Captain Rhys', job: 'watch captain', about: 'lazy and bribable', home: 'Watch House', work: 'Watch House' }] });
   if (kind === 'event') return JSON.stringify(pick([{ text: 'A ship with black sails slips into the harbor without lights.', place: 'Harbor Market' }, { text: 'The chapel bell rings once, though no one is near it.', place: 'Old Chapel' }, { text: 'Brann shouts at two strangers outside his forge.', place: 'Brann\'s Forge' }]));
+  if (kind === 'talk' && window.__emptyTalk) return '';
   if (kind === 'talk') return pick(['"Not many visitors this time of day," they say, glancing at the door.', '"You didn\'t hear it from me, but the forest has been louder at night."', '"Buy something or move along – I\'m busy."']);
   if (kind === 'tags') return 'harbor, fishing village, fog, wooden docks, lanterns, night, 1girl, cat girl, blue hair, cloak, from behind, wide shot';
   if (/fight/.test(kind)) return 'Steel flashed in the mist, and when it was over the only sound left was the sea.';
@@ -381,7 +390,7 @@ function draw() {
   if (dark) { g.fillStyle = 'rgba(10,15,50,' + dark + ')'; g.fillRect(0, 0, cv.width, cv.height); }
 }
 function label(t, x, y, c) { g.font = '600 17px system-ui,sans-serif'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,.75)'; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); g.textAlign = 'left'; }
-let target = null, last = 0, moved = 0;
+let target = null, last = 0, moved = 0, painted = 0;
 function tick(t) {
   const dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
   if (S && !fight && !cardOpen()) {
@@ -393,6 +402,7 @@ function tick(t) {
       paintTop();
     }
     for (const q of S.world.people) if (q.tx !== undefined) { q.x += (q.tx - q.x) * Math.min(1, dt * 1.5); q.y += (q.ty - q.y) * Math.min(1, dt * 1.5); }
+    if (t - painted > 300) { painted = t; paintTop(); } // people walk up and away: the 💬 / ⚔️ / 🚪 buttons follow
     draw();
   }
   requestAnimationFrame(tick);
@@ -438,22 +448,26 @@ $('bMenu').onclick = () => openMenu();
 // 💬 talking: the person answers in character, and remembers
 function openTalk(q) {
   const box = openCard();
+  let waiting = false, talkErr = '';
   const paint = () => {
-    box.innerHTML = '<h2>💬 ' + esc(q.name) + ' <small style="color:var(--dim);font-weight:400">· ' + esc(q.job) + '</small></h2><div class="chat">' + q.mem.slice(-10).map((m) => '<p class="' + (m.me ? 'me' : 'them') + '">' + esc((m.me ? S.hero.name + ': ' : q.name + ': ') + m.t) + '</p>').join('') + '</div>' +
+    box.innerHTML = '<h2>💬 ' + esc(q.name) + ' <small style="color:var(--dim);font-weight:400">· ' + esc(q.job) + '</small></h2><div class="chat">' + q.mem.slice(-10).map((m) => '<p class="' + (m.me ? 'me' : 'them') + '">' + esc((m.me ? S.hero.name + ': ' : q.name + ': ') + m.t) + '</p>').join('') +
+      (waiting ? '<p class="sys">… ' + esc(q.name) + ' is answering' + (aiBusy > 1 ? ' (after the AI finishes what it is writing)' : '') + '</p>' : '') + (talkErr ? '<p class="err" style="color:#ff8787">⚠️ ' + esc(talkErr) + '</p>' : '') + '</div>' +
       '<div class="row"><input id="say" placeholder="Say something… (empty: greet)" maxlength="200"></div><div class="row"><button class="main" id="sayGo">Say</button><button id="sayEnd">Leave</button></div>';
     const chat = box.querySelector('.chat'); chat.scrollTop = chat.scrollHeight;
     const go = async () => {
+      if (waiting) return;
       const said = $('say').value.trim() || 'Hello.';
-      q.mem.push({ me: 1, t: said }); paint(); advance(5);
+      q.mem.push({ me: 1, t: said }); waiting = true; talkErr = ''; paint(); advance(5);
       try {
         const t = await ai('talk', [
           { role: 'system', content: 'You play ' + q.name + ', ' + q.job + ' in ' + S.world.name + '. Personality: ' + q.about + '. Stay in character, with your own mood, wants and secrets – you are not eager to help a stranger for free, and you may lie. Answer with 1 to 3 sentences of what you say (with a short action in *asterisks* if you like). English only.' },
           { role: 'user', content: ctx() + '\n\nYour talk with ' + S.hero.name + ' so far:\n' + q.mem.slice(-12).map((m) => (m.me ? S.hero.name : q.name) + ': ' + m.t).join('\n') + '\n\nWhat do you answer?' },
-        ], { max: 160, temp: 0.9 });
+        ], { max: 300, temp: 0.9 });
         const said2 = t.replace(new RegExp('^\\s*' + q.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), '').trim();
         q.mem.push({ t: said2 }); q.mem = q.mem.slice(-30);
-        logLine(q.name + ': ' + said2, 'say');
-      } catch (e) { q.mem.push({ t: '(…) ⚠️ ' + e.message }); }
+        logLine(S.hero.name + ': ' + said, 'you'); logLine(q.name + ': ' + said2, 'say');
+      } catch (e) { talkErr = e.message; q.mem.pop(); if (cardOpen()) setTimeout(() => { const i = $('say'); if (i) i.value = said; }, 0); logLine('⚠️ ' + q.name + ': ' + e.message, 'err'); }
+      waiting = false;
       save(); if (cardOpen()) paint();
     };
     $('sayGo').onclick = go; $('say').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); $('sayEnd').onclick = closeCard;
@@ -664,11 +678,12 @@ function openMenu() {
   const box = openCard();
   box.innerHTML = '<h2>⚙️ Settings</h2><label>Persistent API Token</label><input id="mTok" type="password" value="' + esc(localStorage.getItem(TOKEN) || '') + '"><label>Text model</label><input id="mModel" value="' + esc(S.model || 'glm-4-6') + '">' +
     '<div class="note">Connection: ' + (isDemo() ? 'demo (no AI)' : bridge.ok ? '🔌 through the Violentmonkey bridge' : 'direct') + '. If the browser cannot reach NovelAI, install <a href="novelai-game-bridge.user.js" style="color:#91a7ff">the Living World bridge</a> in Violentmonkey and reload this page.</div>' +
-    '<div class="row"><button class="main" id="mOk">Save</button><button id="mTest">🔌 Test the AI</button><button class="red" id="mNew">🗑 New world</button><button id="mClose">Close</button></div><p id="mMsg" class="sys"></p>';
+    '<div class="row"><button class="main" id="mOk">Save</button><button id="mTest">🔌 Test the AI</button><button id="mRaw">🐞 Last AI answer</button><button class="red" id="mNew">🗑 New world</button><button id="mClose">Close</button></div><p id="mMsg" class="sys"></p>';
   $('mOk').onclick = () => { localStorage.setItem(TOKEN, $('mTok').value.trim()); S.model = $('mModel').value.trim() || 'glm-4-6'; localStorage.setItem(MODEL, S.model); save(); closeCard(); };
   $('mTest').onclick = async () => { localStorage.setItem(TOKEN, $('mTok').value.trim()); S.model = $('mModel').value.trim() || 'glm-4-6'; $('mMsg').textContent = 'Asking…'; try { const t = await ai('test', [{ role: 'user', content: 'Say hello in five words.' }], { max: 30 }); $('mMsg').textContent = '✅ ' + t; } catch (e) { $('mMsg').textContent = '⚠️ ' + e.message; } };
   $('mNew').onclick = () => { if (!confirm('Start over? This world is deleted (save a file first if you want to keep it).')) return; localStorage.removeItem(SAVE); location.reload(); };
   $('mClose').onclick = closeCard;
+  $('mRaw').onclick = () => { $('mMsg').textContent = lastRaw ? lastRaw.at + ' · ' + lastRaw.kind + ' · HTTP ' + lastRaw.status + '\n' + lastRaw.text : 'No AI answer yet.'; $('mMsg').style.whiteSpace = 'pre-wrap'; $('mMsg').style.wordBreak = 'break-all'; };
 }
 
 // ───────────── start ─────────────
