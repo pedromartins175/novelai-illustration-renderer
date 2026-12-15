@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.88.0
+// @version      4.89.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -890,6 +890,13 @@
     .nai-il-moodmenu button:hover{background:rgba(255,255,255,.12)}
     .nai-il-moodmenu button.on{border-color:rgba(255,227,110,.8);background:rgba(255,227,110,.14)}
     .nai-il-map-stats button{font:600 11px sans-serif!important;padding:3px 8px!important;border-radius:8px!important}
+    .nai-il-map-stats{max-width:calc(100% - 12px);box-sizing:border-box}
+    .nai-il-map-stats>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .nai-il-map-stats.open{z-index:10}
+    .nai-il-map-statmenu{display:none;position:absolute;left:0;top:calc(100% + 4px);flex-direction:column;align-items:stretch;gap:4px;padding:6px;
+      background:rgba(14,17,27,.97);border:1px solid rgba(255,255,255,.28);border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.6)}
+    .nai-il-map-stats.open .nai-il-map-statmenu{display:flex}
+    .nai-il-map-statmenu button{text-align:left;font:600 13px sans-serif!important;padding:6px 10px!important}
     .nai-il-map-fight{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(420px,92%);background:rgba(14,17,27,.97);color:#fff;
       border:1px solid rgba(255,227,110,.7);border-radius:14px;padding:14px 16px;font:14px sans-serif;box-shadow:0 10px 34px rgba(0,0,0,.7);text-align:center}
     .nai-il-map-fight b{display:block;font-size:17px;margin-bottom:8px}
@@ -8641,6 +8648,20 @@
       const ideaB = mk('🎲 Ideas', 'The AI reads where the story stands and offers three things you could try, each with its stat and difficulty (one short AI call)', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
       const invB = mk('👜 Inventory', 'What you carry (' + invGet().length + ') – things picked up in the story and bought at shops; ✨ use one and the story goes on with it', (e) => { e.stopPropagation(); openInvCard({ d, parent: board, say, after: (msg) => { expectReaction(); afterAct(msg); } }); });
       stats.append(a, ty, b, gearB, invB, tryB, ideaB);
+      // 📱 too narrow for the whole bar (a phone): the buttons go into a ☰ list under it
+      const fold = () => {
+        if (!stats.isConnected || board.clientWidth < 80 || stats.scrollWidth <= board.clientWidth - 10) return;
+        const btns = [ty, b, gearB, invB, tryB, ideaB];
+        const list = d.createElement('div');
+        list.className = 'nai-il-map-statmenu';
+        list.append(...btns);
+        const more = mk('☰', 'Skill, 📊 Stats, 🎒 Gear, 👜 Inventory, 🎯 Try and 🎲 Ideas', (e) => { e.stopPropagation(); stats.classList.toggle('open'); });
+        more.className = 'more';
+        list.addEventListener('click', () => stats.classList.remove('open'));
+        stats.append(more, list);
+      };
+      stats.classList.remove('open');
+      if (stats.isConnected) fold(); else (d.defaultView || window).setTimeout(fold, 0);
     };
     const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
       e.stopPropagation();
@@ -8651,6 +8672,7 @@
     loreBtn.className = 'nai-il-map-lore';
     for (const ev of ['pointerdown', 'pointerup']) loreBtn.addEventListener(ev, (e) => e.stopPropagation());
     const onRpg = () => { if (stats.isConnected) showStats(); else rpgWatch.delete(onRpg); };
+    { let wasW = 0; try { new (d.defaultView || window).ResizeObserver(() => { const w = board.clientWidth; if (Math.abs(w - wasW) > 20 && stats.isConnected) { wasW = w; showStats(); } }).observe(board); } catch (e) { /* no observer: the bar is laid out when the map is drawn */ } }
     rpgWatch.add(onRpg);
     // 👥 the other enemies of the same quest on this map, the nearest first
     const gangOf = (q) => (q.foe ? mapPeople().filter((x) => x.foe === q.foe && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
