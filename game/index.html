@@ -93,7 +93,7 @@
 // pictures: the image API), reached with your Persistent API Token.
 // ════════════════════════════════════════════════════════════════════════════════
 const $ = (id) => document.getElementById(id);
-const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model', LW_VERSION = '0.3';
+const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model', LW_VERSION = '0.4';
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -211,14 +211,24 @@ function ai(kind, messages, opts) {
       let max = (opts && opts.max) || 220, out = '', why = '';
       let thought = false;
       for (let tryN = 0; tryN < 3 && !out; tryN++, max *= 2) { // an empty answer (the model "thought" its tokens away): once more, with more room
-        const r = await post('https://text.novelai.net/oa/v1/chat/completions', { model: (S && S.model) || 'glm-4-6', messages: msgs, max_tokens: max, temperature: (opts && opts.temp) || 0.8 });
+        const r = await post('https://text.novelai.net/oa/v1/chat/completions', { model: (S && S.model) || 'glm-4-6', messages: msgs, max_tokens: max, temperature: (opts && opts.temp) || 0.8, stream: true });
         lastRaw = { kind, at: new Date().toLocaleTimeString(), status: r.status, text: String(r.text || '').slice(0, 3000) };
         if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.text));
-        let j; try { j = JSON.parse(r.text); } catch (e) { throw new Error('NovelAI sent something that is not JSON: ' + String(r.text).slice(0, 120)); }
-        const c = j.choices && j.choices[0];
-        why = (c && c.finish_reason) || '';
-        thought = thought || !!(c && c.message && (c.message.reasoning_content || c.message.reasoning)) || /<think>/i.test(String((c && c.message && c.message.content) || ''));
-        out = String((c && ((c.message && c.message.content) || c.text)) || '')
+        // NovelAI sends the answer in pieces ("data: {…}" lines, each with a bit of the text): put them together.
+        // A plain JSON answer (one piece) works too.
+        let text = '';
+        const pieces = String(r.text || '').split('\n').map((l) => l.trim()).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter((l) => l && l !== '[DONE]');
+        const chunks = [];
+        if (pieces.length) { for (const pc of pieces) { try { chunks.push(JSON.parse(pc)); } catch (e) { /* a broken piece */ } } }
+        else { try { chunks.push(JSON.parse(r.text)); } catch (e) { throw new Error('NovelAI sent something that is not JSON: ' + String(r.text).slice(0, 120)); } }
+        for (const j of chunks) {
+          const c = j.choices && j.choices[0];
+          if (!c) continue;
+          text += String((c.delta && (c.delta.content || '')) || (c.message && c.message.content) || c.text || '');
+          if (c.finish_reason) why = c.finish_reason;
+          thought = thought || !!((c.delta && c.delta.reasoning_content) || (c.message && c.message.reasoning_content)) || /<think>/i.test(text);
+        }
+        out = text
           .replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').replace(/^\s*<\/?think>\s*/gi, '').trim();
       }
       if (!out) throw new Error('The AI gave an empty answer' + (why ? ' (' + why + (thought ? ', it spent it thinking' : '') + ')' : '') + ' – try again. ⚙️ → 🐞 shows what NovelAI sent.');
