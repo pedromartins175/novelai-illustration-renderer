@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.84.0
+// @version      4.84.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -457,7 +457,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.84.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.84.1';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -919,7 +919,11 @@
     .nai-il-wb .wb-acts button.ok{background:#3d8f5a;border-color:#8fe0a8}
     .nai-il-wb input{width:100%;box-sizing:border-box}
     .nai-il-find .find-row{display:flex;gap:9px;align-items:flex-start;text-align:left;padding:7px 8px;margin:4px 0;border-radius:8px;background:rgba(255,255,255,.06);cursor:pointer}
-    .nai-il-find .find-row input{margin-top:3px;flex:none}
+    .nai-il-find .find-row{opacity:.55}
+    .nai-il-find .find-row.on{opacity:1;background:rgba(61,143,90,.22)}
+    .nai-il-find .find-row .tick{flex:0 0 20px;width:20px;height:20px;box-sizing:border-box;border:2px solid #8fe0a8;border-radius:5px;display:flex;align-items:center;justify-content:center;font:700 13px sans-serif;color:transparent;margin-top:1px}
+    .nai-il-find .find-row.on .tick{background:#3d8f5a;color:#fff}
+    .nai-il-find .find-row .what{flex:1 1 auto;min-width:0}
     .nai-il-find .find-row strong{display:block}
     .nai-il-find .find-row small{display:block;opacity:.75;font-size:11.5px;margin-top:2px}
     .nai-il-find button.ok{background:#3d8f5a;border-color:#8fe0a8}
@@ -7894,18 +7898,24 @@
         note.textContent = 'Not on ' + (meta.name ? '"' + meta.name + '"' : 'this map') + ' yet. Tick the ones to add – they land on free spots, drag them where they belong.';
         box.append(h, note);
         const ticks = list.map((p) => {
-          const r = d.createElement('label');
-          r.className = 'find-row';
-          const c = d.createElement('input');
-          c.type = 'checkbox';
-          c.checked = true;
+          // our own tick, not a checkbox: NovelAI's page styles its checkboxes, which stretched them across the card
+          const r = d.createElement('div');
+          r.className = 'find-row on';
+          r.setAttribute('role', 'checkbox');
+          const c = { checked: true };
+          const mark = d.createElement('span');
+          mark.className = 'tick';
+          mark.textContent = '✓';
+          r.addEventListener('click', () => { c.checked = !c.checked; r.classList.toggle('on', c.checked); r.setAttribute('aria-checked', String(c.checked)); });
+          r.setAttribute('aria-checked', 'true');
           const tx = d.createElement('span');
+          tx.className = 'what';
           const nm = d.createElement('strong');
           nm.textContent = mapIconFor(String(p[0]) + ' ' + String(p[1] || '')) + ' ' + p[0];
           const ds = d.createElement('small');
           ds.textContent = [p[5], p[6] ? '📖 ' + p[6] : ''].filter(Boolean).join(' · ');
           tx.append(nm, ds);
-          r.append(c, tx);
+          r.append(mark, tx);
           box.appendChild(r);
           return { c, p };
         });
