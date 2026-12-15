@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.87.0
+// @version      4.88.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -779,6 +779,12 @@
     .nai-il-map-story .row .primary{background:#3d5bd9;border-color:#9fb2ff}
     @media (max-width:760px){.nai-il-map-main{flex-direction:column}.nai-il-map-story{flex:0 0 48%}.nai-il-map-story .pic img{max-height:20vh}}
     .nai-il-map-head b{font-size:15px;color:#f5f3c2;margin-right:auto}
+    .nai-il-map-menuwrap{position:relative;width:100%;max-width:1320px;height:0;z-index:40;display:none}
+    .nai-il-map-menuwrap.open{display:block}
+    .nai-il-map-menuwrap.pinned{display:none}
+    .nai-il-map-menu{position:absolute;left:0;right:0;top:2px;display:flex;flex-direction:column;gap:6px;align-items:center;padding:8px;box-sizing:border-box;
+      background:rgba(14,17,30,.97);border:1px solid rgba(255,255,255,.25);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.6);max-height:70vh;overflow-y:auto}
+    .nai-il-map-menu .pin{font-size:12px;opacity:.85}
     .nai-il-map button{font:600 13px sans-serif;padding:7px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
       background:rgba(40,40,70,.92);color:#fff;cursor:pointer}
     .nai-il-map button.on{background:#3d5bd9;border-color:#9fb2ff}
@@ -9713,6 +9719,41 @@
     hintRow.className = 'nai-il-map-hintrow';
     hintRow.append(hint, mapHint);
     el.append(head, head2, hintRow, main, editor);
+    // ☰ Menu: everything but where you are, 🔎 Zoom out, 🎬 Scene and ✕ goes into a drop-down over the map, so the map keeps the room
+    {
+      const keep = new Set([title, bOut, bClose]);
+      for (const c of [...head.children]) if (/🎬 Scene/.test(c.textContent || '') && c.tagName === 'BUTTON') keep.add(c);
+      const wrap = d.createElement('div');
+      wrap.className = 'nai-il-map-menuwrap';
+      const menu = d.createElement('div');
+      menu.className = 'nai-il-map-menu';
+      const rowA = d.createElement('div');
+      rowA.className = 'nai-il-map-head';
+      const moved = [...head.children].filter((c) => !keep.has(c));
+      menu.append(rowA);
+      wrap.appendChild(menu);
+      const bMenu = mk('☰ Menu', 'All the map\'s tools: add places, people, World builder, 💾 Save / 📂 Load, the town builder and the look. Choose "📌 Keep open" in it to show them all the time', () => setOpen(!wrap.classList.contains('open')));
+      bMenu.className = 'nai-il-map-menubtn';
+      const bPin = mk('📌 Keep open', 'Show the tools all the time above the map, as before, instead of in the ☰ drop-down', () => { const v = !GM_getValue('mapMenuPinned', false); GM_setValue('mapMenuPinned', v); pinned(v); });
+      bPin.className = 'pin';
+      moved.push(bPin);
+      const setOpen = (on) => { wrap.classList.toggle('open', on); bMenu.classList.toggle('on', on); };
+      // pinned: the tools go back where they were, so they take no more room than before; else into the drop-down
+      const pinned = (v) => {
+        if (v) { for (const c of moved) head.insertBefore(c, bMenu); wrap.after(head2); }
+        else { for (const c of moved) rowA.appendChild(c); menu.appendChild(head2); }
+        wrap.classList.toggle('pinned', v); bPin.textContent = v ? '📌' : '📌 Keep open'; bPin.title = v ? 'Put the tools back into the ☰ drop-down' : 'Show the tools all the time above the map, as before, instead of in the ☰ drop-down'; bPin.classList.toggle('on', v); bMenu.style.display = v ? 'none' : ''; setOpen(v); };
+      head.insertBefore(bMenu, bClose);
+      head.after(wrap);
+      // a button in the drop-down does its thing and closes it (not the ones that only change what you are typing)
+      menu.addEventListener('click', (e) => {
+        const btn = e.target.closest && e.target.closest('button');
+        if (!btn || btn === bPin || wrap.classList.contains('pinned')) return;
+        setTimeout(() => setOpen(false), 0);
+      });
+      board.addEventListener('pointerdown', () => { if (!wrap.classList.contains('pinned')) setOpen(false); });
+      pinned(!!GM_getValue('mapMenuPinned', false));
+    }
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && mapUi && !mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
