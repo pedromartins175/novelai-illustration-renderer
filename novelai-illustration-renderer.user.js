@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.86.0
+// @version      4.87.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -6243,11 +6243,44 @@
   const ERRAND = { talk: { money: 15, exp: 10 }, deliver: { money: 30, exp: 20 } };
   const questIsErrand = (q) => q.kind === 'talk' || q.kind === 'deliver';
   const questProper = (q) => /^\p{Lu}/u.test(q.who || '') && !/^(The|A|An)\s/.test(q.who || ''); // "Tom", not "the blacksmith"
-  const questSlot = () => 'quests:' + (storyKey() || 'none');
+  // 🗺 Stats, inventory and quests belong to the map (its top map), not only to the story key: the map is found even when
+  // the story key is not (the script panel closed, the story text off the page), and a saved game carries them with it.
+  const ownCache = { at: 0, root: '', story: '' };
+  function gameRoot() {
+    if (Date.now() - ownCache.at < 1500) return ownCache.root;
+    let root = '', story = '';
+    try {
+      const st = mapStore();
+      let r = mapRec(st);
+      for (let n = 0; r && r.parent && n < 20; n++) { const up = st.list.find((x) => x.id === r.parent); if (!up) break; r = up; }
+      if (r) { root = r.id; story = r.story || ''; }
+    } catch (e) { root = ''; }
+    ownCache.at = Date.now(); ownCache.root = root; ownCache.story = story;
+    return root;
+  }
+  // the story this map belongs to: the open story's key, or else the one written on the map
+  const ownStory = () => (gameRoot() ? ownCache.story : '') || storyKey() || '';
+  function ownSlot(kind) {
+    const root = gameRoot();
+    const k = storyKey() || ownCache.story || '';
+    if (!root) return kind + ':' + (k || 'none');
+    const slot = kind + ':map:' + root;
+    if (GM_getValue(slot, undefined) === undefined) { // first time: what this story had so far moves along with its map
+      for (const from of [ownCache.story, k, 'none']) { // the map's own story first: the open story's key can be a passing one
+        const old = from ? GM_getValue(kind + ':' + from, undefined) : undefined;
+        if (old !== undefined && old !== null) { GM_setValue(slot, old); break; }
+      }
+    }
+    return slot;
+  }
+  const ownDrop = () => { ownCache.at = 0; };
+  // written to the map's slot, and a copy under the story, so a new top map in this story starts from where you are
+  const ownSet = (kind, v) => { GM_setValue(ownSlot(kind), v); const k = ownStory(); if (k && gameRoot()) GM_setValue(kind + ':' + k, v); };
+  const questSlot = () => ownSlot('quests');
   const getQuests = () => { const v = GM_getValue(questSlot(), null); return Array.isArray(v) ? v : []; };
   const questWatch = new Set();
   const questBeaten = new Set(); // the map people who were beaten: they are the ones to leave
-  const setQuests = (list) => { GM_setValue(questSlot(), list.slice(-12)); for (const fn of [...questWatch]) { try { fn(); } catch (e) { questWatch.delete(fn); } } };
+  const setQuests = (list) => { ownSet('quests', list.slice(-12)); for (const fn of [...questWatch]) { try { fn(); } catch (e) { questWatch.delete(fn); } } };
   const questsOpen = () => getQuests().filter((q) => !q.done && q.left > 0);
   const questPlural = (q) => (q.count > 1 ? (/(s|x|ch|sh)$/.test(q.enemy) ? q.enemy + (/(ves|ies|men)$/.test(q.enemy) || /s$/.test(q.enemy) ? '' : 'es') : q.enemy + 's') : q.enemy);
   function questTell(msg) { tellViewer(msg); if (mapUi && mapUi.say) mapUi.say(msg); }
@@ -6427,7 +6460,7 @@
     }
     return out;
   }
-  const rpgSlot = () => 'rpg:' + (storyKey() || 'none');
+  const rpgSlot = () => ownSlot('rpg');
   const heroTypeGuess = () => { const cd = readCastData() || (lb && lb.castData) || null; const n = (cd && cd.hero) || ''; return fighterType(n || 'you', castLook(n) + ' ' + mapHintFor(n).a); };
   const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; return { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
     type: v.type === 0 || v.type === 1 || v.type === 2 ? v.type : heroTypeGuess(),
@@ -6435,7 +6468,7 @@
     lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0), // ⭐ level and experience
     int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; }; // 📊 the other stats, and each stat's experience
   const rpgWatch = new Set(); // whoever shows the numbers
-  const rpgSet = (v) => { GM_setValue(rpgSlot(), v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
+  const rpgSet = (v) => { ownSet('rpg', v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
   const foeStr = (q) => { if ((q.foe || q.gang) && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
   const foeLine = (q) => { const s = foeStr(q), t = foeType(q), m = typeMult(rpgGet().type, t); return { s, t, m, short: '💪 ' + s + ' · ' + TYPES[t][1], long: RPG.foeHp(s) + ' HP, ' + TYPES[t][2] + ' ' + TYPES[t][1] + ' – your ' + TYPES[rpgGet().type][2] + ' is ' + typeWord(m) + ' against it' }; };
   // 🎒 Gear: a weapon (more damage) and an armor (more HP), five tiers each, bought one tier after the other.
@@ -6546,9 +6579,9 @@
   // 👜 Inventory: what the protagonist carries, kept per story. Things come in by themselves from the story (the AI
   // reads each new piece of text for things picked up, received or lost) and from shops, paid with gold. Using one
   // lets the AI write the next lines of the story with it, from where the story stands.
-  const invSlot = () => 'inv:' + (storyKey() || 'none');
+  const invSlot = () => ownSlot('inv');
   const invGet = () => { const l = GM_getValue(invSlot(), []); return Array.isArray(l) ? l : []; };
-  const invSet = (l) => GM_setValue(invSlot(), l.slice(-40));
+  const invSet = (l) => ownSet('inv', l.slice(-40));
   const INV_ICONS = [[/book|tome|journal|diary|grimoire/i, '📖'], [/scroll|letter|note|map|parchment/i, '📜'], [/key/i, '🗝️'], [/potion|elixir|vial|flask|tonic|draught/i, '🧪'],
     [/sword|dagger|knife|blade|axe/i, '🗡️'], [/ring|necklace|amulet|pendant|jewel|gem/i, '💍'], [/coin|purse|gold/i, '💰'], [/bread|apple|food|meat|cheese|ration/i, '🍞'],
     [/herb|flower|leaf|root/i, '🌿'], [/rope/i, '🪢'], [/lantern|torch|candle|lamp/i, '🏮'], [/bottle|wine|ale|sake/i, '🍶']];
@@ -6752,9 +6785,17 @@
   function gameBundle() {
     const st = mapStore();
     const k = storyKey() || '';
+    ownDrop();
     const ids = mapMine(st).map((r) => r.id);
+    if (!ids.length && gameRoot()) ids.push(gameRoot()); // the story key is a passing one: the map on screen
     for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && ids.includes(r.parent) && !ids.includes(r.id)) { ids.push(r.id); grew = true; } }
-    return { v: 1, at: Date.now(), cur: st.link[k] || '', maps: st.list.filter((r) => ids.includes(r.id)), rpg: GM_getValue(rpgSlot(), null), inv: invGet(), quests: getQuests() };
+    // every top map's own stats, bag and quests; the open one also at the top (read by 4.86)
+    const own = {};
+    for (const r of st.list) if (ids.includes(r.id) && !r.parent) {
+      const g = (kind) => GM_getValue(kind + ':map:' + r.id, null);
+      if (g('rpg') || g('inv') || g('quests')) own[r.id] = { rpg: g('rpg'), inv: g('inv') || [], quests: g('quests') || [] };
+    }
+    return { v: 2, at: Date.now(), cur: st.link[k] || '', maps: st.list.filter((r) => ids.includes(r.id)), own, rpg: GM_getValue(rpgSlot(), null), inv: invGet(), quests: getQuests() };
   }
   function gameApply(b) {
     const st = mapStore();
@@ -6764,6 +6805,8 @@
     st.list = st.list.filter((r) => !mine.includes(r.id)).concat((b.maps || []).filter((r) => r && r.id).map((r) => ({ ...r, story: k })));
     if (b.cur && st.list.some((r) => r.id === b.cur)) { st.link[k] = b.cur; st.last = b.cur; }
     GM_setValue('maps', st);
+    ownDrop();
+    for (const id of Object.keys(b.own || {})) { const o = b.own[id] || {}; GM_setValue('rpg:map:' + id, o.rpg || null); GM_setValue('inv:map:' + id, Array.isArray(o.inv) ? o.inv : []); GM_setValue('quests:map:' + id, Array.isArray(o.quests) ? o.quests : []); }
     if (b.rpg) rpgSet(b.rpg);
     invSet(Array.isArray(b.inv) ? b.inv : []);
     setQuests(Array.isArray(b.quests) ? b.quests : []);
@@ -6785,7 +6828,7 @@
       const ans = readMapAnswer(id);
       if (!ans && t < 20 + n * 2) return;
       clearInterval(timer);
-      if (ans && ans.ok) { GM_setValue(gameAtSlot(), b.at); say('💾 Saved into the story: ' + mapMine(mapStore()).length + ' map(s), stats, ' + b.inv.length + ' thing(s) in the bag and ' + b.quests.filter((q) => !q.done).length + ' open quest(s). Open this story on another device and press 📂 Load.'); if (done) done(''); }
+      if (ans && ans.ok) { GM_setValue(gameAtSlot(), b.at); say('💾 Saved into the story: ' + mapMine(mapStore()).length + ' map(s), level ' + ((b.rpg && b.rpg.lvl) || 1) + ' with 💰 ' + ((b.rpg && b.rpg.money) || 0) + ', ' + b.inv.length + ' thing(s) in the bag and ' + b.quests.filter((q) => !q.done).length + ' open quest(s). Open this story on another device and press 📂 Load.'); if (done) done(''); }
       else { const err = ans && ans.err ? ans.err : 'the NovelAI script did not answer'; say('💾 Not saved: ' + err + '.'); if (done) done(err); }
     }, 1000);
   }
