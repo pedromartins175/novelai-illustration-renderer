@@ -93,7 +93,7 @@
 // pictures: the image API), reached with your Persistent API Token.
 // ════════════════════════════════════════════════════════════════════════════════
 const $ = (id) => document.getElementById(id);
-const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model';
+const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model', LW_VERSION = '0.3';
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -169,17 +169,19 @@ function ai(kind, messages, opts) {
       const last = messages[messages.length - 1];
       const msgs = messages.slice(0, -1).concat([{ role: last.role, content: last.content + '\n/nothink' }]);
       let max = (opts && opts.max) || 220, out = '', why = '';
-      for (let tryN = 0; tryN < 2 && !out; tryN++, max *= 2) { // an empty answer (the model "thought" its tokens away): once more, with more room
+      let thought = false;
+      for (let tryN = 0; tryN < 3 && !out; tryN++, max *= 2) { // an empty answer (the model "thought" its tokens away): once more, with more room
         const r = await post('https://text.novelai.net/oa/v1/chat/completions', { model: (S && S.model) || 'glm-4-6', messages: msgs, max_tokens: max, temperature: (opts && opts.temp) || 0.8 });
         lastRaw = { kind, at: new Date().toLocaleTimeString(), status: r.status, text: String(r.text || '').slice(0, 3000) };
         if (r.status < 200 || r.status >= 300) throw new Error(apiError(r.status, r.text));
         let j; try { j = JSON.parse(r.text); } catch (e) { throw new Error('NovelAI sent something that is not JSON: ' + String(r.text).slice(0, 120)); }
         const c = j.choices && j.choices[0];
         why = (c && c.finish_reason) || '';
+        thought = thought || !!(c && c.message && (c.message.reasoning_content || c.message.reasoning)) || /<think>/i.test(String((c && c.message && c.message.content) || ''));
         out = String((c && ((c.message && c.message.content) || c.text)) || '')
           .replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').replace(/^\s*<\/?think>\s*/gi, '').trim();
       }
-      if (!out) throw new Error('The AI gave an empty answer' + (why ? ' (' + why + ')' : '') + ' – try again. ⚙️ → 🐞 shows what NovelAI sent.');
+      if (!out) throw new Error('The AI gave an empty answer' + (why ? ' (' + why + (thought ? ', it spent it thinking' : '') + ')' : '') + ' – try again. ⚙️ → 🐞 shows what NovelAI sent.');
       return out;
     } finally { aiBusy--; busyShow(); }
   };
@@ -677,7 +679,7 @@ function openHero() {
 function openMenu() {
   const box = openCard();
   box.innerHTML = '<h2>⚙️ Settings</h2><label>Persistent API Token</label><input id="mTok" type="password" value="' + esc(localStorage.getItem(TOKEN) || '') + '"><label>Text model</label><input id="mModel" value="' + esc(S.model || 'glm-4-6') + '">' +
-    '<div class="note">Connection: ' + (isDemo() ? 'demo (no AI)' : bridge.ok ? '🔌 through the Violentmonkey bridge' : 'direct') + '. If the browser cannot reach NovelAI, install <a href="novelai-game-bridge.user.js" style="color:#91a7ff">the Living World bridge</a> in Violentmonkey and reload this page.</div>' +
+    '<div class="note">Living World ' + LW_VERSION + ' · Connection: ' + (isDemo() ? 'demo (no AI)' : bridge.ok ? '🔌 through the Violentmonkey bridge' : 'direct') + '. If the browser cannot reach NovelAI, install <a href="novelai-game-bridge.user.js" style="color:#91a7ff">the Living World bridge</a> in Violentmonkey and reload this page.</div>' +
     '<div class="row"><button class="main" id="mOk">Save</button><button id="mTest">🔌 Test the AI</button><button id="mRaw">🐞 Last AI answer</button><button class="red" id="mNew">🗑 New world</button><button id="mClose">Close</button></div><p id="mMsg" class="sys"></p>';
   $('mOk').onclick = () => { localStorage.setItem(TOKEN, $('mTok').value.trim()); S.model = $('mModel').value.trim() || 'glm-4-6'; localStorage.setItem(MODEL, S.model); save(); closeCard(); };
   $('mTest').onclick = async () => { localStorage.setItem(TOKEN, $('mTok').value.trim()); S.model = $('mModel').value.trim() || 'glm-4-6'; $('mMsg').textContent = 'Asking…'; try { const t = await ai('test', [{ role: 'user', content: 'Say hello in five words.' }], { max: 30 }); $('mMsg').textContent = '✅ ' + t; } catch (e) { $('mMsg').textContent = '⚠️ ' + e.message; } };
@@ -717,7 +719,7 @@ $('impFile').onchange = async () => { const f = $('impFile').files[0]; if (!f) r
 (() => {
   paintClasses();
   $('tok').value = localStorage.getItem(TOKEN) || ''; $('model').value = localStorage.getItem(MODEL) || 'glm-4-6';
-  try { const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.world && s.hero) { S = s; $('cont').classList.remove('hide'); $('cont').textContent = '▶ Continue ' + s.hero.name + ' in ' + s.world.name; } } catch (e) { /* none */ }
+  try { const s = JSON.parse(localStorage.getItem(SAVE) || 'null'); if (s && s.world && s.hero) { S = s; for (const q of S.world.people) q.mem = (q.mem || []).filter((m) => String(m.t || '').trim()); S.log = S.log.filter((l) => !/^[^:]{1,40}:\s*$/.test(l.t) && String(l.t).trim()); $('cont').classList.remove('hide'); $('cont').textContent = '▶ Continue ' + s.hero.name + ' in ' + s.world.name; } } catch (e) { /* none */ }
   requestAnimationFrame(tick);
 })();
 </script>
