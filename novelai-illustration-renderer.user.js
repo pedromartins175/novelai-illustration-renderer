@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.92.0
+// @version      4.93.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -834,6 +834,9 @@
       background:rgba(30,60,150,.85);border-radius:5px;padding:0 4px;white-space:nowrap}
     .nai-il-map-player[data-name=""]::after{display:none}
     .nai-il-map-npc{z-index:5;cursor:pointer;touch-action:none;user-select:none}
+    .nai-il-map-npc.beast canvas{visibility:hidden}
+    .nai-il-map-npc .emo{position:absolute;left:50%;bottom:0;transform:translateX(-50%);font-size:clamp(14px,2.6vw,30px);line-height:1;filter:drop-shadow(0 2px 2px rgba(0,0,0,.5));pointer-events:none}
+    .nai-il-map-card .face .emo{font-size:34px;line-height:1}
     .nai-il-map-npc::after{content:attr(data-name);position:absolute;left:50%;top:100%;transform:translateX(-50%);font:600 10px/1.3 sans-serif;color:#ffe9a8;
       background:rgba(12,14,24,.75);border-radius:5px;padding:0 4px;white-space:nowrap}
     .nai-il-map-npc.stroll{transition:left 1.5s linear,top 1.5s linear}
@@ -6470,7 +6473,7 @@
     return h % 3;
   }
   const castLook = (name) => { const cd = readCastData() || (lb && lb.castData) || null; const c = cd && (cd.c || []).find((x) => String(x.n || '').trim().toLowerCase() === String(name || '').trim().toLowerCase()); return c ? String(c.l || '') + ' ' + String(c.o || '') : ''; };
-  const foeType = (q) => fighterType(q.n, (q.job || '') + ' ' + (q.lore ? mapHintFor(q.n).a : '') + ' ' + castLook(q.n));
+  const foeType = (q) => (q.beast && BEAST_BY[q.beast] ? BEAST_BY[q.beast].type : fighterType(q.n, (q.job || '') + ' ' + (q.lore ? mapHintFor(q.n).a : '') + ' ' + castLook(q.n)));
   // 🛡 Your party: the characters who are in the scene with you (the story's cast, as the script reads it). Each fights
   // with a skill of their own type.
   function partyNow(foe) {
@@ -6503,7 +6506,7 @@
     return o; };
   const rpgWatch = new Set(); // whoever shows the numbers
   const rpgSet = (v) => { ownSet('rpg', v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
-  const foeStr = (q) => { if ((q.foe || q.gang) && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
+  const foeStr = (q) => { if ((q.foe || q.gang || q.beast) && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
   const foeLine = (q) => { const s = foeStr(q), t = foeType(q), m = typeMult(rpgGet().type, t); return { s, t, m, short: '💪 ' + s + ' · ' + TYPES[t][1], long: RPG.foeHp(s) + ' HP, ' + TYPES[t][2] + ' ' + TYPES[t][1] + ' – your ' + TYPES[rpgGet().type][2] + ' is ' + typeWord(m) + ' against it' }; };
   // 🎒 Gear: a weapon (more damage) and an armor (more HP), five tiers each, bought one tier after the other.
   // The weapon follows your skill: the same tier is a sword for Melee, a bow for Ranged, a staff for Magic.
@@ -6672,11 +6675,17 @@
   const FIGHT_MODES = { turns: '⚔️ Turn-based', dice: '🎲 One dice roll', timed: '⏱ Timed' };
   const pickIntent = (e) => {
     if (e.charged) return 'smash';
+    if (e.skills && e.skills.length && !e.justSkill && Math.random() < 0.3) { // 🐾 a creature uses its class's skills
+      const fit = e.skills.filter((s) => !(s.heal && !s.pow && e.hp >= e.max * 0.7) && !(s.buff && e.buff[s.buff.k]));
+      if (fit.length) { e.next = fit[Math.floor(Math.random() * fit.length)]; e.justSkill = true; return 'skill'; }
+    }
+    e.justSkill = false;
     let r = Math.random();
     for (const [k, p] of TURN.intents) { if ((r -= p) < 0) return k; }
     return 'attack';
   };
-  const INTENT = { attack: ['🗡', 'attacks'], charge: ['💢', 'winds up a heavy blow'], smash: ['💥', 'SMASH ×' + TURN.smash], guard: ['🛡', 'guards (takes half)'] };
+  const intentOf = (e) => (e.intent === 'skill' && e.next ? [e.next.icon, 'uses ' + e.next.n] : INTENT[e.intent]);
+  const INTENT = { skill: ['✨', 'uses a skill'], attack: ['🗡', 'attacks'], charge: ['💢', 'winds up a heavy blow'], smash: ['💥', 'SMASH ×' + TURN.smash], guard: ['🛡', 'guards (takes half)'] };
   function turnStart(f, v) { // the fight becomes turn-based
     const me = f.side[0];
     me.hp = v.hp; me.max = heroHp(v); me.mp = me.mpMax = heroMana(v);
@@ -6684,7 +6693,13 @@
     me.dmgBy = [0, 1, 2].map((t) => (t === v.type ? heroDmg(v) : heroDmg(v, t))); // your weapon's attack, and the others' for skills of another type
     f.side = [me];
     f.spells = [];
-    for (const e of f.foes) { e.dmg = Math.round(e.dmg * TURN.foeHit); e.st = {}; e.intent = pickIntent(e); }
+    me.st = {};
+    for (const e of f.foes) {
+      e.dmg = Math.round(e.dmg * TURN.foeHit); e.st = {}; e.buff = {};
+      const b = e.q.beast && BEAST_BY[e.q.beast];
+      if (b) { e.cls = b.cls; e.icon = b.icon; e.skills = SKILLS[b.cls].filter((s, i) => !i || s.lvl <= e.lv); }
+      e.intent = pickIntent(e);
+    }
     f.turn = { n: 1, log: ['⚔️ ' + fightFoeNames(f) + (f.foes.length > 1 ? ' face you.' : ' faces you.') + ' Choose what to do.'], skills: skillsOf(v), start: v.hp, busy: false };
   }
   const tlog = (f, line) => { f.turn.log.push(line); if (f.turn.log.length > 6) f.turn.log.shift(); };
@@ -6700,6 +6715,8 @@
     if (me.buff.atk) n *= 1.5;
     if (e.st.mark) n *= 1.5;
     if (e.intent === 'guard') n *= TURN.guard;
+    if (e.buff && e.buff.shield) n *= 0.5;
+    if (e.buff && e.buff.evade && Math.random() < 0.75) return { n: 0, crit: false, m: 1, miss: true };
     n = Math.max(1, Math.round(n));
     e.hp = Math.max(0, e.hp - n);
     if (e.st.sleep) delete e.st.sleep; // a blow wakes it
@@ -6711,9 +6728,11 @@
     const me = f.side[0];
     const live = () => f.foes.filter((e) => e.hp > 0);
     let tg = f.foes[f.target] && f.foes[f.target].hp > 0 ? f.foes[f.target] : live()[0];
-    const word = (r) => (r.m > 1 ? ' – strong!' : r.m < 1 ? ' – weak…' : '') + (r.crit ? ' Critical!' : '');
+    const word = (r) => (r.miss ? ' – it dodges!' : (r.m > 1 ? ' – strong!' : r.m < 1 ? ' – weak…' : '') + (r.crit ? ' Critical!' : ''));
+    const held = me.st.stun || me.st.sleep; // 💫 💤 a creature's skill can cost you a turn
     me.guard = false;
-    if (kind === 'flee') {
+    if (held) tlog(f, (me.st.stun ? '💫 You are stunned' : '💤 You are asleep') + ' and lose your turn.');
+    else if (kind === 'flee') {
       if (Math.random() < TURN.flee + 0.03 * (me.dex || 0)) { f.fled = true; tlog(f, '🏃 You get away.'); turnFinish(f, null); return; }
       tlog(f, '🏃 You try to run – they cut you off.');
     } else if (kind === 'guard') {
@@ -6743,7 +6762,7 @@
       }
       if (skill.state) for (const e of skill.all ? live() : [tg]) if (e.hp > 0 && Math.random() < (skill.state.p || 1)) { e.st[skill.state.k] = skill.state.t; parts.push(e.n + ' ' + STATES[skill.state.k][0] + ' ' + STATES[skill.state.k][1]); }
       if (skill.heal) { const h = Math.min(me.max - me.hp, Math.round(me.max * skill.heal)); me.hp += h; parts.push('+' + h + ' ❤️'); }
-      if (skill.cure) { const w = rpgGet(); if (w.cond.length) { rpgSet({ ...w, cond: w.cond.slice(1) }); parts.push('🩹 ' + w.cond[0].n + ' healed'); } }
+      if (skill.cure) { me.st = {}; const w = rpgGet(); if (w.cond.length) { rpgSet({ ...w, cond: w.cond.slice(1) }); parts.push('🩹 ' + w.cond[0].n + ' healed'); } }
       if (skill.buff) { me.buff[skill.buff.k] = skill.buff.t + 1; parts.push(BUFFS[skill.buff.k][0] + ' ' + BUFFS[skill.buff.k][1]); }
       if (skill.mpGain) { const g = Math.round(me.mpMax * skill.mpGain); me.mp = Math.min(me.mpMax, me.mp + g); parts.push('+' + g + ' MP'); }
       tlog(f, skill.icon + ' ' + skill.n + ': ' + parts.join(', ') + '.');
@@ -6755,14 +6774,32 @@
       if (e.intent === 'charge') { e.charged = true; continue; }
       if (e.intent === 'guard') continue;
       const smash = e.intent === 'smash';
+      const sk = e.intent === 'skill' ? e.next : null;
       e.charged = false;
-      if (me.buff.evade) { tlog(f, '💨 ' + e.n + ' misses you.'); continue; }
-      let n = e.dmg * (smash ? TURN.smash : 1) * (0.85 + Math.random() * 0.3) * typeMult(e.type, me.type);
-      if (me.guard) n *= TURN.guard;
-      if (me.buff.shield) n *= 0.5;
-      n = Math.max(1, Math.round(n));
-      me.hp = Math.max(0, me.hp - n);
-      tlog(f, (smash ? '💥 ' + e.n + ' smashes you: ' : '🗡 ' + e.n + ' hits you: ') + n + (me.guard ? ' (guarded)' : ''));
+      if (sk) { // ✨ its skill
+        const parts = [];
+        if (sk.heal) { const h = Math.min(e.max - e.hp, Math.round(e.max * sk.heal)); e.hp += h; parts.push('+' + h + ' HP'); }
+        if (sk.buff) { e.buff[sk.buff.k] = sk.buff.t + 1; parts.push(BUFFS[sk.buff.k][0] + ' ' + BUFFS[sk.buff.k][1]); }
+        if (sk.cost) e.hp = Math.max(1, e.hp - Math.round(e.max * sk.cost));
+        if (!sk.pow && !sk.state) { tlog(f, sk.icon + ' ' + e.n + ' uses ' + sk.n + ': ' + parts.join(', ') + '.'); continue; }
+      }
+      if (me.buff.evade) { tlog(f, '💨 ' + e.n + (sk ? '\'s ' + sk.n : '') + ' misses you.'); continue; }
+      let n = 0;
+      if (!sk || sk.pow) {
+        n = e.dmg * (smash ? TURN.smash : sk ? sk.pow * (sk.hits || 1) : 1) * (0.85 + Math.random() * 0.3) * typeMult(sk && sk.type !== 'w' ? sk.type : e.type, me.type);
+        if (sk && sk.exec && me.hp / me.max < sk.exec[0]) n *= sk.exec[1] / 2;
+        if (sk && sk.crit && Math.random() < sk.crit) n *= TURN.crit;
+        if (e.buff.atk) n *= 1.5;
+        if (me.st.mark) n *= 1.5;
+        if (me.guard) n *= TURN.guard;
+        if (me.buff.shield) n *= 0.5;
+        n = Math.max(1, Math.round(n));
+        me.hp = Math.max(0, me.hp - n);
+        delete me.st.sleep; // a blow wakes you
+      }
+      if (sk && sk.state && me.hp > 0 && Math.random() < (sk.state.p || 0.7)) me.st[sk.state.k] = sk.state.t + (sk.state.k === 'poison' || sk.state.k === 'mark' ? 0 : 1);
+      tlog(f, (sk ? sk.icon + ' ' + e.n + ' – ' + sk.n + (n ? ': ' + n : '') + (me.st[sk.state && sk.state.k] ? ', you are ' + STATES[sk.state.k][1] : '')
+        : smash ? '💥 ' + e.n + ' smashes you: ' + n : '🗡 ' + e.n + ' hits you: ' + n) + (me.guard && n ? ' (guarded)' : ''));
       if (me.hp <= 0) break;
     }
     // the end of the round
@@ -6770,6 +6807,12 @@
       if (e.st.poison) { const p = Math.max(1, Math.round(e.max * 0.08)); e.hp = Math.max(0, e.hp - p); tlog(f, '☠️ ' + e.n + ' takes ' + p + ' poison.'); }
       for (const k of Object.keys(e.st)) if (--e.st[k] <= 0) delete e.st[k];
     }
+    for (const e of live()) {
+      if (e.buff.regen) { const h = Math.min(e.max - e.hp, Math.round(e.max * 0.08)); e.hp += h; }
+      for (const k of Object.keys(e.buff)) if (--e.buff[k] <= 0) delete e.buff[k];
+    }
+    if (me.st.poison && me.hp > 0) { const p = Math.max(1, Math.round(me.max * 0.06)); me.hp = Math.max(0, me.hp - p); tlog(f, '☠️ Poison: −' + p + ' ❤️'); }
+    for (const k of Object.keys(me.st)) if (--me.st[k] <= 0) delete me.st[k];
     if (me.buff.regen && me.hp > 0) { const h = Math.min(me.max - me.hp, Math.round(me.max * 0.08)); me.hp += h; if (h) tlog(f, '💚 +' + h + ' ❤️'); }
     for (const k of Object.keys(me.buff)) if (--me.buff[k] <= 0) delete me.buff[k];
     me.mp = Math.min(me.mpMax, me.mp + TURN.mpTurn);
@@ -6812,18 +6855,18 @@
       b.append(fill, num); r.append(a, b);
       return r;
     };
-    const buffs = Object.keys(me.buff).map((k) => BUFFS[k][0] + me.buff[k]).join(' ');
+    const buffs = Object.keys(me.buff).map((k) => BUFFS[k][0] + me.buff[k]).concat(Object.keys(me.st).map((k) => STATES[k][0] + me.st[k])).join(' ');
     const rows = [bar('You ' + TYPES[me.type][1], me.hp, me.max, '', buffs), bar('MP', me.mp, me.mpMax, 'mana')];
     const foeRows = f.foes.map((e, j) => {
       const aimed = many && j === f.target && e.hp > 0;
-      const states = Object.keys(e.st).map((k) => STATES[k][0]).join('');
-      const intent = e.hp > 0 ? (e.st.stun || e.st.sleep ? (e.st.stun ? '💫' : '💤') : INTENT[e.intent][0]) : '';
-      const r = bar((aimed ? '🎯 ' : '') + e.n + ' Lv ' + e.lv + ' ' + TYPES[e.type][1], e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && e.hp > 0 ? ' pick' : ''), states + ' ' + intent);
-      r.title = e.hp > 0 ? e.n + ' ' + (e.st.stun ? 'is stunned' : e.st.sleep ? 'is asleep' : INTENT[e.intent][1]) + (states ? ' · ' + Object.keys(e.st).map((k) => STATES[k][1] + ' ' + e.st[k]).join(', ') : '') : 'down';
+      const states = Object.keys(e.st).map((k) => STATES[k][0]).join('') + Object.keys(e.buff).map((k) => BUFFS[k][0]).join('');
+      const intent = e.hp > 0 ? (e.st.stun || e.st.sleep ? (e.st.stun ? '💫' : '💤') : intentOf(e)[0]) : '';
+      const r = bar((aimed ? '🎯 ' : '') + (e.icon ? e.icon + ' ' : '') + e.n + ' Lv ' + e.lv + ' ' + TYPES[e.type][1] + (e.cls ? ' · ' + CLASSES.find((c) => c.id === e.cls).n : ''), e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && e.hp > 0 ? ' pick' : ''), states + ' ' + intent);
+      r.title = e.hp > 0 ? e.n + ' ' + (e.st.stun ? 'is stunned' : e.st.sleep ? 'is asleep' : intentOf(e)[1]) + (states ? ' · ' + Object.keys(e.st).map((k) => STATES[k][1] + ' ' + e.st[k]).join(', ') : '') : 'down';
       if (many && e.hp > 0) r.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); });
       return r;
     });
-    const next = f.foes.filter((e) => e.hp > 0 && !e.st.stun && !e.st.sleep).map((e) => INTENT[e.intent][0] + ' ' + e.n + ' ' + INTENT[e.intent][1]).join(' · ');
+    const next = f.foes.filter((e) => e.hp > 0 && !e.st.stun && !e.st.sleep).map((e) => intentOf(e)[0] + ' ' + e.n + ' ' + intentOf(e)[1]).join(' · ');
     const log = d.createElement('div');
     log.className = 'log turnlog';
     log.textContent = f.turn.log.slice(-4).join('\n') + (next ? '\nNext: ' + next + '.' : '');
@@ -6853,6 +6896,59 @@
     const nx = skillList(rpgGet()).find((s) => s.lvl > rpgGet().lvl);
     if (nx) { const l = d.createElement('small'); l.className = 'next'; l.textContent = '🔒 ' + nx.icon + ' ' + nx.n + ' at Lv ' + nx.lvl; sk.appendChild(l); }
     box.append(h, ...rows, ...foeRows, log, btns, sk);
+  }
+  // 🐾 Creatures of the wild. A map whose name, description or look says forest, cave, swamp, mountain, plains, beach,
+  // desert, snow, ruins or dark lands gets some (once, and again when you come back later and few are left). Each is one
+  // of the classes – what fits the beast: a bear is a Warrior, a wolf an Assassin, a goblin a Ranger, a ghost a Mage, a
+  // slime a Cleric that heals itself – and in a turn-based fight it uses that class's skills (as many as its level has).
+  // Each gets a name of its own ("Fang the wolf"). Base strength 💪: how dangerous it is (a fox 1 … a young dragon 5).
+  const BEASTS = [
+    ['wolf', '🐺', 'assassin', 2, 'forest snow mountain plains'], ['bear', '🐻', 'warrior', 3, 'forest mountain snow'], ['boar', '🐗', 'warrior', 2, 'forest plains'],
+    ['giant spider', '🕷️', 'assassin', 2, 'forest cave ruins'], ['fox', '🦊', 'bard', 1, 'forest plains snow'], ['stag', '🦌', 'monk', 1, 'forest plains'],
+    ['pixie', '🧚', 'cleric', 1, 'forest swamp'], ['owl', '🦉', 'mage', 1, 'forest ruins'], ['treant', '🌳', 'paladin', 4, 'forest'],
+    ['bee swarm', '🐝', 'ranger', 1, 'plains forest'], ['bat swarm', '🦇', 'ranger', 1, 'cave ruins dark'], ['goblin', '👺', 'ranger', 2, 'cave forest ruins mountain'],
+    ['troll', '🧌', 'warrior', 4, 'cave mountain swamp'], ['slime', '🦠', 'cleric', 1, 'cave swamp'], ['golem', '🗿', 'paladin', 4, 'cave ruins mountain'],
+    ['beetle', '🪲', 'paladin', 1, 'desert cave forest'], ['snake', '🐍', 'assassin', 2, 'swamp desert forest'], ['crocodile', '🐊', 'warrior', 3, 'swamp beach'],
+    ['toad', '🐸', 'bard', 1, 'swamp'], ['eagle', '🦅', 'ranger', 2, 'mountain plains desert'], ['scorpion', '🦂', 'assassin', 2, 'desert cave'],
+    ['crab', '🦀', 'paladin', 1, 'beach'], ['shark', '🦈', 'assassin', 3, 'beach'], ['yeti', '🦍', 'warrior', 3, 'snow mountain'],
+    ['ice wisp', '❄️', 'mage', 2, 'snow'], ['skeleton', '💀', 'warrior', 2, 'ruins cave dark'], ['ghost', '👻', 'mage', 2, 'ruins dark swamp'],
+    ['zombie', '🧟', 'monk', 2, 'ruins dark swamp'], ['imp', '😈', 'bard', 2, 'dark ruins'], ['young dragon', '🐉', 'mage', 5, 'mountain dark'],
+  ].map(([k, icon, cls, s, where]) => ({ k, icon, cls, s, where: where.split(' '), type: { warrior: 0, paladin: 0, assassin: 0, monk: 0, ranger: 1, mage: 2, cleric: 2, bard: 2 }[cls] }));
+  const BEAST_BY = Object.fromEntries(BEASTS.map((b) => [b.k, b]));
+  const BEAST_NAMES = ['Fang', 'Ash', 'Bramble', 'Thorn', 'Moss', 'Ember', 'Grim', 'Shade', 'Rook', 'Flint', 'Briar', 'Cinder', 'Gloom', 'Hollow', 'Fern', 'Sable', 'Bristle', 'Talon', 'Murk', 'Rime',
+    'Pebble', 'Nettle', 'Soot', 'Quill', 'Rust', 'Tusk', 'Gnarl', 'Dusk', 'Hush', 'Scar', 'Snag', 'Burr', 'Clove', 'Gale', 'Husk', 'Smudge', 'Mire', 'Crag', 'Wort', 'Spindle', 'Knot', 'Ruckus', 'Blot', 'Cobble', 'Drizzle'];
+  const BIOMES = [['forest', /forest|wood|grove|jungle|thicket|glade|wilds?\b|camp/i], ['cave', /cave|cavern|mine\b|dungeon|tunnel|lair|grotto|in_cave/i], ['swamp', /swamp|marsh|bog|fen\b|mire/i],
+    ['mountain', /mountain|peak|cliff|crag|\bpass\b|highland|hills?\b|volcano/i], ['plains', /field|meadow|plain|grassland|prairie|steppe|r_green|farm/i], ['beach', /beach|coast|shore|\bsea\b|island|isle|reef|r_isles/i],
+    ['desert', /desert|dune|sand|oasis|wasteland|r_desert/i], ['snow', /snow|\bice\b|frost|glacier|tundra|frozen|r_snow/i], ['ruins', /ruin|grave|cemetery|crypt|tomb|haunted|ruins/i], ['dark', /dark|cursed|abyss|shadow|hell|r_dark/i]];
+  const BEAST_MAX = 4;
+  // the wild kinds of place a map is (none for a town, a city or a house)
+  function mapBiomes(rec) {
+    if (!rec) return [];
+    const theme = String(rec.theme || '');
+    const words = [rec.name, rec.desc, theme].join(' ');
+    if (rec.level === 'inside' && theme !== 'in_cave' && !/cave|cavern|dungeon|crypt|tomb|lair|mine\b/i.test(words)) return [];
+    if (/^(city|shopping|school|scifi|in_modern|in_school|in_scifi|in_wood|in_japan)$/.test(theme) && !/forest|wood|cave|swamp|ruin/i.test(rec.name + ' ' + rec.desc)) return [];
+    return BIOMES.filter(([, re]) => re.test(words)).map(([k]) => k);
+  }
+  const beastLabel = (q) => { const b = BEAST_BY[q.beast]; return b ? b.icon + ' ' + b.k : ''; };
+  // a new creature for these kinds of place: { n, beast, job, s, … } (no position)
+  function newBeast(biomes, taken) {
+    const kinds = BEASTS.filter((b) => b.where.some((w) => biomes.includes(w)));
+    if (!kinds.length) return null;
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const b = pick(kinds);
+    const free = BEAST_NAMES.filter((n) => !taken.has(n.toLowerCase()));
+    if (!free.length) return null;
+    const nm = pick(free);
+    taken.add(nm.toLowerCase());
+    return { id: 'b' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: nm + ' the ' + b.k, beast: b.k, job: b.k, s: b.s, c: '#6b6f7a' };
+  }
+  // 🐾 a beaten creature leaves the map
+  function beastGone(ids) {
+    const st = mapStore();
+    let changed = false;
+    for (const rec of st.list) if (Array.isArray(rec.people) && rec.people.some((q) => ids.includes(q.id))) { rec.people = rec.people.filter((q) => !ids.includes(q.id)); changed = true; }
+    if (changed) GM_setValue('maps', st);
   }
   // 🎲 Dice, ❤️ lasting HP and 🩹 wounds (see RPG.dice)
   const diceOn = () => fightMode() !== 'timed'; // 🎯 attempts are dice rolls unless the timed game is chosen
@@ -7734,12 +7830,15 @@
     const expGain = won ? Math.round(f.foes.reduce((a, e) => a + LEVEL.exp(e.lv || foeLevel(v.lvl, e.s)), 0) * pay) : 0;
     const loss = won || f.dice || f.turn ? 0 : Math.floor(v.money / 2); // 🎲 with dice a loss costs a setback instead
     const foes = { ...v.foes };
+    const gone = [];
     let hit = null, bonus = 0; // 📜 quest enemies: the quest counts down, and its last one pays the bonus
     if (won) for (const e of f.foes) {
       if (e.q.foe) { if (e.q.id) questBeaten.add(e.q.id); const h = questHit(e.q.foe); if (h) { hit = h; if (h.done) bonus += QUEST.bonus(h.quest); } }
+      else if (e.q.beast) gone.push(e.q.id); // 🐾 a beaten creature leaves the map
       else if (!e.q.gang) foes[String(e.n).toLowerCase()] = e.s + 1; // a beaten opponent comes back stronger
     }
     f.hit = hit; f.bonus = bonus;
+    if (gone.length) beastGone(gone);
     // ⭐ experience for a win, and the levels it brings
     const { lvl, exp, learned } = rpgAddExp(v, expGain);
     f.expGain = expGain; f.lvlUp = lvl > v.lvl ? lvl : 0; f.learned = learned;
@@ -8896,8 +8995,9 @@
       draw();
     });
     const bPeople = mk('👥 People', 'Puts a few random people on this map, each with a name nobody else has. Click one to talk – it is sent as your turn', () => addPeople());
+    const bBeasts = mk('🐾 Creatures', 'Puts a few creatures of the wild on this map – what lives in a forest, a cave, a swamp…, each with the class that fits it (a bear is a Warrior, a wolf an Assassin)', () => addBeasts());
     const bCast = mk('📚 Cast', 'Puts the characters of your Lorebook on this map: pick who stands here, then click one to talk', () => pickCast());
-    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bCast, bEdit, bClose);
+    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bBeasts, bCast, bEdit, bClose);
 
     const openEditor = (id) => {
       const m = getMap();
@@ -9072,11 +9172,11 @@
       const face = d.createElement('div');
       face.className = 'face';
       face.appendChild(spriteCanvas());
-      mapSpriteDraw(face.firstChild, lookOf(q), 'down', 0);
+      if (q.beast) { face.firstChild.style.display = 'none'; face.appendChild(Object.assign(d.createElement('span'), { className: 'emo', textContent: (BEAST_BY[q.beast] || {}).icon || '🐾' })); } else mapSpriteDraw(face.firstChild, lookOf(q), 'down', 0);
       card.appendChild(face);
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
-      nm.lastChild.textContent = '· ' + (questFor(q) ? '❗ ' + questFor(q).title : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
+      nm.lastChild.textContent = '· ' + (q.beast ? beastLabel(q) + ' · ' + CLASSES.find((c) => c.id === BEAST_BY[q.beast].cls).icon + ' ' + CLASSES.find((c) => c.id === BEAST_BY[q.beast].cls).n + ' – a creature of the wild' : questFor(q) ? '❗ ' + questFor(q).title : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
       const row = d.createElement('div');
       row.className = 'row';
       row.append(
@@ -9087,9 +9187,18 @@
         q.temp ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
         ...(q.temp ? [] : gangOf(q).slice(0, RPG.gang.length - 1).map((x, k) => mk('👥 Fight ' + (k + 2) + ' at once', 'Take on ' + q.n + ' and ' + (k + 1) + ' more ' + (k ? questPlural({ count: 2, enemy: q.job }) : q.job) + ' together. In a group each has ' + Math.round(RPG.gang[k + 1] * 100) + '% of their HP and damage, they all hit every round – and the win pays ×' + RPG.gangPay[k + 1], () => startFightHere(q, k + 2)))),
         q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
-        q.lore ? '' : mk('🎲 Other', 'Another random person here: new name and occupation', () => {
+        q.lore ? '' : mk('🎲 Other', q.beast ? 'Another creature of this place instead' : 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
           const mine = list.find((x) => x.id === q.id);
+          if (mine && q.beast) {
+            const nb = newBeast(mapBiomes(mapRec(mapStore())), mapNamesTaken());
+            if (!nb) { say('No other creature fits here.'); return; }
+            Object.assign(mine, { n: nb.n, beast: nb.beast, job: nb.job, s: nb.s, met: 0 });
+            savePeople(list);
+            closeCard(); draw();
+            say('🎲 Now it is ' + beastLabel(mine).split(' ')[0] + ' ' + mine.n + '.');
+            return;
+          }
           const meta = mapMeta();
           const fresh = mapNewPerson(meta.theme, meta.level, mapNamesTaken());
           if (!mine || !fresh) { say('No free names left.'); return; }
@@ -9287,7 +9396,7 @@
     { let wasW = 0; try { new (d.defaultView || window).ResizeObserver(() => { const w = board.clientWidth; if (Math.abs(w - wasW) > 20 && stats.isConnected) { wasW = w; showStats(); } }).observe(board); } catch (e) { /* no observer: the bar is laid out when the map is drawn */ } }
     rpgWatch.add(onRpg);
     // 👥 the other enemies of the same quest on this map, the nearest first
-    const gangOf = (q) => (q.foe ? mapPeople().filter((x) => x.foe === q.foe && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
+    const gangOf = (q) => (q.foe || q.beast ? mapPeople().filter((x) => (q.foe ? x.foe === q.foe : x.beast && x.beast === q.beast) && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
     // 🎯 an attempt on the map: on someone (from their card) or on nothing in particular (the 🎯 Try button)
     const tryHost = (q) => ({ d, parent: board, say, closed: () => draw(), done: (f, msg) => {
       expectReaction();
@@ -9345,6 +9454,49 @@
       say('👥 New here: ' + added.join(', ') + '. Click one – or walk up and press E – to talk.');
     };
     // 👥 Every map with places gets its people by itself, once (taking them off afterwards stays that way).
+    // 🐾 a few creatures of the wild on this map (they fit its kind of place); returns who came
+    const makeBeasts = (want) => {
+      const rec = mapRec(mapStore());
+      const biomes = mapBiomes(rec);
+      if (!biomes.length) return null;
+      const list = mapPeople().slice();
+      const n0 = list.filter((q) => q.beast).length;
+      want = Math.min(BEAST_MAX - n0, want || 3);
+      const taken = mapNamesTaken();
+      const tiles = getMap().tiles;
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !list.some((q) => Math.hypot(q.x - x, q.y - y) < 8) && Math.hypot(pos.x - x, pos.y - y) > 12;
+      const added = [];
+      let packOf = null;
+      for (let k = 0; k < want; k++) {
+        // wolves, goblins and the like come in packs: the second one is often of the same kind
+        const q = packOf && Math.random() < 0.5 ? (() => { const t = mapNamesTaken(); const free2 = BEAST_NAMES.filter((x) => !t.has(x.toLowerCase())); if (!free2.length) return null; const nm = free2[Math.floor(Math.random() * free2.length)]; return { id: 'b' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36) + k, n: nm + ' the ' + packOf.k, beast: packOf.k, job: packOf.k, s: packOf.s, c: '#6b6f7a' }; })() : newBeast(biomes, taken);
+        if (!q) break;
+        taken.add(q.n.split(' ')[0].toLowerCase());
+        packOf = BEAST_BY[q.beast];
+        let ok = false;
+        for (let tries = 0; tries < 60 && !ok; tries++) { q.x = Math.round((6 + Math.random() * 88) * 10) / 10; q.y = Math.round((10 + Math.random() * 82) * 10) / 10; ok = free(q.x, q.y); }
+        list.push(q); added.push(beastLabel(q).split(' ')[0] + ' ' + q.n);
+      }
+      if (added.length) { savePeople(list); setMapMeta({ beastAt: Date.now() }); }
+      return added;
+    };
+    // the first visit to a wild place, and later visits when few are left (after 10 minutes)
+    const autoBeasts = () => {
+      const rec = mapRec(mapStore());
+      if (!rec || !(rec.tiles || []).length || !mapBiomes(rec).length) return;
+      const have = (rec.people || []).filter((q) => q.beast).length;
+      if (!rec.beastAt) makeBeasts(3);
+      else if (have < 2 && Date.now() - rec.beastAt > 10 * 60 * 1000) makeBeasts(2);
+    };
+    const addBeasts = () => {
+      const rec = mapRec(mapStore());
+      if (!mapBiomes(rec).length) { say('🐾 Creatures live in the wild: forests, caves, swamps, mountains, plains, beaches, deserts, snow, ruins and dark lands. Name or describe this map like one (e.g. "Whisperwood Forest").'); return; }
+      if (mapPeople().filter((q) => q.beast).length >= BEAST_MAX) { say('🐾 This map already has ' + BEAST_MAX + ' creatures. Click one and use 🗑 to make room.'); return; }
+      const added = makeBeasts(2);
+      draw();
+      say(added && added.length ? '🐾 In the ' + mapBiomes(rec).join(' and ') + ': ' + added.join(', ') + '. Click one to fight, look or try something.' : 'No free names left.');
+    };
     const autoPeople = () => {
       const st = mapStore();
       const rec = mapRec(st);
@@ -9697,16 +9849,17 @@
       presentSig = presentNames();
       for (const q of peopleNow) {
         const b = d.createElement('div');
-        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '') + (q.foe ? ' foe' : '') + (questFor(q) ? ' goal' : '');
+        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '') + (q.foe ? ' foe' : '') + (q.beast ? ' beast' : '') + (questFor(q) ? ' goal' : '');
         b.dataset.id = q.id;
         b.dataset.name = q.n;
         b.style.left = q.x + '%';
         b.style.top = q.y + '%';
         b.appendChild(spriteCanvas());
+        if (q.beast) b.appendChild(Object.assign(d.createElement('span'), { className: 'emo', textContent: (BEAST_BY[q.beast] || {}).icon || '🐾' }));
         b._look = lookOf(q);
         b._walkUntil = 0;
         b._dir = 'down';
-        b.title = q.n + ' – ' + (q.foe ? '⚔ ' + q.job + ' (quest enemy, 💪 ' + (q.s || 1) + ')' : q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to ' + (q.foe ? 'fight, talk or look' : 'talk or look') + ' · drag to ' + (q.temp ? 'leave them here' : 'move');
+        b.title = q.n + ' – ' + (q.beast ? beastLabel(q) + ' · ' + CLASSES.find((c) => c.id === BEAST_BY[q.beast].cls).n + ' (💪 ' + q.s + ')' : q.foe ? '⚔ ' + q.job + ' (quest enemy, 💪 ' + (q.s || 1) + ')' : q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to ' + (q.foe ? 'fight, talk or look' : 'talk or look') + ' · drag to ' + (q.temp ? 'leave them here' : 'move');
         let start = null;
         b.addEventListener('click', (e) => e.stopPropagation());
         b.addEventListener('pointerdown', (e) => {
@@ -9873,7 +10026,7 @@
       }
       wander.clear();
       placePlayer(); // where you stand decides where the people with you stand
-      if (!editing) autoPeople();
+      if (!editing) { autoPeople(); autoBeasts(); }
       drawPeople();
       drawPortal();
       board.append(sky, player, enter, badge, stats, questBox, loreBtn);
