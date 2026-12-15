@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.83.0
+// @version      4.84.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -457,7 +457,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.83.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.84.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -923,6 +923,11 @@
     .nai-il-find .find-row strong{display:block}
     .nai-il-find .find-row small{display:block;opacity:.75;font-size:11.5px;margin-top:2px}
     .nai-il-find button.ok{background:#3d8f5a;border-color:#8fe0a8}
+    .nai-il-inv .inv-item{align-items:center}
+    .nai-il-inv .inv-item small{display:block;opacity:.75;font-size:11.5px;margin-top:2px}
+    .nai-il-inv .inv-btns{display:flex;gap:5px;flex:none}
+    .nai-il-inv .inv-how{flex-wrap:nowrap;margin:-2px 0 6px}
+    .nai-il-inv .inv-how input{flex:1 1 auto;min-width:0}
     .nai-il-ideas button.idea{display:block;width:100%;text-align:left;margin:5px 0;padding:9px 11px;background:#2b2f55;border-color:#7f8cff;font-weight:600}
     .nai-il-ideas button.idea:hover{background:#3d5bd9}
     .nai-il-map-fight .row.try{margin-top:6px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);flex-wrap:nowrap}
@@ -4005,6 +4010,7 @@
     if (last && squash(last.t) === squash(text)) return;
     list.push({ id: newSceneId(), at: Date.now(), t: text, imgs: [], pick: 0 });
     try { questScan(text, false); } catch (e) { /* quests are an extra */ } // 📜 does this text give you enemies to defeat?
+    try { invScan(text, false); } catch (e) { /* the inventory is an extra */ } // 👜 …or something to carry?
     setScenes(list, k);
   }
   // New text at the end after a retry (the old "where the text ended" mark is gone).
@@ -6533,6 +6539,207 @@
     return true;
   }
   // The stats card: the four stats, their experience, and training. host = { d, parent, say }
+  // 👜 Inventory: what the protagonist carries, kept per story. Things come in by themselves from the story (the AI
+  // reads each new piece of text for things picked up, received or lost) and from shops, paid with gold. Using one
+  // lets the AI write the next lines of the story with it, from where the story stands.
+  const invSlot = () => 'inv:' + (storyKey() || 'none');
+  const invGet = () => { const l = GM_getValue(invSlot(), []); return Array.isArray(l) ? l : []; };
+  const invSet = (l) => GM_setValue(invSlot(), l.slice(-40));
+  const INV_ICONS = [[/book|tome|journal|diary|grimoire/i, '📖'], [/scroll|letter|note|map|parchment/i, '📜'], [/key/i, '🗝️'], [/potion|elixir|vial|flask|tonic|draught/i, '🧪'],
+    [/sword|dagger|knife|blade|axe/i, '🗡️'], [/ring|necklace|amulet|pendant|jewel|gem/i, '💍'], [/coin|purse|gold/i, '💰'], [/bread|apple|food|meat|cheese|ration/i, '🍞'],
+    [/herb|flower|leaf|root/i, '🌿'], [/rope/i, '🪢'], [/lantern|torch|candle|lamp/i, '🏮'], [/bottle|wine|ale|sake/i, '🍶']];
+  const invIcon = (it) => it.icon || (INV_ICONS.find(([re]) => re.test(it.n + ' ' + (it.d || ''))) || [0, '📦'])[1];
+  // the same thing under a shorter or longer name ("old book" = "Old leather book"): every word of one is in the other
+  const invWords = (t) => String(t).toLowerCase().match(/\p{L}+/gu)?.filter((w) => !/^(the|a|an|her|his|your|my|their|of)$/.test(w)) || [];
+  const invSame = (a, b) => { const x = invWords(a), y = invWords(b); if (!x.length || !y.length) return false; const [s1, s2] = x.length <= y.length ? [x, y] : [y, x]; return s1.every((w) => s2.includes(w)); };
+  function invAdd(it, from) {
+    const l = invGet();
+    if (!it || !it.n || l.some((x) => invSame(x.n, it.n))) return false;
+    l.push({ id: 'i' + Date.now().toString(36) + l.length, n: String(it.n).slice(0, 40), icon: it.icon || '', d: String(it.d || '').slice(0, 80), from: from || '', at: Date.now() });
+    invSet(l);
+    return true;
+  }
+  function invLose(name) {
+    const l = invGet();
+    const k = l.findIndex((x) => invSame(x.n, name));
+    if (k < 0) return null;
+    const [gone] = l.splice(k, 1);
+    invSet(l);
+    return gone;
+  }
+  const ITEM_WORDS = /\b(pick(s|ed)? up|picks?|took|takes?|grab(s|bed)?|pocket(s|ed)?|finds?|found|receive[sd]?|hand(s|ed)? (her|him|you|them|over)|gives? (her|him|you|them)|gave (her|him|you|them)|bought|buys?|purchase[sd]?|steals?|stole|loot(s|ed)?|tuck(s|ed)?|stash(es|ed)?|lose[s]?|lost|drop(s|ped)?|sold|sells?|gave away|used up|slip(s|ped)? (it|the))\b/i;
+  let invAsking = false, invAskedAt = 0;
+  const invSeen = new Set();
+  function invScan(text, force) {
+    const t = String(text || '').trim();
+    if (invAsking || t.length < 20) return false;
+    if (!scriptAtLeast(3, 44)) { if (force) questTell('👜 The inventory needs Story Illustrator 3.44 or newer – import the newest script.'); return false; }
+    const key = squash(t).slice(-200);
+    if (!force && (!ITEM_WORDS.test(t) || invSeen.has(key) || Date.now() - invAskedAt < 15000)) return false;
+    invSeen.add(key);
+    invAskedAt = Date.now();
+    invAsking = true;
+    const id = 'v' + Date.now().toString(36);
+    setTimeout(() => {
+      if (!sendCastRequest({ items: { id, text: t.slice(-1400), have: invGet().map((x) => x.n) } })) { invAsking = false; return; }
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        const ans = readMapAnswer(id);
+        if (!ans && n < 80) return;
+        clearInterval(timer);
+        invAsking = false;
+        const got = [], gone = [];
+        if (ans && Array.isArray(ans.add)) for (const it of ans.add) if (invAdd(it, 'from the story')) got.push(it.n);
+        if (ans && Array.isArray(ans.lose)) for (const nm of ans.lose) { const x = invLose(nm); if (x) gone.push(x.n); }
+        if (got.length || gone.length) questTell('👜 ' + [got.length ? 'Into your bag: ' + got.join(', ') : '', gone.length ? 'No longer carried: ' + gone.join(', ') : ''].filter(Boolean).join('. ') + '.');
+        else if (force) questTell(ans && ans.err ? '👜 Could not look: ' + ans.err + '.' : '👜 Nothing picked up or lost in the latest text.');
+        if (gearBox && gearBox.kind === 'inv' && gearBox.paint) gearBox.paint();
+      }, 500);
+    }, force ? 50 : 3000);
+    return true;
+  }
+  // ✨ Using a thing: the AI writes it into the story from where the story stands (with "how", when you say).
+  function invUse(it, how, host) {
+    const story = vnInputMode() === 'storyteller';
+    const ctl = findTurnControls(liveViewer());
+    const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+    const what = 'use the ' + it.n + (how ? ' – ' + how : '');
+    const plain = story ? 'You ' + what + '.' : what;
+    if (!sendLively(plain, kind, { event: what, about: it.n + (it.d ? ': ' + it.d : '') })) { host.say('Can\'t find the ✍️ Your turn box – keep the script\'s 🎨 Illustration panel open.'); return; }
+    const msg = invIcon(it) + ' Using the ' + it.n + '…';
+    if (host.after) host.after(msg); else host.say(msg);
+  }
+  // The inventory card. host = { d, parent, say, after? }
+  function openInvCard(host) {
+    const d = host.d;
+    if (gearBox) { const same = gearBox.parent === host.parent && gearBox.kind === 'inv'; gearBox.el.remove(); gearBox = null; if (same) return; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear nai-il-inv';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const close = () => { box.remove(); gearBox = null; };
+    const paint = () => {
+      box.textContent = '';
+      const l = invGet();
+      const h = d.createElement('b');
+      h.textContent = '👜 Inventory  ·  💰 ' + rpgGet().money;
+      const st = d.createElement('div');
+      st.className = 'log';
+      st.textContent = l.length ? 'What you carry. ✨ Use one and the story goes on with it.' : 'Nothing yet. Things picked up in the story land here by themselves – or buy something at a 🛒 Shop.';
+      box.append(h, st);
+      for (const it of l.slice().reverse()) {
+        const r = d.createElement('div');
+        r.className = 'gear inv-item';
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = invIcon(it) + ' ' + it.n;
+        const ds = d.createElement('small');
+        ds.textContent = [it.d, it.from].filter(Boolean).join(' · ');
+        a.append(nm, ds);
+        const use = fightBtn(d, '✨ Use', 'The AI writes how you use it, from where the story stands', () => {
+          if (r.nextSibling && r.nextSibling.classList && r.nextSibling.classList.contains('inv-how')) { r.nextSibling.remove(); return; }
+          const row = d.createElement('div');
+          row.className = 'row inv-how';
+          const inp = d.createElement('input');
+          inp.type = 'text';
+          inp.maxLength = 120;
+          inp.placeholder = 'How? (optional) e.g. read it to find the spell';
+          const go = () => { close(); invUse(it, inp.value.trim(), host); };
+          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+          const b = fightBtn(d, '✨ Use it', '', go);
+          b.className = 'rps';
+          row.append(inp, b);
+          r.after(row);
+          setTimeout(() => inp.focus(), 0);
+        });
+        use.className = 'rps';
+        const drop = fightBtn(d, '🗑', 'Take it out of the inventory (the story is not told)', () => { invLose(it.n); paint(); });
+        const btns = d.createElement('div');
+        btns.className = 'inv-btns';
+        btns.append(use, drop);
+        r.append(a, btns);
+        box.appendChild(r);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      foot.append(fightBtn(d, '🛒 Shop', 'Someone nearby sells a few things that fit where the story is – the AI picks them and their prices', () => { close(); openShopCard(host, []); }),
+        fightBtn(d, '🔍 Look in the story', 'Ask the AI whether the latest text gave you something or took something away', () => { if (!invScan(storyText().slice(-1400), true)) host.say('👜 Already looking…'); else host.say('👜 Reading the latest text for things picked up or lost…'); }),
+        fightBtn(d, 'Close', '', close));
+      box.appendChild(foot);
+    };
+    paint();
+    host.parent.appendChild(box);
+    gearBox = { el: box, parent: host.parent, kind: 'inv', paint };
+  }
+  // 🛒 A shop where the story is: the AI picks the seller and four wares with prices; buying is told in the story.
+  function openShopCard(host, avoid) {
+    const d = host.d;
+    if (!scriptAtLeast(3, 44)) { host.say('🛒 Shops need Story Illustrator 3.44 or newer – import the newest script.'); return; }
+    if (gearBox) { gearBox.el.remove(); gearBox = null; }
+    const id = 'h' + Date.now().toString(36);
+    if (!sendCastRequest({ shop: { id, money: rpgGet().money, have: invGet().map((x) => x.n), avoid } })) { host.say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+    host.say('🛒 Looking for someone who sells things here…');
+    let n = 0;
+    const timer = setInterval(() => {
+      n++;
+      const ans = readMapAnswer(id);
+      if (!ans && n < 60) return;
+      clearInterval(timer);
+      if (!ans || ans.err || !Array.isArray(ans.items) || !ans.items.length) { host.say('🛒 No shop this time' + (ans && ans.err ? ': ' + ans.err : ' – the script did not answer') + '.'); return; }
+      const box = d.createElement('div');
+      box.className = 'nai-il-map-fight nai-il-gear nai-il-inv';
+      for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+      const close = () => { box.remove(); gearBox = null; };
+      const bought = [];
+      const paint = () => {
+        box.textContent = '';
+        const v = rpgGet();
+        const h = d.createElement('b');
+        h.textContent = '🛒 ' + ans.shop + '  ·  💰 ' + v.money;
+        const st = d.createElement('div');
+        st.className = 'log';
+        st.textContent = bought.length ? 'Bought: ' + bought.join(', ') + '. The story tells it.' : 'Buy what you like – it goes into your 👜 inventory, and the story tells it.';
+        box.append(h, st);
+        for (const it of ans.items) {
+          const r = d.createElement('div');
+          r.className = 'gear inv-item';
+          const a = d.createElement('div');
+          const nm = d.createElement('strong');
+          nm.textContent = invIcon(it) + ' ' + it.n;
+          const ds = d.createElement('small');
+          ds.textContent = it.d || '';
+          a.append(nm, ds);
+          const have = bought.includes(it.n) || invGet().some((x) => invSame(x.n, it.n));
+          const b = fightBtn(d, have ? '✓ Yours' : 'Buy · ' + it.price + ' 💰', have ? 'Already in your inventory' : v.money < it.price ? 'You have ' + v.money + ' gold' : 'Buy it for ' + it.price + ' gold', () => {
+            const now = rpgGet();
+            if (now.money < it.price) { host.say('💰 Not enough gold: ' + it.n + ' costs ' + it.price + ', you have ' + now.money + '.'); return; }
+            rpgSet({ ...now, money: now.money - it.price });
+            invAdd(it, 'bought from ' + ans.shop);
+            bought.push(it.n);
+            const story = vnInputMode() === 'storyteller';
+            const ctl = findTurnControls(liveViewer());
+            const what = 'buy the ' + it.n + ' from ' + ans.shop + ' for ' + it.price + ' gold';
+            sendLively(story ? 'You ' + what + '.' : what, story && ctl && ctl.buttons.write ? 'write' : 'do', { event: what, about: it.n + (it.d ? ': ' + it.d : '') });
+            paint();
+          });
+          b.disabled = have || v.money < it.price;
+          if (!b.disabled) b.className = 'rps';
+          r.append(a, b);
+          box.appendChild(r);
+        }
+        const foot = d.createElement('div');
+        foot.className = 'row';
+        foot.append(fightBtn(d, '🔄 Other wares', 'Ask for other things (one more short AI call)', () => { close(); openShopCard(host, avoid.concat(ans.items.map((x) => x.n))); }),
+          fightBtn(d, '👜 Inventory', '', () => { close(); openInvCard(host); }),
+          fightBtn(d, 'Close', '', () => { close(); if (bought.length && host.after) host.after('🛒 Bought: ' + bought.join(', ') + '.'); }));
+        box.appendChild(foot);
+      };
+      paint();
+      host.parent.appendChild(box);
+      gearBox = { el: box, parent: host.parent, kind: 'shop', paint };
+      host.say('🛒 ' + ans.shop + ' has ' + ans.items.length + ' things for sale.');
+    }, 500);
+  }
   function openStatsCard(host) {
     const d = host.d;
     if (gearBox) { const same = gearBox.parent === host.parent && gearBox.kind === 'stats'; gearBox.el.remove(); gearBox = null; if (same) return; }
@@ -7133,7 +7340,8 @@
       tin.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goTry(); } });
       tryRow.append(tin, ...sb, fightBtn(d, '🎯 Try', 'Play it out: the stat you chose against the difficulty. Winning gives that stat experience, and the story tells how it went', goTry),
         fightBtn(d, '🎲 Ideas', 'Not sure what to do? The AI reads the scene and offers three things you could try (one short AI call)', () => { box.remove(); openIdeas(host); }));
-      foot.append(fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
+      foot.append(fightBtn(d, '👜 Inventory', 'What you carry – things from the story and from shops; ✨ use one and the story goes on with it', () => { box.remove(); openInvCard({ d, parent: lb.center, say: tell }); }),
+        fightBtn(d, '🎒 Gear', 'Your weapon and armor – buy better ones', () => { box.remove(); openGearCard({ d, parent: lb.center, say: tell }); }), fightBtn(d, 'Your skill: ' + TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'The damage type of your skill. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money', () => { rpgNextType(tell); paint(); }), tr, fightBtn(d, '📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat', () => { tell('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         fightBtn(d, 'Close', '', () => box.remove()));
       box.append(h, st);
       const errands = questsOpen().filter(questIsErrand); // 💬 📦 the people your quests send you to
@@ -8242,7 +8450,8 @@
       const b = mk('📊 Stats', STATS.map((x) => x.icon + ' ' + x.n + ' ' + v[x.k] + ' (' + ((v.sx && v.sx[x.k]) || 0) + '/' + STAT.need(v[x.k]) + ' exp)').join(' · ') + ' – click for what each does, and to train', (e) => { e.stopPropagation(); openStatsCard({ d, parent: board, say }); });
       const tryB = mk('🎯 Try', 'Try something that is not a fight – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); tryHere(null); });
       const ideaB = mk('🎲 Ideas', 'The AI reads where the story stands and offers three things you could try, each with its stat and difficulty (one short AI call)', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
-      stats.append(a, ty, b, gearB, tryB, ideaB);
+      const invB = mk('👜 Inventory', 'What you carry (' + invGet().length + ') – things picked up in the story and bought at shops; ✨ use one and the story goes on with it', (e) => { e.stopPropagation(); openInvCard({ d, parent: board, say, after: (msg) => { expectReaction(); afterAct(msg); } }); });
+      stats.append(a, ty, b, gearB, invB, tryB, ideaB);
     };
     const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
       e.stopPropagation();

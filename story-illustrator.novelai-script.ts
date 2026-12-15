@@ -1040,6 +1040,14 @@ async function applyCastEdit() {
       return;
     }
     // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
+    if (req.items) {
+      await itemsFromText(req.items);
+      return;
+    }
+    if (req.shop) {
+      await shopOffer(req.shop);
+      return;
+    }
     if (req.mapfind) {
       await mapFind(req.mapfind);
       return;
@@ -2245,7 +2253,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.43.0';
+const SCRIPT_VERSION = '3.44.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3058,6 +3066,103 @@ async function mapFind(raw: any) {
     }
     await showMapAnswer(id, { places });
     await status('🔍 ' + (places.length ? 'Found in the story: ' + places.map((p) => p[0]).join(', ') + '.' : 'No new places found in the story.'));
+  } catch (e: any) {
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+  }
+}
+
+// 👜 Inventory. (1) What did the protagonist gain or lose in this piece of the story? ("Selka picks up the old book")
+// (2) A shop where the story is: a few things to buy, with prices. Both one short AI call; the viewer keeps the bag.
+const ICON_OK = /^\p{Extended_Pictographic}(️|‍\p{Extended_Pictographic})*$/u;
+async function itemsFromText(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  const passage = String((raw && raw.text) || '').slice(-1400);
+  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => String(x).slice(0, 40)).slice(0, 40) : [];
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none' || passage.trim().length < 20) { await showMapAnswer(id, { add: [], lose: [] }); return; }
+  try {
+    const hero = await protagonist();
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You keep the inventory of the protagonist of an adventure story. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'Passage:\n"""\n' + passage + '\n"""\n\n' +
+          (hero ? 'The protagonist ("you") is ' + hero + '.\n' : '') +
+          (have.length ? 'Already carried: ' + have.join(', ') + '\n' : 'Carried: nothing yet.\n') +
+          'Which OBJECTS does the protagonist pick up, take, receive, buy, find and keep in this passage – and which does the protagonist lose, give away, sell or use up? ' +
+          'Only things the protagonist really ends up carrying (a book, a key, a potion, a letter, a weapon, money as an item does not count). Not things only looked at, put back or worn as clothes. Usually there are none.\n\n' +
+          'Answer in EXACTLY this format, one line each, or the single word none:\n' +
+          'Gain: <short name, e.g. Old leather book> | <ONE emoji> | <what it is, max 10 words>\n' +
+          'Lose: <the name as it is in the carried list>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 140 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const add: any[] = [], lose: string[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const g = /^\s*[-*]?\s*\**gain\**\s*:\s*(.+)$/i.exec(line);
+      if (g) {
+        const c = g[1].split('|').map((x) => x.replace(/[*"“”]/g, '').trim());
+        const n = (c[0] || '').replace(/[.]$/, '').slice(0, 40);
+        if (n && !/^none$/i.test(n) && !add.some((a) => a.n.toLowerCase() === n.toLowerCase())) add.push({ n, icon: ICON_OK.test(c[1] || '') ? c[1] : '', d: (c[2] || '').replace(/[.]$/, '').slice(0, 80) });
+        continue;
+      }
+      const l = /^\s*[-*]?\s*\**lose\**\s*:\s*(.+)$/i.exec(line);
+      if (l) { const n = l[1].replace(/[*"“”]/g, '').trim().replace(/[.]$/, '').slice(0, 40); if (n && !/^none$/i.test(n)) lose.push(n); }
+    }
+    await showMapAnswer(id, { add: add.slice(0, 4), lose: lose.slice(0, 4) });
+  } catch (e: any) {
+    await showMapAnswer(id, { err: String(e && e.message ? e.message : e).slice(0, 80) });
+  }
+}
+async function shopOffer(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  const money = Math.max(0, Math.floor(Number(raw && raw.money) || 0));
+  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => String(x).slice(0, 40)).slice(0, 40) : [];
+  const avoid: string[] = Array.isArray(raw && raw.avoid) ? raw.avoid.map((x: any) => String(x).slice(0, 40)).slice(0, 20) : [];
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const hero = await protagonist();
+    const tail = (await storyLines()).join('\n').slice(-1500);
+    const where = String((await setting('il-location')) || '').trim();
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You run the shops of an adventure story. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (tail ? 'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' : '') +
+          (where ? 'Where the protagonist is: ' + where + '.\n' : '') +
+          (hero ? 'The protagonist is ' + hero + ', with ' + money + ' gold.\n' : 'The protagonist has ' + money + ' gold.\n') +
+          (have.length ? 'Already carried: ' + have.join(', ') + '\n' : '') +
+          'Someone nearby sells things: a shop, a stall or a travelling trader that fits this place and this world. Offer 4 different things the protagonist could buy, ' +
+          'each useful or interesting for the story right now (a tool, a potion, a book, a map, food, a trinket…), with a fair price from 5 to 80 gold – some cheap, one dearer.' +
+          (avoid.length ? ' Not these again: ' + avoid.join(', ') + '.' : '') + '\n\n' +
+          'Answer in EXACTLY this format, nothing else:\n' +
+          'Shop: <who sells, max 6 words, e.g. Old Marta\'s herb stall>\n' +
+          'Item: <short name> | <ONE emoji> | <price in gold, a number> | <what it is, max 10 words>\n(4 Item lines)' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 170 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const shop = ((/^\s*[-*]?\s*\**shop\**\s*:\s*(.+)$/im.exec(text) || [])[1] || '').replace(/[*"“”]/g, '').trim().replace(/[.]$/, '').slice(0, 50);
+    const items: any[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*[-*]?\s*\d*[.)]?\s*\**item\**\s*:\s*(.+)$/i.exec(line);
+      if (!m) continue;
+      const c = m[1].split('|').map((x) => x.replace(/[*"“”]/g, '').trim());
+      const n = (c[0] || '').replace(/[.]$/, '').slice(0, 40);
+      const price = Math.max(1, Math.min(500, Math.round(Number((/\d+/.exec(c[2] || '') || ['0'])[0])) || 0));
+      if (!n || !price || items.some((x) => x.n.toLowerCase() === n.toLowerCase())) continue;
+      items.push({ n, icon: ICON_OK.test(c[1] || '') ? c[1] : '', price, d: (c[3] || '').replace(/[.]$/, '').slice(0, 80) });
+      if (items.length >= 4) break;
+    }
+    if (!items.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
+    await showMapAnswer(id, { shop: shop || 'A trader', items });
   } catch (e: any) {
     const msg = String(e && e.message ? e.message : e);
     await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
