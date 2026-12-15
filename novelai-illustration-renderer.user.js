@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.81.0
+// @version      4.82.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -457,7 +457,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.80.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.82.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -909,6 +909,15 @@
     .nai-il-map-fight .arena .thing{font-size:44px;line-height:1;align-self:center;filter:drop-shadow(0 0 6px rgba(255,227,110,.5))}
     .nai-il-map-fight .arena .thing.hit{animation:nai-il-hit .5s ease-out 1}
     .nai-il-map-fight .arena .thing.down{opacity:.35;filter:grayscale(1)}
+    .nai-il-map-fight.nai-il-wb{left:auto;right:10px;top:10px;transform:none;width:min(380px,92%);max-height:calc(100% - 20px);display:flex;flex-direction:column;gap:7px}
+    .nai-il-wb .wb-log{overflow:auto;display:flex;flex-direction:column;gap:7px;min-height:60px;max-height:min(360px,55vh);padding-right:2px}
+    .nai-il-wb .wb-bot,.nai-il-wb .wb-me{white-space:pre-line;text-align:left;padding:8px 10px;border-radius:12px;font-size:13px;line-height:1.4;max-width:92%}
+    .nai-il-wb .wb-bot{background:#262b4d;align-self:flex-start;border-bottom-left-radius:3px}
+    .nai-il-wb .wb-me{background:#3d5bd9;align-self:flex-end;border-bottom-right-radius:3px}
+    .nai-il-wb .wb-wait{opacity:.75;font-style:italic}
+    .nai-il-wb .wb-acts{flex-wrap:wrap;gap:6px}
+    .nai-il-wb .wb-acts button.ok{background:#3d8f5a;border-color:#8fe0a8}
+    .nai-il-wb input{width:100%;box-sizing:border-box}
     .nai-il-ideas button.idea{display:block;width:100%;text-align:left;margin:5px 0;padding:9px 11px;background:#2b2f55;border-color:#7f8cff;font-weight:600}
     .nai-il-ideas button.idea:hover{background:#3d5bd9}
     .nai-il-map-fight .row.try{margin-top:6px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);flex-wrap:nowrap}
@@ -2238,15 +2247,32 @@
     return input && button ? { input, button } : null;
   }
 
-  // Hands a request to the NovelAI script's "🧩 Cast edit" box; false if it can't be found.
+  // Hands a request to the NovelAI script's "🧩 Cast edit" box; false if it can't be found. Requests go one after
+  // another: two sent close together used to share the box, so the first was lost and the second sent twice.
+  const castQueue = [];
+  let castBusy = false;
   function sendCastRequest(req) {
     const ctl = findCastControls();
     if (!ctl) return false;
-    setNativeValue(ctl.input, JSON.stringify(req));
-    setTimeout(() => ctl.button.click(), 450); // let NovelAI save the request first
+    castQueue.push(JSON.stringify(req));
+    if (!castBusy) pumpCast();
     setTimeout(() => renderCast(true), 1500);
     setTimeout(() => renderCast(true), 3000);
     return true;
+  }
+  function pumpCast() {
+    const next = castQueue.shift();
+    if (next === undefined) { castBusy = false; return; }
+    castBusy = true;
+    const ctl = findCastControls();
+    if (!ctl) { castQueue.length = 0; castBusy = false; return; }
+    setNativeValue(ctl.input, next);
+    setTimeout(() => { // let NovelAI save the request first
+      const c = findCastControls() || ctl;
+      if (c.input.value !== next) setNativeValue(c.input, next);
+      c.button.click();
+      setTimeout(pumpCast, 300);
+    }, 450);
   }
   const CAST_MISSING = 'Can\'t find the 🧩 Cast edit box – update the NovelAI script and keep its 🎨 Illustration panel open.';
 
@@ -8747,6 +8773,7 @@
       if (fight && fight.host.parent === board) board.appendChild(fight.el); // a fight in progress stays on the redrawn board
       if (gearBox && gearBox.parent === board) board.appendChild(gearBox.el); // and so does the open gear card
       if (ideasBox && ideasBox._parent === board) board.appendChild(ideasBox); // …and the 🎲 ideas
+      if (wb && !wb.el.isConnected) board.appendChild(wb.el); // …and the 🌍 world builder
       showStats();
       placePlayer();
       showMood();
@@ -9003,6 +9030,184 @@
     head.insertBefore(bOne, bClose);
     const bMood = mk(moodLabel(), 'How the story is written from now on – one plain sentence in the Author\'s Note (tense, cosy, comic…)', () => openMoodMenu(bMood, (m) => { say(m); view0.setTimeout(() => { if (bMood.isConnected) bMood.textContent = moodLabel(); }, 2500); }));
     head.insertBefore(bMood, bClose);
+    // 🌍 World builder: a conversation that builds a whole map tree, one level at a time – the world (the outermost
+    // map), its cities, then what is inside each city. Each step appears on the map as it is made, and can be kept or
+    // asked again. A new world is a new map of this story; the maps it had stay in the map list.
+    let wb = null;
+    const closeWorldBuilder = () => { if (wb) { wb.el.remove(); wb = null; bWorld.classList.remove('on'); } };
+    const dropTree = (st, id) => { // a map and everything inside it
+      const ids = [id];
+      for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && ids.includes(r.parent) && !ids.includes(r.id)) { ids.push(r.id); grew = true; } }
+      st.list = st.list.filter((r) => !ids.includes(r.id));
+    };
+    const clearTiles = (mapId) => { // empties a map, and drops the maps inside its places
+      const st = mapStore();
+      const rec = st.list.find((x) => x.id === mapId);
+      if (!rec) return;
+      for (const t of rec.tiles || []) if (t.sub) dropTree(st, t.sub);
+      rec.tiles = []; rec.here = '';
+      useMap(st, mapId);
+    };
+    const showMapId = (mapId) => { const st = mapStore(); useMap(st, mapId); selected = ''; editor.style.display = 'none'; try { fillPick(); } catch (_) { /* no list */ } draw(); };
+    const openWorldBuilder = () => {
+      if (wb) { closeWorldBuilder(); return; }
+      if (!scriptAtLeast(3, 42)) { say('🌍 The world builder needs Story Illustrator 3.42 or newer – import the latest script.'); return; }
+      const box = d.createElement('div');
+      box.className = 'nai-il-map-fight nai-il-wb';
+      for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'wheel']) box.addEventListener(ev, (e) => e.stopPropagation());
+      const h = d.createElement('b');
+      h.textContent = '🌍 World builder';
+      const log = d.createElement('div');
+      log.className = 'wb-log';
+      const inp = d.createElement('input');
+      inp.type = 'text';
+      inp.maxLength = 300;
+      const row = d.createElement('div');
+      row.className = 'row wb-acts';
+      box.append(h, log, inp, row);
+      board.appendChild(box);
+      bWorld.classList.add('on');
+      const W = wb = { el: box, world: null, rootId: '', cities: [], ci: 0, enter: null };
+      const bubble = (cls, text) => { const p = d.createElement('div'); p.className = cls; p.textContent = text; log.appendChild(p); log.scrollTop = log.scrollHeight; return p; };
+      const bot = (text) => bubble('wb-bot', text);
+      const me = (text) => bubble('wb-me', text);
+      const acts = (list, ph, enter) => {
+        row.textContent = '';
+        for (const [label, tip, fn, cls] of list) { const b = mk(label, tip, fn); if (cls) b.classList.add(cls); row.appendChild(b); }
+        inp.style.display = ph ? '' : 'none';
+        inp.placeholder = ph || '';
+        inp.value = '';
+        W.enter = enter || null;
+        if (ph) setTimeout(() => { try { inp.focus(); } catch (_) { /* gone */ } }, 0);
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && W.enter && !e.repeat) { e.preventDefault(); const go = W.enter; W.enter = null; go(); } });
+      const ask = (kind, body, wait, done) => { // a question to the NovelAI script, and its answer (one at a time)
+        if (W.waiting) return false;
+        const id = 'w' + Date.now().toString(36);
+        if (!sendCastRequest({ [kind]: { ...body, id } })) { bot('⚠️ I can\'t reach the NovelAI script – keep its 🎨 Illustration panel open on the NovelAI page.'); return false; }
+        W.waiting = true;
+        acts([], '');
+        const waitP = bubble('wb-bot wb-wait', wait);
+        let n = 0;
+        const t = setInterval(() => {
+          n++;
+          if (wb !== W) { clearInterval(t); return; }
+          const ans = readMapAnswer(id);
+          if (!ans && n < 75) return;
+          clearInterval(t);
+          W.waiting = false;
+          waitP.remove();
+          done(ans);
+        }, 1000);
+        return true;
+      };
+      const failed = (ans, again) => { bot('⚠️ That didn\'t work' + (ans && ans.err ? ': ' + ans.err : ' – the NovelAI script did not answer') + '.'); acts([['🔄 Try again', '', again, 'ok'], ['Close', '', closeWorldBuilder]], ''); };
+      const listOf = (tiles) => tiles.map((t, i) => (i + 1) + '. ' + t.n + (t.d ? ' – ' + t.d : '')).join('\n');
+
+      // 1 – the world
+      const stepWorld = (again) => {
+        bot(again ? 'Tell me the new idea – or let me read your story.'
+          : 'Hi! Let\'s build your world together, one level at a time: first the world itself, then its cities, then what is inside each city. You\'ll see everything appear on the map as we go.\n\nWhat is your world like? Type an idea – e.g. "a cold northern land of fjords and witches" – or let me read your Lorebook and story.');
+        const go = () => makeWorld(inp.value.trim(), '');
+        acts([['✨ Make it', 'The AI builds the world from your idea', go, 'ok'], ['📖 From my story', 'The AI reads your Lorebook and the story', () => makeWorld('', '')], ['Close', '', closeWorldBuilder]],
+          'Your idea for the world…', go);
+      };
+      const makeWorld = (idea, avoid) => {
+        me(idea || '📖 Read my story and Lorebook');
+        ask('worldgen', { idea, avoid, looks: mapLookChoices('region') }, avoid ? '🌍 Imagining a different world…' : '🌍 Imagining your world…', (ans) => {
+          if (!ans || ans.err || !ans.name) { failed(ans, () => makeWorld(idea, avoid)); return; }
+          const st = mapStore();
+          const theme = ans.look && MAP_THEMES[ans.look] && MAP_THEMES[ans.look].level === 'region' ? ans.look : mapThemeGuess(ans.name + ' ' + ans.about, 'region') || MAP_LEVEL_THEME.region;
+          let rec = W.rootId ? st.list.find((x) => x.id === W.rootId) : null;
+          if (!rec) { rec = { id: 'm' + Date.now().toString(36) + 'w', story: storyKey() || '', tiles: [], here: '', level: 'region', look: 'tiles' }; st.list.push(rec); W.rootId = rec.id; }
+          Object.assign(rec, { name: ans.name, desc: ans.about, theme, themeAuto: true });
+          GM_setValue('maps', st);
+          W.world = { name: ans.name, about: ans.about, idea };
+          showMapId(rec.id);
+          bot('🌍 ' + ans.name + '\n' + ans.about);
+          acts([['👍 Keep it', 'Go on to the cities', stepCities, 'ok'],
+            ['🔄 Another world', 'Same idea, a different world', () => makeWorld(idea, [avoid, ans.name].filter(Boolean).join(', '))],
+            ['✏️ New idea', '', () => stepWorld(true)]], '');
+        });
+      };
+      // 2 – the cities
+      const stepCities = () => {
+        bot('How many cities should ' + W.world.name + ' have? You can add wishes first – e.g. "a port in the south and a fortress in the mountains".');
+        const go = (n) => () => makeCities(n, inp.value.trim(), []);
+        acts([1, 2, 3, 4, 5, 6].map((n) => [String(n), n + (n === 1 ? ' city' : ' cities'), go(n)]), 'Wishes for the cities (optional)…', go(3));
+      };
+      const makeCities = (n, wish, avoid) => {
+        me(n + (n === 1 ? ' city' : ' cities') + (wish ? ' – ' + wish : ''));
+        clearTiles(W.rootId);
+        showMapId(W.rootId);
+        const names = mapKindNames('region');
+        const kinds = ['r_village', 'r_town', 'r_castle', 'camp'].filter((k) => names[k]).map((k) => k + ' = ' + names[k]);
+        ask('mapgen', { desc: W.world.name + ': ' + W.world.about + (wish ? ' Wishes: ' + wish : ''), have: [], what: 'region: its towns, villages and landmarks', kinds, looks: [], count: n,
+          only: 'all of them settlements – cities, towns, villages, ports or castles, no forests or lakes', avoid }, '🏘 Founding ' + n + (n === 1 ? ' city…' : ' cities…'), (ans) => {
+          if (!ans || ans.err || !Array.isArray(ans.places) || !ans.places.length) { failed(ans, () => makeCities(n, wish, avoid)); return; }
+          showMapId(W.rootId);
+          applyPlaces(ans.places);
+          const tiles = getMap().tiles;
+          W.cities = tiles.map((t) => t.id);
+          bot('The ' + (tiles.length === 1 ? 'city' : 'cities') + ' of ' + W.world.name + ':\n' + listOf(tiles));
+          acts([['👍 Keep ' + (tiles.length === 1 ? 'it' : 'them'), 'Go inside each city, one by one', () => { W.ci = 0; stepInside(); }, 'ok'],
+            ['🔄 Other cities', 'The same number, new ideas', () => makeCities(n, wish, avoid.concat(tiles.map((t) => t.n)))],
+            ['🔢 Change the number', '', stepCities]], '');
+        });
+      };
+      // 3 – inside each city
+      const cityTile = () => { const st = mapStore(); const root = st.list.find((x) => x.id === W.rootId); return root && (root.tiles || []).find((t) => t.id === W.cities[W.ci]); };
+      const stepInside = () => {
+        const t = cityTile();
+        if (!t) { if (W.ci < W.cities.length) { W.ci++; stepInside(); } else finish(); return; }
+        showMapId(W.rootId);
+        bot('City ' + (W.ci + 1) + ' of ' + W.cities.length + ': let\'s go inside ' + t.n + (t.d ? ' (' + t.d + ')' : '') + '. How many places should it have? Wishes are welcome – e.g. "a shady tavern and a temple".');
+        const go = (n) => () => makeInside(n, inp.value.trim(), []);
+        acts([...[3, 4, 5, 6, 8].map((n) => [String(n), n + ' places', go(n)]), ['⏭ Skip', 'Leave this city empty for now', () => { me('⏭ Skip ' + t.n); W.ci++; stepInside(); }]],
+          'Wishes for ' + t.n + ' (optional)…', go(5));
+      };
+      const makeInside = (n, wish, avoid) => {
+        const t = cityTile();
+        if (!t) { finish(); return; }
+        me(n + ' places' + (wish ? ' – ' + wish : ''));
+        showMapId(W.rootId);
+        const problem = mapZoomIn(t.id); // the city's own map, made the first time
+        if (problem) { bot('⚠️ ' + problem); W.ci++; stepInside(); return; }
+        const cityId = mapNow();
+        clearTiles(cityId);
+        setMapMeta({ desc: t.d || '', name: t.n });
+        showMapId(cityId);
+        const names = mapKindNames('town');
+        ask('mapgen', { desc: t.n + ', a city of ' + W.world.name + '. ' + (t.d ? t.d + '. ' : '') + 'The land: ' + W.world.about + (wish ? ' Wishes: ' + wish : ''), have: [],
+          what: 'place: its buildings and spots', kinds: Object.keys(names).map((k) => k + ' = ' + names[k]), looks: mapLookChoices('town'), count: n, avoid },
+        '🏠 Building ' + t.n + '…', (ans) => {
+          if (!ans || ans.err || !Array.isArray(ans.places) || !ans.places.length) { failed(ans, () => makeInside(n, wish, avoid)); return; }
+          showMapId(cityId);
+          if (ans.look && MAP_THEMES[ans.look] && MAP_THEMES[ans.look].level === 'town') setMapMeta({ theme: ans.look, themeAuto: true });
+          applyPlaces(ans.places);
+          const tiles = getMap().tiles;
+          bot('Inside ' + t.n + ':\n' + listOf(tiles));
+          const last = W.ci >= W.cities.length - 1;
+          acts([[last ? '👍 Keep, finish' : '👍 Keep, next city', '', () => { W.ci++; stepInside(); }, 'ok'],
+            ['🔄 Other places', 'The same number, new ideas', () => makeInside(n, wish, avoid.concat(tiles.map((x) => x.n)))],
+            ['🏁 Stop here', 'Keep what is built and finish', finish]], '');
+        });
+      };
+      const finish = () => {
+        const st = mapStore();
+        const root = st.list.find((x) => x.id === W.rootId);
+        const cities = root ? (root.tiles || []) : [];
+        let places = 0;
+        for (const c of cities) { const sub = c.sub && st.list.find((x) => x.id === c.sub); if (sub) places += (sub.tiles || []).length; }
+        if (root) showMapId(root.id);
+        bot('🎉 ' + (W.world ? W.world.name : 'Your world') + ' is ready: ' + cities.length + (cities.length === 1 ? ' city' : ' cities') + ' and ' + places + ' places inside them.\n\n' +
+          'Click a city and 🔍 to go in, 🔎 Zoom out to come back up. Your earlier maps are still in the map list. Places get their Lorebook entries the usual way, when you go there.');
+        acts([['Close', '', closeWorldBuilder, 'ok']], '');
+      };
+      stepWorld(false);
+    };
+    const bWorld = mk('🌍 World builder', 'Build a whole world step by step with the AI: the world, then its cities, then what is inside each city. It talks you through it and shows each step on the map', openWorldBuilder);
+    head.insertBefore(bWorld, bClose);
     if (flips) head.insertBefore(mk('🎬 Scene', 'Show the picture and the story (key M) – the map is one click away there', () => afterAct('')), bClose);
     // 📍 The map follows the story: when the scene moves to a place that is on this map, you are put there.
     let lastLoc = null;

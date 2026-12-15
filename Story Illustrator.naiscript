@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797287851738
-version: 3.41.0
+updatedAt: 1797302893445
+version: 3.42.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -1051,6 +1051,10 @@ async function applyCastEdit() {
       return;
     }
     // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
+    if (req.worldgen) {
+      await worldFromIdea(req.worldgen);
+      return;
+    }
     if (req.mapgen) {
       await mapFromDescription(req.mapgen);
       return;
@@ -2248,7 +2252,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.41.0';
+const SCRIPT_VERSION = '3.42.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -2954,6 +2958,58 @@ async function showMapAnswer(id: string, data: any) {
   try { await api.v1.ui.updateParts(mapLines.map((t, k) => ({ id: 'il-map-' + k, text: t || MAP_IDLE })) as any); } catch (_) { /* panel may be closed */ }
   await refreshReviewWindow();
 }
+// 🌍 World builder, step 1: the world itself – the outermost map. From the player's idea, or (with none) from the
+// Lorebook and the story. Answers { name, about, look }. One short AI call.
+async function worldFromIdea(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  const idea = String((raw && raw.idea) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const avoid = String((raw && raw.avoid) || '').replace(/[^\p{L}\p{N} ,'-]/gu, '').slice(0, 200);
+  const looks: string[] = Array.isArray(raw && raw.looks) ? raw.looks.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, 12) : [];
+  const lookKeys = looks.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  await status('🌍 Imagining the world…');
+  try {
+    let worldText = '', placeNames: string[] = [];
+    try {
+      const all = await readLorebook();
+      worldText = all.filter((e) => e.kind === 'world').map((w) => w.name + ': ' + loreBody(w)).join(' ').slice(0, 700);
+      placeNames = all.filter((e) => e.kind === 'location').map((e) => e.name).slice(0, 12);
+    } catch (_) { /* no lorebook */ }
+    const opening = (await storyLines()).join('\n').slice(0, 1000);
+    if (!idea && !worldText && opening.trim().length < 60) { await showMapAnswer(id, { err: 'there is nothing to read yet – type an idea for the world' }); return; }
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are a world builder for a role-playing story. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (idea ? 'The player\'s idea for the world:\n"""\n' + idea + '\n"""\n\n' : '') +
+          (worldText ? 'The world as the Lorebook describes it:\n' + worldText + '\n\n' : '') +
+          (placeNames.length ? 'Places of the Lorebook: ' + placeNames.join(', ') + '\n\n' : '') +
+          (opening.trim().length >= 60 ? 'How the story begins:\n"""\n' + opening + '\n"""\n\n' : '') +
+          'Create the WORLD MAP of this story: the most zoomed-out land where its cities lie' + (idea ? ', following the player\'s idea' : ', fitting the Lorebook and the story') + '.' +
+          (avoid ? ' Make it clearly different from: ' + avoid + '.' : '') + '\n\n' +
+          'Answer in EXACTLY this format, nothing else:\n' +
+          'Name: <the name of the land, max 4 words, a proper name>\n' +
+          'About: <two sentences: its landscape and climate, its people and mood, max 40 words>\n' +
+          (looks.length ? 'Look: <ONE word before the = sign, the look that fits: ' + looks.join('; ') + '>\n' : '') },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 160 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const one = (label: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + label + '\\**\\s*:\\s*\\**\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*/g, '').trim().replace(/^["']|["']$/g, '') : ''; };
+    const name = one('name').replace(/[.]$/, '').slice(0, 40), about = one('about').slice(0, 300);
+    const lookWord = (one('look').match(/[a-z_0-9]+/i) || [''])[0].toLowerCase();
+    if (!name || !about) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
+    await showMapAnswer(id, { name, about, look: lookKeys.includes(lookWord) ? lookWord : '' });
+    await status('🌍 World: ' + name + '.');
+  } catch (e: any) {
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+  }
+}
+
 async function mapFromDescription(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   const desc = String((raw && raw.desc) || '').trim().slice(0, 1200);
@@ -2966,6 +3022,10 @@ async function mapFromDescription(raw: any) {
   // 🎨 the map can also ask which of its looks fits the description (a "ninja village" → the Japanese village look)
   const lookLines: string[] = Array.isArray(raw && raw.looks) ? raw.looks.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, 24) : [];
   const lookKeys = lookLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
+  // 🌍 the world builder asks for an exact number, sometimes of one sort only, and for different ideas on a retry
+  const count = Math.max(0, Math.min(8, Math.floor(Number(raw && raw.count) || 0)));
+  const only = String((raw && raw.only) || '').replace(/[^\w ,:;()'-]/g, '').slice(0, 160);
+  const avoid: string[] = Array.isArray(raw && raw.avoid) ? raw.avoid.map((x: any) => String(x).slice(0, 40)).slice(0, 20) : [];
   if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
   await status('🗺 Laying out the town from your description…');
   try {
@@ -2977,8 +3037,11 @@ async function mapFromDescription(raw: any) {
           (have.length ? 'Already on the map (do NOT list these again): ' + have.join(', ') + '\n\n' : '') +
           (lookLines.length ? 'First read what kind of place this is (its culture, era and landscape) and write ONE line:\nLook: <word>\n' +
             'word: the ONE word before the = sign whose look fits the description best: ' + lookLines.join('; ') + '.\n\nThen the places. ' : '') +
-          'This is the map of a ' + what + '. List them – every one the description names, and a few fitting ones if it names fewer than 4. ' +
-          'At most 10. One line each, in EXACTLY this format:\n' +
+          'This is the map of a ' + what + '. ' +
+          (count ? 'List EXACTLY ' + count + (only ? ' – ' + only : '') + '. Each needs its own proper name and character, so they feel different from each other. ' +
+              (avoid.length ? 'Do NOT reuse these names or ideas: ' + avoid.join(', ') + '. ' : '')
+            : 'List them – every one the description names, and a few fitting ones if it names fewer than 4. At most 10. ') +
+          'One line each, in EXACTLY this format:\n' +
           'Place: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 10 words>\n\n' +
           'name: the name the description uses, or a short fitting one (e.g. Blacksmith, The Rusty Mug).\n' +
           (kindLines.length ? 'kind: ONE of these words (the word before the = sign): ' + kindLines.join('; ') + '.\n'
@@ -2988,7 +3051,7 @@ async function mapFromDescription(raw: any) {
           '(west, north, centre, next to…); spread the rest out. Never two places in the same column and row.\n' +
           'size: L for the biggest one or two, S for small ones, M otherwise.' },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 420 } as any,
+      { model: String(await setting('il-glmModel')), temperature: count ? 0.8 : 0.4, max_tokens: 420 } as any,
       undefined,
       'background'
     );
@@ -3003,6 +3066,7 @@ async function mapFromDescription(raw: any) {
       const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
       const name = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
       if (!name || places.some((p) => p[0].toLowerCase() === name.toLowerCase()) || have.some((h) => h.toLowerCase() === name.toLowerCase())) continue;
+      if (count && places.length >= count) break;
       const kind = kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
       const col = Math.max(1, Math.min(5, Math.round(Number((/\d/.exec(c[2] || '') || ['3'])[0])) || 3));
       const row = Math.max(1, Math.min(4, Math.round(Number((/\d/.exec(c[3] || '') || ['2'])[0])) || 2));
