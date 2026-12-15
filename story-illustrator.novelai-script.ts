@@ -85,6 +85,10 @@ const DEFAULTS: { [k: string]: any } = {
   'il-instruction': DEFAULT_INSTRUCTION,
   'il-paragraphs': 3,
   'il-readSince': true,
+  'il-sumAuto': true,              // 📜 running story summary
+  'il-sumMemory': true,
+  'il-sumEvery': 3000,
+  'il-sumWords': 300,
   'il-fixTurn': true,
   'il-aiThink': false,
   'il-oneCall': true, // detect the scene and plan the picture in ONE AI call
@@ -525,6 +529,7 @@ function stepName(system: string): string {
   if (/^Convert the character/.test(system)) return 'Appearance tags';
   if (/costume designer/.test(system)) return 'Outfit';
   if (/Lorebook/.test(system)) return 'Lorebook entry';
+  if (/running summary/.test(system)) return 'Story summary';
   return 'AI step';
 }
 async function tokenLine(): Promise<string> {
@@ -2265,7 +2270,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.47.0';
+const SCRIPT_VERSION = '3.48.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4951,6 +4956,215 @@ async function resetSettings() {
   await status('Settings reset to default.');
 }
 
+
+// ---------------------------------------------------------------
+// 📜 Story summary – a running summary of the story so far
+// ---------------------------------------------------------------
+// The AI summarizes the story once and then, every few generations, folds only the NEW part into the summary, so a long
+// story is never sent whole. It is kept per story, shown in the 📜 Story summary section, and (when switched on) written into
+// the story's Memory inside one block "[ Story so far: … ]" – only that block is ever changed, the rest of Memory stays yours.
+// You can edit it here or right in the Memory box: your edit is kept and the next update builds on it.
+// Undo: the last few summaries are kept with the place in the story they reach; if the story is undone or edited to before
+// that place, the summary goes back to the newest one that still fits.
+const SUM_CHUNK = 6000;          // characters of story read per AI call
+const SUM_KEEP = 8;              // checkpoints kept for undo
+const SUM_BLOCK_RE = /\[ ?Story so far:\s*([\s\S]*?)\s*\]/;
+type SumPoint = { tail: string; text: string; at: number };
+let sumRunning = false;
+
+async function sumPoints(): Promise<SumPoint[]> {
+  try { const v = await api.v1.storyStorage.get('il-sum'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+async function sumSave(points: SumPoint[]) {
+  await api.v1.storyStorage.set('il-sum', points.slice(-SUM_KEEP));
+}
+function tailPos(full: string, tail: string): number {
+  if (!tail) return 0;
+  const { out, map } = normalizeWithMap(full);
+  for (const len of [300, 150, 70, 35]) {
+    const t = String(tail).slice(-len);
+    if (t.length < Math.min(len, 20)) continue;
+    const at = out.lastIndexOf(t);
+    if (at < 0) continue;
+    const end = at + t.length;
+    return end >= map.length ? full.length : map[end];
+  }
+  return -1;
+}
+// The newest summary whose place is still in the story (undo / edits), and where it reaches.
+async function sumBase(full: string): Promise<{ text: string; pos: number; points: SumPoint[] }> {
+  const points = await sumPoints();
+  while (points.length) {
+    const p = points[points.length - 1];
+    const pos = tailPos(full, p.tail);
+    if (pos >= 0) return { text: String(p.text || ''), pos, points };
+    points.pop(); // that part of the story is gone
+  }
+  return { text: '', pos: 0, points };
+}
+const sumClean = (t: string) => String(t || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*(updated\s+)?(story\s+)?summary\s*:\s*/i, '')
+  .replace(/[\[\]]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+
+async function memoryBlock(): Promise<string | null> {
+  try { const m = SUM_BLOCK_RE.exec(String((await (api.v1 as any).memory.get()) || '')); return m ? m[1].trim() : null; } catch (e) { return null; }
+}
+// Put the summary in Memory (or take it out): only the "[ Story so far: … ]" block is touched.
+async function writeMemory(text: string, quiet = false): Promise<boolean> {
+  const on = (await setting('il-sumMemory')) !== false;
+  try {
+    const mem = (api.v1 as any).memory;
+    const old = String((await mem.get()) || '');
+    if (!on && !SUM_BLOCK_RE.test(old)) return true;
+    if (!(await api.v1.permissions.request('storyEdit' as any, 'Story Illustrator writes the story summary into Memory.'))) {
+      if (!quiet) await status('📜 Permission to change Memory was not granted – the summary is only kept in the 📜 Story summary section.');
+      return false;
+    }
+    const block = on && text ? '[ Story so far: ' + text + ' ]' : '';
+    let next: string;
+    if (SUM_BLOCK_RE.test(old)) next = old.replace(SUM_BLOCK_RE, () => block).replace(/\n{3,}/g, '\n\n').trim();
+    else next = (old.replace(/\s+$/, '') + (old.trim() ? '\n\n' : '') + block).trim();
+    if (next !== old) await mem.set(next);
+    return true;
+  } catch (e) {
+    logError('writing the summary into Memory', e);
+    return false;
+  }
+}
+
+async function showSummary() {
+  const points = await sumPoints();
+  const p = points[points.length - 1];
+  let info = '📜 No summary yet – it starts after the next generation, or press 📜 Update summary now.';
+  if (p && p.text) {
+    let left = 0;
+    try { const full = (await storyLines()).join('\n'); const pos = tailPos(full, p.tail); left = pos >= 0 ? full.length - pos : full.length; } catch (_) { /* ignore */ }
+    const words = p.text.split(/\s+/).filter(Boolean).length;
+    info = '📜 ' + words + ' words · ' + (left > 40 ? 'about ' + left.toLocaleString('en-US') + ' characters of new story not in it yet' : 'up to date') + '\n\n' + p.text;
+  }
+  try { await api.v1.ui.updateParts([{ id: 'il-sum-text', text: info } as any]); } catch (_) { /* sidebar closed */ }
+  try { await api.v1.storage.set('il-sumEdit', p ? p.text : ''); } catch (_) { /* ignore */ }
+}
+
+// One AI call: the summary so far + the next piece of story → the new summary.
+async function sumStep(prev: string, piece: string, first: boolean): Promise<string> {
+  const words = Math.max(80, Math.min(1500, Math.floor(Number(await setting('il-sumWords')) || 300)));
+  const response = await glmGenerate(
+    [
+      { role: 'system', content: 'You keep a running summary of a story. You write plain prose: past tense, third person, no title, no lists, no comments.' },
+      { role: 'user', content:
+        (prev ? 'SUMMARY OF THE STORY SO FAR:\n"""\n' + prev + '\n"""\n\n' : '') +
+        (first ? 'THE STORY (from the start):\n' : 'WHAT HAPPENED NEXT IN THE STORY:\n') + '"""\n' + piece + '\n"""\n\n' +
+        'Write the ' + (prev ? 'updated ' : '') + 'summary of the whole story so far, at most ' + words + ' words. Keep: the names of the people and ' +
+        'places, the important events in order, how the characters feel about each other, promises, secrets and goals still open, and items or ' +
+        'wounds that matter. Tell older events more briefly than recent ones. End with where the story stands now: where the main characters are, ' +
+        'who is with them and what they are doing. Use only what the story says. Answer with the summary only.' },
+    ] as any,
+    { model: String(await setting('il-glmModel')), temperature: 0.3, max_tokens: Math.round(words * 1.7) + 80 } as any,
+    undefined,
+    'background'
+  );
+  const out = sumClean(String((response && response.choices && response.choices[0] && response.choices[0].text) || ''));
+  if (!out || out.length < 30) throw new Error('The summary came back empty.');
+  return out;
+}
+
+// Bring the summary up to date. auto: one piece at most and only with enough tokens left (pictures come first);
+// manual: every piece, waiting for the AI tokens to come back between pieces; rebuild: start over from the first line.
+async function updateSummary(mode: 'auto' | 'manual' | 'rebuild') {
+  if (sumRunning) { if (mode !== 'auto') await status('📜 The summary is already being updated…'); return; }
+  sumRunning = true;
+  try {
+    const full = (await storyLines()).join('\n');
+    if (!full.trim()) { if (mode !== 'auto') await status('📜 The story is empty – nothing to summarize yet.'); return; }
+    let { text, pos, points } = mode === 'rebuild' ? { text: '', pos: 0, points: [] as SumPoint[] } : await sumBase(full);
+    // an edit you made in Memory counts as the summary
+    if (mode !== 'rebuild' && text && (await setting('il-sumMemory')) !== false) {
+      const inMem = await memoryBlock();
+      if (inMem && inMem.replace(/\s+/g, ' ') !== text.replace(/\s+/g, ' ')) {
+        text = inMem;
+        if (points.length) points[points.length - 1].text = inMem;
+      }
+    }
+    const every = Math.max(500, Number(await setting('il-sumEvery')) || 3000);
+    if (mode === 'auto' && full.length - pos < every) return;
+    if (full.length - pos < 40) { await sumSave(points); await writeMemory(text, mode === 'auto'); await showSummary(); if (mode !== 'auto') await status('📜 The summary is already up to date.'); return; }
+    const words = Math.max(80, Math.floor(Number(await setting('il-sumWords')) || 300));
+    const need = Math.round(words * 1.7) + 80;
+    let done = 0;
+    const total = Math.max(1, Math.ceil((full.length - pos) / SUM_CHUNK));
+    while (full.length - pos >= 40) {
+      // the AI allowance: auto leaves room for the next picture; by hand it waits for the tokens to come back
+      for (let waited = 0; ; waited += 15) {
+        const left = await allowedOutput();
+        if (left === null || left >= need + (mode === 'auto' ? 350 : 0)) break;
+        if (mode === 'auto') { await showSummary(); return; }
+        if (waited > 600) throw new Error('Out of AI tokens for too long – press the button again later; what was done is kept.');
+        await status('📜 Waiting for AI tokens (' + left + ' left, about ' + need + ' needed) – they come back about 4 minutes after use. Part ' + (done + 1) + ' of ' + total + '…');
+        await waitMs(15000);
+      }
+      if (mode === 'auto') for (let k = 0; busy && k < 60; k++) await waitMs(1000); // a picture is being made: let it go first
+      let end = Math.min(full.length, pos + SUM_CHUNK);
+      if (end < full.length) { const nl = full.lastIndexOf('\n', end); if (nl > pos + SUM_CHUNK / 2) end = nl; }
+      const piece = full.slice(pos, end).trim();
+      if (mode !== 'auto') await status('📜 Summarizing part ' + (done + 1) + ' of ' + total + '…');
+      text = await sumStep(text, piece, pos === 0 && !text);
+      pos = end;
+      points.push({ tail: normalizeWithMap(full.slice(0, pos)).out.slice(-300), text, at: Date.now() });
+      await sumSave(points);
+      done++;
+      if (mode === 'auto') break; // one piece per generation; the rest follows on the next ones
+    }
+    await writeMemory(text, mode === 'auto');
+    await showSummary();
+    await status('📜 Summary ' + (mode === 'rebuild' ? 'rebuilt' : 'updated') + ((await setting('il-sumMemory')) !== false ? ' and written into Memory.' : '.') +
+      (full.length - pos >= 40 ? ' (More of the story follows after the next generations.)' : ''));
+  } catch (e: any) {
+    logError('updating the story summary', e);
+    if (mode !== 'auto') await status('📜 Summary: ' + (e && e.message ? e.message : String(e)));
+  } finally {
+    sumRunning = false;
+  }
+}
+
+// Your own edit, typed in the 📜 section.
+async function saveSummaryEdit() {
+  const t = sumClean(String((await api.v1.storage.get('il-sumEdit')) || ''));
+  const points = await sumPoints();
+  if (!points.length) {
+    if (!t) return;
+    const full = (await storyLines()).join('\n');
+    points.push({ tail: normalizeWithMap(full).out.slice(-300), text: t, at: Date.now() });
+  } else points[points.length - 1].text = t;
+  await sumSave(points);
+  await writeMemory(t);
+  await showSummary();
+  await status('📜 Your summary is saved' + ((await setting('il-sumMemory')) !== false ? ' and in Memory.' : '.') + ' The next update builds on it.');
+}
+async function clearSummary() {
+  await sumSave([]);
+  await writeMemory('');
+  await showSummary();
+  await status('📜 Summary cleared and taken out of Memory.');
+}
+function summaryParts(): any[] {
+  return [
+    heading('📜 Story summary'),
+    note('A running summary of the story so far. The AI updates it every few generations with only the new part, so it costs few AI tokens ' +
+         '(and waits when a picture needs them). With "write into Memory" on, NovelAI\'s story AI remembers it too: it goes in one block ' +
+         '`[ Story so far: … ]` in Memory – the rest of your Memory is never changed. You can also edit it right in the Memory box.'),
+    ...check('Update the summary automatically after generations', 'il-sumAuto'),
+    ...check('Write the summary into the story\'s Memory', 'il-sumMemory'),
+    ...num('Update after this many new characters of story (3000 ≈ a few generations)', 'il-sumEvery'),
+    ...num('Summary length in words (at most)', 'il-sumWords'),
+    { type: 'text', id: 'il-sum-text', text: '📜 …', noTemplate: true },
+    { type: 'button', text: '📜 Update summary now', callback: () => { updateSummary('manual'); } },
+    { type: 'button', text: '🔁 Rebuild the summary from the start', callback: () => { updateSummary('rebuild'); } },
+    ...area('Edit the summary (then press Save)', 'il-sumEdit'),
+    { type: 'button', text: '💾 Save my edit', callback: () => { saveSummaryEdit(); } },
+    { type: 'button', text: '🗑 Clear the summary', callback: () => { clearSummary(); } },
+  ];
+}
+
 // ---------------------------------------------------------------
 // UI  (registered FIRST, so the button appears even if something later fails)
 // ---------------------------------------------------------------
@@ -5179,6 +5393,8 @@ function buildPanelContent(): any[] {
   ...num('Last paragraphs to read', 'il-paragraphs'),
   ...num('Max characters', 'il-maxChars'),
   ...check('Skip the review and generate the image immediately', 'il-skipReview'),
+  ...summaryParts(),
+
   { type: 'button', text: 'Reset all settings', callback: () => { resetSettings(); } },
   note('Images appear in a separate window (drawn by the **NovelAI Illustration Renderer** Violentmonkey script) – nothing is added to your story. ' +
        'Use ◀ ▶ in that window to see earlier images.'),
@@ -5195,6 +5411,7 @@ async function rebuildPanel() {
   }
   await refreshAllDropdowns();
   await refreshCast();
+  await showSummary();
   await status('Loaded ' + loreChars.length + ' lorebook characters.');
 }
 
@@ -5214,6 +5431,7 @@ async function rebuildPanel() {
     try { await renderPanel(); api.v1.log('[Illustrator] bottom panel registered'); } catch (e) { logError('bottom panel', e); }
     await refreshAllDropdowns();
     await refreshCast();
+    await showSummary();
   } catch (e) {
     logError('sidebar panel', e);
   }
@@ -5312,6 +5530,8 @@ async function autoIllustrate() {
 try {
   api.v1.hooks.register('onGenerationEnd', () => {
     vnLayersOn().then((on) => { if (on) vnUpdate(false); else autoIllustrate(); }).catch(() => { autoIllustrate(); });
+    // 📜 the summary after the picture has started (it waits for it and leaves it enough AI tokens)
+    setTimeout(() => { setting('il-sumAuto').then((on) => { if (on !== false) updateSummary('auto'); }).catch(() => { /* ignore */ }); }, 1500);
   });
   api.v1.log('[Illustrator] automatic illustration hook registered');
 } catch (e) {
