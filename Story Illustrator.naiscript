@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797302893445
-version: 3.42.0
+updatedAt: 1797306229184
+version: 3.43.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -1051,6 +1051,10 @@ async function applyCastEdit() {
       return;
     }
     // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
+    if (req.mapfind) {
+      await mapFind(req.mapfind);
+      return;
+    }
     if (req.worldgen) {
       await worldFromIdea(req.worldgen);
       return;
@@ -2252,7 +2256,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.42.0';
+const SCRIPT_VERSION = '3.43.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3004,6 +3008,67 @@ async function worldFromIdea(raw: any) {
     if (!name || !about) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
     await showMapAnswer(id, { name, about, look: lookKeys.includes(lookWord) ? lookWord : '' });
     await status('🌍 World: ' + name + '.');
+  } catch (e: any) {
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+  }
+}
+
+// 🔍 Places the story has gone to or talks about that are not on the map yet. The map says what it shows (a region,
+// a town, the inside of a building) and which places the story's maps already have; the AI reads the story (and the
+// Lorebook's places) and lists the missing ones that belong on THIS map. One AI call.
+async function mapFind(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  const clean = (v: any, n: number) => String(v || '').replace(/[\[\]{}<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  const what = clean(raw.what, 80) || 'place: its buildings and spots';
+  const name = clean(raw.name, 60), desc = clean(raw.desc, 300);
+  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => clean(x, 40)).filter(Boolean).slice(0, 80) : [];
+  const kindLines: string[] = Array.isArray(raw && raw.kinds) ? raw.kinds.map((x: any) => String(x).replace(/[^\w =\/,-]/g, '').slice(0, 50)).filter(Boolean).slice(0, 20) : [];
+  const kindKeys = kindLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  await status('🔍 Looking for places in the story…');
+  try {
+    const full = (await storyLines()).join('\n');
+    if (full.trim().length < 80) { await showMapAnswer(id, { err: 'there is hardly any story to read yet' }); return; }
+    const text = full.length > 7000 ? full.slice(0, 1200) + '\n[…]\n' + full.slice(-5800) : full;
+    let lorePlaces: string[] = [];
+    try { lorePlaces = (await readLorebook()).filter((e) => e.kind === 'location').map((e) => e.name + ': ' + loreBody(e).slice(0, 100)).slice(0, 16); } catch (_) { /* no lorebook */ }
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You keep the top-view map of a role-playing story up to date. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'This map shows a ' + what + (name ? ' – "' + name + '"' : '') + (desc ? ' (' + desc + ')' : '') + '.\n' +
+          (have.length ? 'Already on the story\'s maps (do NOT list these, nor other names for them): ' + have.join(', ') + '\n' : '') +
+          (lorePlaces.length ? 'Places of the Lorebook:\n' + lorePlaces.map((p) => '- ' + p).join('\n') + '\n' : '') +
+          '\nThe story:\n"""\n' + text + '\n"""\n\n' +
+          'List the places the story goes to or clearly talks about that are NOT on the map yet and belong on THIS map – ' +
+          (/region/i.test(what) ? 'towns, cities, villages and landmarks of the land' : /building|rooms/i.test(what) ? 'rooms and parts of this building' : 'buildings and spots of this place') +
+          '. Places of a different scale do not belong here (a room is not a town). Only real places of the story, nothing made up. At most 8; none is a fine answer.\n\n' +
+          'Answer in EXACTLY this format, one line each, nothing else (or the single word none):\n' +
+          'Place: <name as the story calls it, or a short fitting name> | <kind> | <size S, M or L> | <what it looks like, max 10 words> | <why: where the story mentions it, max 10 words>\n' +
+          (kindLines.length ? 'kind: ONE of these words (the word before the = sign): ' + kindLines.join('; ') + '.\n' : '') },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.3, max_tokens: 420 } as any,
+      undefined,
+      'background'
+    );
+    const out = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const places: any[] = [];
+    const known = new Set(have.map((h) => h.toLowerCase()));
+    for (const line of out.split(/\r?\n/)) {
+      const m = /^\s*[-*]?\s*\d*[.)]?\s*\**place\**\s*:\s*(.+)$/i.exec(line);
+      if (!m) continue;
+      const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
+      const nm = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
+      if (!nm || known.has(nm.toLowerCase()) || places.some((p) => p[0].toLowerCase() === nm.toLowerCase())) continue;
+      const kind = kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
+      const size = /^l/i.test(c[2] || '') ? 'L' : /^s/i.test(c[2] || '') ? 'S' : 'M';
+      places.push([nm, kind, 0, 0, size, (c[3] || '').replace(/\.$/, '').slice(0, 70), (c[4] || '').replace(/\.$/, '').slice(0, 80)]);
+      if (places.length >= 8) break;
+    }
+    await showMapAnswer(id, { places });
+    await status('🔍 ' + (places.length ? 'Found in the story: ' + places.map((p) => p[0]).join(', ') + '.' : 'No new places found in the story.'));
   } catch (e: any) {
     const msg = String(e && e.message ? e.message : e);
     await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });

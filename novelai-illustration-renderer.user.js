@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.82.0
+// @version      4.83.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -457,7 +457,7 @@
   }
 
   // id -> { state: 'loading' | 'error', msg }
-  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.82.0';
+  const RENDERER_VERSION = (typeof GM_info !== 'undefined' && GM_info && GM_info.script && GM_info.script.version) || '4.83.0';
   const jobs = new Map();
 
   // ---------------------------------------------------------------
@@ -918,6 +918,11 @@
     .nai-il-wb .wb-acts{flex-wrap:wrap;gap:6px}
     .nai-il-wb .wb-acts button.ok{background:#3d8f5a;border-color:#8fe0a8}
     .nai-il-wb input{width:100%;box-sizing:border-box}
+    .nai-il-find .find-row{display:flex;gap:9px;align-items:flex-start;text-align:left;padding:7px 8px;margin:4px 0;border-radius:8px;background:rgba(255,255,255,.06);cursor:pointer}
+    .nai-il-find .find-row input{margin-top:3px;flex:none}
+    .nai-il-find .find-row strong{display:block}
+    .nai-il-find .find-row small{display:block;opacity:.75;font-size:11.5px;margin-top:2px}
+    .nai-il-find button.ok{background:#3d8f5a;border-color:#8fe0a8}
     .nai-il-ideas button.idea{display:block;width:100%;text-align:left;margin:5px 0;padding:9px 11px;background:#2b2f55;border-color:#7f8cff;font-weight:600}
     .nai-il-ideas button.idea:hover{background:#3d5bd9}
     .nai-il-map-fight .row.try{margin-top:6px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);flex-wrap:nowrap}
@@ -4906,7 +4911,7 @@
     [/castle|palace|keep|fort/i, '🏰'], [/temple|church|shrine|chapel/i, '⛪'], [/forest|wood|grove/i, '🌲'], [/cave|mine|dungeon/i, '🕳️'],
     [/lake|river|sea|beach|port|dock|harbor/i, '🌊'], [/mountain|hill|peak/i, '⛰️'], [/farm|field|barn/i, '🌾'], [/school|academy|library/i, '📚'],
     [/guild|hall|town|square|plaza/i, '🏛️'], [/camp|hideout|tent/i, '⛺'], [/tower/i, '🗼'], [/gate|bridge|road/i, '🚪'], [/hospital|healer|clinic/i, '⚕️']];
-  MAP_ICONS.unshift([/bed|sleep|dorm/i, '🛏'], [/kitchen|pantry/i, '🍳'], [/bath|toilet|wash/i, '🛁'], [/stairs|upstairs|ladder/i, '🪜'], [/throne/i, '👑'], [/cell|prison|jail/i, '⛓'],
+  MAP_ICONS.unshift([/lighthouse/i, '🗼'], [/bed|sleep|dorm/i, '🛏'], [/kitchen|pantry/i, '🍳'], [/bath|toilet|wash/i, '🛁'], [/stairs|upstairs|ladder/i, '🪜'], [/throne/i, '👑'], [/cell|prison|jail/i, '⛓'],
     [/living|lounge|sitting/i, '🛋'], [/study|library|office/i, '📚'], [/storage|cellar|attic|vault/i, '📦'], [/village|town\b|city|capital/i, '🏘']);
   const mapIconFor = (name) => (MAP_ICONS.find(([re]) => re.test(name)) || [null, '📍'])[1];
   // Maps are kept in one list, each with a name and the story it belongs to. A story sees its own maps only and
@@ -7644,6 +7649,78 @@
     fTown.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); buildTown(); } });
     const bTown = mk('✨ Build town', 'The AI reads the description and makes the places, each at the spot the description gives it', buildTown);
     head2.append(preset, fTown, bTown, look);
+    // 🔍 Places the story talks about that are not on the map yet: the AI reads the story, you tick the ones to add.
+    let findBox = null;
+    const findPlaces = () => {
+      if (findBox) { findBox.remove(); findBox = null; }
+      if (!scriptAtLeast(3, 43)) { say('🔍 Finding places needs Story Illustrator 3.43 or newer – import the latest script.'); return; }
+      const meta = mapMeta();
+      const st = mapStore();
+      const have = [...new Set(mapMine(st).flatMap((r) => [r.name, ...(r.tiles || []).map((t) => t.n)]).filter(Boolean))];
+      const names = mapKindNames(meta.level);
+      const what = meta.level === 'region' ? 'region: its towns, villages and landmarks' : meta.level === 'inside' ? 'building: its rooms' : 'place: its buildings and spots';
+      const id = 'f' + Date.now().toString(36);
+      if (!sendCastRequest({ mapfind: { id, what, name: meta.name, desc: meta.desc, have, kinds: Object.keys(names).map((k) => k + ' = ' + names[k]) } })) { say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
+      bFind.disabled = true;
+      say('🔍 Reading the story for places that are not on the map yet…');
+      const mapId = meta.id;
+      let n = 0;
+      const t = setInterval(() => {
+        n++;
+        if (!mapUi) { clearInterval(t); return; }
+        const ans = readMapAnswer(id);
+        if (!ans && n < 75) return;
+        clearInterval(t);
+        bFind.disabled = false;
+        if (!ans || ans.err) { say('🔍 Could not look' + (ans && ans.err ? ': ' + ans.err : ': the NovelAI script did not answer') + '.'); return; }
+        const list = (Array.isArray(ans.places) ? ans.places : []).filter((p) => p && p[0] && !getMap().tiles.some((x) => x.n.toLowerCase() === String(p[0]).toLowerCase()));
+        if (!list.length) { say('🔍 No new places in the story for this map – everything it talks about is already here.'); return; }
+        if (mapNow() !== mapId) { const s2 = mapStore(); useMap(s2, mapId); draw(); }
+        const box = d.createElement('div');
+        box.className = 'nai-il-map-fight nai-il-find';
+        for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+        const h = d.createElement('b');
+        h.textContent = '🔍 New places in the story';
+        const note = d.createElement('div');
+        note.className = 'log';
+        note.textContent = 'Not on ' + (meta.name ? '"' + meta.name + '"' : 'this map') + ' yet. Tick the ones to add – they land on free spots, drag them where they belong.';
+        box.append(h, note);
+        const ticks = list.map((p) => {
+          const r = d.createElement('label');
+          r.className = 'find-row';
+          const c = d.createElement('input');
+          c.type = 'checkbox';
+          c.checked = true;
+          const tx = d.createElement('span');
+          const nm = d.createElement('strong');
+          nm.textContent = mapIconFor(String(p[0]) + ' ' + String(p[1] || '')) + ' ' + p[0];
+          const ds = d.createElement('small');
+          ds.textContent = [p[5], p[6] ? '📖 ' + p[6] : ''].filter(Boolean).join(' · ');
+          tx.append(nm, ds);
+          r.append(c, tx);
+          box.appendChild(r);
+          return { c, p };
+        });
+        const row = d.createElement('div');
+        row.className = 'row';
+        const close = () => { box.remove(); findBox = null; };
+        row.append(mk('＋ Add the ticked ones', 'Put them on this map', () => {
+          const pick = ticks.filter((x) => x.c.checked).map((x) => x.p.slice(0, 6));
+          close();
+          if (!pick.length) { say('Nothing ticked – nothing added.'); return; }
+          const made = applyPlaces(pick);
+          say('🔍 Added ' + made + ' place' + (made === 1 ? '' : 's') + ' from the story: ' + pick.map((x) => x[0]).join(', ') + '. Drag them where they belong; ✏️ Edit changes one.');
+        }), mk('Close', '', close));
+        row.firstChild.classList.add('ok');
+        box.appendChild(row);
+        box._parent = board;
+        board.appendChild(box);
+        findBox = box;
+        say('🔍 Found ' + list.length + ' place' + (list.length === 1 ? '' : 's') + ' in the story that ' + (list.length === 1 ? 'is' : 'are') + ' not on the map.');
+      }, 1000);
+    };
+    const bFind = mk('🔍 Find in story', 'The AI reads the story and lists the places it talks about that are not on this map yet – you choose which to add', findPlaces);
+    head2.insertBefore(bFind, look);
 
     const addPlace = () => {
       const name = fName.value.trim();
@@ -8774,6 +8851,7 @@
       if (gearBox && gearBox.parent === board) board.appendChild(gearBox.el); // and so does the open gear card
       if (ideasBox && ideasBox._parent === board) board.appendChild(ideasBox); // …and the 🎲 ideas
       if (wb && !wb.el.isConnected) board.appendChild(wb.el); // …and the 🌍 world builder
+      if (findBox && !findBox.isConnected) board.appendChild(findBox); // …and the 🔍 places found in the story
       showStats();
       placePlayer();
       showMood();
