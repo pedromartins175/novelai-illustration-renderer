@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.89.0
+// @version      4.90.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -6412,7 +6412,15 @@
     hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12,
     gang: [1, 0.8, 0.7], gangPay: [1, 1.5, 2],
     atkCd: 1500, defCd: 1100, shield: 400, fire: 1700, flyMin: 450, flyMax: 1500,
-    fierce: 0.22, fiercePow: 1.6 }; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies (each shot at a random speed between the two). 💥 fierce: the chance that a shot cannot be blocked, and how much harder it hits – luck, so a fight can be lost // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
+    fierce: 0.22, fiercePow: 1.6,
+    // 🎲 Dice (the default; ⏱ timed fights can be switched back on in 📊 Stats): one roll of d20 + your bonus against a
+    // target. A fight's target is 3 + 3 × the opponent's strength (+2 for every extra enemy), an attempt's 6 + 3 × its
+    // difficulty. A 1 always fails, a 20 always works. Your bonus: the stat + weapon tier + 1 per two levels, ±3 for a strong
+    // or weak type, −2 for each wound on that stat, −2 when badly hurt (❤️ at 30 % or less).
+    dice: { fight: (s) => 3 + 3 * s, task: (d) => 6 + 3 * d, crowd: 2, edge: 3, wound: 2, hurt: 2, low: 0.3 },
+    // ❤️ HP stays between fights: a clear win (by 5 or more) costs 0.4 × the enemies' damage, a close one 1 ×, a loss 2 ×.
+    // 🛏 An inn bed (10 💰) gives it all back and heals every wound; resting a while gives half of what is missing.
+    inn: 10, rob: 0.25, potion: 40 }; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies (each shot at a random speed between the two). 💥 fierce: the chance that a shot cannot be blocked, and how much harder it hits – luck, so a fight can be lost // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
   // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
   const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic'],
     ['strength', '💪', 'Strength'], ['intelligence', '🧠', 'Intelligence'], ['charisma', '💬', 'Charisma'], ['dexterity', '🤸', 'Dexterity']]; // 3–6: the stat of an attempt (no strong or weak)
@@ -6475,11 +6483,15 @@
   }
   const rpgSlot = () => ownSlot('rpg');
   const heroTypeGuess = () => { const cd = readCastData() || (lb && lb.castData) || null; const n = (cd && cd.hero) || ''; return fighterType(n || 'you', castLook(n) + ' ' + mapHintFor(n).a); };
-  const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; return { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
+  const rpgGet = () => { const v = GM_getValue(rpgSlot(), null) || {}; const o = { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
     type: v.type === 0 || v.type === 1 || v.type === 2 ? v.type : heroTypeGuess(),
     w: Math.max(0, Math.min(5, v.w | 0)), a: Math.max(0, Math.min(5, v.a | 0)), // 🎒 weapon and armor tier
     lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0), // ⭐ level and experience
-    int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; }; // 📊 the other stats, and each stat's experience
+    int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; // 📊 the other stats, and each stat's experience
+    o.cond = Array.isArray(v.cond) ? v.cond.filter((c) => c && STATS.some((x) => x.k === c.k)).slice(0, 6) : []; // 🩹 wounds: −2 on that stat's rolls until you rest
+    const max = heroHp(o);
+    o.hp = typeof v.hp === 'number' ? Math.max(1, Math.min(max, Math.round(v.hp))) : max; // ❤️ stays between fights
+    return o; };
   const rpgWatch = new Set(); // whoever shows the numbers
   const rpgSet = (v) => { ownSet('rpg', v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
   const foeStr = (q) => { if ((q.foe || q.gang) && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
@@ -6510,6 +6522,43 @@
   const heroDmg = (v, type) => RPG.dmg(v[STAT.ofType[type === undefined ? v.type : type]]) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1); // melee ← Strength, ranged ← Dexterity, magic ← Intelligence
   const heroMana = (v) => 30 + LEVEL.mana * (v.lvl - 1);
   const spellsOf = (v) => SPELLS.filter((sp) => v.lvl >= sp.lvl);
+  // 🎲 Dice, ❤️ lasting HP and 🩹 wounds (see RPG.dice)
+  const diceOn = () => !GM_getValue('fightTimed', false);
+  const WOUND_NAMES = { str: 'Bruised ribs', int: 'Dazed', cha: 'Shaken', dex: 'Twisted ankle' };
+  const statOf = (k) => STATS.find((x) => x.k === k);
+  const woundsOn = (v, k) => v.cond.filter((c) => c.k === k).length;
+  const hurtBad = (v) => v.hp <= heroHp(v) * RPG.dice.low;
+  const woundLine = (v) => v.cond.map((c) => '🩹 ' + c.n + ' (−' + RPG.dice.wound + ' ' + statOf(c.k).icon + ')').join(', ');
+  const hpLine = (v) => '❤️ ' + v.hp + '/' + heroHp(v) + (hurtBad(v) ? ' (badly hurt: −' + RPG.dice.hurt + ' on rolls)' : '') + (v.cond.length ? '  ' + woundLine(v) : '');
+  function diceBonus(v, k, extra) { // { total, text } – what is added to the d20
+    const st = statOf(k);
+    const parts = [[st.icon + ' ' + st.n, v[k]]];
+    const lv = Math.floor((v.lvl - 1) / 2);
+    if (lv) parts.push(['⭐ level', lv]);
+    for (const e of extra || []) if (e[1]) parts.push(e);
+    const w = woundsOn(v, k);
+    if (w) parts.push(['🩹 wound' + (w > 1 ? 's' : ''), -RPG.dice.wound * w]);
+    if (hurtBad(v)) parts.push(['❤️ badly hurt', -RPG.dice.hurt]);
+    const total = parts.reduce((a, x) => a + x[1], 0);
+    return { total, text: parts.map((x, i) => x[0] + ' ' + (i && x[1] > 0 ? '+' : '') + String(x[1]).replace('-', '−')).join(', ') };
+  }
+  const diceChance = (b, dc) => Math.max(1, Math.min(19, 21 - (dc - b))) / 20; // a 1 always fails, a 20 always works
+  // 🛏 Rest: 'inn' (RPG.inn money: all HP back, every wound healed) or 'short' (free: half of the missing HP). Told by the AI.
+  function rpgRest(kind, say) {
+    const v = rpgGet();
+    const max = heroHp(v);
+    if (kind === 'inn' && v.money < RPG.inn) { say('🛏 A bed at an inn costs ' + RPG.inn + ' 💰 – you have ' + v.money + '.'); return false; }
+    if (v.hp >= max && (kind !== 'inn' || !v.cond.length)) { say('❤️ You are already fit' + (v.cond.length ? ' – only a night at an inn heals ' + woundLine(v) : '') + '.'); return false; }
+    const hp = kind === 'inn' ? max : Math.min(max, v.hp + Math.ceil((max - v.hp) / 2));
+    rpgSet({ ...v, hp, cond: kind === 'inn' ? [] : v.cond, money: v.money - (kind === 'inn' ? RPG.inn : 0) });
+    const story = vnInputMode() === 'storyteller';
+    const ctl = findTurnControls(liveViewer());
+    const what = kind === 'inn' ? 'take a room at an inn and sleep the night through' : 'stop and rest a while to recover';
+    sendLively(story ? 'You ' + what + '.' : what, story && ctl.buttons.write ? 'write' : 'do', { event: what, about: kind === 'inn' ? 'paying ' + RPG.inn + ' gold for the bed; waking up rested and healed' : 'catching breath, tending small hurts' });
+    say(kind === 'inn' ? '🛏 A night at the inn (−' + RPG.inn + ' 💰): ❤️ ' + hp + '/' + max + ', all wounds healed.' : '🏕 You rest a while: ❤️ ' + v.hp + ' → ' + hp + '/' + max + '.');
+    return true;
+  }
+  const HEAL_WORDS = /\b(potion|elixir|tonic|draught|salve|bandage|balm|remedy|medicine|herb|ointment|poultice)/i;
   function rpgAddExp(v, gain) { // the level and experience after gaining some, and the spells learned on the way
     let lvl = v.lvl, exp = v.exp + gain;
     const learned = [];
@@ -6656,8 +6705,17 @@
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
     const what = 'use the ' + it.n + (how ? ' – ' + how : '');
     const plain = story ? 'You ' + what + '.' : what;
+    let healed = '';
+    if (HEAL_WORDS.test(it.n + ' ' + (it.d || ''))) { // 🧪 something that heals is used up: ❤️ back, and one wound gone
+      const v = rpgGet();
+      const hp = Math.min(heroHp(v), v.hp + RPG.potion);
+      const gone = v.cond[0];
+      rpgSet({ ...v, hp, cond: v.cond.slice(1) });
+      invLose(it.n);
+      healed = ' ❤️ ' + v.hp + ' → ' + hp + (gone ? ', 🩹 ' + gone.n + ' healed' : '') + '.';
+    }
     if (!sendLively(plain, kind, { event: what, about: it.n + (it.d ? ': ' + it.d : '') })) { host.say('Can\'t find the ✍️ Your turn box – keep the script\'s 🎨 Illustration panel open.'); return; }
-    const msg = invIcon(it) + ' Using the ' + it.n + '…';
+    const msg = invIcon(it) + ' Using the ' + it.n + '…' + healed;
     if (host.after) host.after(msg); else host.say(msg);
   }
   // The inventory card. host = { d, parent, say, after? }
@@ -6926,6 +6984,25 @@
       st.className = 'log';
       st.textContent = 'A stat grows when you use it – fights and 🎯 attempts give it experience – or by training.  💰 ' + v.money;
       box.append(h, st);
+      { // ❤️ health, wounds and rest
+        const r = d.createElement('div');
+        r.className = 'gear';
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = '❤️ ' + v.hp + ' / ' + heroHp(v) + ' HP' + (hurtBad(v) ? ' – badly hurt (−' + RPG.dice.hurt + ' on every roll)' : '');
+        const fx = d.createElement('small');
+        fx.textContent = v.cond.length ? woundLine(v) + ' – a night at an inn heals wounds.' : 'No wounds. HP stays down after a fight until you rest or drink something that heals.';
+        a.append(nm, fx);
+        const bInn = fightBtn(d, '🛏 Inn · ' + RPG.inn + ' 💰', 'A night at an inn: all HP back and every wound healed. The story tells it', () => { if (rpgRest('inn', host.say)) paint(); });
+        const bRest = fightBtn(d, '🏕 Rest a while', 'Free: half of the missing HP back (wounds stay). The story tells it', () => { if (rpgRest('short', host.say)) paint(); });
+        bInn.disabled = v.money < RPG.inn || (v.hp >= heroHp(v) && !v.cond.length);
+        bRest.disabled = v.hp >= heroHp(v);
+        const col = d.createElement('div');
+        col.style.cssText = 'display:flex;flex-direction:column;gap:4px';
+        col.append(bInn, bRest);
+        r.append(a, col);
+        box.appendChild(r);
+      }
       for (const s of STATS) {
         const val = v[s.k], exp = (v.sx && v.sx[s.k]) || 0, cost = RPG.train(val);
         const r = d.createElement('div');
@@ -6947,7 +7024,8 @@
       }
       const foot = d.createElement('div');
       foot.className = 'row';
-      foot.appendChild(fightBtn(d, 'Close', '', () => { box.remove(); gearBox = null; }));
+      const bMode = fightBtn(d, diceOn() ? '⏱ Timed fights: off' : '⏱ Timed fights: on', diceOn() ? 'Fights and attempts are one 🎲 roll with the odds shown. Switch on for the timed Attack / Defend game' : 'Fights are the timed Attack / Defend game. Switch off for 🎲 dice rolls', () => { GM_setValue('fightTimed', diceOn()); paint(); });
+      foot.append(bMode, fightBtn(d, 'Close', '', () => { box.remove(); gearBox = null; }));
       box.appendChild(foot);
     };
     paint();
@@ -7006,7 +7084,7 @@
         if (i < 0 || !o.act) continue;
         const diff = Math.max(1, Math.min(3, o.d | 0 || 2));
         const b = fightBtn(d, STATS[i].icon + ' ' + String(o.act).charAt(0).toUpperCase() + String(o.act).slice(1) + '  ·  ' + ['easy', 'medium', 'hard'][diff - 1],
-          STATS[i].n + ' ' + v[STATS[i].k] + ' against difficulty ' + diff + '. Winning gives +' + STAT.exp(diff) + ' ' + STATS[i].n + ' experience; nothing is lost if it fails',
+          STATS[i].n + ' ' + v[STATS[i].k] + ' against difficulty ' + diff + '. Winning gives +' + STAT.exp(diff) + ' ' + STATS[i].n + ' experience; a failure costs something – the story decides what',
           () => { box.remove(); ideasBox = null; startTry(o.act, i, host, null, people, diff); });
         b.className = 'idea';
         box.appendChild(b);
@@ -7218,7 +7296,7 @@
     const pay = RPG.gangPay[Math.min(f.foes.length, RPG.gangPay.length) - 1];
     const gain = won ? Math.round(f.foes.reduce((a, e) => a + RPG.reward(e.s), 0) * pay) : 0;
     const expGain = won ? Math.round(f.foes.reduce((a, e) => a + LEVEL.exp(e.s), 0) * pay) : 0;
-    const loss = won ? 0 : Math.floor(v.money / 2);
+    const loss = won || f.dice ? 0 : Math.floor(v.money / 2); // 🎲 with dice a loss costs a setback instead
     const foes = { ...v.foes };
     let hit = null, bonus = 0; // 📜 quest enemies: the quest counts down, and its last one pays the bonus
     if (won) for (const e of f.foes) {
@@ -7257,9 +7335,12 @@
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
     closeFight();
     const msg = f.mode ? '🎯 ' + (f.won ? 'It worked' : 'It did not work') + '…' : '⚔️ ' + (f.won ? 'You beat ' + fightFoeNames(f) + ' (+' + f.gain + ' 💰)' : fightFoeNames(f) + ' beat you' + (f.loss ? ' (−' + f.loss + ' 💰)' : '')) + '…';
+    const lost = f.dice && !f.won;
+    if (lost) f.costs = setbackOptions(f);
     const plain = () => { // the short turn ("fight Bram and win"): the story's AI tells the rest
-      if (!sendTurn(liveViewer(), text, kind)) { f.host.say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
-      f.host.done(f, msg);
+      const cost = payCost(f);
+      if (!sendTurn(liveViewer(), text + (cost && /🩹/.test(cost) && f.costs ? (story ? ' You are hurt.' : ', and get hurt') : ''), kind)) { f.host.say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.' + cost); return; }
+      f.host.done(f, msg + cost);
     };
     // ✍️ With script 3.31+ the AI reads the story and writes how the fight ended, as story text in the story's own voice
     if (!scriptAtLeast(3, f.mode ? 33 : 31)) { plain(); return; }
@@ -7271,10 +7352,11 @@
     const foeTypes = [...new Set(f.foes.map((e) => TYPES[e.type][0] + (e.type === 2 ? '' : ' attacks')))].join(' and ');
     const note = f.hit ? (f.hit.done ? 'That was the last of the ' + questPlural({ count: 2, enemy: f.hit.quest.enemy }) + ': the task is done.' : f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? questPlural(f.hit.quest) : f.hit.quest.enemy) + ' ' + (f.hit.quest.left > 1 ? 'are' : 'is') + ' still out there.') : '';
     const id = 'f' + Date.now().toString(36);
-    if (f.mode ? !sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, act: f.mode.act, stat: STATS[f.mode.stat].n.toLowerCase(), foes: q.thing ? '' : q.n,
+    const costs = lost && scriptAtLeast(3, 46) ? f.costs.map((o) => o.text) : undefined;
+    if (f.mode ? !sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, act: f.mode.act, stat: STATS[f.mode.stat].n.toLowerCase(), foes: q.thing ? '' : q.n, setbacks: costs,
       how: f.gaveUp ? '' : f.won ? (me.hp / me.max > 0.6 ? 'easily' : me.hp / me.max < 0.3 ? 'only just' : 'with some effort') : left < 0.3 ? 'after very nearly managing it' : left > 0.75 ? 'getting nowhere at all' : 'despite a good try' } })
       : !sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, foes: fightFoeNames(f), foeKind: f.foes.length > 1 && job ? f.foes.length + ' ' + questPlural({ count: 2, enemy: job }) : f.foes.length === 1 && q.job && (q.foe || q.gang) ? 'a ' + q.job : '',
-      how, hero: (v.w ? 'a ' + gearName('weapon', v.w, v.type).toLowerCase() + ' (' + TYPES[v.type][0] + ')' : TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note } })) { plain(); return; }
+      setbacks: costs, how, hero: (v.w ? 'a ' + gearName('weapon', v.w, v.type).toLowerCase() + ' (' + TYPES[v.type][0] + ')' : TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note } })) { plain(); return; }
     f.host.say(f.mode ? '✍️ Writing how it turned out…' : '✍️ Writing how the fight ended…');
     let n = 0;
     const timer = setInterval(() => {
@@ -7282,7 +7364,7 @@
       const ans = readMapAnswer(id);
       if (!ans && n < 60) return;
       clearInterval(timer);
-      if (ans && ans.ok) f.host.done(f, msg);
+      if (ans && ans.ok) f.host.done(f, msg + payCost(f, ans.pick, ans.name));
       else plain(); // no usable text from the AI: the short turn, as before
     }, 500);
   }
@@ -7313,7 +7395,17 @@
     btns.className = 'row';
     const spells = d.createElement('div');
     spells.className = 'row spells';
-    if (!f.over) {
+    if (!f.over && f.dice) { // 🎲 before the roll: the odds and what is at stake
+      const v = rpgGet();
+      const dc = f.dice.dc, b = f.dice.bonus.total, pct = Math.round(diceChance(b, dc) * 100);
+      const base = f.foes.reduce((a, e) => a + e.dmg, 0);
+      log.textContent = '🎲 d20 ' + (b >= 0 ? '+ ' + b : '− ' + -b) + ' (' + f.dice.bonus.text + ')' + (f.mode ? '' : (f.foes.length > 1 ? ' against ' + f.foes.length + ' at once' : '')) + ' – you need ' + dc + ': ' + pct + '% chance. ' +
+        (f.mode ? 'Success: +' + STAT.exp(f.foes[0].s) + ' ' + STATS[f.mode.stat].n + ' exp. A failure costs something – the story decides what.'
+          : 'You have ' + hpLine(v) + '. A clear win costs about ' + Math.round(base * 0.4) + ' ❤️, a close one ' + Math.round(base) + ', a loss ' + Math.round(base * 2) + ' – and something more: gold, a thing you carry, or a wound.');
+      const go = fightBtn(d, '🎲 Roll', 'Roll the d20 (key 1 or Enter)', () => diceRoll());
+      go.className = 'rps';
+      btns.append(go, fightBtn(d, '✖ Not now', 'Leave it – nothing happens', () => { const host = f.host; closeFight(); host.closed(); }));
+    } else if (!f.over) {
       log.textContent = f.log ? f.log + '.' : f.mode ? 'A test of ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].n + ' (' + rpgGet()[STATS[f.mode.stat].k] + ') against difficulty ' + f.foes[0].s + '. Press ' + STATS[f.mode.stat].icon + ' ' + STATS[f.mode.stat].verb + ' whenever it is ready to wear the resistance down, and 🛡 Defend just before something lands on you – a red 💥 one cannot be stopped. Win: +' + STAT.exp(f.foes[0].s) + ' ' + STATS[f.mode.stat].n + ' experience. Nothing is lost if it fails.'
         : (many ? 'They shoot' : f.q.n + ' shoots') + ' at you: press 🛡 Defend just before a shot lands to block it – a red, glowing 💥 shot cannot be blocked. ⚔️ Attack whenever it is ready' + (many ? ' – click an enemy (or press T) to choose who you hit 🎯' : '') + '. ⚔️ beats 🏹, 🏹 beats ✨, ✨ beats ⚔️: strong deals double and takes half.';
       {
@@ -7344,12 +7436,17 @@
       log.textContent = (f.log ? f.log + '.  ' : '') + (f.mode ? (f.won ? '✅ It works!' : f.gaveUp ? '🏳 You give it up.' : '❌ It does not work. Train ' + f.statOf.n + ', or hold your ground more often.') : f.won && f.hit ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.')
           : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '. ' + (f.q.gang ? '' : f.q.n + ' will be stronger next time (💪 ' + (f.foes[0].s + 1) + ').')
         : '💀 You lose.' + (f.loss ? ' −' + f.loss + ' 💰 (half your money).' : '') + ' Block more shots, train, buy gear, or use a skill or spell that is strong against ' + TYPES[f.foes[0].type][2] + (many ? ' – or take on fewer at once' : '') + '.') + grow + statLine + (f.blocked + f.taken ? '  🛡 Blocked ' + f.blocked + ' of ' + (f.blocked + f.taken) + ' shots' + (f.fierce ? ' (' + f.fierce + ' 💥 could not be blocked)' : '') + '.' : '');
+      if (f.dice) {
+        const hpTxt = f.mode ? '' : ' −' + (f.hpLoss || 0) + ' ❤️ (now ' + rpgGet().hp + '/' + heroHp(rpgGet()) + ').';
+        log.textContent = f.log + (/!$/.test(f.log) ? '  ' : '.  ') + (f.mode ? (f.won ? '✅ It works!' : '❌ It does not work.') : f.won ? '🏆 You win! +' + f.gain + ' 💰' + group + '.' + (f.hit ? ' ' + (f.hit.done ? '📜 Quest done: ' + f.hit.quest.title + '! +' + f.bonus + ' 💰 bonus.' : '📜 ' + f.hit.quest.title + ': ' + f.hit.quest.left + ' left.') : '') : '💀 You lose.') +
+          hpTxt + grow + statLine + (f.won ? '' : ' It costs you something more – 📖 the story tells what: gold, a thing you carry, or a wound.');
+      }
       const go = fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
-      btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story', () => { const host = f.host; closeFight(); host.closed(); }));
+      btns.append(go, fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story' + (f.dice && !f.won ? ' (a loss then costs a wound)' : ''), () => { const host = f.host; const m = payCost(f); closeFight(); if (m) host.say(m.trim()); host.closed(); }));
     }
     const rows = f.side.map((a) => row(a.me ? 'You' : '🛡 ' + a.n, a.type, a.hp, a.max, a.me ? '' : 'ally'));
-    if (!f.mode) { // 🔷 your mana, under your HP
+    if (!f.mode && !f.dice) { // 🔷 your mana, under your HP
       const me = f.side[0];
       const r = d.createElement('div'); r.className = 'hp mana';
       const a = d.createElement('span'); a.textContent = 'Mana';
@@ -7366,7 +7463,8 @@
       return r;
     });
     f.ui.log = log;
-    box.append(h, fightArena(f), ...rows, ...foeRows, log, btns);
+    if (f.dice) box.append(h, ...(f.mode ? [] : rows), ...foeRows, log, btns);
+    else box.append(h, fightArena(f), ...rows, ...foeRows, log, btns);
     if (spells.children.length) box.appendChild(spells);
     f.flash = { hero: false, foe: null };
     fightPaint(f);
@@ -7391,8 +7489,79 @@
     fight = { q, host, mode: mode || null, spells: mode ? [] : spellsOf(v), side: [me, ...partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase()))], foes, target: 0, rounds: 0, log: '', over: false, el: box,
       lane, shots: [], clock: 0, prev: 0, atkReady: 0, defReady: 0, shieldUntil: 0, blocked: 0, taken: 0, fierce: 0, flash: { hero: false, foe: null }, ui: null };
     host.parent.appendChild(box);
+    if (diceOn()) { // 🎲 one roll instead of the timed fight
+      const f = fight;
+      f.spells = [];
+      if (mode) {
+        f.dice = { k: STATS[mode.stat].k, dc: RPG.dice.task(mode.d), bonus: diceBonus(v, STATS[mode.stat].k, []) };
+      } else {
+        const m = typeMult(v.type, foes[0].type);
+        f.dice = { k: STAT.ofType[v.type], dc: RPG.dice.fight(Math.max(...foes.map((e) => e.s))) + RPG.dice.crowd * (foes.length - 1),
+          bonus: diceBonus(v, STAT.ofType[v.type], [['🗡 ' + gearName('weapon', v.w, v.type), v.w], [TYPES[v.type][1] + ' ' + (m > 1 ? 'strong' : 'weak'), m > 1 ? RPG.dice.edge : m < 1 ? -RPG.dice.edge : 0]]) };
+        me.hp = v.hp; me.max = heroHp(v);
+        f.side = [me];
+      }
+      drawFight();
+      return;
+    }
     drawFight();
     { const f = fight; (host.d.defaultView || window).requestAnimationFrame((t) => fightTick(f, t)); }
+  }
+  // 🎲 The roll
+  function diceRoll() {
+    const f = fight;
+    if (!f || f.over || !f.dice) return;
+    const r = 1 + Math.floor(Math.random() * 20);
+    const b = f.dice.bonus.total, dc = f.dice.dc, total = r + b;
+    const won = r === 20 || (r !== 1 && total >= dc);
+    const margin = total - dc;
+    f.dice.roll = r;
+    f.log = '🎲 ' + r + (b >= 0 ? ' + ' + b : ' − ' + -b) + ' = ' + total + ' against ' + dc + (r === 20 ? ' – a natural 20!' : r === 1 ? ' – a natural 1!' : '');
+    const me = f.side[0];
+    if (f.mode) me.hp = Math.round(me.max * (won ? (margin >= 5 ? 1 : margin >= 2 ? 0.5 : 0.2) : 1));
+    else { // ❤️ what the fight costs, kept after it
+      const base = f.foes.reduce((a, e) => a + e.dmg, 0);
+      const loss = Math.round(base * (won ? (r === 20 ? 0 : margin >= 5 ? 0.4 : 1) : 2));
+      const v = rpgGet();
+      const hp = Math.max(1, v.hp - loss);
+      rpgSet({ ...v, hp });
+      f.hpLoss = v.hp - hp; me.hp = hp;
+    }
+    for (const e of f.foes) e.hp = won ? 0 : Math.round(e.max * Math.max(0.1, Math.min(0.9, -margin / 12)));
+    fightEnd(won);
+  }
+  // 💀 What a loss costs: the AI picks the one that fits the story (script 3.46+); else a wound. Each: { text, pay(name) → message }
+  function setbackOptions(f) {
+    const v = rpgGet();
+    const k = f.mode ? STATS[f.mode.stat].k : STAT.ofType[v.type];
+    const st = statOf(k);
+    const out = [];
+    const amt = Math.max(2, Math.round(v.money * RPG.rob));
+    const money = (why) => ({ text: why + ': loses ' + amt + ' gold', pay: () => { const w = rpgGet(); rpgSet({ ...w, money: Math.max(0, w.money - amt) }); return '💰 −' + amt; } });
+    if (!f.mode) {
+      if (v.money >= 4) out.push(money('robbed, or made to pay'));
+      const l = invGet();
+      if (l.length) { const it = l[Math.floor(Math.random() * l.length)]; out.push({ text: 'loses the ' + it.n + ' (taken, dropped or broken)', pay: () => (invLose(it.n) ? invIcon(it) + ' the ' + it.n + ' is gone' : '') }); }
+    }
+    out.push({ wound: 1, text: 'hurt: an injury that weakens ' + (k === 'cha' ? 'nerve and composure' : st.n.toLowerCase()) + ' until rested',
+      pay: (name) => {
+        const w = rpgGet();
+        const n = String(name || '').replace(/[^\p{L}' -]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 28) || WOUND_NAMES[k];
+        const nm = n.charAt(0).toUpperCase() + n.slice(1);
+        if (woundsOn(w, k) < 2) rpgSet({ ...w, cond: w.cond.concat([{ k, n: nm }]) });
+        return '🩹 ' + nm + ' (−' + RPG.dice.wound + ' ' + st.icon + ' until you rest)';
+      } });
+    if (f.mode && v.money >= 4) out.push(money('it costs money (a fine, a bribe, damage to pay for)'));
+    out.push({ text: f.mode ? 'it makes things worse: someone is alerted or angered, or a way is closed' : 'captured, chased off or humiliated – things get worse', pay: () => '📖 things got worse' });
+    return out;
+  }
+  function payCost(f, pick, name) { // once per lost roll
+    if (!f.dice || f.won || f.paid) return '';
+    f.paid = true;
+    const opts = f.costs || setbackOptions(f);
+    const o = opts[(pick | 0) - 1] || opts.find((x) => x.wound);
+    const m = o.pay(name);
+    return m ? ' 💀 ' + m + '.' : '';
   }
   // A group that is not on the map: n enemies of one kind, each with a name of their own.
   function fightGang(job, n, extra) {
@@ -7407,6 +7576,7 @@
   }
   function fightKey(e) { // 1 attacks, 2 or Space defends, Q W E R cast, T aims, Enter continues; true when the key was the fight's
     if (!fight) return false;
+    if (!fight.over && fight.dice) { if (e.key === '1' || e.key === 'Enter') { diceRoll(); return true; } return false; }
     if (!fight.over && e.key === '1') { fightAttack(); return true; }
     if (!fight.over && (e.key === '2' || e.key === ' ')) { fightDefend(); return true; }
     const sp = !fight.over && fight.spells.find((x) => x.key === String(e.key).toLowerCase());
@@ -8639,7 +8809,7 @@
       const cost = RPG.train(v.str);
       stats.textContent = '';
       const a = d.createElement('span');
-      a.textContent = '⭐ ' + v.lvl + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + '  ·  💰 ' + v.money;
+      a.textContent = '⭐ ' + v.lvl + '  ·  ❤️ ' + v.hp + (v.cond.length ? ' 🩹' + (v.cond.length > 1 ? v.cond.length : '') : '') + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + '  ·  💰 ' + v.money;
       a.title = levelLine(v) + ' – winning fights gives experience. Strength ' + v.str + ', your level and your gear: ' + heroHp(v) + ' HP, about ' + heroDmg(v) + ' damage and ' + heroMana(v) + ' mana in a fight. Spells: ' + spellsOf(v).map((sp) => sp.icon + ' ' + sp.n).join(', ') + '. Money is won in fights and found in chests.';
       const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v.type) + ') and armor (' + gearName('armor', v.a, v.type) + ') – buy better ones', (e) => { e.stopPropagation(); openGearCard({ d, parent: board, say }); });
       const ty = mk(TYPES[v.type][1] + ' ' + TYPES[v.type][2], 'Your skill\'s damage type. Click to learn the next one (melee → ranged → magic) for ' + RPG.retype + ' money. ⚔️ Melee beats 🏹 Ranged, 🏹 beats ✨ Magic, ✨ beats ⚔️', (e) => { e.stopPropagation(); rpgNextType(say); });

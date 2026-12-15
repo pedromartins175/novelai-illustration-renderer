@@ -2261,7 +2261,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.45.0';
+const SCRIPT_VERSION = '3.46.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3325,14 +3325,19 @@ async function fightLine(raw: any) {
       clean(raw.foe, 80) ? 'The opponent fights with ' + clean(raw.foe, 80) + '.' : '',
       clean(raw.note, 120),
     ].filter(Boolean).join('\n');
+    // 💀 a loss or a failure costs something: the viewer offers what it could be, the AI picks the one that fits the story
+    const costs = !event && !raw.won && Array.isArray(raw.setbacks) ? raw.setbacks.map((x: any) => clean(x, 110)).filter(Boolean).slice(0, 5) : [];
+    const costPart = costs.length ? '\n\nBecause of this, something goes wrong for ' + who + '. Pick the ONE of these that fits the story best:\n' +
+      costs.map((c: string, i: number) => (i + 1) + ') ' + c).join('\n') + '\nShow it happening in the passage.' : '';
     const response = await glmGenerate(
       [
         { role: 'system', content: 'You write the next lines of an adventure story: a short passage that tells how ' + (event ? 'the protagonist does something, growing out of what was just happening' : act ? 'something the protagonist tried turned out' : 'a fight ended') + '. You write only the passage itself – no preface, no notes, no quotation marks around it.' },
         { role: 'user', content:
           (tail ? 'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' : '') +
           (hero ? 'The protagonist is ' + hero + '.\n' : '') +
-          (event ? 'What happens next:\n' : act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + '\n\n' +
-          'Write 1 or 2 sentences (at most 45 words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
+          (event ? 'What happens next:\n' : act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + costPart + '\n\n' +
+          (costs.length ? 'First write one line: Setback: <its number> | <2 to 4 words naming it, e.g. Bruised ribs, Lost purse, Locked out>\nThen, on the next line, the passage.\n' : '') +
+          'Write 1 or 2 sentences (at most ' + (costs.length ? 55 : 45) + ' words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
           '- Use the same narration as the story so far: the same person ("you" or "she/he"), the same tense, the same tone.\n' +
           (event ? '- Tie it to what was just happening: how the protagonist breaks off or finishes what they were doing, why they go or do it now, a small detail of the way, the first impression on getting there.\n' +
             '- Keep to the characters of the story. No new named characters, no spoken lines in quotation marks, and stop at the moment it is done (on arriving) – do not tell what happens next.\n'
@@ -3342,11 +3347,18 @@ async function fightLine(raw: any) {
             '- Keep to the place and the characters of the story. No new characters, no dialogue, nothing that happens after the fight.\n') +
           (event ? '- The protagonist must really do exactly what is given above.' : '- The outcome must be exactly the one given above.') },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 110 } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: costs.length ? 150 : 110 } as any,
       undefined,
       'background'
     );
-    let line = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/\[\[[^\]]*\]\]/g, ' ').replace(/^\s*(passage|here[^:\n]*)\s*:\s*/i, '').replace(/[*_#>]/g, '').replace(/\s+/g, ' ').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
+    let raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    let pick = 0, name = '';
+    if (costs.length) {
+      const m = raw0.match(/setback\s*[:#-]?\s*(\d)\s*(?:[|:,–-]\s*([^\n|]{2,40}))?/i);
+      if (m) { pick = Math.min(costs.length, Math.max(1, parseInt(m[1], 10))); name = String(m[2] || '').replace(/[^\p{L}' -]/gu, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 4).join(' '); }
+      raw0 = raw0.replace(/setback\s*[:#-]?\s*\d[^\n]*/gi, ' ');
+    }
+    let line = raw0.replace(/\[\[[^\]]*\]\]/g, ' ').replace(/^\s*(passage|here[^:\n]*)\s*:\s*/i, '').replace(/[*_#>]/g, '').replace(/\s+/g, ' ').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
     const sentences = line.match(/[^.!?…]+[.!?…]+["”']?/g);
     if (sentences) line = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim(); // whole sentences only, two at most
     else line = '';
@@ -3354,7 +3366,7 @@ async function fightLine(raw: any) {
     if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds what happens to the story.'))) { await showMapAnswer(id, { err: 'permission to edit the story was not granted' }); return; }
     await api.v1.document.appendParagraph({ text: line } as any);
     await api.v1.storage.set('il-turnHint', '');
-    await showMapAnswer(id, { ok: true, line });
+    await showMapAnswer(id, pick ? { ok: true, line, pick, name } : { ok: true, line });
     await continueStory();
   } catch (e: any) {
     logError('telling how the fight ended', e);
