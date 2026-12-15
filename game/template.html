@@ -47,6 +47,12 @@
   #where { position:absolute; right:8px; top:8px; background:rgba(14,17,32,.85); border:1px solid var(--line); border-radius:9px; padding:3px 9px; font-size:13px; font-weight:600 }
   .item { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line) }
   #map { image-rendering:pixelated }
+  #storyView { position:fixed; inset:0; z-index:15; background:var(--bg); display:flex; flex-direction:column; max-width:900px; margin:0 auto }
+  .st-bar { display:flex; gap:6px; flex-wrap:wrap; padding:8px 10px; border-bottom:1px solid var(--line) }
+  #stDoc { flex:1; overflow-y:auto; padding:12px 16px; font:17px/1.6 Georgia,'Times New Roman',serif }
+  #stDoc p { margin:0 0 12px; padding:2px 4px; border-radius:6px; outline:none } #stDoc p:focus { background:#161b33; box-shadow:0 0 0 1px var(--line) }
+  #stDoc .st-mine { color:#91a7ff } #stDoc .st-you { color:#91a7ff; font-style:italic } #stDoc .st-say { color:#b2f2bb } #stDoc .st-ev { color:#ffc078 }
+  #stMsg { margin:0 16px } .st-in { padding:8px 10px calc(8px + env(safe-area-inset-bottom)); border-top:1px solid var(--line); background:var(--panel) }
   #scrim { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:19 }
   @media (min-width:900px) { #game { display:grid; grid-template-columns:1.25fr 1fr; grid-template-rows:auto 1fr auto; height:100dvh }
     #top { grid-column:1 / 3 } #mapwrap { grid-column:1; grid-row:2; align-self:start } #side { grid-column:2; grid-row:2 / 4; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line) } #bar { grid-column:1; grid-row:3 } }
@@ -84,7 +90,7 @@
 </div>
 
 <div id="game" class="hide">
-  <div id="top"><span id="clock"></span><span id="hero" class="grow"></span><button class="small" id="bHero">📊<span class="lbl"> Hero</span></button><button class="small" id="bSave">💾<span class="lbl"> Save file</span></button><button class="small" id="bMenu">⚙️</button></div>
+  <div id="top"><span id="clock"></span><span id="hero" class="grow"></span><button class="small main" id="bStory">📖<span class="lbl"> Story</span></button><button class="small" id="bHero">📊<span class="lbl"> Hero</span></button><button class="small" id="bSave">💾<span class="lbl"> Save file</span></button><button class="small" id="bMenu">⚙️</button></div>
   <div id="mapwrap"><canvas id="map" width="960" height="672"></canvas><div id="where"></div><div id="busy" class="hide">✍️ The AI is writing…</div></div>
   <div id="side"><img id="pic" class="hide" alt=""><div id="log"></div></div>
   <div id="bar">
@@ -92,6 +98,11 @@
     <button id="bBag">👜 Bag</button><button id="bQuests">📜 Quests</button><button id="bRest">🛏 Rest</button><button id="bWait">⏳ 1 h</button><button id="bPic">🎨 Picture</button><button id="bGal">🖼</button><button id="bPicSet" title="Picture settings">🎨⚙️</button>
     <div class="do"><input id="doIn" placeholder="✍️ What do you do? e.g. look for tracks near the river" maxlength="200"><button class="main" id="bDo">Do</button></div>
   </div>
+</div>
+<div id="storyView" class="hide">
+  <div class="st-bar"><button class="small" id="stMap">🗺 Map</button><button class="small main" id="stCont">✍️ Continue</button><button class="small" id="stRetry">↺ Retry</button><button class="small" id="stUndo">↶</button><button class="small" id="stRedo">↷</button><button class="small" id="stMem">🧠 Memory</button><button class="small" id="stAn">📝 A/N</button></div>
+  <div id="stDoc"></div><p class="sys" id="stMsg"></p>
+  <div class="st-in"><textarea id="stIn" rows="2" placeholder="Write your own text – it goes into the story as you wrote it"></textarea><div class="row" style="margin-top:6px"><button class="small" id="stAdd">➕ Add</button><button class="small main" id="stAddGo">➕ Add & continue</button></div></div>
 </div>
 <div id="scrim" class="hide"></div>
 <div id="card" class="hide"></div>
@@ -106,7 +117,7 @@
 // Story Illustrator renderer (build-game.py copies them in).
 // ════════════════════════════════════════════════════════════════════════════════
 const $ = (id) => document.getElementById(id);
-const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model', LW_VERSION = '0.6';
+const SAVE = 'lw-save-v1', TOKEN = 'lw-token', MODEL = 'lw-model', LW_VERSION = '0.7';
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -500,9 +511,9 @@ function whereText() {
 }
 function ctx(world) {
   const h = S.hero, cls = classOf(h);
-  const lines = ['Setting: ' + S.world.name + ' – ' + S.world.about,
+  const lines = (S.memory ? ['Memory (always true): ' + S.memory] : []).concat(['Setting: ' + S.world.name + ' – ' + S.world.about,
     'Time: day ' + (Math.floor(S.time / 1440) + 1) + ', ' + partOfDay() + ' (' + clockText().split('· ')[1].slice(0, 5) + ').',
-    'Protagonist: ' + h.name + ', a level ' + h.lvl + ' ' + cls.n.toLowerCase() + ' with ' + weaponName(h).toLowerCase() + (h.about ? ' – ' + h.about : '') + '. Carries: ' + (h.inv.map((i) => i.n).join(', ') || 'nothing much') + '.'];
+    'Protagonist: ' + h.name + ', a level ' + h.lvl + ' ' + cls.n.toLowerCase() + ' with ' + weaponName(h).toLowerCase() + (h.about ? ' – ' + h.about : '') + '. Carries: ' + (h.inv.map((i) => i.n).join(', ') || 'nothing much') + '.']);
   const qs = S.quests.filter((q) => !q.done);
   if (qs.length) lines.push('Open tasks: ' + qs.map((q) => q.title).join('; ') + '.');
   if (world) lines.push('Places in town: ' + townPlaces().map((x) => x.name + ' (' + x.kind + ')').join(', ') + '.', 'People: ' + S.world.people.map((q) => q.name + ', ' + q.job + ' – ' + q.about + (q.notes.length ? ' [lately: ' + q.notes.slice(-2).join(' / ') + ']' : '') + '; now at ' + ((placeOf(q.at) || {}).name || 'home')).join(' | ') + '.');
@@ -513,8 +524,9 @@ function ctx(world) {
     const bs = S.beasts.filter((b) => b.map === S.cur);
     if (bs.length) lines.push('Creatures nearby: ' + bs.map((b) => b.n).join(', ') + '.');
   }
-  const recent = S.log.filter((l) => l.k === 'story' || l.k === 'say' || l.k === 'you' || l.k === 'ev').slice(-8).map((l) => l.t);
+  const recent = S.log.filter((l) => ['story', 'say', 'you', 'ev', 'mine'].includes(l.k)).slice(-10).map((l) => l.t);
   if (recent.length) lines.push('The story so far (latest last):\n' + recent.join('\n'));
+  if (S.anote && !world) lines.push('[Author\'s note – how to write this part: ' + S.anote + ']');
   return lines.join('\n');
 }
 // 📝 after the text, the AI may add short lines the game reads (and hides): things gained or lost, tasks, opinions
@@ -555,7 +567,7 @@ async function narrate(what, kind, opts) {
 function logLine(text, k) { S.log.push({ t: text, k: k || 'story', at: S.time }); S.log = S.log.slice(-240); paintLog(); save(); }
 function paintLog() {
   const el = $('log');
-  el.innerHTML = S.log.slice(-70).map((l) => '<p class="' + ({ sys: 'sys', ev: 'ev', you: 'you', say: 'say', err: 'err' }[l.k] || '') + '">' + esc(l.t) + '</p>').join('');
+  el.innerHTML = S.log.slice(-70).map((l) => '<p class="' + ({ sys: 'sys', ev: 'ev', you: 'you', say: 'say', err: 'err', mine: 'you' }[l.k] || '') + '">' + esc(l.t) + '</p>').join('');
   el.scrollTop = el.scrollHeight;
 }
 function paintTop() {
@@ -647,7 +659,7 @@ cv.addEventListener('pointerdown', (e) => {
 });
 const keys = { ArrowUp: [0, -4], ArrowDown: [0, 4], ArrowLeft: [-3, 0], ArrowRight: [3, 0] };
 document.addEventListener('keydown', (e) => {
-  if (!S || fight || cardOpen() || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (!S || fight || cardOpen() || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable || !$('storyView').classList.contains('hide')) return;
   if (keys[e.key]) { e.preventDefault(); const [dx, dy] = keys[e.key]; target = { x: clamp(S.pos.x + dx, 2, 98), y: clamp(S.pos.y + dy, 4, 97) }; }
   if (e.key === 'e' || e.key === 'E') $('bEnter').click();
 });
@@ -1241,6 +1253,101 @@ function drawFight() {
 }
 
 
+
+
+// ════════════════ 📖 The story, to read and edit – like NovelAI's editor ════════════════
+// Every paragraph can be changed or deleted; your own text goes in (shown in blue, like NovelAI's), ✍️ Continue lets the
+// AI write on, ↺ Retry writes its last paragraph again, ↶ / ↷ undo and redo. 🧠 Memory and 📝 Author's Note are sent
+// with every AI call, as in NovelAI. Edits change what the AI reads – the story it continues from.
+const STORY_KINDS = ['story', 'say', 'you', 'ev', 'mine'];
+const hist = { back: [], fwd: [] };
+const snap = () => S.log.map((l) => ({ ...l }));
+function remember1() { hist.back.push(snap()); hist.back = hist.back.slice(-40); hist.fwd = []; }
+function openStory() {
+  const v = $('storyView');
+  v.classList.remove('hide');
+  paintStory(true);
+}
+function closeStory() { $('storyView').classList.add('hide'); paintLog(); paintTop(); }
+function paintStory(toEnd) {
+  const doc = $('stDoc');
+  doc.innerHTML = '';
+  S.log.forEach((l, i) => {
+    if (!STORY_KINDS.includes(l.k)) return;
+    const p = document.createElement('p');
+    p.className = 'st-' + l.k;
+    p.contentEditable = 'true';
+    p.spellcheck = true;
+    p.dataset.i = i;
+    p.textContent = l.k === 'you' ? l.t.replace(/^▸ /, '') : l.t;
+    p.addEventListener('focus', () => { p._before = p.textContent; });
+    p.addEventListener('blur', () => {
+      const t = p.textContent.replace(/\s+\n/g, '\n').trim();
+      if (t === p._before) return;
+      remember1();
+      const e = S.log[+p.dataset.i];
+      if (!t) { S.log.splice(+p.dataset.i, 1); save(); paintStory(); return; }
+      e.t = e.k === 'you' ? '▸ ' + t : t;
+      save();
+    });
+    doc.appendChild(p);
+  });
+  if (!doc.children.length) doc.innerHTML = '<p class="sys">The story is empty – write how it begins below, or go back to the map and play.</p>';
+  $('stUndo').disabled = !hist.back.length; $('stRedo').disabled = !hist.fwd.length;
+  if (toEnd) doc.scrollTop = doc.scrollHeight;
+}
+async function storyContinue(retry) {
+  if (aiBusy) return;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  remember1();
+  let what = '';
+  if (retry) { // ↺ the AI's last paragraph again – after the same thing you did, if that is what it answered
+    let i = S.log.length - 1;
+    while (i >= 0 && !STORY_KINDS.includes(S.log[i].k)) i--;
+    if (i >= 0 && (S.log[i].k === 'story' || S.log[i].k === 'ev')) { S.log.splice(i, 1); i--; while (i >= 0 && !STORY_KINDS.includes(S.log[i].k)) i--; }
+    if (i >= 0 && S.log[i].k === 'you') what = S.log[i].t.replace(/^▸ /, '');
+    paintStory(true);
+  }
+  $('stMsg').textContent = '✍️ The AI is writing…';
+  try {
+    const t = await ai('continue', [{ role: 'system', content: NARRATOR() }, { role: 'user', content: ctx() + '\n\n' + (what ? 'What the player does: ' + what + '\n\nWrite what happens next.' : 'Continue the story from exactly where it stops – the next 2 to 4 sentences, in the same style. Do not repeat what was already written.') + TAGS_RULE }], { max: 260 });
+    const r = readTags(t, null);
+    const clean = r.text.replace(/^["\s]+|["\s]+$/g, '').trim();
+    if (clean) S.log.push({ t: clean, k: 'story', at: S.time });
+    if (r.done.length) S.log.push({ t: r.done.join(' · '), k: 'sys', at: S.time });
+    save(); $('stMsg').textContent = '';
+  } catch (e) { $('stMsg').textContent = '⚠️ ' + e.message; }
+  paintStory(true);
+}
+function storyAdd(go) {
+  const t = $('stIn').value.trim();
+  if (!t && !go) { $('stIn').focus(); return; }
+  if (t) { remember1(); S.log.push({ t, k: 'mine', at: S.time }); $('stIn').value = ''; save(); paintStory(true); }
+  if (go) storyContinue(false);
+}
+function storyUndo(redo) {
+  const from = redo ? hist.fwd : hist.back, to = redo ? hist.back : hist.fwd;
+  if (!from.length) return;
+  to.push(snap()); S.log = from.pop(); save(); paintStory(true);
+}
+function openMemory(which) { // 🧠 Memory · 📝 Author's Note – as in NovelAI
+  const box = openCard();
+  const mem = which === 'memory';
+  box.innerHTML = '<h2>' + (mem ? '🧠 Memory' : '📝 Author\'s Note') + '</h2><p class="sys">' + (mem ? 'Always given to the AI first: facts it must never forget – who ' + esc(S.hero.name) + ' is, what has happened, how things stand.' : 'Given to the AI right before it writes: how to write now – style, mood, pace, what to focus on. E.g. "Slow, tense, lots of dialogue."') + '</p>' +
+    '<textarea id="mmText" rows="8">' + esc((mem ? S.memory : S.anote) || '') + '</textarea><div class="row"><button class="main" id="mmOk">Save</button><button id="mmNo">Close</button></div>';
+  $('mmOk').onclick = () => { if (mem) S.memory = $('mmText').value.trim(); else S.anote = $('mmText').value.trim(); save(); closeCard(); };
+  $('mmNo').onclick = closeCard;
+}
+$('bStory').onclick = () => openStory();
+$('stMap').onclick = () => closeStory();
+$('stCont').onclick = () => storyContinue(false);
+$('stRetry').onclick = () => storyContinue(true);
+$('stUndo').onclick = () => storyUndo(false);
+$('stRedo').onclick = () => storyUndo(true);
+$('stMem').onclick = () => openMemory('memory');
+$('stAn').onclick = () => openMemory('anote');
+$('stAdd').onclick = () => storyAdd(false);
+$('stAddGo').onclick = () => storyAdd(true);
 
 // ───────────── cards ─────────────
 function openCard(keep) { // a fresh card each time (no listeners left from the last one); a fight redraws its own
