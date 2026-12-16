@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.98.0
+// @version      4.99.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -7258,17 +7258,46 @@
     return tile;
   }
   // 🏯 the business as a building on the map you are looking at (a town map); → '' or why not
+  // The town map the business belongs on: the one shown, or the town it lies in, or the story's first town.
+  function bizTownMap(st) {
+    const cur = mapRec(st);
+    const lv = (r) => (MAP_LEVELS[r.level] ? r.level : 'town');
+    for (let r = cur, n = 0; r && n < 8; r = r.parent ? st.list.find((x) => x.id === r.parent) : null, n++) if (lv(r) === 'town') return r;
+    return mapMine(st).find((r) => lv(r) === 'town') || cur || null;
+  }
+  const bizPlaceOk = (b) => { if (!b || !b.at) return false; const rec = mapStore().list.find((r) => r.id === b.at.map); return !!(rec && (rec.tiles || []).some((t) => t.id === b.at.tile)); };
+  // 🏯 The business gets its place on the town map – its own building (or the place of that name, if the map has one),
+  // with a map inside and its main room. → '' or why not
   function bizBuild(b) {
     const st = mapStore();
-    const rec = mapRec(st);
-    if (!rec) return 'Make a map first.';
-    if ((MAP_LEVELS[rec.level] ? rec.level : 'town') !== 'town') return 'Open the town map (🔎 zoom out) to put ' + b.name + ' on it.';
+    let rec = bizTownMap(st);
+    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map 1', tiles: [], here: '', story: storyKey() || '' }; st.list.push(rec); useMap(st, rec.id); }
     const k = bizKind(b);
-    const t = bizPlaceTile(rec, b.name, k.icon, 'your ' + k.n.toLowerCase(), 'l');
-    t.k = BIZ_HOUSE_KIND[b.kind] || 'house';
+    let t = (rec.tiles || []).find((x) => x.n.toLowerCase() === b.name.toLowerCase());
+    if (!t) { t = bizPlaceTile(rec, b.name, k.icon, 'your ' + k.n.toLowerCase(), 'l'); t.k = BIZ_HOUSE_KIND[b.kind] || 'house'; }
     GM_setValue('maps', st);
     b.at = { map: rec.id, tile: t.id, n: t.n };
+    bizInside(b);
+    bizPeople(b);
     return '';
+  }
+  // 👥 The members are there: people on the map inside the business (the ones who left go).
+  function bizPeople(b) {
+    if (!b || !b.at) return;
+    const inside = bizInside(b);
+    if (!inside) return;
+    const st = mapStore();
+    const rec = st.list.find((r) => r.id === inside);
+    if (!rec) return;
+    const names = new Set((b.members || []).map((m) => m.n));
+    const was = Array.isArray(rec.people) ? rec.people : [];
+    const list = was.filter((p) => !p.biz || names.has(p.n));
+    for (const m of b.members || []) {
+      if (list.some((p) => p.n === m.n)) continue;
+      list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: m.n, g: Math.random() < 0.5 ? 'f' : 'm', job: bizKind(b).who,
+        c: MAP_COLORS[list.length % MAP_COLORS.length], x: Math.round((12 + Math.random() * 72) * 10) / 10, y: Math.round((22 + Math.random() * 58) * 10) / 10, biz: 1, met: 1 });
+    }
+    if (list.length !== was.length || list.some((p, i) => p !== was[i])) { rec.people = list; GM_setValue('maps', st); }
   }
   // 🚪 the map inside the business (made the first time, with its main room); → its id or ''
   function bizInside(b) {
@@ -7358,6 +7387,7 @@
     }, 600);
   }
   function bizSet(b) {
+    if (b && b.at) { try { bizPeople(b); } catch (e) { /* the map is busy: next time */ } }
     ownSet('biz', b);
     bizSync(b);
     for (const fn of [...bizWatch]) { try { fn(); } catch (e) { bizWatch.delete(fn); } }
@@ -7556,19 +7586,18 @@
         nm.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:#0b0d14;color:#fff';
         box.appendChild(nm);
         if (idea && idea.why) box.appendChild(line('✨ ' + idea.why));
-        const here = getMap().tiles.find((t) => t.id === getMap().here);
         const open = (tell) => {
           const name = nm.value.trim().slice(0, 40);
           if (name.length < 2) { err = 'give it a name'; paint(); return; }
-          const nb = { name, kind: pickKind, size: 1, feeLv: 1, day: 0, members: [], log: [], fac: [], carry: 0, earned: 0, at: here ? { map: mapMeta().id, tile: here.id, n: here.n } : null };
-          if (!nb.at) bizBuild(nb); // 🏯 a building of its own on the town map
+          const nb = { name, kind: pickKind, size: 1, feeLv: 1, day: 0, members: [], log: [], fac: [], carry: 0, earned: 0, at: null };
+          bizBuild(nb); // 🏯 its own place on the town map, with a map inside
           if (idea && idea.kind === pickKind) { if (idea.who) nb.who = idea.who; if (idea.whos) nb.whos = idea.whos; }
           if (pickKind === 'other' && idea && idea.kindName) nb.kindName = idea.kindName;
           bizLog(nb, '🏯 ' + name + ' opens' + (nb.at ? ' at ' + nb.at.n : ''));
           for (const m of (idea && idea.members) || []) bizJoin(nb, m.n, m.d, 'already in the story');
           bizSet(nb);
-          host.say('🏯 ' + name + ' is yours' + (nb.at ? ' – it is on the map' + (here ? ' at ' + here.n : '') : '') + '. Recruit ' + bizKind(nb).whos + ' – each pays every day the story lets pass.');
-          if (tell) bizTell('You open ' + name + '.', { event: 'open ' + name + ', a ' + bizKind(nb).n.toLowerCase() + ' of their own' + (here ? ', at ' + here.n : nb.at ? ' (a building of its own in town)' : ''), about: 'the first day: getting the place ready, hoping for the first ' + bizKind(nb).whos }, host.say);
+          host.say('🏯 ' + name + ' is yours – its building is on the map (drag it where it belongs; 🚪 Go inside for its rooms). Recruit ' + bizKind(nb).whos + ' – each pays every day the story lets pass.');
+          if (tell) bizTell('You open ' + name + '.', { event: 'open ' + name + ', a ' + bizKind(nb).n.toLowerCase() + ' of their own, a building of its own in town', about: 'the first day: getting the place ready, hoping for the first ' + bizKind(nb).whos }, host.say);
           paint();
         };
         box.appendChild(row(
@@ -7577,11 +7606,12 @@
             const id = 'bi' + Date.now().toString(36);
             ask({ bizidea: { id, kinds: Object.keys(BIZ_KINDS) } }, id, (a) => { idea = a; if (BIZ_KINDS[a.kind]) pickKind = a.kind; });
           })] : []),
-          fightBtn(d, '🏯 Open it', 'Start it now' + (here ? ' at ' + here.n : ', as a new building on the map') + ' (nothing is written in the story)', () => open(false)),
+          fightBtn(d, '🏯 Open it', 'Start it now: its building appears on the map (nothing is written in the story)', () => open(false)),
           fightBtn(d, '📖 Open it in the story', 'Start it, and the AI tells the opening day as the next lines of the story', () => open(true)),
           fightBtn(d, 'Close', '', close)));
         return;
       }
+      if (!bizPlaceOk(b)) { bizBuild(b); ownSet('biz', b); bizSync(b); host.say('🏯 ' + b.name + ' has its building on the map now.'); win.setTimeout(() => { const nb = bizGet(); if (nb) bizSet(nb); }, 0); } // an older business, or its place was deleted
       const k = bizKind(b);
       const dl = bizDaily(b);
       const cap = bizCap(b);
@@ -7790,11 +7820,8 @@
       log.className = 'log bizlog';
       log.textContent = (b.log || []).slice(-6).reverse().map((x) => 'Day ' + x.day + ': ' + x.t).join('\n');
       box.appendChild(log);
-      const pin = getMap().tiles.find((t) => t.id === getMap().here);
       box.appendChild(row(
         ...(pl && host.enter ? [fightBtn(d, '🚪 Go inside', 'Open the map inside ' + b.name + ' – its rooms and facilities', () => { const nb = bizGet(); const id = bizInside(nb); bizSet(nb); if (!id) { host.say('Can\'t find ' + b.name + ' on the map.'); return; } close(); host.enter(id); host.say('🚪 Inside ' + b.name + '. 🔎 Zoom out goes back to town.'); })] : []),
-        ...(!pl ? [fightBtn(d, '🏯 Put it on the map', 'A building of its own on the town map you are looking at', () => { const nb = bizGet(); const why = bizBuild(nb); if (why) { host.say(why); return; } bizSet(nb); host.say('🏯 ' + nb.name + ' is on the map – drag it where it belongs.'); paint(); })] : []),
-        ...(pin && !(b.at && b.at.tile === pin.id) ? [fightBtn(d, '📍 It is at ' + pin.n, 'Mark ' + pin.n + ' (where you are) as the place of ' + b.name, () => { const nb = bizGet(); nb.at = { map: mapMeta().id, tile: pin.id, n: pin.n }; bizSet(nb); paint(); })] : []),
         fightBtn(d, '🗑 Close it down', 'Give up the business (press twice)', (e) => {
           const t = e.currentTarget;
           if (t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = '🗑 Sure? Press again'; return; }
