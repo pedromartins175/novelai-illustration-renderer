@@ -96,7 +96,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-autoLockRun': 0,
   'il-outfitFollow': true,
   'il-autoLock': true, // 🔒 skip the who-and-where reading when the new text shows no change of place or people
-  'il-sameLight': true, // 🪶 when place and people are unchanged, the short plan is enough (about half the AI tokens)
+  'il-sameLight': false, // 🪶 (off: every automatic picture gets the full plan, like 🤖 Rewrite) when place and people are unchanged, the short plan is enough (about half the AI tokens)
   'il-placeMemory': true, // 📍 the background of a place is written once and reused on every later picture there
   'il-taMark': true, // 🎮 turns sent from the viewer / map are added like your own Text Adventure inputs
   'il-autoChange': false, // ⏭ automatic pictures only when the scene changes (at most 3 turns without one)
@@ -2297,7 +2297,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.57.0';
+const SCRIPT_VERSION = '3.58.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -6052,6 +6052,8 @@ async function rebuildPanel() {
 (async () => {
   try {
     for (const k of Object.keys(DEFAULTS)) await api.v1.storage.setIfAbsent(k, DEFAULTS[k]);
+    // 3.58: automatic pictures plan the scene in full, like 🤖 Rewrite (the short plan left scenes and actions behind)
+    if ((await api.v1.storage.getOrDefault('il-mig358', false)) !== true) { await api.v1.storage.set('il-sameLight', false); await api.v1.storage.set('il-mig358', true); }
   } catch (e) {
     logError('saving default settings', e);
   }
@@ -6128,7 +6130,9 @@ async function autoIllustrate() {
     autoCounter++;
     const every = Math.max(1, Math.floor(Number(await setting('il-autoEvery')) || 1));
     if (autoCounter % every !== 0 && !heldCut) return; // (a picture that waited for the rest of a sentence is due now)
-    const story = await readStory();
+    // the newest text can reach the page a moment after the generation ends: read until it stops changing
+    let story = await readStory();
+    for (let k = 0; k < 6; k++) { await waitMs(700); const again = await readStory(); if (again === story) break; story = again; }
     if (!story || story === lastAutoStory) return; // nothing new (e.g. a cancelled generation)
     // ✂️ the text stops mid-sentence: wait for the next generation (once), so the whole action gets one picture
     if ((await setting('il-holdCut')) !== false && heldCut < 1 && cutMidSentence(story)) {
