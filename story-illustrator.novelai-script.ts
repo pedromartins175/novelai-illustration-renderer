@@ -962,6 +962,7 @@ async function castLine(): Promise<string> {
     sid: await storyTag(), // 📖 which story this is – the renderer keeps maps, scenes and pictures per story by it
     chs: String((await api.v1.storyStorage.getOrDefault('il-chSave', '')) || ''), // 📖 "save the game now" – a new chapter is being made
     chap: (await api.v1.storyStorage.getOrDefault('il-chapterOf', null)) || undefined, // 📖 this story is a new chapter: take over the saved game
+    bq: ((await api.v1.storyStorage.getOrDefault('il-bizQ', null)) || []).slice(-6), // 🏯 ⏳ time read from the story, for the business
   });
 }
 
@@ -1059,6 +1060,23 @@ async function applyCastEdit() {
       await gameLoad(req.gameload);
       return;
     }
+    if (req.biz !== undefined) { // 🏯 the business the map keeps: the clock reads the story for it
+      const was: any = await api.v1.storyStorage.get('il-biz');
+      const b = req.biz && req.biz.name ? { name: bizClean(req.biz.name, 40), kind: bizClean(req.biz.kind, 30), who: bizClean(req.biz.who, 30), whos: bizClean(req.biz.whos, 30),
+        members: (Array.isArray(req.biz.members) ? req.biz.members : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 30) } : null;
+      await api.v1.storyStorage.set('il-biz', b);
+      if (b && !(was && was.name)) { const full = (await storyLines()).join('\n'); await api.v1.storyStorage.set('il-bizMark', normalizeWithMap(full).out.slice(-300)); } // counts from now on
+      return;
+    }
+    if (req.bizack) {
+      const ids: string[] = Array.isArray(req.bizack.ids) ? req.bizack.ids.map(String) : [];
+      const qu: any[] = (await api.v1.storyStorage.get('il-bizQ')) || [];
+      const left = qu.filter((x: any) => !ids.includes(String(x.id)));
+      if (left.length !== qu.length) { await api.v1.storyStorage.set('il-bizQ', left); await pushCastData(); }
+      return;
+    }
+    if (req.bizidea) { await bizIdea(req.bizidea); return; }
+    if (req.bizfind) { await bizFind(req.bizfind); return; }
     if (req.chaptersaved) { // 📖 the map saved the game for the new chapter
       await api.v1.storyStorage.set('il-chSaved', { n: String(req.chaptersaved.n || ''), err: String(req.chaptersaved.err || '').slice(0, 80) });
       return;
@@ -2276,7 +2294,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.50.0';
+const SCRIPT_VERSION = '3.51.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -5200,7 +5218,7 @@ function summaryParts(): any[] {
 //   empty text, everything above copied in, and the map takes over the saved game by itself.
 // The old story is never changed, except its summary and saved game being brought up to date.
 const CH_PACKET = 'il-chapterPacket'; // account storage: it must travel to the other story
-const CH_SKIP = /^(il-storyTag|il-sum|il-chSave|il-chSaved|il-chapterOf|il-chapter)$|Mark$/i; // kept per story, not copied
+const CH_SKIP = /^(il-storyTag|il-sum|il-chSave|il-chSaved|il-chapterOf|il-chapter|il-bizQ)$|Mark$/i; // kept per story, not copied
 let chRunning = false;
 let chConfirmUntil = 0;
 
@@ -5371,6 +5389,188 @@ async function chapterReceive(p: any, clear: boolean) {
   await showChapter();
   await chStatus('✅ This is now "' + title + '": empty, with the summary in Memory' + (lore ? ', ' + lore + ' Lorebook entries copied' : have.length ? ', its Lorebook kept' : '') +
     ', the characters\' looks and outfits' + (p.game ? ', and the map takes over the maps, stats, bag and quests when it opens' : '') + '. Write the first lines – or press ▶ Continue story.');
+}
+
+
+// ---------------------------------------------------------------
+// 🏯 The protagonist's business (renderer 4.95+): the map keeps the members, fees and money; the script reads the story
+// for it. ⏳ The clock: after generations, the new text is read for how much time passed in it ("the next morning",
+// "three days later") and whether the story itself had someone join or quit, or money come in or go out – queued in the
+// story and shown to the map in the panel's hidden line, which applies each entry once and acknowledges it.
+// ---------------------------------------------------------------
+let bizClockRunning = false;
+const bizClean = (t: any, n: number) => String(t || '').replace(/[\[\]{}<>"|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+
+async function bizClock(force = false) {
+  const b: any = await api.v1.storyStorage.get('il-biz');
+  if (!b || !b.name || bizClockRunning) return;
+  bizClockRunning = true;
+  try {
+    const full = (await storyLines()).join('\n');
+    const tail0 = String((await api.v1.storyStorage.get('il-bizMark')) || '');
+    const pos = tail0 ? tailPos(full, tail0) : -1;
+    const markEnd = async () => { await api.v1.storyStorage.set('il-bizMark', normalizeWithMap(full).out.slice(-300)); };
+    if (pos < 0) { await markEnd(); return; } // first time (or the story was cut before the mark): count from here on
+    const piece = full.slice(pos).trim();
+    if (piece.length < (force ? 40 : 400)) return;
+    const left = await allowedOutput();
+    if (left !== null && left < 120 + (force ? 0 : 350)) return; // pictures come first; next generation
+    for (let k = 0; (busy || sumRunning) && k < 60; k++) await waitMs(1000);
+    const members: string[] = (Array.isArray(b.members) ? b.members : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 30);
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You keep the calendar and the books of a business in a story. You read a part of the story and answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'The protagonist owns ' + bizClean(b.name, 40) + ', a ' + bizClean(b.kind, 30).toLowerCase() + '. Its ' + bizClean(b.whos || 'members', 30) + ': ' + (members.length ? members.join(', ') : 'none yet') + '.\n\n' +
+          'The newest part of the story:\n' + q + '\n' + piece.slice(-6000) + '\n' + q + '\n\n' +
+          'How much time passes in this part? Count only time the text shows passing: a night\'s sleep or "the next morning" is about 12 hours, "that evening" a few hours, "three days later" 3 days, "a week went by" 1 week. A talk, a fight or a walk across town is minutes.\n' +
+          'Answer with this line:\nTime: <number> <minutes|hours|days|weeks|months>\n' +
+          'Then add these lines ONLY when the text clearly shows it happening:\n' +
+          'Join: <name> | <who they are, a few words>   (someone becomes one of the ' + bizClean(b.whos || 'members', 30) + ' of ' + bizClean(b.name, 40) + ')\n' +
+          'Leave: <name>   (one of the ' + bizClean(b.whos || 'members', 30) + ' quits or is sent away)\n' +
+          'Money: <+ or - amount in gold> | <why, a few words>   (the business earns or loses money beyond its everyday income: a big order, a prize, a broken wall, a theft)\n' +
+          'No other lines.' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 120 } as any,
+      undefined,
+      'background'
+    );
+    const raw = String((response && response.choices && response.choices[0] && response.choices[0].text) || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    let days = 0;
+    const join: any[] = [], leave: string[] = [], money: any[] = [];
+    for (const l of raw.split('\n').map((x) => x.replace(/^[\s*•-]+/, '').trim())) {
+      let m: RegExpExecArray | null;
+      if ((m = /^time\s*:\s*(?:about\s+)?(\d+(?:[.,]\d+)?|an?|one|half(?:\s+an?)?)\s*(minute|hour|day|night|week|month)/i.exec(l))) {
+        const nw = m[1].toLowerCase();
+        const n = /^half/.test(nw) ? 0.5 : /^(a|an|one)$/.test(nw) ? 1 : parseFloat(nw.replace(',', '.')) || 0;
+        const u = m[2].toLowerCase();
+        days = n * (u === 'minute' ? 1 / 1440 : u === 'hour' ? 1 / 24 : u === 'night' ? 0.5 : u === 'week' ? 7 : u === 'month' ? 30 : 1);
+      } else if ((m = /^join\s*:\s*([^|]+?)\s*(?:\|\s*(.+))?$/i.exec(l))) {
+        const n = bizClean(m[1], 40);
+        if (n && !/^(none|no one|nobody|-)$/i.test(n)) join.push({ n, d: bizClean(m[2], 80) });
+      } else if ((m = /^leave\s*:\s*(.+)$/i.exec(l))) {
+        const n = bizClean(m[1].split('|')[0], 40);
+        if (n && !/^(none|no one|nobody|-)$/i.test(n)) leave.push(n);
+      } else if ((m = /^money\s*:\s*([+-−]?)\s*(\d+)[^|]*(?:\|\s*(.+))?$/i.exec(l))) {
+        const v = (m[1] === '-' || m[1] === '−' ? -1 : 1) * Math.min(200, parseInt(m[2], 10) || 0);
+        if (v) money.push({ v, why: bizClean(m[3], 60) });
+      }
+    }
+    days = Math.max(0, Math.min(60, Math.round(days * 1000) / 1000));
+    if (days < 1 / 48) days = 0; // under half an hour: nothing to pay
+    await markEnd();
+    if (!days && !join.length && !leave.length && !money.length) return;
+    const qu: any[] = (await api.v1.storyStorage.get('il-bizQ')) || [];
+    qu.push({ id: 'k' + Date.now().toString(36), days, join: join.slice(0, 3), leave: leave.slice(0, 3), money: money.slice(0, 2) });
+    await api.v1.storyStorage.set('il-bizQ', qu.slice(-12));
+    await pushCastData();
+  } catch (e) {
+    logError('reading the time that passed in the story', e);
+  } finally {
+    bizClockRunning = false;
+  }
+}
+
+// ✨ Does the protagonist already have a business in the story? raw = { id, kinds: [...] } → { ok, name, kind, who, whos, kindName, members: [{n, d}], why }
+async function bizIdea(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const kinds: string[] = (Array.isArray(raw.kinds) ? raw.kinds : []).map((x: any) => String(x).replace(/[^\w]/g, '').slice(0, 12)).filter(Boolean).slice(0, 10);
+    const hero = await protagonist();
+    let who = '';
+    try { const e = hero ? findLore(await listLoreCharacters(), hero) : null; if (e) who = String(e.prose || e.text || '').slice(0, 1200); } catch (_) { /* no lorebook */ }
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1500) : '';
+    const tail = (await storyLines()).join('\n').slice(-2500);
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You read a story and answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (who ? 'The protagonist' + (hero ? ', ' + hero : '') + ':\n' + q + '\n' + who + '\n' + q + '\n\n' : '') +
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') +
+          'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          'The protagonist runs (or is about to run) a business. Name it from the story if it has one; otherwise make up a fitting one for this character and world.\n' +
+          'Answer with these lines:\n' +
+          'Name: <the business\'s name>\n' +
+          'Kind: <one of: ' + kinds.join(', ') + '>\n' +
+          'Called: <what one member is called, e.g. student> | <many, e.g. students>\n' +
+          'Members: <names the story already gives as its members, separated by commas – or none>\n' +
+          'Why: <one short sentence>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.5, max_tokens: 140 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const get = (k: string) => { const m = new RegExp('^\\s*' + k + '\\s*:\\s*(.+)$', 'im').exec(raw0); return m ? m[1].trim() : ''; };
+    const name = bizClean(get('Name'), 40);
+    if (!name) { await showMapAnswer(id, { err: 'the AI gave no name' }); return; }
+    let kind = get('Kind').toLowerCase().replace(/[^a-z]/g, '');
+    const kindName = kinds.includes(kind) ? '' : bizClean(get('Kind'), 20);
+    if (!kinds.includes(kind)) kind = 'other';
+    const called = get('Called').split('|').map((x) => bizClean(x, 24).toLowerCase());
+    const members = get('Members').split(',').map((x) => bizClean(x, 40)).filter((x) => x && !/^(none|no one|nobody|-)$/i.test(x) && x !== hero).slice(0, 6).map((n) => ({ n, d: '' }));
+    await showMapAnswer(id, { ok: true, name, kind, kindName, who: called[0] || '', whos: called[1] || '', members, why: bizClean(get('Why'), 140) });
+  } catch (e: any) {
+    logError('reading the story for a business', e);
+    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
+  }
+}
+
+// ✨ People in the story who could join. raw = { id, name, kind, who, members, skip } → { ok, c: [{ n, about, d, stat, why }] }
+async function bizFind(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const hero = await protagonist();
+    const members: string[] = (Array.isArray(raw.members) ? raw.members : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 30);
+    const skip: string[] = (Array.isArray(raw.skip) ? raw.skip : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 12);
+    let lore = '';
+    try { lore = (await listLoreCharacters()).filter((e) => e.name && e.name !== hero).slice(0, 25).map((e) => e.name + ': ' + String(e.prose || e.text || '').replace(/\s+/g, ' ').slice(0, 140)).join('\n'); } catch (_) { /* no lorebook */ }
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1200) : '';
+    const tail = (await storyLines()).join('\n').slice(-2500);
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') +
+          'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          (lore ? 'Characters in the Lorebook:\n' + lore + '\n\n' : '') +
+          (hero ? hero : 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ', and is looking for a new ' + bizClean(raw.who, 30) + '.\n' +
+          (members.length ? 'Already in it: ' + members.join(', ') + '.\n' : '') + (skip.length ? 'Not these: ' + skip.join(', ') + '.\n' : '') +
+          'Name 3 people who could join: first people from the story or the Lorebook who would fit, then, if needed, new people who would believably be around (give each new person a unique proper name, never a job as a name).\n' +
+          'One line each:\n<name> | <who they are, a few words> | <how hard to win over: 1 easy, 2 medium, 3 hard> | <the best way: Strength, Intelligence, Charisma or Dexterity> | <why they might join, a few words>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 200 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const out: any[] = [];
+    const taken = new Set([...members, ...skip, hero].map((x) => String(x || '').toLowerCase()));
+    for (const l of raw0.split('\n')) {
+      const p = l.replace(/^[\s*•\d.)-]+/, '').split('|').map((x) => x.trim());
+      if (p.length < 3) continue;
+      const n = bizClean(p[0], 40);
+      if (!n || taken.has(n.toLowerCase()) || /^(name|the )/i.test(n)) continue;
+      taken.add(n.toLowerCase());
+      const stat = (/(strength|intelligence|charisma|dexterity)/i.exec(p[3] || '') || [])[1] || 'Charisma';
+      out.push({ n, about: bizClean(p[1], 60), d: Math.max(1, Math.min(3, parseInt(p[2], 10) || 2)), stat: stat.charAt(0).toUpperCase() + stat.slice(1).toLowerCase(), why: bizClean(p[4], 80) });
+      if (out.length >= 3) break;
+    }
+    if (!out.length) { await showMapAnswer(id, { err: 'the AI named no one' }); return; }
+    await showMapAnswer(id, { ok: true, c: out });
+  } catch (e: any) {
+    logError('looking for people to recruit', e);
+    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
+  }
 }
 
 // ---------------------------------------------------------------
@@ -5744,6 +5944,7 @@ try {
     vnLayersOn().then((on) => { if (on) vnUpdate(false); else autoIllustrate(); }).catch(() => { autoIllustrate(); });
     // 📜 the summary after the picture has started (it waits for it and leaves it enough AI tokens)
     setTimeout(() => { setting('il-sumAuto').then((on) => { if (on !== false) updateSummary('auto'); }).catch(() => { /* ignore */ }); }, 1500);
+    setTimeout(() => { bizClock().catch(() => { /* ignore */ }); }, 2500); // 🏯 ⏳ how much time passed, for the business
   });
   api.v1.log('[Illustrator] automatic illustration hook registered');
 } catch (e) {
