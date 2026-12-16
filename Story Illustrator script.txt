@@ -1078,6 +1078,8 @@ async function applyCastEdit() {
     if (req.bizidea) { await bizIdea(req.bizidea); return; }
     if (req.bizfind) { await bizFind(req.bizfind); return; }
     if (req.bizfac) { await bizFac(req.bizfac); return; }
+    if (req.bizhire) { await bizHire(req.bizhire); return; }
+    if (req.bizevent) { await bizEvent(req.bizevent); return; }
     if (req.chaptersaved) { // 📖 the map saved the game for the new chapter
       await api.v1.storyStorage.set('il-chSaved', { n: String(req.chaptersaved.n || ''), err: String(req.chaptersaved.err || '').slice(0, 80) });
       return;
@@ -2295,7 +2297,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.54.0';
+const SCRIPT_VERSION = '3.55.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -5521,6 +5523,131 @@ async function bizFac(raw: any) {
     await showMapAnswer(id, { ok: true, fx, ic, why });
   } catch (e: any) {
     logError('working out what the facility does', e);
+    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
+  }
+}
+
+
+// 👔 Someone to hire for the business. raw = { id, name, kind, role, does, staff: [names], members: [names], skip } → { ok, c: [{ n, about, skill, trait, why }] }
+async function bizHire(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const hero = await protagonist();
+    const known: string[] = [...(Array.isArray(raw.staff) ? raw.staff : []), ...(Array.isArray(raw.members) ? raw.members : []), ...(Array.isArray(raw.skip) ? raw.skip : [])].map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 40);
+    let lore = '';
+    try { lore = (await listLoreCharacters()).filter((e) => e.name && e.name !== hero).slice(0, 25).map((e) => e.name + ': ' + String(e.prose || e.text || '').replace(/\s+/g, ' ').slice(0, 120)).join('\n'); } catch (_) { /* no lorebook */ }
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1200) : '';
+    const tail = (await storyLines()).join('\n').slice(-2000);
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          (lore ? 'Characters in the Lorebook:\n' + lore + '\n\n' : '') +
+          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ', and wants to hire a ' + bizClean(raw.role, 30).toLowerCase() + ' (' + bizClean(raw.does, 80) + ').\n' +
+          (known.length ? 'Not these (already there or already offered): ' + known.join(', ') + '.\n' : '') +
+          'Name 3 people who could take the job: people from the story or the Lorebook who would fit first, then believable new people (each with a unique proper name, never a job as a name).\n' +
+          'One line each:\n<name> | <who they are, a few words> | <skill: 1 fair, 2 good, 3 excellent> | <one trait: steady, loyal, lazy or ambitious> | <why they want the job, a few words>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 200 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const out: any[] = [];
+    const taken = new Set([...known, hero].map((x) => String(x || '').toLowerCase()));
+    for (const l of raw0.split('\n')) {
+      const p = l.replace(/^[\s*•\d.)-]+/, '').split('|').map((x) => x.trim());
+      if (p.length < 3) continue;
+      const n = bizClean(p[0], 40);
+      if (!n || taken.has(n.toLowerCase()) || /^(name|the )/i.test(n)) continue;
+      taken.add(n.toLowerCase());
+      const trait = (/(steady|loyal|lazy|ambitious)/i.exec(p[3] || '') || [])[1] || 'steady';
+      out.push({ n, about: bizClean(p[1], 60), skill: Math.max(1, Math.min(3, parseInt(p[2], 10) || 2)), trait: trait.toLowerCase(), why: bizClean(p[4], 80) });
+      if (out.length >= 3) break;
+    }
+    if (!out.length) { await showMapAnswer(id, { err: 'the AI named no one' }); return; }
+    await showMapAnswer(id, { ok: true, c: out });
+  } catch (e: any) {
+    logError('looking for someone to hire', e);
+    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
+  }
+}
+
+// ⚡ Something happens at the business, grown out of the story: what, and 2–3 ways to answer it.
+// raw = { id, name, kind, whos, members, staff, fac, mood, money } →
+// { ok, title, what, choices: [{ label, kind: 'try'|'pay'|'gain'|'ignore', stat, d, gold, win: { gold, mood }, lose: { gold, mood } }] }
+async function bizEvent(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const hero = await protagonist();
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1500) : '';
+    const tail = (await storyLines()).join('\n').slice(-2000);
+    const list = (k: string, n: number) => (Array.isArray(raw[k]) ? raw[k] : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, n);
+    const q = '"""';
+    const whos = bizClean(raw.whos || 'members', 30);
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game where the protagonist runs a business. You invent one event for it that grows out of the story, with ways to answer it. Losing can make a better story. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + '.\n' +
+          'Its ' + whos + ': ' + (list('members', 20).join(', ') || 'none yet') + '. Staff: ' + (list('staff', 6).join(', ') || 'none') + '. It has: ' + (list('fac', 10).join(', ') || 'nothing special') + '.\n' +
+          'Mood of the ' + whos + ': ' + bizClean(raw.mood, 20) + '. Money: ' + (Number(raw.money) || 0) + ' gold.\n\n' +
+          'Invent ONE event at the business that fits the story now – a rival, a visitor, an offer, trouble with a ' + bizClean(raw.who || 'member', 20) + ', an accident, a festival, a thief… Use people from the story or the members where it fits; a new person gets a unique proper name.\n' +
+          'Then 2 or 3 ways to answer it. Each is one of:\n' +
+          '- try: the protagonist attempts something with a stat (Strength, Intelligence, Charisma or Dexterity), difficulty 1 easy to 3 hard\n' +
+          '- pay: spend gold to settle it\n' +
+          '- gain: take money that comes with a downside for the ' + whos + '\' mood\n' +
+          '- ignore: do nothing (it costs a little)\n' +
+          'Answer with:\n' +
+          'Title: <a few words>\n' +
+          'What: <one or two sentences, what happens>\n' +
+          'Choice: <what the protagonist does, a few words> | try | <stat> | <difficulty> | <gold if it works, -150 to 150> | <mood if it works, -20 to 20> | <gold if it fails> | <mood if it fails>\n' +
+          'Choice: <…> | pay | <gold it costs, 10 to 150> | 0 | 0 | <mood after, -20 to 20> | 0 | 0\n' +
+          'Choice: <…> | gain | <gold gained, 10 to 150> | 0 | 0 | <mood after, -20 to 0> | 0 | 0\n' +
+          'Choice: <…> | ignore | 0 | 0 | 0 | <mood after, -15 to 0> | 0 | 0\n' +
+          '(use 2 or 3 Choice lines, of the kinds that fit)' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 300 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const get = (k: string) => { const m = new RegExp('^\\s*' + k + '\\s*:\\s*(.+)$', 'im').exec(raw0); return m ? m[1].trim() : ''; };
+    const num = (x: any, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(parseFloat(String(x || '0').replace(/[^\d.-]/g, '')) || 0)));
+    const choices: any[] = [];
+    for (const l of raw0.split('\n')) {
+      const m = /^\s*choice\s*:\s*(.+)$/i.exec(l);
+      if (!m) continue;
+      const p = m[1].split('|').map((x) => x.trim());
+      const kind = (p[1] || '').toLowerCase().replace(/[^a-z]/g, '');
+      if (!['try', 'pay', 'gain', 'ignore'].includes(kind) || !p[0]) continue;
+      const c: any = { label: bizClean(p[0], 70), kind };
+      if (kind === 'try') {
+        const st = (/(strength|intelligence|charisma|dexterity)/i.exec(p[2] || '') || [])[1] || 'Charisma';
+        c.stat = st.charAt(0).toUpperCase() + st.slice(1).toLowerCase();
+        c.d = num(p[3], 1, 3) || 2;
+        c.win = { gold: num(p[4], -150, 150), mood: num(p[5], -20, 20) };
+        c.lose = { gold: num(p[6], -150, 150), mood: num(p[7], -20, 20) };
+      } else if (kind === 'pay') { c.gold = num(p[2], 10, 150); c.win = { gold: -c.gold, mood: num(p[5], -20, 20) }; }
+      else if (kind === 'gain') { c.gold = num(p[2], 10, 150); c.win = { gold: c.gold, mood: Math.min(0, num(p[5], -20, 0)) }; }
+      else c.win = { gold: 0, mood: Math.min(0, num(p[5], -15, 0)) || -5 };
+      choices.push(c);
+      if (choices.length >= 3) break;
+    }
+    const title = bizClean(get('Title'), 60), what = bizClean(get('What'), 300);
+    if (!title || !what || choices.length < 2) { await showMapAnswer(id, { err: 'the AI gave no usable event' }); return; }
+    await showMapAnswer(id, { ok: true, title, what, choices });
+  } catch (e: any) {
+    logError('making a business event', e);
     await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
   }
 }
