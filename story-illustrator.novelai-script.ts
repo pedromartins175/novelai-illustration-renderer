@@ -2295,7 +2295,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.53.0';
+const SCRIPT_VERSION = '3.54.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -3701,8 +3701,9 @@ async function categoryIdByName(wanted: string): Promise<string | null> {
 async function loreFromMap(raw: any) {
   const name = String((raw && raw.name) || '').trim();
   const desc = String((raw && raw.desc) || '').trim();
-  if (!name) { await status('🗺 The place needs a name.'); return; }
+  if (!name) { await status('🗺 The entry needs a name.'); return; }
   const update = !!(raw && raw.update);
+  const isChar = /^char/i.test(String((raw && raw.type) || '')); // 👤 a person (a new member of your business) – else a place
   let existing: any = null;
   try {
     const entries: any[] = (await api.v1.lorebook.entries()) || [];
@@ -3720,7 +3721,7 @@ async function loreFromMap(raw: any) {
   if (loreListening) {
     loreWaiting[id] = { ack: false, done: null };
     try {
-      await (api.v1 as any).messaging.broadcast({ type: LB_MSG.create, id, entry: { type: 'location', name, desc, update } });
+      await (api.v1 as any).messaging.broadcast({ type: LB_MSG.create, id, entry: { type: isChar ? 'character' : 'location', name, desc, update } });
       for (let k = 0; k < 16 && !loreWaiting[id].ack; k++) await waitMs(250); // it answers at once when it is there
       handed = loreWaiting[id].ack;
     } catch (e) {
@@ -3753,8 +3754,8 @@ async function loreFromMap(raw: any) {
       await status('📚 Added your description to the Lorebook entry of "' + name + '" as typed – the Lorebook Builder did not answer, so the AI could not write it out (install or update it to 1.8.0).');
       return;
     }
-    const entry: any = { id: newEntryId(), displayName: name, text: 'Location: ' + name + (desc ? '\n' + desc : ''), keys: [name], enabled: true };
-    const cat = await categoryIdByName('Locations');
+    const entry: any = { id: newEntryId(), displayName: name, text: (isChar ? 'Character: ' : 'Location: ') + name + (desc ? '\n' + desc : ''), keys: [name], enabled: true };
+    const cat = isChar ? await characterCategoryId() : await categoryIdByName('Locations');
     if (cat) entry.category = cat;
     await api.v1.lorebook.createEntry(entry);
     await status('📚 Added "' + name + '" to the Lorebook with your description as typed – the Lorebook Builder did not answer, so the AI could not write it out (install or update it to 1.8.0).');

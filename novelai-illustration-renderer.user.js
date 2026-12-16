@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.99.0
+// @version      5.0.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -831,6 +831,8 @@
     .nai-il-biz{max-height:88%;overflow:auto}
     .nai-il-biz .members{display:flex;flex-direction:column;gap:4px;margin:6px 0;text-align:left}
     .nai-il-biz .gear.risk{outline:1px solid #ffa94d}
+    .nai-il-biz .gear.ask{outline:1px solid #74c0fc;text-align:left}
+    .nai-il-bizlore{z-index:11}
     .nai-il-biz .moodbar{display:block;height:5px;border-radius:3px;margin:2px 0;background:linear-gradient(90deg,var(--c) var(--m),rgba(255,255,255,.15) var(--m))}
     .nai-il-biz .bizlog{white-space:pre-line;text-align:left;font-size:12px;opacity:.85;margin-top:6px}
     .nai-il-biz>button{display:block;width:100%;margin:3px 0;text-align:left}
@@ -7347,7 +7349,7 @@
   const bizDaily = (b) => {
     const fee = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
     const fx = bizFx(b);
-    const gross = Math.round((b.members || []).reduce((a, m) => a + (m.fee || 0) * moodPay(moodOf(m)), 0) * fee.x * (1 + fx.fee / 100) * 10) / 10; // 😊 happy ones pay more
+    const gross = Math.round((b.members || []).reduce((a, m) => a + memberFee(b, m) * moodPay(moodOf(m)), 0) * fee.x * (1 + fx.fee / 100) * 10) / 10; // 😊 happy ones pay more
     const upkeep = bizKind(b).upkeep * (b.size || 1) + fx.upkeep;
     return { gross, upkeep, net: Math.round((gross - upkeep) * 10) / 10 };
   };
@@ -7364,11 +7366,24 @@
   const moodFace = (v) => (v >= MOOD.glad ? '😄' : v >= MOOD.happy ? '🙂' : v >= 50 ? '😐' : v >= MOOD.unhappy ? '😕' : v >= 20 ? '😟' : '😠');
   const moodWord = (v) => (v >= MOOD.glad ? 'delighted' : v >= MOOD.happy ? 'happy' : v >= 50 ? 'content' : v >= MOOD.unhappy ? 'unsure' : v >= 20 ? 'unhappy' : 'angry');
   const moodPay = (v) => (v >= MOOD.happy ? 1.2 : v < MOOD.unhappy ? 0.7 : 1);
+  // ⭐ A member's status: how hard they were to win over. Easy ones pay less, hard ones more.
+  const BIZ_TIER = [null, { n: 'Common', st: '★', pay: 0.7 }, { n: 'Respected', st: '★★', pay: 1 }, { n: 'Distinguished', st: '★★★', pay: 1.5 }];
+  const tierOf = (m) => Math.max(1, Math.min(3, m.tier || 2));
+  // 📈 Seniority: the longer they stay, the higher their level – they pay more, and expect more (their mood drifts lower
+  // and bad days come more often).
+  const SENIOR = { every: 7, max: 10, pay: 0.08, dip: 0.15, mood: 2 };
+  const lvlOf = (b, m) => Math.min(SENIOR.max, 1 + Math.floor(Math.max(0, bizDay(b) - (m.since || 1)) / SENIOR.every));
+  const memberFee = (b, m) => Math.round((m.fee || 0) * BIZ_TIER[tierOf(m)].pay * (1 + SENIOR.pay * (lvlOf(b, m) - 1)) * 10) / 10;
+  // 💬 Members come up to you now and then: what they want depends on their mood.
+  const BIZ_ASK = { chance: 0.07, wait: 2, listen: 15, ignore: -8, max: 3,
+    glad: ['wants to learn something new from you', 'has an idea for the place', 'wants to thank you', 'brought you a small gift', 'asks about your past'],
+    fine: ['has a question about training', 'wants advice about something personal', 'brings some news from town', 'asks if they could bring a friend along one day'],
+    low: ['complains about the fee', 'has trouble with another member', 'wonders if this place is right for them', 'feels nobody notices how hard they try'] };
   function moodTarget(b, m) { // where their mood is heading, and the biggest reason against it
     const fx = bizFx(b);
     const lv = b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1;
     const parts = [[MOOD.fee[lv], lv === 2 ? 'the fee feels too high' : lv === 0 ? 'the fee is cheap' : ''], [(1 - fx.calm) * MOOD.calm, 'the facilities'],
-      [b.unpaid ? MOOD.unpaid : 0, 'the place looks short of money'], [(b.members || []).length > bizCap(b) * 0.85 ? MOOD.crowd : 0, 'it is crowded'], [m.bias || 0, m.bias < 0 ? 'it is their nature to grumble' : '']];
+      [b.unpaid ? MOOD.unpaid : 0, 'the place looks short of money'], [(b.members || []).length > bizCap(b) * 0.85 ? MOOD.crowd : 0, 'it is crowded'], [m.bias || 0, m.bias < 0 ? 'it is their nature to grumble' : ''], [-(lvlOf(b, m) - 1) * SENIOR.mood, 'after so long they expect more']];
     const t = Math.max(5, Math.min(95, MOOD.base + parts.reduce((a, p) => a + p[0], 0)));
     const worst = parts.filter((p) => p[0] < 0 && p[1]).sort((a, c) => a[0] - c[0])[0];
     return { t: Math.round(t), why: worst ? worst[1] : '' };
@@ -7399,15 +7414,15 @@
     return false;
   }
   function bizSay(msg) { tellViewer(msg); if (mapUi && mapUi.say) mapUi.say(msg); }
-  function bizJoin(b, n, about, how) { // → the new member, or null (already in, or no room)
+  function bizJoin(b, n, about, how, tier) { // → the new member, or null (already in, or no room)
     const name = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!name || (b.members || []).some((m) => m.n.toLowerCase() === name.toLowerCase())) return null;
     if ((b.members || []).length >= bizCap(b)) { bizLog(b, '🚪 ' + name + ' wanted to join, but there is no room – 🔨 grow the place'); return null; }
     const k = bizKind(b);
-    const m = { n: name, d: String(about || '').slice(0, 80), fee: Math.max(1, k.fee + Math.round(Math.random() * 2 - 1)), since: bizDay(b), risk: 0, mood: MOOD.start, bias: Math.round(Math.random() * 20 - 10) };
+    const m = { n: name, d: String(about || '').slice(0, 80), fee: Math.max(1, k.fee + Math.round(Math.random() * 2 - 1)), since: bizDay(b), risk: 0, mood: MOOD.start, bias: Math.round(Math.random() * 20 - 10), tier: Math.max(1, Math.min(3, tier || 2)), lvl: 1 };
     b.friends = (b.friends || []).filter((f) => f.n.toLowerCase() !== name.toLowerCase());
     b.members = (b.members || []).concat(m);
-    bizLog(b, '🤝 ' + name + ' joined as a ' + k.who + (how ? ' (' + how + ')' : '') + ': +' + m.fee + ' 💰 a day');
+    bizLog(b, '🤝 ' + name + ' (' + BIZ_TIER[m.tier].st + ' ' + BIZ_TIER[m.tier].n.toLowerCase() + ') joined as a ' + k.who + (how ? ' (' + how + ')' : '') + ': +' + memberFee(b, m) + ' 💰 a day');
     return m;
   }
   function bizLeave(b, n, why) {
@@ -7430,7 +7445,7 @@
     const qs = getQuests();
     for (const m of [...(b.members || [])]) {
       if (!m.risk) continue;
-      const q = qs.find((x) => x.biz && x.who === m.n && x.at >= (m.riskAt || 0));
+      const q = qs.filter((x) => x.biz && x.who === m.n && (!x.done || x.done >= (m.riskAt || 0))).sort((x, y) => y.at - x.at)[0]; // their talk quest (an open one, or one done since they grew unhappy)
       if (q && q.done) { m.risk = 0; moodSet(m, moodOf(m) + MOOD.quest); bizLog(b, '💬 You talked with ' + m.n + ' – ' + moodFace(m.mood) + ' they stay'); continue; }
       if (moodOf(m) >= MOOD.unhappy) { m.risk = 0; continue; } // they got over it
       if (bizDay(b) + days > m.risk) { bizLeave(b, m.n, 'nobody talked with them in time'); parts.push('👋 ' + m.n + ' left'); }
@@ -7459,9 +7474,28 @@
         const was = moodOf(m);
         let mood = was + (tg.t - was) * (1 - Math.pow(1 - MOOD.pace, days));
         let why = tg.t < was ? tg.why : '';
-        if (Math.random() < 1 - Math.pow(1 - MOOD.dip, days)) { mood -= MOOD.dipBy; why = MOOD_DIPS[Math.floor(Math.random() * MOOD_DIPS.length)]; }
+        if (Math.random() < 1 - Math.pow(1 - MOOD.dip * (1 + SENIOR.dip * (lvlOf(b, m) - 1)), days)) { mood -= MOOD.dipBy; why = MOOD_DIPS[Math.floor(Math.random() * MOOD_DIPS.length)]; }
         moodSet(m, mood, why || m.why);
         if (m.mood >= MOOD.happy) m.why = '';
+        const L = lvlOf(b, m); // 📈 seniority
+        if (L > (m.lvl || 1)) { m.lvl = L; bizLog(b, '📈 ' + m.n + ' is level ' + L + ' – pays more (+' + Math.round(SENIOR.pay * 100 * (L - 1)) + '%), expects more'); parts.push('📈 ' + m.n + ' Lv ' + L); }
+      }
+      // 💬 who comes up to you: an approach waits a couple of days – ignored, it stings
+      b.asks = (b.asks || []).filter((a) => {
+        const m = (b.members || []).find((y) => y.n === a.n);
+        if (!m) return false;
+        if (bizDay(b) <= a.until) return true;
+        moodSet(m, moodOf(m) + BIZ_ASK.ignore); bizLog(b, '😞 ' + m.n + ' gave up waiting to talk with you'); return false;
+      });
+      for (const m of b.members || []) {
+        if (b.asks.length >= BIZ_ASK.max || b.asks.some((a) => a.n === m.n)) continue;
+        if (Math.random() >= 1 - Math.pow(1 - BIZ_ASK.chance, days)) continue;
+        const md = moodOf(m);
+        const pool = md >= MOOD.happy ? BIZ_ASK.glad : md < 50 ? BIZ_ASK.low : BIZ_ASK.fine;
+        const topic = pool[Math.floor(Math.random() * pool.length)].replace('the place', b.name);
+        b.asks.push({ n: m.n, topic, until: bizDay(b) + BIZ_ASK.wait, low: md < 50 ? 1 : 0 });
+        bizLog(b, '💬 ' + m.n + ' comes up to you – ' + topic);
+        parts.push('💬 ' + m.n + ' wants to talk');
       }
     }
     // 📖 what the story itself told
@@ -7501,7 +7535,7 @@
       }
     }
     if (ev) {
-      for (const j of ev.join || []) { const m = bizJoin(b, j.n, j.d, 'in the story'); if (m) parts.push('🤝 ' + m.n + ' joined'); }
+      for (const j of ev.join || []) { const m = bizJoin(b, j.n, j.d, 'in the story'); if (m) { parts.push('🤝 ' + m.n + ' joined'); b.lorePend = (b.lorePend || []).filter((x) => x.n !== m.n).concat({ n: m.n, d: (j.d ? j.d + '; ' : '') + 'a ' + bizKind(b).who + ' at ' + b.name }).slice(-6); } }
       for (const n of ev.leave || []) { const m = bizLeave(b, n, 'in the story'); if (m) parts.push('👋 ' + m.n + ' left'); }
       for (const x of ev.money || []) {
         const val = Math.max(-200, Math.min(200, Math.round(Number(x.v) || 0)));
@@ -7537,6 +7571,51 @@
   }
   setInterval(() => { try { const cd = readCastData(); if (cd) bizClockWatch(cd); } catch (e) { /* next time */ } }, 2500);
 
+  // 📚 A new member: offer to add them to the Lorebook (the Lorebook Builder writes the entry from a few words).
+  // Asks the script first whether they have an entry already; then a small card on the map.
+  function bizLoreOffer(host, name, desc) {
+    if (!scriptAtLeast(3, 54)) return;
+    const id = 'c' + Date.now().toString(36);
+    const show = () => {
+      const d = host.d;
+      const old = host.parent.querySelector('.nai-il-bizlore');
+      if (old) old.remove();
+      const box = d.createElement('div');
+      box.className = 'nai-il-map-fight nai-il-gear nai-il-bizlore';
+      for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+      const h = d.createElement('b');
+      h.textContent = '📚 Add ' + name + ' to the Lorebook?';
+      const t = d.createElement('div');
+      t.className = 'log';
+      t.textContent = 'A few words about them – the Lorebook Builder writes the entry (personality, appearance) from it, so the story keeps them in mind.';
+      const inp = d.createElement('textarea');
+      inp.rows = 3;
+      inp.value = desc || '';
+      inp.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:#0b0d14;color:#fff;font:13px sans-serif';
+      const drop = (keep) => { const b = bizGet(); if (b) { b.lorePend = (b.lorePend || []).filter((x) => x.n !== name); if (keep) b.lorePend.push({ n: name, d: inp.value.trim() || desc || '' }); ownSet('biz', b); for (const fn of [...bizWatch]) { try { fn(); } catch (e) { bizWatch.delete(fn); } } } box.remove(); };
+      const go = fightBtn(d, '📚 Create entry', 'The Lorebook Builder writes the entry from these words', () => {
+        if (!sendCastRequest({ lore: { type: 'character', name, desc: inp.value.trim().slice(0, 400), update: false } })) { host.say('📚 Not sent: ' + CAST_MISSING); return; }
+        drop(false);
+        host.say('📚 Sent – the Lorebook Builder is writing the entry for ' + name + '.');
+      });
+      go.className = 'rps';
+      const row = d.createElement('div');
+      row.className = 'row';
+      row.append(go, fightBtn(d, 'Later', 'Keep it for later – it waits in the business card', () => drop(true)), fightBtn(d, 'No', 'No entry for ' + name, () => drop(false)));
+      box.append(h, t, inp, row);
+      host.parent.appendChild(box);
+      setTimeout(() => inp.focus(), 50);
+    };
+    if (!sendCastRequest({ lorecheck: { id, name } })) { show(); return; }
+    let n = 0;
+    const timer = setInterval(() => {
+      const a = readMapAnswer(id);
+      if (!a && ++n < 16) return;
+      clearInterval(timer);
+      if (a && a.has) { const b = bizGet(); if (b && (b.lorePend || []).some((x) => x.n === name)) { b.lorePend = b.lorePend.filter((x) => x.n !== name); ownSet('biz', b); } host.say('📚 ' + name + ' is already in the Lorebook.'); return; }
+      show();
+    }, 250);
+  }
   // The 🏯 card. host = { d, parent, say, tryHost(q), people() }
   function openBizCard(host) {
     const d = host.d;
@@ -7623,7 +7702,7 @@
         const v = rpgGet();
         const feeLv = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
         if (who) {
-          box.appendChild(line('Win over ' + who.n + (who.d ? ' (' + who.d + ')' : '') + '. Pick how – 🎲 d20 + that stat against ' + ['an easy', 'a medium', 'a hard'][who.diff - 1] + ' ' + RPG.dice.task(who.diff) + (feeLv.d ? ' (' + feeLv.n.toLowerCase() + ' fees: ' + (feeLv.d > 0 ? 'harder' : 'easier') + ')' : '') + '. Win or lose, the story tells it.'));
+          box.appendChild(line('Win over ' + who.n + (who.d ? ' (' + who.d + ')' : '') + ' – ' + BIZ_TIER[who.tier || 2].st + ' ' + BIZ_TIER[who.tier || 2].n.toLowerCase() + ', would pay about ' + Math.round(k.fee * BIZ_TIER[who.tier || 2].pay * 10) / 10 + ' 💰 a day. Pick how – 🎲 d20 + that stat against ' + ['an easy', 'a medium', 'a hard'][who.diff - 1] + ' ' + RPG.dice.task(who.diff) + (feeLv.d ? ' (' + feeLv.n.toLowerCase() + ' fees: ' + (feeLv.d > 0 ? 'harder' : 'easier') + ')' : '') + '. Win or lose, the story tells it.'));
           const extra = fx.rec ? [['🏗 ' + (b.fac || []).filter((f) => f.fx && f.fx.rec).map((f) => f.n).join(', '), fx.rec]] : [];
           if (moodRec(b)) extra.push([moodFace(moodAvg(b)) + ' word of mouth', moodRec(b)]);
           for (const s of STATS) {
@@ -7641,7 +7720,7 @@
                 counted = true;
                 const nb = bizGet();
                 if (!nb) return;
-                if (f.won) { const m = bizJoin(nb, target.n, target.d, s.icon + ' ' + s.n); bizSet(nb); if (m) host.say('🤝 ' + m.n + ' joins ' + nb.name + ': +' + m.fee + ' 💰 a day.'); }
+                if (f.won) { const m = bizJoin(nb, target.n, target.d, s.icon + ' ' + s.n, target.tier); bizSet(nb); if (m) { host.say('🤝 ' + m.n + ' joins ' + nb.name + ' (' + BIZ_TIER[m.tier].st + '): +' + memberFee(nb, m) + ' 💰 a day.'); bizLoreOffer(host, m.n, (target.d ? target.d + '; ' : '') + 'a ' + bizKind(nb).who + ' at ' + nb.name); } }
                 else { bizLog(nb, '🚪 ' + target.n + ' said no'); bizSet(nb); }
               };
               th.done = (f, msg) => { result(f); if (done0) done0(f, msg); };
@@ -7659,17 +7738,19 @@
           const mine = new Set((b.members || []).map((m) => m.n.toLowerCase()));
           const diffOf = (q) => { const base = q && q.foe ? 3 : 2; return Math.max(1, Math.min(3, base + feeLv.d)); };
           for (const p of host.people().filter((x) => x && x.n && !x.foe && !x.beast && !mine.has(x.n.toLowerCase())).slice(0, 6)) {
-            box.appendChild(fightBtn(d, '👤 ' + p.n + (p.job ? ' – ' + String(p.job).slice(0, 50) : ''), 'Someone on this map', () => { who = { n: p.n, d: p.job || '', diff: diffOf(p), stat: k.stat, q: p }; paint(); }));
+            const tp = p.foe ? 3 : 2;
+            box.appendChild(fightBtn(d, '👤 ' + p.n + (p.job ? ' – ' + String(p.job).slice(0, 50) : '') + '  ·  ' + BIZ_TIER[tp].st, 'Someone on this map · ' + BIZ_TIER[tp].n + ': pays ×' + BIZ_TIER[tp].pay, () => { who = { n: p.n, d: p.job || '', diff: diffOf(p), stat: k.stat, q: p, tier: tp }; paint(); }));
           }
           for (const f of b.friends || []) { // 👋 brought by a happy member: easy to win over
             if (mine.has(f.n.toLowerCase())) continue;
-            box.appendChild(fightBtn(d, '👋 ' + f.n + ' – ' + f.d + '  ·  easy', f.by + ' is happy at ' + b.name + ' and told them about it', () => { who = { n: f.n, d: f.d, diff: 1, stat: 'cha' }; paint(); }));
+            box.appendChild(fightBtn(d, '👋 ' + f.n + ' – ' + f.d + '  ·  easy  ·  ' + BIZ_TIER[1].st, f.by + ' is happy at ' + b.name + ' and told them about it · ' + BIZ_TIER[1].n + ': pays ×' + BIZ_TIER[1].pay, () => { who = { n: f.n, d: f.d, diff: 1, stat: 'cha', tier: 1 }; paint(); }));
           }
           for (const c of cands || []) {
             if (mine.has(String(c.n).toLowerCase())) continue;
             const s = STATS.find((x) => x.n.toLowerCase() === String(c.stat || '').toLowerCase());
-            const diff = Math.max(1, Math.min(3, (c.d | 0 || 2) + feeLv.d));
-            box.appendChild(fightBtn(d, '✨ ' + c.n + (c.about ? ' – ' + c.about : '') + '  ·  ' + ['easy', 'medium', 'hard'][diff - 1], (c.why || 'Found in the story') + (s ? ' · best with ' + s.n : ''), () => { who = { n: c.n, d: c.about || '', diff, stat: s ? s.k : k.stat }; paint(); }));
+            const tc = Math.max(1, Math.min(3, c.d | 0 || 2)); // ⭐ how hard they are to win over is their status
+            const diff = Math.max(1, Math.min(3, tc + feeLv.d));
+            box.appendChild(fightBtn(d, '✨ ' + c.n + (c.about ? ' – ' + c.about : '') + '  ·  ' + ['easy', 'medium', 'hard'][diff - 1] + '  ·  ' + BIZ_TIER[tc].st, (c.why || 'Found in the story') + (s ? ' · best with ' + s.n : '') + ' · ' + BIZ_TIER[tc].n + ': pays ×' + BIZ_TIER[tc].pay, () => { who = { n: c.n, d: c.about || '', diff, stat: s ? s.k : k.stat, tier: tc }; paint(); }));
           }
           if (scriptAtLeast(3, 51) && !asking) box.appendChild(row(fightBtn(d, cands ? '✨ Others from the story' : '✨ Find people in the story', 'The AI reads the story and the Lorebook for people who could become ' + k.whos + ' – and why (one short AI call)', () => {
             asking = 'find'; err = ''; paint();
@@ -7755,6 +7836,38 @@
         ((b.members || []).length ? ' ' + moodFace(moodAvg(b)) + ' ' + moodWord(moodAvg(b)) + (moodRec(b) ? ' (word of mouth ' + (moodRec(b) > 0 ? '+1' : '−1') + ' on recruiting)' : '') : '') +
         ' · a day: +' + dl.gross + ' − ' + dl.upkeep + ' upkeep = ' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰 · earned so far ' + (b.earned || 0) + ' 💰' +
         (scriptAtLeast(3, 51) ? '' : '  ⚠️ Import Story Illustrator 3.51+ so time is read from the story.')));
+      // 💬 who wants to talk, 📚 who still has no Lorebook entry
+      for (const a of b.asks || []) {
+        const r = d.createElement('div'); r.className = 'gear ask';
+        const tx = d.createElement('div');
+        tx.append(Object.assign(d.createElement('strong'), { textContent: '💬 ' + a.n + ' comes up to you' }), Object.assign(d.createElement('small'), { textContent: a.topic + ' · waits until day ' + a.until }));
+        const listen = fightBtn(d, '💬 Listen', 'Hear them out – the story tells it; their mood goes up (+' + BIZ_ASK.listen + ')', () => {
+          const nb = bizGet(); const mm = (nb.members || []).find((y) => y.n === a.n);
+          nb.asks = (nb.asks || []).filter((x) => x !== a && !(x.n === a.n && x.topic === a.topic));
+          if (mm) {
+            moodSet(mm, moodOf(mm) + BIZ_ASK.listen); mm.talked = bizDay(nb);
+            if (mm.risk && moodOf(mm) >= MOOD.unhappy) { mm.risk = 0; const qs = getQuests(); for (const q of qs) if (q.biz && !q.done && q.who === mm.n) { q.done = Date.now(); q.left = 0; } setQuests(qs); }
+            bizLog(nb, '💬 You listened to ' + mm.n + ' – ' + moodFace(mm.mood) + ' ' + moodWord(mm.mood));
+          }
+          bizSet(nb);
+          bizTell('You listen to ' + a.n + '.', { event: 'listen to ' + a.n + ', one of the ' + k.whos + ' of ' + nb.name + ', who comes up to them and ' + a.topic, about: mm ? a.n + ' is ' + moodWord(moodOf(mm)) + (mm.d ? '; ' + mm.d : '') : '' }, host.say);
+          paint();
+        });
+        listen.className = 'rps';
+        r.append(tx, listen, fightBtn(d, 'Not now', 'Send them away – it stings (' + BIZ_ASK.ignore + ' mood)', () => {
+          const nb = bizGet(); const mm = (nb.members || []).find((y) => y.n === a.n);
+          nb.asks = (nb.asks || []).filter((x) => !(x.n === a.n && x.topic === a.topic));
+          if (mm) { moodSet(mm, moodOf(mm) + BIZ_ASK.ignore); bizLog(nb, '🙅 Not now, ' + mm.n + ' – ' + moodFace(mm.mood)); }
+          bizSet(nb); paint();
+        }));
+        box.appendChild(r);
+      }
+      for (const lp of b.lorePend || []) {
+        const r = d.createElement('div'); r.className = 'gear';
+        r.append(Object.assign(d.createElement('small'), { textContent: '📚 ' + lp.n + ' has no Lorebook entry yet' }),
+          fightBtn(d, '📚 Add', 'Write a few words – the Lorebook Builder makes the entry', () => bizLoreOffer(host, lp.n, lp.d)));
+        box.appendChild(r);
+      }
       const list = d.createElement('div');
       list.className = 'members';
       if (!(b.members || []).length) list.appendChild(line('No ' + k.whos + ' yet – 🤝 recruit some.', 'empty'));
@@ -7764,14 +7877,15 @@
         r.className = 'gear' + (m.risk ? ' risk' : '');
         const a = d.createElement('div');
         const nm = d.createElement('strong');
-        nm.textContent = moodFace(md) + ' ' + m.n;
+        nm.textContent = moodFace(md) + ' ' + m.n + '  ' + BIZ_TIER[tierOf(m)].st + ' · Lv ' + lvlOf(b, m);
+        nm.title = BIZ_TIER[tierOf(m)].n + ' (pays ×' + BIZ_TIER[tierOf(m)].pay + ') · level ' + lvlOf(b, m) + ' after ' + Math.max(0, bizDay(b) - (m.since || 1)) + ' days: +' + Math.round(SENIOR.pay * 100 * (lvlOf(b, m) - 1)) + '% fee, and they expect more';
         const bar = d.createElement('span');
         bar.className = 'moodbar';
         bar.title = moodWord(md) + ' (' + md + '/100)';
         bar.style.setProperty('--m', md + '%');
         bar.style.setProperty('--c', md >= MOOD.happy ? '#69db7c' : md >= 50 ? '#ffd43b' : md >= MOOD.unhappy ? '#ffa94d' : '#ff6b6b');
         const fx = d.createElement('small');
-        fx.textContent = moodWord(md) + (md < 50 && m.why ? ' – ' + m.why : '') + ' · +' + Math.round(m.fee * moodPay(md) * 10) / 10 + ' 💰/day' + (moodPay(md) > 1 ? ' (tips)' : moodPay(md) < 1 ? ' (pays less)' : '') +
+        fx.textContent = moodWord(md) + (md < 50 && m.why ? ' – ' + m.why : '') + ' · +' + Math.round(memberFee(b, m) * moodPay(md) * 10) / 10 + ' 💰/day' + (moodPay(md) > 1 ? ' (tips)' : moodPay(md) < 1 ? ' (pays less)' : '') +
           ' · since day ' + m.since + (m.d ? ' · ' + m.d : '') + (m.risk ? ' · talk to them by day ' + m.risk : '');
         a.append(nm, bar, fx);
         const talked = m.talked === bizDay(b);
