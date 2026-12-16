@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797427170216
-version: 3.51.0
+updatedAt: 1797432259220
+version: 3.52.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -1088,6 +1088,7 @@ async function applyCastEdit() {
     }
     if (req.bizidea) { await bizIdea(req.bizidea); return; }
     if (req.bizfind) { await bizFind(req.bizfind); return; }
+    if (req.bizfac) { await bizFac(req.bizfac); return; }
     if (req.chaptersaved) { // 📖 the map saved the game for the new chapter
       await api.v1.storyStorage.set('il-chSaved', { n: String(req.chaptersaved.n || ''), err: String(req.chaptersaved.err || '').slice(0, 80) });
       return;
@@ -2305,7 +2306,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.51.0';
+const SCRIPT_VERSION = '3.52.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -5480,6 +5481,53 @@ async function bizClock(force = false) {
     logError('reading the time that passed in the story', e);
   } finally {
     bizClockRunning = false;
+  }
+}
+
+
+// 🏗 Your own facility for the business: from its name and your words, what it does – within the limits the map gives.
+// raw = { id, name, desc, biz, kind, whos, limit: { cap, fee, rec, calm, train } } → { ok, fx, ic, why }
+async function bizFac(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const lim = raw.limit || {};
+    const L = { cap: Math.min(12, Number(lim.cap) || 8), fee: Math.min(40, Number(lim.fee) || 25), rec: Math.min(4, Number(lim.rec) || 3), train: Math.min(6, Number(lim.train) || 4) };
+    const whos = bizClean(raw.whos || 'members', 30);
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game with a business to manage. You judge what a new facility does, fairly: most facilities do one or two things, and modestly. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'The business: ' + bizClean(raw.biz, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + '. Its ' + whos + ' pay a small fee every day.\n' +
+          'The new facility: ' + bizClean(raw.name, 40) + (raw.desc ? ' – ' + bizClean(raw.desc, 240) : '') + '\n\n' +
+          'What does it do for the business? Give each effect a number; 0 when it does not do that. Only what really follows from the description – a small, simple thing does little, a big or special one more.\n' +
+          'Room: <0 to ' + L.cap + '>   (places for more ' + whos + ')\n' +
+          'Income: <0 to ' + L.fee + '>   (% more money from each of the ' + whos + ', because they get more or better)\n' +
+          'Recruiting: <0 to ' + L.rec + '>   (it makes people want to join: it is seen, impressive, known)\n' +
+          'Calm: <0 to 50>   (% less often the ' + whos + ' grow unhappy: rest, comfort, care)\n' +
+          'Training: <0 to ' + L.train + '>   (it helps the protagonist practise their skill)\n' +
+          'Icon: <one emoji>\n' +
+          'Why: <one short sentence>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.3, max_tokens: 110 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const num = (k: string) => { const m = new RegExp('^\\s*' + k + '\\s*:\\s*[+]?(\\d+(?:\\.\\d+)?)', 'im').exec(raw0); return m ? parseFloat(m[1]) : 0; };
+    const clamp = (v: number, hi: number) => Math.max(0, Math.min(hi, Math.round(v)));
+    const fx: any = {};
+    const cap = clamp(num('Room'), L.cap), fee = clamp(num('Income'), L.fee), rec = clamp(num('Recruiting'), L.rec), calm = clamp(num('Calm'), 50), train = clamp(num('Training'), L.train);
+    if (cap) fx.cap = cap; if (fee) fx.fee = fee; if (rec) fx.rec = rec; if (train) fx.train = train;
+    if (calm) fx.calm = Math.round((1 - calm / 100) * 100) / 100;
+    const icm = /^\s*icon\s*:\s*(\S+)/im.exec(raw0);
+    const ic = icm && /\p{Extended_Pictographic}/u.test(icm[1]) ? icm[1].slice(0, 4) : '';
+    const why = bizClean((/^\s*why\s*:\s*(.+)$/im.exec(raw0) || [])[1], 120);
+    await showMapAnswer(id, { ok: true, fx, ic, why });
+  } catch (e: any) {
+    logError('working out what the facility does', e);
+    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
   }
 }
 

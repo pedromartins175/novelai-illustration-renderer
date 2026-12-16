@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.96.0
+// @version      4.97.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -7199,10 +7199,41 @@
     guild: [['Meeting hall', '🏛', 200, { cap: 6 }], ['Notice board', '📋', 50, { rec: 2 }], ['Archives', '📚', 120, { fee: 10 }], ['Training yard', '🎯', 150, { train: 3 }], ['Lounge', '🛋', 100, { calm: 0.5 }]],
     other: [['Extra room', '🚪', 150, { cap: 6 }], ['Painted sign', '🪧', 40, { rec: 1 }], ['Storage room', '📦', 100, { fee: 10 }], ['Lounge', '🛋', 100, { calm: 0.5 }], ['Display', '🪟', 120, { rec: 2 }]],
   };
-  const BIZ_OWN_FX = [['cap', '🚪 Room for 4 more', { cap: 4 }], ['fee', '💰 +10% income', { fee: 10 }], ['rec', '🤝 +1 on recruiting', { rec: 1 }], ['calm', '😊 Members happier', { calm: 0.7 }], ['train', '💪 Better training', { train: 2 }]];
+  // 💰 The price of your own idea, from what it does: each effect has its price, and the sum is rounded to 5.
+  //   room 25 a place · income 6 a % · recruiting 60 a point · happier members 240 × how much calmer (0.5 → 120) · training 30 a point
+  const BIZ_PRICE = { cap: 25, fee: 6, rec: 60, calm: 240, train: 30, min: 30 };
+  const BIZ_LIMIT = { cap: 8, fee: 25, rec: 3, calm: 0.5, train: 4 }; // the most one facility can do
+  const facPrice = (fx) => Math.max(BIZ_PRICE.min, Math.round(((fx.cap || 0) * BIZ_PRICE.cap + (fx.fee || 0) * BIZ_PRICE.fee + (fx.rec || 0) * BIZ_PRICE.rec +
+    (fx.calm ? (1 - fx.calm) * BIZ_PRICE.calm : 0) + (fx.train || 0) * BIZ_PRICE.train) / 5) * 5);
+  const facClamp = (fx) => {
+    const o = {};
+    const n = (v, hi) => Math.max(0, Math.min(hi, Math.round(Number(v) || 0)));
+    if (n(fx.cap, BIZ_LIMIT.cap)) o.cap = n(fx.cap, BIZ_LIMIT.cap);
+    if (n(fx.fee, BIZ_LIMIT.fee)) o.fee = n(fx.fee, BIZ_LIMIT.fee);
+    if (n(fx.rec, BIZ_LIMIT.rec)) o.rec = n(fx.rec, BIZ_LIMIT.rec);
+    if (n(fx.train, BIZ_LIMIT.train)) o.train = n(fx.train, BIZ_LIMIT.train);
+    const c = Number(fx.calm);
+    if (c && c < 1) o.calm = Math.round(Math.max(BIZ_LIMIT.calm, Math.min(0.95, c)) * 100) / 100;
+    return o;
+  };
+  // without the AI: what the words say (a bigger room, things to sell, something people see, somewhere to rest, gear to train with)
+  function facGuess(text) {
+    const t = String(text || '').toLowerCase();
+    const big = /\b(big|large|huge|grand|spacious|two[- ]stor|second floor|wing)\b/.test(t) ? 1.5 : /\b(small|tiny|little|corner)\b/.test(t) ? 0.6 : 1;
+    const fx = {};
+    if (/\b(room|hall|dorm|bunk|bed|floor|wing|space|loft|annex|quarters)/.test(t)) fx.cap = Math.round(4 * big);
+    if (/\b(sell|shop|stall|counter|wares|goods|lesson|class|menu|kitchen|bar|service|premium|luxur|fine|exclusive)/.test(t)) fx.fee = Math.round(10 * big);
+    if (/\b(sign|banner|window|display|statue|gate|poster|stage|show|famous|advert|visible|street)/.test(t)) fx.rec = big > 1 ? 2 : 1;
+    if (/\b(garden|bath|onsen|spring|lounge|tea|rest|calm|quiet|meditat|pond|shrine|fireplace|music|comfort)/.test(t)) fx.calm = big > 1 ? 0.5 : 0.7;
+    if (/\b(train|bag|dummy|dummies|weight|target|ring|mat|equipment|gear|rack|tool|anvil|forge|practice)/.test(t)) fx.train = Math.round(2 * big);
+    if (!Object.keys(fx).length) fx.calm = 0.8;
+    return facClamp(fx);
+  }
   const BIZ_OWN_COST = 120;
+  const facPriceText = (fx) => [fx.cap ? fx.cap + ' room × ' + BIZ_PRICE.cap : '', fx.fee ? fx.fee + '% × ' + BIZ_PRICE.fee : '', fx.rec ? fx.rec + ' recruiting × ' + BIZ_PRICE.rec : '',
+    fx.calm ? 'calmer ' + Math.round((1 - fx.calm) * 100) + '% × ' + (BIZ_PRICE.calm / 100) : '', fx.train ? fx.train + ' training × ' + BIZ_PRICE.train : ''].filter(Boolean).join(' + ') + ' (at least ' + BIZ_PRICE.min + ')';
   const facUpkeep = (cost) => Math.max(1, Math.round(cost / 60)); // 💰 a day for what it costs to run
-  const fxText = (fx) => [fx.cap ? '+' + fx.cap + ' room' : '', fx.fee ? '+' + fx.fee + '% income' : '', fx.rec ? '+' + fx.rec + ' recruiting' : '', fx.calm ? 'happier members' : '', fx.train ? '+' + fx.train + ' training' : ''].filter(Boolean).join(', ');
+  const fxText = (fx) => [fx.cap ? '+' + fx.cap + ' room' : '', fx.fee ? '+' + fx.fee + '% income' : '', fx.rec ? '+' + fx.rec + ' recruiting' : '', fx.calm ? (fx.calm <= 0.55 ? 'much happier members' : fx.calm <= 0.75 ? 'happier members' : 'slightly happier members') : '', fx.train ? '+' + fx.train + ' training' : ''].filter(Boolean).join(', ');
   function bizFx(b) {
     const o = { cap: 0, fee: 0, rec: 0, calm: 1, train: 0, upkeep: 0 };
     for (const f of b.fac || []) { const x = f.fx || {}; o.cap += x.cap || 0; o.fee += x.fee || 0; o.rec += x.rec || 0; o.train += x.train || 0; if (x.calm) o.calm *= x.calm; o.upkeep += facUpkeep(f.cost || 60); }
@@ -7259,7 +7290,7 @@
     if (!(child.tiles || []).length) {
       const base = BIZ_BASE_ROOM[b.kind] || BIZ_BASE_ROOM.other;
       bizPlaceTile(child, base[0], base[1], 'the heart of ' + b.name, 'l');
-      for (const f of b.fac || []) bizPlaceTile(child, f.n, f.ic, fxText(f.fx || {}), f.fx && f.fx.cap ? 'l' : 'm');
+      for (const f of b.fac || []) bizPlaceTile(child, f.n, f.ic, f.d || fxText(f.fx || {}), f.fx && f.fx.cap ? 'l' : 'm');
       GM_setValue('maps', st);
     }
     return child.id;
@@ -7270,12 +7301,12 @@
     if (v.money < f.cost) return f.n + ' costs ' + f.cost + ' 💰 – you have ' + v.money + '.';
     if ((b.fac || []).some((x) => x.n.toLowerCase() === f.n.toLowerCase())) return b.name + ' already has ' + f.n.toLowerCase() + '.';
     rpgSet({ ...v, money: v.money - f.cost });
-    b.fac = (b.fac || []).concat({ n: f.n, ic: f.ic, cost: f.cost, fx: f.fx, day: bizDay(b) });
+    b.fac = (b.fac || []).concat({ n: f.n, ic: f.ic, cost: f.cost, fx: f.fx, d: f.d || '', day: bizDay(b) });
     bizLog(b, '🏗 ' + f.ic + ' ' + f.n + ' added (−' + f.cost + ' 💰): ' + fxText(f.fx));
     const inside = bizInside(b);
-    if (inside) { const st = mapStore(); const rec = st.list.find((r) => r.id === inside); if (rec && !(rec.tiles || []).some((t) => t.n.toLowerCase() === f.n.toLowerCase())) { bizPlaceTile(rec, f.n, f.ic, fxText(f.fx), f.fx && f.fx.cap ? 'l' : 'm'); GM_setValue('maps', st); } }
+    if (inside) { const st = mapStore(); const rec = st.list.find((r) => r.id === inside); if (rec && !(rec.tiles || []).some((t) => t.n.toLowerCase() === f.n.toLowerCase())) { bizPlaceTile(rec, f.n, f.ic, f.d || fxText(f.fx), f.fx && f.fx.cap ? 'l' : 'm'); GM_setValue('maps', st); } }
     bizSet(b);
-    const told = bizTell('You have ' + f.n.toLowerCase() + ' added to ' + b.name + '.', { event: 'have ' + f.n.toLowerCase() + ' added to ' + b.name + ' (' + bizKind(b).n.toLowerCase() + ')', about: 'paying ' + f.cost + ' gold; the work being done, and how the ' + bizKind(b).whos + ' react to it' }, () => {});
+    const told = bizTell('You have ' + f.n.toLowerCase() + ' added to ' + b.name + '.', { event: 'have ' + f.n.toLowerCase() + ' added to ' + b.name + ' (' + bizKind(b).n.toLowerCase() + ')', about: (f.d ? f.d + '; ' : '') + 'paying ' + f.cost + ' gold; the work being done, and how the ' + bizKind(b).whos + ' react to it' }, () => {});
     if (say) say('🏗 ' + f.ic + ' ' + f.n + ' – ' + fxText(f.fx) + '. ' + (inside ? 'It is on the map inside ' + b.name + '.' : ''));
     if (told === false && say) say('🏗 ' + f.n + ' is built – but it was not written into the story: keep the script\'s 🎨 Illustration panel open.');
     return '';
@@ -7425,7 +7456,7 @@
     box.className = 'nai-il-map-fight nai-il-gear nai-il-biz';
     for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
     const win = d.defaultView || window;
-    let view = 'main', cands = null, asking = '', err = '', pickKind = 'dojo', idea = null, who = null;
+    let view = 'main', cands = null, asking = '', err = '', pickKind = 'dojo', idea = null, who = null, ownIdea = { n: '', d: '', fx: null };
     const close = () => { box.remove(); gearBox = null; bizWatch.delete(onBiz); };
     const ask = (req, id, got) => { // one request to the script, the answer to got(ans)
       if (!sendCastRequest(req)) { asking = ''; err = 'keep the script\'s 🎨 Illustration panel open'; paint(); return; }
@@ -7579,22 +7610,47 @@
           r.append(a, bb); listF.appendChild(r);
         }
         box.appendChild(listF);
-        // ✏️ your own idea: a name, and what it does
-        const own = d.createElement('input');
-        own.placeholder = 'Your own idea, e.g. Meditation garden';
-        own.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:#0b0d14;color:#fff';
-        box.appendChild(own);
-        const ownRow = d.createElement('div'); ownRow.className = 'kinds';
-        for (const [, label, fxx] of BIZ_OWN_FX) {
-          const ob = fightBtn(d, label, 'Build "' + (own.value || 'it') + '" with this effect · ' + BIZ_OWN_COST + ' 💰', () => {
-            const n = own.value.replace(/\s+/g, ' ').trim().slice(0, 30);
-            if (n.length < 3) { err = 'type a name for it first'; paint(); return; }
-            const nb = bizGet(); err = bizBuy(nb, { n: n.charAt(0).toUpperCase() + n.slice(1), ic: mapIconFor(n) === '📍' ? '✨' : mapIconFor(n), cost: BIZ_OWN_COST, fx: fxx }, host.say); paint();
+        // ✏️ your own idea: a name and a few words about it → what it does (✨ read by the AI, or from the words) → its price by the formula
+        const field = (ph, val, tall) => { const e = d.createElement(tall ? 'textarea' : 'input'); e.placeholder = ph; e.value = val || ''; if (tall) e.rows = 2;
+          e.style.cssText = 'width:100%;box-sizing:border-box;margin:4px 0;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:#0b0d14;color:#fff;font:13px sans-serif;resize:vertical'; return e; };
+        box.appendChild(Object.assign(d.createElement('div'), { className: 'log', textContent: '✏️ Your own idea – name it and say in a few words what it is. What it does comes from your words, and its price from what it does.' }));
+        const own = field('Name, e.g. Meditation garden', ownIdea.n);
+        const ownD = field('What it is, e.g. a quiet moss garden with a pond where students calm their minds after training', ownIdea.d, true);
+        own.addEventListener('input', () => { ownIdea.n = own.value; ownIdea.fx = null; });
+        ownD.addEventListener('input', () => { ownIdea.d = ownD.value; ownIdea.fx = null; });
+        box.append(own, ownD);
+        if (ownIdea.fx) {
+          const price = facPrice(ownIdea.fx);
+          const r = d.createElement('div'); r.className = 'gear pick';
+          const a = d.createElement('div');
+          a.append(Object.assign(d.createElement('strong'), { textContent: (ownIdea.ic || '✨') + ' ' + ownIdea.n }),
+            Object.assign(d.createElement('small'), { textContent: fxText(ownIdea.fx) + ' · upkeep ' + facUpkeep(price) + ' 💰/day' + (ownIdea.why ? ' · ' + ownIdea.why : '') }));
+          const bb = fightBtn(d, 'Build · ' + price + ' 💰', 'The price from what it does: ' + facPriceText(ownIdea.fx), () => {
+            const nb = bizGet();
+            err = bizBuy(nb, { n: ownIdea.n.charAt(0).toUpperCase() + ownIdea.n.slice(1), ic: ownIdea.ic || '✨', cost: price, fx: ownIdea.fx, d: ownIdea.d.trim().slice(0, 160) }, host.say);
+            if (!err) ownIdea = { n: '', d: '', fx: null };
+            paint();
           });
-          ob.disabled = v.money < BIZ_OWN_COST;
-          ownRow.appendChild(ob);
+          bb.disabled = v.money < price; if (v.money >= price) bb.className = 'rps';
+          r.append(a, bb);
+          box.appendChild(r);
         }
-        box.appendChild(ownRow);
+        const work = () => {
+          const n = own.value.replace(/\s+/g, ' ').trim().slice(0, 30), dd = ownD.value.replace(/\s+/g, ' ').trim().slice(0, 240);
+          if (n.length < 3) { err = 'type a name for it first'; paint(); return; }
+          ownIdea = { n, d: dd, fx: null };
+          if (!scriptAtLeast(3, 52)) { ownIdea.fx = facGuess(n + ' ' + dd); ownIdea.ic = mapIconFor(n) === '📍' ? '✨' : mapIconFor(n); ownIdea.why = 'from the words (import Story Illustrator 3.52 for the AI)'; err = ''; paint(); return; }
+          asking = 'fac'; err = ''; paint();
+          const id = 'bx' + Date.now().toString(36);
+          ask({ bizfac: { id, name: n, desc: dd, biz: b.name, kind: k.n, whos: k.whos, limit: BIZ_LIMIT } }, id, (a) => {
+            ownIdea.fx = facClamp(a.fx || {});
+            if (!Object.keys(ownIdea.fx).length) ownIdea.fx = facGuess(n + ' ' + dd);
+            ownIdea.ic = String(a.ic || '').slice(0, 4) || (mapIconFor(n) === '📍' ? '✨' : mapIconFor(n));
+            ownIdea.why = String(a.why || '').slice(0, 120);
+          });
+        };
+        box.appendChild(row(asking === 'fac' ? Object.assign(d.createElement('small'), { textContent: '✨ The AI is reading your idea…' })
+          : fightBtn(d, ownIdea.fx ? '✨ Work it out again' : '✨ What would it do?', 'One short AI call: it reads the name and the words and decides what it does – the price follows from that', work)));
         box.appendChild(row(fightBtn(d, '← Back', '', () => { view = 'main'; err = ''; paint(); }), fightBtn(d, 'Close', '', close)));
         return;
       }
