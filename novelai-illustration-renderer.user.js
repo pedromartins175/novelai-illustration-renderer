@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.95.0
+// @version      4.96.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -7184,13 +7184,110 @@
     cha: (n, b, k) => 'persuade ' + n + ' to join ' + b.name + ' as a ' + k.who,
     dex: (n, b, k) => 'win ' + n + ' over with a display of speed and skill, so they join ' + b.name + ' as a ' + k.who,
   };
+  // 🏗 Facilities: what the place has. Each one bought shows up as a room or a corner on the map inside the business.
+  // fx: cap = room for more members · fee = % more income · rec = + on recruiting rolls · calm = members grow unhappy less
+  // (× this) · train = + stat experience on 🥋 A day at work · upkeep = 💰 a day.
+  const BIZ_BASE_ROOM = { dojo: ['Training hall', '🥋'], shop: ['Shop floor', '🏪'], tavern: ['Taproom', '🍺'], smithy: ['Forge', '⚒️'], inn: ['Common room', '🛏'], guild: ['Guild hall', '🛡'], other: ['Main room', '🏠'] };
+  const BIZ_HOUSE_KIND = { dojo: 'hall', shop: 'shop', tavern: 'tavern', smithy: 'smith', inn: 'tavern', guild: 'hall', other: 'house' };
+  const BIZ_FAC = {
+    dojo: [['Punching bags', '🥊', 60, { fee: 10, train: 2 }], ['Extra training room', '🏋️', 150, { cap: 6 }], ['Sparring ring', '🤼', 200, { rec: 2 }],
+      ['Bathhouse', '♨️', 120, { calm: 0.5 }], ['Weapon rack', '🗡', 90, { fee: 15 }], ['Dormitory', '🛏', 250, { cap: 4, calm: 0.7 }]],
+    shop: [['Shelves', '🧺', 60, { fee: 10 }], ['Storage room', '📦', 150, { cap: 6 }], ['Shop window', '🪟', 120, { rec: 2 }], ['Tea corner', '🍵', 100, { calm: 0.5 }], ['Painted sign', '🪧', 40, { rec: 1 }]],
+    tavern: [['Kitchen', '🍲', 120, { fee: 20 }], ['Stage', '🎻', 150, { rec: 2 }], ['Back room', '🚪', 150, { cap: 6 }], ['Wine cellar', '🍷', 100, { fee: 10 }], ['Fireplace', '🔥', 80, { calm: 0.5 }]],
+    smithy: [['Second anvil', '⚒', 150, { cap: 6 }], ['Bellows', '🌬', 80, { fee: 15 }], ['Display rack', '🗡', 100, { rec: 2 }], ['Quench trough', '💧', 60, { fee: 5, train: 2 }], ['Rest corner', '🪑', 80, { calm: 0.5 }]],
+    inn: [['Guest rooms', '🛏', 200, { cap: 6 }], ['Kitchen', '🍲', 120, { fee: 20 }], ['Stable', '🐎', 120, { rec: 2 }], ['Bath', '♨️', 120, { calm: 0.5 }], ['Painted sign', '🪧', 40, { rec: 1 }]],
+    guild: [['Meeting hall', '🏛', 200, { cap: 6 }], ['Notice board', '📋', 50, { rec: 2 }], ['Archives', '📚', 120, { fee: 10 }], ['Training yard', '🎯', 150, { train: 3 }], ['Lounge', '🛋', 100, { calm: 0.5 }]],
+    other: [['Extra room', '🚪', 150, { cap: 6 }], ['Painted sign', '🪧', 40, { rec: 1 }], ['Storage room', '📦', 100, { fee: 10 }], ['Lounge', '🛋', 100, { calm: 0.5 }], ['Display', '🪟', 120, { rec: 2 }]],
+  };
+  const BIZ_OWN_FX = [['cap', '🚪 Room for 4 more', { cap: 4 }], ['fee', '💰 +10% income', { fee: 10 }], ['rec', '🤝 +1 on recruiting', { rec: 1 }], ['calm', '😊 Members happier', { calm: 0.7 }], ['train', '💪 Better training', { train: 2 }]];
+  const BIZ_OWN_COST = 120;
+  const facUpkeep = (cost) => Math.max(1, Math.round(cost / 60)); // 💰 a day for what it costs to run
+  const fxText = (fx) => [fx.cap ? '+' + fx.cap + ' room' : '', fx.fee ? '+' + fx.fee + '% income' : '', fx.rec ? '+' + fx.rec + ' recruiting' : '', fx.calm ? 'happier members' : '', fx.train ? '+' + fx.train + ' training' : ''].filter(Boolean).join(', ');
+  function bizFx(b) {
+    const o = { cap: 0, fee: 0, rec: 0, calm: 1, train: 0, upkeep: 0 };
+    for (const f of b.fac || []) { const x = f.fx || {}; o.cap += x.cap || 0; o.fee += x.fee || 0; o.rec += x.rec || 0; o.train += x.train || 0; if (x.calm) o.calm *= x.calm; o.upkeep += facUpkeep(f.cost || 60); }
+    return o;
+  }
+  const bizCap = (b) => BIZ.size[b.size || 1] + bizFx(b).cap;
+  // a new place on a map record, at a free spot near the middle
+  function bizPlaceTile(rec, name, ic, d, size) {
+    rec.tiles = rec.tiles || [];
+    const ratio = 480 / 336, w = MAP_SIZES[size] || MAP_SIZES.m, h = w * ratio;
+    const taken = rec.tiles.map((t) => ({ x: t.x, y: t.y, w: MAP_SIZES[t.s] || MAP_SIZES.m, h: (MAP_SIZES[t.s] || MAP_SIZES.m) * ratio }));
+    const free = (x, y) => !taken.some((o) => x < o.x + o.w + 2 && x + w + 2 > o.x && y < o.y + o.h + 3 && y + h + 3 > o.y);
+    const order = [];
+    for (let r = 0; r <= 1; r += 0.125) for (let c = 0; c <= 1; c += 0.125) order.push([c, r]);
+    order.sort((a, b2) => Math.hypot(a[0] - 0.5, (a[1] - 0.5) * 0.8) - Math.hypot(b2[0] - 0.5, (b2[1] - 0.5) * 0.8));
+    let at = null;
+    for (const [c, r] of order) { const x = 4 + c * (92 - w), y = 8 + r * (84 - h); if (free(x, y)) { at = { x, y }; break; } }
+    if (!at) at = { x: 4 + Math.random() * (92 - w), y: 8 + Math.random() * (84 - h) };
+    const tile = { id: 't' + Date.now().toString(36) + rec.tiles.length, n: name, ic, c: MAP_COLORS[rec.tiles.length % MAP_COLORS.length], s: size || 'm', msg: '', d: d || '', x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 };
+    rec.tiles.push(tile);
+    return tile;
+  }
+  // 🏯 the business as a building on the map you are looking at (a town map); → '' or why not
+  function bizBuild(b) {
+    const st = mapStore();
+    const rec = mapRec(st);
+    if (!rec) return 'Make a map first.';
+    if ((MAP_LEVELS[rec.level] ? rec.level : 'town') !== 'town') return 'Open the town map (🔎 zoom out) to put ' + b.name + ' on it.';
+    const k = bizKind(b);
+    const t = bizPlaceTile(rec, b.name, k.icon, 'your ' + k.n.toLowerCase(), 'l');
+    t.k = BIZ_HOUSE_KIND[b.kind] || 'house';
+    GM_setValue('maps', st);
+    b.at = { map: rec.id, tile: t.id, n: t.n };
+    return '';
+  }
+  // 🚪 the map inside the business (made the first time, with its main room); → its id or ''
+  function bizInside(b) {
+    if (!b.at) return '';
+    let st = mapStore();
+    const home = st.list.find((r) => r.id === b.at.map);
+    const t = home && (home.tiles || []).find((x) => x.id === b.at.tile);
+    if (!t) return '';
+    let child = t.sub ? st.list.find((r) => r.id === t.sub) : null;
+    if (!child) {
+      const back = (mapRec(st) || {}).id;
+      useMap(st, home.id);
+      if (mapZoomIn(t.id)) return '';
+      st = mapStore();
+      child = mapRec(st);
+      if (back && back !== child.id) useMap(st, back);
+      st = mapStore();
+      child = st.list.find((r) => r.id === child.id);
+    }
+    if (!(child.tiles || []).length) {
+      const base = BIZ_BASE_ROOM[b.kind] || BIZ_BASE_ROOM.other;
+      bizPlaceTile(child, base[0], base[1], 'the heart of ' + b.name, 'l');
+      for (const f of b.fac || []) bizPlaceTile(child, f.n, f.ic, fxText(f.fx || {}), f.fx && f.fx.cap ? 'l' : 'm');
+      GM_setValue('maps', st);
+    }
+    return child.id;
+  }
+  // 🏗 buy a facility: → '' or why not
+  function bizBuy(b, f, say) {
+    const v = rpgGet();
+    if (v.money < f.cost) return f.n + ' costs ' + f.cost + ' 💰 – you have ' + v.money + '.';
+    if ((b.fac || []).some((x) => x.n.toLowerCase() === f.n.toLowerCase())) return b.name + ' already has ' + f.n.toLowerCase() + '.';
+    rpgSet({ ...v, money: v.money - f.cost });
+    b.fac = (b.fac || []).concat({ n: f.n, ic: f.ic, cost: f.cost, fx: f.fx, day: bizDay(b) });
+    bizLog(b, '🏗 ' + f.ic + ' ' + f.n + ' added (−' + f.cost + ' 💰): ' + fxText(f.fx));
+    const inside = bizInside(b);
+    if (inside) { const st = mapStore(); const rec = st.list.find((r) => r.id === inside); if (rec && !(rec.tiles || []).some((t) => t.n.toLowerCase() === f.n.toLowerCase())) { bizPlaceTile(rec, f.n, f.ic, fxText(f.fx), f.fx && f.fx.cap ? 'l' : 'm'); GM_setValue('maps', st); } }
+    bizSet(b);
+    const told = bizTell('You have ' + f.n.toLowerCase() + ' added to ' + b.name + '.', { event: 'have ' + f.n.toLowerCase() + ' added to ' + b.name + ' (' + bizKind(b).n.toLowerCase() + ')', about: 'paying ' + f.cost + ' gold; the work being done, and how the ' + bizKind(b).whos + ' react to it' }, () => {});
+    if (say) say('🏗 ' + f.ic + ' ' + f.n + ' – ' + fxText(f.fx) + '. ' + (inside ? 'It is on the map inside ' + b.name + '.' : ''));
+    if (told === false && say) say('🏗 ' + f.n + ' is built – but it was not written into the story: keep the script\'s 🎨 Illustration panel open.');
+    return '';
+  }
   const bizWatch = new Set();
   const bizGet = () => { const v = GM_getValue(ownSlot('biz'), null); return v && v.name ? v : null; };
   const bizKind = (b) => { const k = BIZ_KINDS[b.kind] || BIZ_KINDS.other; return { ...k, icon: b.icon || k.icon, who: b.who || k.who, whos: b.whos || k.whos, n: b.kindName || k.n }; };
   const bizDaily = (b) => {
     const fee = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
-    const gross = Math.round((b.members || []).reduce((a, m) => a + (m.fee || 0), 0) * fee.x * 10) / 10;
-    const upkeep = bizKind(b).upkeep * (b.size || 1);
+    const fx = bizFx(b);
+    const gross = Math.round((b.members || []).reduce((a, m) => a + (m.fee || 0), 0) * fee.x * (1 + fx.fee / 100) * 10) / 10;
+    const upkeep = bizKind(b).upkeep * (b.size || 1) + fx.upkeep;
     return { gross, upkeep, net: Math.round((gross - upkeep) * 10) / 10 };
   };
   const bizDay = (b) => Math.floor(b.day || 0) + 1;
@@ -7201,7 +7298,7 @@
     clearTimeout(bizSyncT);
     bizSyncT = setTimeout(() => {
       const k = b ? bizKind(b) : null;
-      sendCastRequest({ biz: b ? { name: b.name, kind: k.n, who: k.who, whos: k.whos, members: (b.members || []).map((m) => m.n).slice(0, 30), cap: BIZ.size[b.size || 1] } : null });
+      sendCastRequest({ biz: b ? { name: b.name, kind: k.n, who: k.who, whos: k.whos, members: (b.members || []).map((m) => m.n).slice(0, 30), cap: bizCap(b) } : null });
     }, 600);
   }
   function bizSet(b) {
@@ -7209,11 +7306,17 @@
     bizSync(b);
     for (const fn of [...bizWatch]) { try { fn(); } catch (e) { bizWatch.delete(fn); } }
   }
+  // 📖 into the story, told by the AI; false (with a word to you) when the ✍️ Your turn box cannot be reached
+  function bizTell(plain, ev, say) {
+    if (sendLively(plain, 'do', ev)) return true;
+    (say || bizSay)('📖 Not written into the story: can\'t find the ✍️ Your turn box – keep the script\'s 🎨 Illustration panel open (the change itself is done).');
+    return false;
+  }
   function bizSay(msg) { tellViewer(msg); if (mapUi && mapUi.say) mapUi.say(msg); }
   function bizJoin(b, n, about, how) { // → the new member, or null (already in, or no room)
     const name = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!name || (b.members || []).some((m) => m.n.toLowerCase() === name.toLowerCase())) return null;
-    if ((b.members || []).length >= BIZ.size[b.size || 1]) { bizLog(b, '🚪 ' + name + ' wanted to join, but there is no room – 🔨 grow the place'); return null; }
+    if ((b.members || []).length >= bizCap(b)) { bizLog(b, '🚪 ' + name + ' wanted to join, but there is no room – 🔨 grow the place'); return null; }
     const k = bizKind(b);
     const m = { n: name, d: String(about || '').slice(0, 80), fee: Math.max(1, k.fee + Math.round(Math.random() * 2 - 1)), since: bizDay(b), risk: 0 };
     b.members = (b.members || []).concat(m);
@@ -7264,7 +7367,7 @@
       parts.push('⏳ ' + span + ' passed: ' + (pay >= 0 ? '+' : '−') + Math.abs(pay) + ' 💰');
       // 😟 someone may grow unhappy: the higher the fee (and an unpaid upkeep), the likelier
       const fee = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
-      const risk = Math.min(0.5, fee.risk + (b.unpaid ? 0.1 : 0));
+      const risk = Math.min(0.5, (fee.risk + (b.unpaid ? 0.1 : 0)) * bizFx(b).calm);
       const calm = (b.members || []).filter((m) => !m.risk && (m.calm || 0) <= bizDay(b)); // just talked to: content for a week
       if (calm.length && Math.random() < 1 - Math.pow(1 - risk * calm.length / 3, days)) {
         const m = calm[Math.floor(Math.random() * calm.length)];
@@ -7367,14 +7470,15 @@
         const open = (tell) => {
           const name = nm.value.trim().slice(0, 40);
           if (name.length < 2) { err = 'give it a name'; paint(); return; }
-          const nb = { name, kind: pickKind, size: 1, feeLv: 1, day: 0, members: [], log: [], carry: 0, earned: 0, at: here ? { map: mapMeta().id, tile: here.id, n: here.n } : null };
+          const nb = { name, kind: pickKind, size: 1, feeLv: 1, day: 0, members: [], log: [], fac: [], carry: 0, earned: 0, at: here ? { map: mapMeta().id, tile: here.id, n: here.n } : null };
+          if (!nb.at) bizBuild(nb); // 🏯 a building of its own on the town map
           if (idea && idea.kind === pickKind) { if (idea.who) nb.who = idea.who; if (idea.whos) nb.whos = idea.whos; }
           if (pickKind === 'other' && idea && idea.kindName) nb.kindName = idea.kindName;
-          bizLog(nb, '🏯 ' + name + ' opens' + (here ? ' at ' + here.n : ''));
+          bizLog(nb, '🏯 ' + name + ' opens' + (nb.at ? ' at ' + nb.at.n : ''));
           for (const m of (idea && idea.members) || []) bizJoin(nb, m.n, m.d, 'already in the story');
           bizSet(nb);
-          if (tell) sendLively('You open ' + name + '.', 'do', { event: 'open ' + name + ', a ' + bizKind(nb).n.toLowerCase() + ' of their own' + (here ? ', at ' + here.n : ''), about: 'the first day: getting the place ready, hoping for the first ' + bizKind(nb).whos });
-          host.say('🏯 ' + name + ' is yours. Recruit ' + bizKind(nb).whos + ' – each pays every day the story lets pass.');
+          host.say('🏯 ' + name + ' is yours' + (nb.at ? ' – it is on the map' + (here ? ' at ' + here.n : '') : '') + '. Recruit ' + bizKind(nb).whos + ' – each pays every day the story lets pass.');
+          if (tell) bizTell('You open ' + name + '.', { event: 'open ' + name + ', a ' + bizKind(nb).n.toLowerCase() + ' of their own' + (here ? ', at ' + here.n : nb.at ? ' (a building of its own in town)' : ''), about: 'the first day: getting the place ready, hoping for the first ' + bizKind(nb).whos }, host.say);
           paint();
         };
         box.appendChild(row(
@@ -7383,14 +7487,15 @@
             const id = 'bi' + Date.now().toString(36);
             ask({ bizidea: { id, kinds: Object.keys(BIZ_KINDS) } }, id, (a) => { idea = a; if (BIZ_KINDS[a.kind]) pickKind = a.kind; });
           })] : []),
-          fightBtn(d, '🏯 Open it', 'Start it now' + (here ? ' at ' + here.n : '') + ' (nothing is written in the story)', () => open(false)),
+          fightBtn(d, '🏯 Open it', 'Start it now' + (here ? ' at ' + here.n : ', as a new building on the map') + ' (nothing is written in the story)', () => open(false)),
           fightBtn(d, '📖 Open it in the story', 'Start it, and the AI tells the opening day as the next lines of the story', () => open(true)),
           fightBtn(d, 'Close', '', close)));
         return;
       }
       const k = bizKind(b);
       const dl = bizDaily(b);
-      const cap = BIZ.size[b.size || 1];
+      const cap = bizCap(b);
+      const fx = bizFx(b);
       // ── 🤝 recruiting: who, then how
       if (view === 'recruit') {
         h.textContent = '🤝 Recruit ' + k.whos;
@@ -7399,8 +7504,9 @@
         const feeLv = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
         if (who) {
           box.appendChild(line('Win over ' + who.n + (who.d ? ' (' + who.d + ')' : '') + '. Pick how – 🎲 d20 + that stat against ' + ['an easy', 'a medium', 'a hard'][who.diff - 1] + ' ' + RPG.dice.task(who.diff) + (feeLv.d ? ' (' + feeLv.n.toLowerCase() + ' fees: ' + (feeLv.d > 0 ? 'harder' : 'easier') + ')' : '') + '. Win or lose, the story tells it.'));
+          const extra = fx.rec ? [['🏗 ' + (b.fac || []).filter((f) => f.fx && f.fx.rec).map((f) => f.n).join(', '), fx.rec]] : [];
           for (const s of STATS) {
-            const bonus = diceBonus(v, s.k).total;
+            const bonus = diceBonus(v, s.k, extra).total;
             const ch = Math.round(diceChance(bonus, RPG.dice.task(who.diff)) * 100);
             const act = s.k === k.stat ? 'win ' + who.n + ' over ' + k.show + ', so they join ' + b.name + ' as a ' + k.who : BIZ_APPROACH[s.k](who.n, b, k);
             const sb = fightBtn(d, s.icon + ' ' + act.charAt(0).toUpperCase() + act.slice(1) + '  ·  ' + ch + '%', s.n + ' ' + v[s.k] + ' (bonus ' + bonus + ')', () => {
@@ -7419,7 +7525,7 @@
               };
               th.done = (f, msg) => { result(f); if (done0) done0(f, msg); };
               th.closed = (f) => { result(f); if (closed0) closed0(f); };
-              startTry(act, STATS.indexOf(s), th, target.q || { n: target.n, id: 'biz-' + target.n }, host.people(), target.diff);
+              startTry(act, STATS.indexOf(s), th, target.q || { n: target.n, id: 'biz-' + target.n }, host.people(), target.diff, extra);
             });
             if (s.k === k.stat || s.k === who.stat) sb.className = 'rps';
             box.appendChild(sb);
@@ -7449,10 +7555,53 @@
         box.appendChild(row(fightBtn(d, '← Back', '', () => { view = 'main'; paint(); }), fightBtn(d, 'Close', '', close)));
         return;
       }
+      // ── 🏗 facilities
+      if (view === 'fac') {
+        h.textContent = '🏗 Facilities of ' + b.name;
+        const v = rpgGet();
+        box.append(h, line('Each one shows up on the map inside ' + b.name + ' and costs a little upkeep every day. 💰 ' + v.money + (err ? '  ⚠️ ' + err : '')));
+        const have = new Set((b.fac || []).map((f) => f.n.toLowerCase()));
+        const listF = d.createElement('div');
+        listF.className = 'members';
+        for (const f of b.fac || []) {
+          const r = d.createElement('div'); r.className = 'gear on';
+          const a = d.createElement('div');
+          a.append(Object.assign(d.createElement('strong'), { textContent: f.ic + ' ' + f.n + ' ✓' }), Object.assign(d.createElement('small'), { textContent: fxText(f.fx || {}) + ' · upkeep ' + facUpkeep(f.cost) + ' 💰/day' }));
+          r.appendChild(a); listF.appendChild(r);
+        }
+        for (const [n, ic, cost, fxx] of BIZ_FAC[b.kind] || BIZ_FAC.other) {
+          if (have.has(n.toLowerCase())) continue;
+          const r = d.createElement('div'); r.className = 'gear';
+          const a = d.createElement('div');
+          a.append(Object.assign(d.createElement('strong'), { textContent: ic + ' ' + n }), Object.assign(d.createElement('small'), { textContent: fxText(fxx) + ' · upkeep ' + facUpkeep(cost) + ' 💰/day' }));
+          const bb = fightBtn(d, 'Buy · ' + cost + ' 💰', '', () => { const nb = bizGet(); err = bizBuy(nb, { n, ic, cost, fx: fxx }, host.say); paint(); });
+          bb.disabled = v.money < cost; if (v.money >= cost) bb.className = 'rps';
+          r.append(a, bb); listF.appendChild(r);
+        }
+        box.appendChild(listF);
+        // ✏️ your own idea: a name, and what it does
+        const own = d.createElement('input');
+        own.placeholder = 'Your own idea, e.g. Meditation garden';
+        own.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:#0b0d14;color:#fff';
+        box.appendChild(own);
+        const ownRow = d.createElement('div'); ownRow.className = 'kinds';
+        for (const [, label, fxx] of BIZ_OWN_FX) {
+          const ob = fightBtn(d, label, 'Build "' + (own.value || 'it') + '" with this effect · ' + BIZ_OWN_COST + ' 💰', () => {
+            const n = own.value.replace(/\s+/g, ' ').trim().slice(0, 30);
+            if (n.length < 3) { err = 'type a name for it first'; paint(); return; }
+            const nb = bizGet(); err = bizBuy(nb, { n: n.charAt(0).toUpperCase() + n.slice(1), ic: mapIconFor(n) === '📍' ? '✨' : mapIconFor(n), cost: BIZ_OWN_COST, fx: fxx }, host.say); paint();
+          });
+          ob.disabled = v.money < BIZ_OWN_COST;
+          ownRow.appendChild(ob);
+        }
+        box.appendChild(ownRow);
+        box.appendChild(row(fightBtn(d, '← Back', '', () => { view = 'main'; err = ''; paint(); }), fightBtn(d, 'Close', '', close)));
+        return;
+      }
       // ── the business
       h.textContent = k.icon + ' ' + b.name;
       const pl = placeName(b);
-      box.append(h, line(k.n + (pl ? ' at ' + pl : '') + ' · day ' + bizDay(b) + ' · ' + (b.members || []).length + '/' + cap + ' ' + k.whos +
+      box.append(h, line(k.n + (pl ? ' at ' + pl : ' (not on the map)') + ' · day ' + bizDay(b) + ' · ' + (b.members || []).length + '/' + cap + ' ' + k.whos +
         ' · a day: +' + dl.gross + ' − ' + dl.upkeep + ' upkeep = ' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰 · earned so far ' + (b.earned || 0) + ' 💰' +
         (scriptAtLeast(3, 51) ? '' : '  ⚠️ Import Story Illustrator 3.51+ so time is read from the story.')));
       const list = d.createElement('div');
@@ -7490,18 +7639,11 @@
           const names = (b.members || []).map((m) => m.n);
           const happen = ['an ordinary busy day', 'a visitor asks questions about the place', 'one of the ' + k.whos + ' shows real promise', 'something breaks and has to be mended', 'a rival comes by to look', 'more people than usual show up'][Math.floor(Math.random() * 6)];
           if (!scriptAtLeast(3, 51)) { const msg = bizTime(1, 'a day at work'); if (msg) host.say(msg); }
-          sendLively('You spend the day running ' + b.name + '.', 'do', { event: 'spend a whole day, from morning to evening, running ' + b.name + ' (a ' + k.n.toLowerCase() + ')', about: (names.length ? 'with ' + names.slice(0, 6).join(', ') : 'no ' + k.whos + ' yet') + '; ' + happen });
-          { const nv = rpgGet(); rpgSet(statAdd(nv, k.stat, 3).v); }
-          host.say(k.icon + ' A day at ' + b.name + ' – the story tells it; the money comes in when the day has passed in the story.');
+          const toldDay = bizTell('You spend the day running ' + b.name + '.', { event: 'spend a whole day, from morning to evening, running ' + b.name + ' (a ' + k.n.toLowerCase() + ')', about: (names.length ? 'with ' + names.slice(0, 6).join(', ') : 'no ' + k.whos + ' yet') + '; ' + happen }, host.say);
+          { const nv = rpgGet(); rpgSet(statAdd(nv, k.stat, 3 + bizFx(b).train).v); }
+          if (toldDay) host.say(k.icon + ' A day at ' + b.name + ' – the story tells it; the money comes in when the day has passed in the story.');
         }),
-        ...(next <= 3 ? [(() => { const gb = fightBtn(d, '🔨 Grow · ' + BIZ.grow[next] + ' 💰', 'Room for ' + BIZ.size[next] + ' ' + k.whos + ' (now ' + cap + '); the upkeep grows too', () => {
-          const nv = rpgGet();
-          if (nv.money < BIZ.grow[next]) return;
-          rpgSet({ ...nv, money: nv.money - BIZ.grow[next] });
-          const nb = bizGet(); nb.size = next; bizLog(nb, '🔨 Grown: room for ' + BIZ.size[next] + ' ' + k.whos); bizSet(nb);
-          sendLively('You have ' + b.name + ' made bigger.', 'do', { event: 'have ' + b.name + ' enlarged, with room for more ' + k.whos, about: 'paying ' + BIZ.grow[next] + ' gold for the work' });
-          paint();
-        }); gb.disabled = v.money < BIZ.grow[next]; return gb; })()] : []));
+        fightBtn(d, '🏗 Facilities (' + (b.fac || []).length + ')', 'Buy rooms and equipment – each one appears on the map inside ' + b.name, () => { view = 'fac'; err = ''; paint(); }));
       box.appendChild(acts);
       const log = d.createElement('div');
       log.className = 'log bizlog';
@@ -7509,6 +7651,8 @@
       box.appendChild(log);
       const pin = getMap().tiles.find((t) => t.id === getMap().here);
       box.appendChild(row(
+        ...(pl && host.enter ? [fightBtn(d, '🚪 Go inside', 'Open the map inside ' + b.name + ' – its rooms and facilities', () => { const nb = bizGet(); const id = bizInside(nb); bizSet(nb); if (!id) { host.say('Can\'t find ' + b.name + ' on the map.'); return; } close(); host.enter(id); host.say('🚪 Inside ' + b.name + '. 🔎 Zoom out goes back to town.'); })] : []),
+        ...(!pl ? [fightBtn(d, '🏯 Put it on the map', 'A building of its own on the town map you are looking at', () => { const nb = bizGet(); const why = bizBuild(nb); if (why) { host.say(why); return; } bizSet(nb); host.say('🏯 ' + nb.name + ' is on the map – drag it where it belongs.'); paint(); })] : []),
         ...(pin && !(b.at && b.at.tile === pin.id) ? [fightBtn(d, '📍 It is at ' + pin.n, 'Mark ' + pin.n + ' (where you are) as the place of ' + b.name, () => { const nb = bizGet(); nb.at = { map: mapMeta().id, tile: pin.id, n: pin.n }; bizSet(nb); paint(); })] : []),
         fightBtn(d, '🗑 Close it down', 'Give up the business (press twice)', (e) => {
           const t = e.currentTarget;
@@ -7950,13 +8094,13 @@
     const list = [...(cd.c || []).map((c) => ({ n: String((c && c.n) || '').trim(), lore: !!(c && c.lb) })), ...(people || [])];
     return list.find((p) => p.n && p.n.toLowerCase() !== hero && new RegExp('[^\\p{L}]' + p.n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^\\p{L}]', 'u').test(t)) || null;
   }
-  function startTry(text, stat, host, person, people, diff) {
+  function startTry(text, stat, host, person, people, diff, extra) {
     const act = tryClean(text);
     if (act.length < 3) return false;
     const who = person || tryTarget(act, people);
     const q = who ? { ...who, chal: 1 } : { n: 'The challenge', thing: 1, chal: 1 };
     const d = diff || (who ? foeStr(q) : 1 + (parseInt(hashStr(act), 36) || act.length) % 3); // 🎲 an idea from the AI brings its own difficulty
-    startFight(q, host, [], { stat, act, d });
+    startFight(q, host, [], { stat, act, d, extra: extra || [] });
     return true;
   }
   // 🎲 Ideas: the AI reads the scene and offers three things to try, each with its stat and difficulty; picking one
@@ -8408,7 +8552,7 @@
       const f = fight;
       f.spells = [];
       if (mode) {
-        f.dice = { k: STATS[mode.stat].k, dc: RPG.dice.task(mode.d), bonus: diceBonus(v, STATS[mode.stat].k, []) };
+        f.dice = { k: STATS[mode.stat].k, dc: RPG.dice.task(mode.d), bonus: diceBonus(v, STATS[mode.stat].k, mode.extra || []) };
       } else {
         const m = typeMult(v.type, foes[0].type);
         f.dice = { k: heroStat(v), dc: RPG.dice.fight(Math.max(...foes.map((e) => e.s))) + RPG.dice.crowd * (foes.length - 1),
@@ -9795,7 +9939,7 @@
       const ideaB = mk('🎲 Ideas', 'The AI reads where the story stands and offers three things you could try, each with its stat and difficulty (one short AI call)', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
       const invB = mk('👜 Inventory', 'What you carry (' + invGet().length + ') – things picked up in the story and bought at shops; ✨ use one and the story goes on with it', (e) => { e.stopPropagation(); openInvCard({ d, parent: board, say, after: (msg) => { expectReaction(); afterAct(msg); } }); });
       const bz = bizGet();
-      const bizB = mk(bz ? bizKind(bz).icon + ' ' + (bz.name.length > 16 ? bz.name.slice(0, 15) + '…' : bz.name) : '🏯 Business', bz ? (bz.members || []).length + ' ' + bizKind(bz).whos + ', ' + (bizDaily(bz).net >= 0 ? '+' : '−') + Math.abs(bizDaily(bz).net) + ' 💰 a day – recruit, set the fees, grow the place' : 'Own a business – a dojo, a shop, a tavern…: members pay every day the story lets pass', (e) => { e.stopPropagation(); openBizCard({ d, parent: board, say, tryHost, people: () => mapPeople().map((x) => ({ ...x })) }); });
+      const bizB = mk(bz ? bizKind(bz).icon + ' ' + (bz.name.length > 16 ? bz.name.slice(0, 15) + '…' : bz.name) : '🏯 Business', bz ? (bz.members || []).length + ' ' + bizKind(bz).whos + ', ' + (bizDaily(bz).net >= 0 ? '+' : '−') + Math.abs(bizDaily(bz).net) + ' 💰 a day – recruit, set the fees, grow the place' : 'Own a business – a dojo, a shop, a tavern…: members pay every day the story lets pass', (e) => { e.stopPropagation(); openBizCard({ d, parent: board, say, tryHost, people: () => mapPeople().map((x) => ({ ...x })), enter: (id) => { useMap(mapStore(), id); selected = ''; editor.style.display = 'none'; draw(); } }); });
       stats.append(a, ty, b, gearB, invB, bizB, tryB, ideaB);
       // 📱 too narrow for the whole bar (a phone): the buttons go into a ☰ list under it
       const fold = () => {
