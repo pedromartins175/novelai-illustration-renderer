@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.3.0
+// @version      5.4.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -7479,11 +7479,12 @@
       { n: 'hand out flyers all over town', kind: 'try', stat: 'cha', d: 1 },
       { n: 'show what the place can do to the crowd on the open day', kind: 'try', stat: 'own', d: 2 }],
       reward: { base: 1, per: 1, tiers: [1, 2], mood: 6 } },
-    championship: { n: 'Championship', icon: '🏆', cost: 80, days: 7, for: ['dojo', 'guild'], about: 'a tournament at the place, with prizes', steps: [
+    championship: { n: 'Championship', icon: '🏆', cost: 80, days: 7, for: ['dojo', 'guild'], members: 2, about: 'a tournament at the place, with prizes – your students fight, you train and coach them', steps: [
       { n: 'announce the championship and draw fighters from all around', kind: 'try', stat: 'cha', d: 2 },
-      { n: 'beat the challengers', kind: 'quest', enemy: 'challenger', count: 3, str: 2 },
-      { n: 'win the final against the strongest fighter', kind: 'try', stat: 'str', d: 3 }],
-      reward: { base: 1, per: 1.5, tiers: [2, 3], mood: 15, gold: 60 } },
+      { n: 'train the students hard for the tournament', kind: 'try', stat: 'own', d: 2, train: 1 },
+      { n: 'the bouts: your best students fight the challengers', kind: 'bouts' },
+      { n: 'the final: coach your best student to victory', kind: 'final', stat: 'cha', d: 3 }],
+      reward: { base: 1, per: 1.2, tiers: [2, 3], mood: 15, gold: 60 } },
     contest: { n: 'Contest', icon: '🏆', cost: 60, days: 7, for: ['smithy', 'shop', 'tavern', 'inn', 'other'], about: 'a contest everyone in town talks about', steps: [
       { n: 'spread the word about the contest', kind: 'try', stat: 'cha', d: 2 },
       { n: 'run the contest day without a hitch', kind: 'try', stat: 'int', d: 2 },
@@ -7494,6 +7495,33 @@
   const promoName = (b, id) => (id === 'contest' ? CONTEST_NAME[b.kind] || CONTEST_NAME.other : BIZ_PROMO[id].n);
   const promoFor = (b) => Object.keys(BIZ_PROMO).filter((id) => !BIZ_PROMO[id].for || BIZ_PROMO[id].for.includes(b.kind));
   const promoStat = (b, s) => (s === 'own' ? bizKind(b).stat : s);
+  // 🥋 how strong a student is in a bout: their level and status, how they feel, the training, the facilities
+  function fighterPower(b, m, p) {
+    const trained = p && (p.steps || []).some((s) => s.train && s.won);
+    return lvlOf(b, m) + tierOf(m) * 1.5 + (moodOf(m) - 50) / 20 + (trained ? 2 : 0) + bizFx(b).train * 0.5 + (m.champ ? 1 : 0);
+  }
+  const fighters = (b, p) => [...(b.members || [])].sort((x, y) => fighterPower(b, y, p) - fighterPower(b, x, p));
+  // ⚔️ the bouts: up to three of your best against challengers; the step goes well when at least half win
+  function promoBouts(b) {
+    const p = b.promo;
+    const s = p.steps[p.at];
+    const res = [];
+    const taken = new Set();
+    try { for (const n of mapNamesTaken()) taken.add(n); } catch (e) { /* names */ }
+    for (const m of fighters(b, p).slice(0, 3)) {
+      let foe = '';
+      try { for (const y of [...(b.members || []), ...(b.friends || [])]) taken.add(String(y.n).toLowerCase().split(/\s+/)[0]); foe = mapNewPerson(mapMeta().theme, 'town', taken).n; taken.add(foe.toLowerCase()); } catch (e) { foe = 'a challenger'; }
+      const pow = fighterPower(b, m, p), foePow = 3 + Math.random() * 5;
+      const won = Math.random() < Math.max(0.1, Math.min(0.9, 0.5 + (pow - foePow) / 8));
+      res.push({ n: m.n, foe, won: won ? 1 : 0 });
+      moodSet(m, moodOf(m) + (won ? 8 : -4));
+    }
+    const wins = res.filter((r) => r.won).length;
+    s.res = res; s.done = 1; s.won = res.length && wins * 2 >= res.length ? 1 : 0;
+    bizLog(b, p.icon + ' The bouts: ' + res.map((r) => r.n + (r.won ? ' beat ' : ' lost to ') + r.foe).join(', ') + (s.won ? ' ✅' : ' ❌'));
+    p.at++;
+    return res;
+  }
   // the end: newcomers (walk-ins in 🤝 Recruit), mood, prize money
   function promoFinish(b, why) {
     const p = b.promo;
@@ -7992,7 +8020,7 @@
               ' · up to ' + Math.round(def.reward.base + def.reward.per * def.steps.length) + ' newcomers (' + BIZ_TIER[def.reward.tiers[1]].st + ' if all goes well)' + (def.reward.gold ? ', +' + def.reward.gold + ' 💰 from sponsors' : '') }));
           const sb = fightBtn(d, 'Hold it · ' + def.cost + ' 💰', '', () => {
             const nb = bizGet();
-            if (nb.promo) return;
+            if (nb.promo || (def.members && (nb.members || []).length < def.members)) return;
             const nv = rpgGet(); if (nv.money < def.cost) return;
             rpgSet({ ...nv, money: nv.money - def.cost });
             const name = promoName(nb, id);
@@ -8002,7 +8030,9 @@
             bizTell('You plan a ' + name.toLowerCase() + ' at ' + nb.name + '.', { event: 'plan a ' + name.toLowerCase() + ' at ' + nb.name + ' – ' + def.about, about: 'spending ' + def.cost + ' gold; what comes next: ' + def.steps.map((s) => s.n).join(', then ') }, host.say);
             view = 'main'; paint();
           });
-          sb.disabled = v.money < def.cost || !!b.promo;
+          const few = def.members && (b.members || []).length < def.members;
+          if (few) sb.title = 'You need at least ' + def.members + ' ' + bizKind(b).whos + ' to fight in it';
+          sb.disabled = v.money < def.cost || !!b.promo || few;
           if (!sb.disabled) sb.className = 'rps';
           r.append(a, sb);
           box.appendChild(r);
@@ -8178,6 +8208,52 @@
           });
           go.className = 'rps';
           r.appendChild(go);
+        } else if (s && s.kind === 'bouts') {
+          const fs = fighters(b, p).slice(0, 3);
+          const go = fightBtn(d, '⚔️ Watch the bouts: ' + (fs.map((m) => m.n).join(', ') || 'nobody') + ' fight', 'Your best students fight the challengers – how strong each is: level, status, mood, the training' + (p.steps.some((x) => x.train && x.won) ? ' (trained ✅)' : '') + ', the facilities. The story tells it', () => {
+            const nb = bizGet(); if (!nb || !nb.promo || nb.promo.at !== p.at) return;
+            const res = promoBouts(nb);
+            const msg = nb.promo.at >= nb.promo.steps.length ? promoFinish(nb) : '';
+            bizSet(nb);
+            bizTell('You watch the bouts.', { event: 'watch from the side as the students of ' + nb.name + ' fight the championship bouts', about: res.map((r) => r.n + (r.won ? ' beats ' : ' loses to ') + r.foe).join('; ') + ' – the protagonist only watches and cheers; the students fight' }, host.say);
+            host.say(p.icon + ' ' + res.map((r) => (r.won ? '✅ ' : '❌ ') + r.n + ' vs ' + r.foe).join(' · ') + (msg ? ' – ' + msg : ''));
+            paint();
+          });
+          go.className = 'rps';
+          go.disabled = !fs.length;
+          r.appendChild(go);
+        } else if (s && s.kind === 'final') {
+          const champ = fighters(b, p)[0];
+          if (champ) {
+            const pow = fighterPower(b, champ, p);
+            const extra = [['🥋 ' + champ.n + ' (Lv ' + lvlOf(b, champ) + ' ' + BIZ_TIER[tierOf(champ)].st + ')', Math.max(0, Math.min(6, Math.round(pow / 2)))]];
+            const si = STATS.findIndex((x) => x.k === s.stat);
+            const vv = rpgGet();
+            const ch = Math.round(diceChance(diceBonus(vv, s.stat, extra).total, RPG.dice.task(s.d)) * 100);
+            const go = fightBtn(d, '📣 Coach ' + champ.n + ' in the final from the corner  ·  ' + ch + '%', champ.n + ' fights; you coach – 🎲 your ' + STATS[si].n + ' + how strong ' + champ.n + ' is (+' + extra[0][1] + '), hard. The story tells it', () => {
+              close();
+              const th = host.tryHost(null);
+              const done0 = th.done, closed0 = th.closed;
+              let counted = false;
+              const result = (f) => {
+                if (counted || !f || !f.over) return; counted = true;
+                const nb = bizGet(); if (!nb || !nb.promo || nb.promo.at !== p.at) return;
+                const st2 = nb.promo.steps[nb.promo.at]; st2.done = 1; st2.won = f.won ? 1 : 0;
+                const cm = (nb.members || []).find((y) => y.n === champ.n);
+                if (cm) { moodSet(cm, moodOf(cm) + (f.won ? 20 : -5)); if (f.won) cm.champ = (cm.champ || 0) + 1; }
+                bizLog(nb, p.icon + ' The final: ' + champ.n + (f.won ? ' won – the champion of ' + nb.name + '! ✅' : ' lost ❌'));
+                nb.promo.at++;
+                const msg = nb.promo.at >= nb.promo.steps.length ? promoFinish(nb) : '';
+                bizSet(nb);
+                setTimeout(() => host.say((f.won ? '🏆 ' + champ.n + ' is the champion! ' : '🥈 ' + champ.n + ' lost the final. ') + msg), 400);
+              };
+              th.done = (f, msg) => { result(f); if (done0) done0(f, msg); };
+              th.closed = (f) => { result(f); if (closed0) closed0(f); };
+              startTry('coach ' + champ.n + ' from the corner as ' + champ.n + ' fights the championship final of ' + b.name + ' (' + champ.n + ' fights, not you)', si, th, null, host.people(), s.d, extra);
+            });
+            go.className = 'rps';
+            r.appendChild(go);
+          }
         } else if (s && s.kind === 'quest') {
           if (!s.q) r.appendChild(fightBtn(d, '⚔️ Start: ' + s.n, 'The ' + s.enemy + 's come to fight – a 📜 quest on the map', () => { const nb = bizGet(); const why = promoQuest(nb); bizSet(nb); host.say(why || '⚔️ The ' + s.enemy + 's are on the map – beat them all (📜 Quests).'); paint(); }));
           else r.appendChild(Object.assign(d.createElement('small'), { textContent: '⚔️ ' + s.n + ': beat them on the map – 📜 Quests shows how many are left.' }));
@@ -8270,7 +8346,7 @@
         r.className = 'gear' + (m.risk ? ' risk' : '');
         const a = d.createElement('div');
         const nm = d.createElement('strong');
-        nm.textContent = moodFace(md) + ' ' + m.n + '  ' + BIZ_TIER[tierOf(m)].st + ' · Lv ' + lvlOf(b, m);
+        nm.textContent = moodFace(md) + ' ' + m.n + '  ' + BIZ_TIER[tierOf(m)].st + ' · Lv ' + lvlOf(b, m) + (m.champ ? ' · 🏆' + (m.champ > 1 ? '×' + m.champ : '') : '');
         nm.title = BIZ_TIER[tierOf(m)].n + ' (pays ×' + BIZ_TIER[tierOf(m)].pay + ') · level ' + lvlOf(b, m) + ' after ' + Math.max(0, bizDay(b) - (m.since || 1)) + ' days: +' + Math.round(SENIOR.pay * 100 * (lvlOf(b, m) - 1)) + '% fee, and they expect more';
         const bar = d.createElement('span');
         bar.className = 'moodbar';
