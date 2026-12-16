@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.4.0
+// @version      5.5.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -7506,11 +7506,10 @@
     const p = b.promo;
     const s = p.steps[p.at];
     const res = [];
-    const taken = new Set();
-    try { for (const n of mapNamesTaken()) taken.add(n); } catch (e) { /* names */ }
+    const taken = bizTaken(b, p.foes || []);
     for (const m of fighters(b, p).slice(0, 3)) {
-      let foe = '';
-      try { for (const y of [...(b.members || []), ...(b.friends || [])]) taken.add(String(y.n).toLowerCase().split(/\s+/)[0]); foe = mapNewPerson(mapMeta().theme, 'town', taken).n; taken.add(foe.toLowerCase()); } catch (e) { foe = 'a challenger'; }
+      const foe = bizNewName(b, taken) || 'a challenger';
+      p.foes = [...(p.foes || []), foe];
       const pow = fighterPower(b, m, p), foePow = 3 + Math.random() * 5;
       const won = Math.random() < Math.max(0.1, Math.min(0.9, 0.5 + (pow - foePow) / 8));
       res.push({ n: m.n, foe, won: won ? 1 : 0 });
@@ -7533,8 +7532,7 @@
     const top = won === all ? rw.tiers[1] : rw.tiers[0];
     const names = [];
     for (let i = 0; i < n && (b.friends || []).length < 8; i++) {
-      let fn = '';
-      try { const taken = mapNamesTaken(); for (const y of [...(b.members || []), ...(b.friends || []), ...(b.staff || [])]) taken.add(String(y.n).toLowerCase().split(/\s+/)[0]); fn = mapNewPerson(mapMeta().theme, 'town', taken).n; } catch (e) { fn = ''; }
+      const fn = bizNewName(b);
       if (!fn) break;
       const tier = i === 0 ? top : Math.max(1, top - (i % 2));
       b.friends = (b.friends || []).concat({ n: fn, d: 'came after the ' + p.name.toLowerCase(), by: p.name, tier });
@@ -7613,9 +7611,48 @@
     return false;
   }
   function bizSay(msg) { tellViewer(msg); if (mapUi && mapUi.say) mapUi.say(msg); }
+  // 🪪 Everyone at the business has a name of their own: no two members, staff or newcomers share a first name, nor
+  // with the story's characters, the people on the maps, or anyone who was there before. When the first names run out,
+  // a family name makes the difference.
+  const BIZ_SURNAMES = {
+    fantasy: ['Ashdown', 'Brightwater', 'Calloway', 'Dunmore', 'Everhart', 'Fairweather', 'Greaves', 'Holloway', 'Ironwood', 'Kestrel', 'Larkin', 'Marsh', 'Northcott', 'Oakes', 'Pennick', 'Quill', 'Rook', 'Stroud', 'Thorne', 'Underhill', 'Vane', 'Wick', 'Yarrow'],
+    modern: ['Alvarez', 'Bennett', 'Carter', 'Dalton', 'Ellis', 'Foster', 'Grant', 'Hayes', 'Irving', 'Jensen', 'Keller', 'Lowe', 'Mercer', 'Novak', 'Ortiz', 'Price', 'Quinn', 'Reyes', 'Sutton', 'Tate', 'Vaughn', 'Wells'],
+    japan: ['Arai', 'Fujita', 'Hayashi', 'Ikeda', 'Kaneko', 'Kimura', 'Matsuda', 'Mori', 'Nakano', 'Ogawa', 'Sato', 'Takeda', 'Ueda', 'Watanabe', 'Yamada'],
+  };
+  const firstName = (n) => String(n || '').trim().toLowerCase().replace(/^(old|young|little|big|lady|lord|sir|dame|master|mistress|mother|father|brother|sister|granny|grandpa|grandma|uncle|aunt|mister|miss|mrs|mr|ms|dr|doctor|captain|elder)\s+/, '').split(/\s+/)[0]; // "Old Haru" is a Haru
+  const bizPeopleAll = (b) => [...(b.members || []), ...(b.friends || []), ...(b.staff || [])];
+  function bizTaken(b, extra) { // first names in use
+    let t;
+    try { t = mapNamesTaken(); } catch (e) { t = new Set(); }
+    for (const y of bizPeopleAll(b)) t.add(firstName(y.n));
+    for (const n of [...(b.past || []), ...(extra || [])]) t.add(firstName(n));
+    return t;
+  }
+  function bizNewName(b, taken) {
+    taken = taken || bizTaken(b);
+    const set = mapNameSet(mapMeta().theme);
+    { // a first name of the story's own kind (fantasy, modern, Japanese) nobody has yet
+      const pool = MAP_NAMES[set] || MAP_NAMES.fantasy;
+      const free = [...pool.f, ...pool.m].filter((n) => !taken.has(n.toLowerCase()));
+      if (free.length) { const n = free[Math.floor(Math.random() * free.length)]; taken.add(n.toLowerCase()); return n; }
+    }
+    const firsts = [...(MAP_NAMES[set] || MAP_NAMES.fantasy).f, ...(MAP_NAMES[set] || MAP_NAMES.fantasy).m];
+    const sur = BIZ_SURNAMES[set] || BIZ_SURNAMES.fantasy;
+    const full = new Set([...bizPeopleAll(b).map((y) => y.n), ...(b.past || [])].map((x) => String(x).toLowerCase()));
+    const here = new Set(bizPeopleAll(b).map((y) => firstName(y.n))); // a first name nobody at the business has right now
+    for (let i = 0; i < 300; i++) {
+      const f = firsts[Math.floor(Math.random() * firsts.length)];
+      if (i < 200 && here.has(f.toLowerCase())) continue;
+      const n = f + ' ' + sur[Math.floor(Math.random() * sur.length)];
+      if (!full.has(n.toLowerCase()) && !taken.has(n.toLowerCase())) { taken.add(n.toLowerCase()); here.add(f.toLowerCase()); return n; }
+    }
+    return '';
+  }
+  // is that first name someone at the business already (or a newcomer waiting)?
+  const bizHasName = (b, n) => bizPeopleAll(b).some((y) => firstName(y.n) === firstName(n));
   function bizJoin(b, n, about, how, tier) { // → the new member, or null (already in, or no room)
     const name = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 40);
-    if (!name || (b.members || []).some((m) => m.n.toLowerCase() === name.toLowerCase())) return null;
+    if (!name || [...(b.members || []), ...(b.staff || [])].some((m) => firstName(m.n) === firstName(name))) return null; // already there (same name, same person)
     if ((b.members || []).length >= bizCap(b)) { bizLog(b, '🚪 ' + name + ' wanted to join, but there is no room – 🔨 grow the place'); return null; }
     const k = bizKind(b);
     const m = { n: name, d: String(about || '').slice(0, 80), fee: Math.max(1, k.fee + Math.round(Math.random() * 2 - 1)), since: bizDay(b), risk: 0, mood: MOOD.start, bias: Math.round(Math.random() * 20 - 10), tier: Math.max(1, Math.min(3, tier || 2)), lvl: 1 };
@@ -7625,10 +7662,12 @@
     return m;
   }
   function bizLeave(b, n, why) {
-    const i = (b.members || []).findIndex((m) => m.n.toLowerCase() === String(n).toLowerCase() || m.n.toLowerCase().split(' ')[0] === String(n).toLowerCase().split(' ')[0]);
+    let i = (b.members || []).findIndex((m) => m.n.toLowerCase() === String(n).toLowerCase());
+    if (i < 0) { const same = (b.members || []).filter((m) => firstName(m.n) === firstName(n)); if (same.length === 1) i = b.members.indexOf(same[0]); }
     if (i < 0) return null;
     const m = b.members[i];
     b.members = b.members.filter((_, j) => j !== i);
+    b.past = [...(b.past || []), m.n].slice(-60); // their name stays theirs
     bizLog(b, '👋 ' + m.n + ' left' + (why ? ' – ' + why : ''));
     const qs = getQuests();
     if (qs.some((q) => q.biz && !q.done && q.who === m.n)) setQuests(qs.filter((q) => !(q.biz && !q.done && q.who === m.n)));
@@ -7687,6 +7726,7 @@
         st.mood = Math.max(0, Math.min(100, Math.round(md)));
         if (st.mood < STAFF.quit) {
           b.staff = b.staff.filter((x) => x !== st);
+          b.past = [...(b.past || []), st.n].slice(-60);
           b.asks = (b.asks || []).filter((a) => a.n !== st.n);
           bizLog(b, '👋 ' + st.n + ', the ' + staffName(b, st.role).toLowerCase() + ', quit'); parts.push('👋 ' + st.n + ' quit');
         } else if (st.mood < STAFF.low && !(b.asks || []).some((a) => a.n === st.n) && (b.asks || []).length < BIZ_ASK.max) {
@@ -7697,8 +7737,7 @@
       }
       { const cr = staffOf(b, 'crier');
         if (cr && (b.friends || []).length < 3 && Math.random() < 1 - Math.pow(1 - STAFF.crier * staffWork(cr), days)) {
-          let fn = '';
-          try { const taken = mapNamesTaken(); for (const y of [...(b.members || []), ...(b.friends || []), ...(b.staff || [])]) taken.add(String(y.n).toLowerCase().split(/\s+/)[0]); fn = mapNewPerson(mapMeta().theme, 'town', taken).n; } catch (e) { fn = ''; }
+          const fn = bizNewName(b);
           if (fn) { const tr = Math.random() < 0.6 ? 1 : 2; b.friends = (b.friends || []).concat({ n: fn, d: 'heard ' + cr.n + ' the crier', by: cr.n, tier: tr }); bizLog(b, '📣 ' + cr.n + '\'s calling brought ' + fn + ' – 🤝 Recruit'); parts.push('📣 ' + fn + ' came by'); }
         } }
       if (bizAway(b) && !b.awayTold) { b.awayTold = 1; bizLog(b, '⚠️ Nobody has run ' + b.name + ' for days – half the income; the ' + bizKind(b).whos + ' feel it. 🥋 A day at work, or hire ' + aAn(staffName(b, 'boss').toLowerCase())); parts.push('⚠️ nobody runs it'); }
@@ -7755,13 +7794,8 @@
           parts.push('😟 ' + m.n + ' is unhappy');
         }
         if (days > 0 && moodOf(m) >= MOOD.glad && (b.friends || []).length < 3 && Math.random() < 1 - Math.pow(1 - MOOD.friend, days)) {
-          let fn = '';
-          try {
-            const taken = mapNamesTaken();
-            for (const y of [...(b.members || []), ...(b.friends || [])]) taken.add(String(y.n).toLowerCase().split(/\s+/)[0]);
-            fn = mapNewPerson(mapMeta().theme, 'town', taken).n;
-          } catch (e) { fn = ''; }
-          if (fn && !(b.members || []).some((y) => y.n === fn) && !(b.friends || []).some((y) => y.n === fn) && !friended) {
+          const fn = friended ? '' : bizNewName(b);
+          if (fn && !friended) {
             friended = true;
             b.friends = (b.friends || []).concat({ n: fn, d: 'a friend of ' + m.n, by: m.n });
             bizLog(b, '👋 ' + m.n + ' told a friend about ' + b.name + ': ' + fn + ' wants to come by – 🤝 Recruit');
@@ -7980,7 +8014,7 @@
         }
         box.appendChild(line((b.members || []).length >= cap ? '🚪 ' + b.name + ' is full (' + cap + ') – 🔨 grow it first.' : 'Who could join? People on this map, or ✨ the AI finds some in the story.' + (asking ? '  ✨ Reading the story…' : err ? '  ⚠️ ' + err : '')));
         if ((b.members || []).length < cap) {
-          const mine = new Set((b.members || []).map((m) => m.n.toLowerCase()));
+          const mine = { has: (n) => [...(b.members || []), ...(b.staff || [])].some((m) => firstName(m.n) === firstName(n)) }; // already there
           const diffOf = (q) => { const base = q && q.foe ? 3 : 2; return Math.max(1, Math.min(3, base + feeLv.d)); };
           for (const p of host.people().filter((x) => x && x.n && !x.foe && !x.beast && !mine.has(x.n.toLowerCase())).slice(0, 6)) {
             const tp = p.foe ? 3 : 2;
@@ -7991,7 +8025,7 @@
             box.appendChild(fightBtn(d, '👋 ' + f.n + ' – ' + f.d + '  ·  ' + ['easy', 'medium', 'hard'][(f.tier || 1) - 1] + '  ·  ' + BIZ_TIER[f.tier || 1].st, (/crier/.test(f.d) ? f.by + ' the crier brought them' : f.by + ' is happy at ' + b.name + ' and told them about it') + ' · ' + BIZ_TIER[f.tier || 1].n + ': pays ×' + BIZ_TIER[f.tier || 1].pay, () => { who = { n: f.n, d: f.d, diff: f.tier || 1, stat: 'cha', tier: f.tier || 1 }; paint(); }));
           }
           for (const c of cands || []) {
-            if (mine.has(String(c.n).toLowerCase())) continue;
+            if (mine.has(String(c.n).toLowerCase()) || (b.friends || []).some((f) => firstName(f.n) === firstName(c.n))) continue;
             const s = STATS.find((x) => x.n.toLowerCase() === String(c.stat || '').toLowerCase());
             const tc = Math.max(1, Math.min(3, c.d | 0 || 2)); // ⭐ how hard they are to win over is their status
             const diff = Math.max(1, Math.min(3, tc + feeLv.d));
@@ -8000,7 +8034,7 @@
           if (scriptAtLeast(3, 51) && !asking) box.appendChild(row(fightBtn(d, cands ? '✨ Others from the story' : '✨ Find people in the story', 'The AI reads the story and the Lorebook for people who could become ' + k.whos + ' – and why (one short AI call)', () => {
             asking = 'find'; err = ''; paint();
             const id = 'bf' + Date.now().toString(36);
-            ask({ bizfind: { id, name: b.name, kind: k.n, who: k.who, members: (b.members || []).map((m) => m.n), skip: (cands || []).map((c) => c.n) } }, id, (a) => { cands = Array.isArray(a.c) ? a.c.slice(0, 3) : []; });
+            ask({ bizfind: { id, name: b.name, kind: k.n, who: k.who, members: bizPeopleAll(b).map((m) => m.n).concat(b.past || []).slice(-60), skip: (cands || []).map((c) => c.n) } }, id, (a) => { cands = Array.isArray(a.c) ? a.c.slice(0, 3) : []; });
           })));
         }
         box.appendChild(row(fightBtn(d, '← Back', '', () => { view = 'main'; paint(); }), fightBtn(d, 'Close', '', close)));
@@ -8062,7 +8096,7 @@
         }
         const role = hireRole, rn = staffName(b, role);
         box.appendChild(line('Who could be the ' + rn.toLowerCase() + '? People on this map, or ✨ the AI finds some in the story.'));
-        const busyNames = new Set([...(b.members || []), ...(b.staff || [])].map((x) => x.n.toLowerCase()));
+        const busyNames = { has: (n) => [...(b.members || []), ...(b.staff || [])].some((x) => firstName(x.n) === firstName(n)) };
         const hire = (c) => {
           const nb = bizGet();
           if (staffOf(nb, role)) return;
@@ -8087,7 +8121,7 @@
         if (scriptAtLeast(3, 55) && !asking) box.appendChild(row(fightBtn(d, hireCands ? '✨ Others from the story' : '✨ Find people in the story', 'The AI reads the story for people who could take the job (one short AI call)', () => {
           asking = 'hire'; err = ''; paint();
           const id = 'bh' + Date.now().toString(36);
-          ask({ bizhire: { id, name: b.name, kind: k.n, role: rn, does: BIZ_STAFF[role].does, staff: (b.staff || []).map((x) => x.n), members: (b.members || []).map((x) => x.n), skip: (hireCands || []).map((x) => x.n) } }, id, (a2) => { hireCands = Array.isArray(a2.c) ? a2.c.slice(0, 3) : []; });
+          ask({ bizhire: { id, name: b.name, kind: k.n, role: rn, does: BIZ_STAFF[role].does, staff: (b.staff || []).map((x) => x.n), members: bizPeopleAll(b).map((x) => x.n).concat(b.past || []).slice(-60), skip: (hireCands || []).map((x) => x.n) } }, id, (a2) => { hireCands = Array.isArray(a2.c) ? a2.c.slice(0, 3) : []; });
         })));
         box.appendChild(row(fightBtn(d, '← Back', '', () => { hireRole = ''; paint(); }), fightBtn(d, 'Close', '', close)));
         return;
@@ -8384,7 +8418,7 @@
           a.append(Object.assign(d.createElement('strong'), { textContent: moodFace(md) + ' ' + BIZ_STAFF[st.role].icon + ' ' + st.n + ' – ' + staffName(b, st.role) + '  ' + '★'.repeat(st.skill) }),
             Object.assign(d.createElement('small'), { textContent: moodWord(md) + ' · ' + STAFF_TRAIT[st.trait || 'steady'] + ' · wage ' + st.wage + ' 💰/day · ' + BIZ_STAFF[st.role].does }));
           const up = fightBtn(d, '💰 +1', 'Raise ' + st.n + '\'s wage to ' + (st.wage + 1) + ' a day – happier (+20)', () => { const nb = bizGet(); const s2 = (nb.staff || []).find((x) => x.n === st.n); if (!s2) return; s2.wage += 1; s2.raised = bizDay(nb); s2.mood = Math.min(100, (s2.mood || 70) + 20); bizLog(nb, '💰 ' + s2.n + '\'s wage is now ' + s2.wage + ' a day'); nb.asks = (nb.asks || []).filter((x) => !(x.n === s2.n && /raise/.test(x.topic))); bizSet(nb); paint(); });
-          r.append(a, up, fightBtn(d, '✖', 'Let ' + st.n + ' go', () => { const nb = bizGet(); nb.staff = (nb.staff || []).filter((x) => x.n !== st.n); bizLog(nb, '👋 You let ' + st.n + ' go'); bizSet(nb); paint(); }));
+          r.append(a, up, fightBtn(d, '✖', 'Let ' + st.n + ' go', () => { const nb = bizGet(); nb.staff = (nb.staff || []).filter((x) => x.n !== st.n); nb.past = [...(nb.past || []), st.n].slice(-60); bizLog(nb, '👋 You let ' + st.n + ' go'); bizSet(nb); paint(); }));
           sl.appendChild(r);
         }
         box.appendChild(sl);

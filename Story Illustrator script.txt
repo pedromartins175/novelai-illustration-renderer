@@ -2297,7 +2297,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.55.0';
+const SCRIPT_VERSION = '3.56.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -5528,6 +5528,17 @@ async function bizFac(raw: any) {
 }
 
 
+// 🪪 A name the AI offers for someone new must be their own: the same name as a story character means that character;
+// a different person who shares a first name with someone already there is left out.
+const NAME_TITLE = /^(old|young|little|big|lady|lord|sir|dame|master|mistress|mother|father|brother|sister|granny|grandpa|grandma|uncle|aunt|mister|miss|mrs|mr|ms|dr|doctor|captain|elder)\s+/i;
+const nameFirst = (n: string) => String(n || '').toLowerCase().replace(NAME_TITLE, '').trim().split(/\s+/)[0];
+function nameClash(n: string, taken: Set<string>, story: string[]): boolean {
+  const low = n.toLowerCase(), first = nameFirst(n);
+  if (taken.has(low) || [...taken].some((t) => nameFirst(t) === first)) return true;
+  const same = story.find((x) => nameFirst(x) === first);
+  return !!same && same.toLowerCase() !== low;
+}
+
 // 👔 Someone to hire for the business. raw = { id, name, kind, role, does, staff: [names], members: [names], skip } → { ok, c: [{ n, about, skill, trait, why }] }
 async function bizHire(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
@@ -5559,12 +5570,14 @@ async function bizHire(raw: any) {
     );
     const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     const out: any[] = [];
-    const taken = new Set([...known, hero].map((x) => String(x || '').toLowerCase()));
+    const taken = new Set([...known, hero].map((x) => String(x || '').toLowerCase()).filter(Boolean));
+    let storyNames: string[] = [];
+    try { storyNames = (await listLoreCharacters()).map((e) => e.name).filter(Boolean); } catch (_) { /* no lorebook */ }
     for (const l of raw0.split('\n')) {
       const p = l.replace(/^[\s*•\d.)-]+/, '').split('|').map((x) => x.trim());
       if (p.length < 3) continue;
       const n = bizClean(p[0], 40);
-      if (!n || taken.has(n.toLowerCase()) || /^(name|the )/i.test(n)) continue;
+      if (!n || /^(name|the )/i.test(n) || nameClash(n, taken, storyNames)) continue;
       taken.add(n.toLowerCase());
       const trait = (/(steady|loyal|lazy|ambitious)/i.exec(p[3] || '') || [])[1] || 'steady';
       out.push({ n, about: bizClean(p[1], 60), skill: Math.max(1, Math.min(3, parseInt(p[2], 10) || 2)), trait: trait.toLowerCase(), why: bizClean(p[4], 80) });
@@ -5734,12 +5747,14 @@ async function bizFind(raw: any) {
     );
     const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     const out: any[] = [];
-    const taken = new Set([...members, ...skip, hero].map((x) => String(x || '').toLowerCase()));
+    const taken = new Set([...members, ...skip, hero].map((x) => String(x || '').toLowerCase()).filter(Boolean));
+    let storyNames: string[] = [];
+    try { storyNames = (await listLoreCharacters()).map((e) => e.name).filter(Boolean); } catch (_) { /* no lorebook */ }
     for (const l of raw0.split('\n')) {
       const p = l.replace(/^[\s*•\d.)-]+/, '').split('|').map((x) => x.trim());
       if (p.length < 3) continue;
       const n = bizClean(p[0], 40);
-      if (!n || taken.has(n.toLowerCase()) || /^(name|the )/i.test(n)) continue;
+      if (!n || /^(name|the )/i.test(n) || nameClash(n, taken, storyNames)) continue;
       taken.add(n.toLowerCase());
       const stat = (/(strength|intelligence|charisma|dexterity)/i.exec(p[3] || '') || [])[1] || 'Charisma';
       out.push({ n, about: bizClean(p[1], 60), d: Math.max(1, Math.min(3, parseInt(p[2], 10) || 2)), stat: stat.charAt(0).toUpperCase() + stat.slice(1).toLowerCase(), why: bizClean(p[4], 80) });
