@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      4.97.0
+// @version      4.98.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -831,6 +831,7 @@
     .nai-il-biz{max-height:88%;overflow:auto}
     .nai-il-biz .members{display:flex;flex-direction:column;gap:4px;margin:6px 0;text-align:left}
     .nai-il-biz .gear.risk{outline:1px solid #ffa94d}
+    .nai-il-biz .moodbar{display:block;height:5px;border-radius:3px;margin:2px 0;background:linear-gradient(90deg,var(--c) var(--m),rgba(255,255,255,.15) var(--m))}
     .nai-il-biz .bizlog{white-space:pre-line;text-align:left;font-size:12px;opacity:.85;margin-top:6px}
     .nai-il-biz>button{display:block;width:100%;margin:3px 0;text-align:left}
     .nai-il-map-player,.nai-il-map-npc{position:absolute;width:4.4%;aspect-ratio:16/20;transform:translate(-50%,-90%);box-sizing:border-box}
@@ -7317,11 +7318,35 @@
   const bizDaily = (b) => {
     const fee = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
     const fx = bizFx(b);
-    const gross = Math.round((b.members || []).reduce((a, m) => a + (m.fee || 0), 0) * fee.x * (1 + fx.fee / 100) * 10) / 10;
+    const gross = Math.round((b.members || []).reduce((a, m) => a + (m.fee || 0) * moodPay(moodOf(m)), 0) * fee.x * (1 + fx.fee / 100) * 10) / 10; // 😊 happy ones pay more
     const upkeep = bizKind(b).upkeep * (b.size || 1) + fx.upkeep;
     return { gross, upkeep, net: Math.round((gross - upkeep) * 10) / 10 };
   };
   const bizDay = (b) => Math.floor(b.day || 0) + 1;
+  // 😊 Mood: every member has one, 0–100. Each day it moves toward what the place gives them: the fee, the facilities that
+  // make them happier, a till that cannot pay the upkeep, a crowded place – and a temper of their own. Bad days come now
+  // and then; the story itself can lift or sink someone; 💬 talking to them and 🥋 a day of work with them lift it.
+  // Happy members pay a little more (tips, extra lessons) and now and then bring a friend; unhappy ones pay less, and
+  // below 35 they want a talk (a 💬 quest) – missed, they leave.
+  const MOOD = { start: 70, base: 60, fee: [12, 0, -18], calm: 40, unpaid: -25, crowd: -8, pace: 0.2, dip: 0.04, dipBy: 15, story: 15,
+    talk: 20, quest: 25, work: 6, unhappy: 35, happy: 75, glad: 85, friend: 0.06 };
+  const MOOD_DIPS = ['something at home weighs on them', 'they feel overlooked', 'a rival place tempts them', 'they had a quarrel with another member', 'they feel they are not getting better'];
+  const moodOf = (m) => (typeof m.mood === 'number' ? m.mood : m.risk ? 30 : MOOD.start);
+  const moodFace = (v) => (v >= MOOD.glad ? '😄' : v >= MOOD.happy ? '🙂' : v >= 50 ? '😐' : v >= MOOD.unhappy ? '😕' : v >= 20 ? '😟' : '😠');
+  const moodWord = (v) => (v >= MOOD.glad ? 'delighted' : v >= MOOD.happy ? 'happy' : v >= 50 ? 'content' : v >= MOOD.unhappy ? 'unsure' : v >= 20 ? 'unhappy' : 'angry');
+  const moodPay = (v) => (v >= MOOD.happy ? 1.2 : v < MOOD.unhappy ? 0.7 : 1);
+  function moodTarget(b, m) { // where their mood is heading, and the biggest reason against it
+    const fx = bizFx(b);
+    const lv = b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1;
+    const parts = [[MOOD.fee[lv], lv === 2 ? 'the fee feels too high' : lv === 0 ? 'the fee is cheap' : ''], [(1 - fx.calm) * MOOD.calm, 'the facilities'],
+      [b.unpaid ? MOOD.unpaid : 0, 'the place looks short of money'], [(b.members || []).length > bizCap(b) * 0.85 ? MOOD.crowd : 0, 'it is crowded'], [m.bias || 0, m.bias < 0 ? 'it is their nature to grumble' : '']];
+    const t = Math.max(5, Math.min(95, MOOD.base + parts.reduce((a, p) => a + p[0], 0)));
+    const worst = parts.filter((p) => p[0] < 0 && p[1]).sort((a, c) => a[0] - c[0])[0];
+    return { t: Math.round(t), why: worst ? worst[1] : '' };
+  }
+  const moodAvg = (b) => ((b.members || []).length ? Math.round(b.members.reduce((a, m) => a + moodOf(m), 0) / b.members.length) : 0);
+  const moodRec = (b) => { const a = moodAvg(b); return !(b.members || []).length ? 0 : a >= MOOD.happy ? 1 : a < 40 ? -1 : 0; }; // word of mouth
+  function moodSet(m, v, why) { m.mood = Math.max(0, Math.min(100, Math.round(v))); if (why) m.why = String(why).slice(0, 60); }
   function bizLog(b, t) { b.log = (b.log || []).concat({ day: bizDay(b), t: String(t).slice(0, 140) }).slice(-30); }
   let bizSyncT = 0;
   function bizSync(b) { // the script needs the name, the kind and who the members are, to read the story for them
@@ -7349,7 +7374,8 @@
     if (!name || (b.members || []).some((m) => m.n.toLowerCase() === name.toLowerCase())) return null;
     if ((b.members || []).length >= bizCap(b)) { bizLog(b, '🚪 ' + name + ' wanted to join, but there is no room – 🔨 grow the place'); return null; }
     const k = bizKind(b);
-    const m = { n: name, d: String(about || '').slice(0, 80), fee: Math.max(1, k.fee + Math.round(Math.random() * 2 - 1)), since: bizDay(b), risk: 0 };
+    const m = { n: name, d: String(about || '').slice(0, 80), fee: Math.max(1, k.fee + Math.round(Math.random() * 2 - 1)), since: bizDay(b), risk: 0, mood: MOOD.start, bias: Math.round(Math.random() * 20 - 10) };
+    b.friends = (b.friends || []).filter((f) => f.n.toLowerCase() !== name.toLowerCase());
     b.members = (b.members || []).concat(m);
     bizLog(b, '🤝 ' + name + ' joined as a ' + k.who + (how ? ' (' + how + ')' : '') + ': +' + m.fee + ' 💰 a day');
     return m;
@@ -7375,7 +7401,8 @@
     for (const m of [...(b.members || [])]) {
       if (!m.risk) continue;
       const q = qs.find((x) => x.biz && x.who === m.n && x.at >= (m.riskAt || 0));
-      if (q && q.done) { m.risk = 0; m.calm = bizDay(b) + 7; bizLog(b, '💬 You talked with ' + m.n + ' – they stay'); continue; }
+      if (q && q.done) { m.risk = 0; moodSet(m, moodOf(m) + MOOD.quest); bizLog(b, '💬 You talked with ' + m.n + ' – ' + moodFace(m.mood) + ' they stay'); continue; }
+      if (moodOf(m) >= MOOD.unhappy) { m.risk = 0; continue; } // they got over it
       if (bizDay(b) + days > m.risk) { bizLeave(b, m.n, 'nobody talked with them in time'); parts.push('👋 ' + m.n + ' left'); }
     }
     if (days > 0) {
@@ -7396,21 +7423,53 @@
       const span = days >= 1 ? (Math.round(days * 10) / 10) + ' day' + (days >= 2 ? 's' : '') : Math.round(days * 24) + ' hour' + (Math.round(days * 24) === 1 ? '' : 's');
       bizLog(b, '⏳ ' + span + (from ? ' (' + from + ')' : '') + ': ' + (pay >= 0 ? '+' : '−') + Math.abs(pay) + ' 💰');
       parts.push('⏳ ' + span + ' passed: ' + (pay >= 0 ? '+' : '−') + Math.abs(pay) + ' 💰');
-      // 😟 someone may grow unhappy: the higher the fee (and an unpaid upkeep), the likelier
-      const fee = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
-      const risk = Math.min(0.5, (fee.risk + (b.unpaid ? 0.1 : 0)) * bizFx(b).calm);
-      const calm = (b.members || []).filter((m) => !m.risk && (m.calm || 0) <= bizDay(b)); // just talked to: content for a week
-      if (calm.length && Math.random() < 1 - Math.pow(1 - risk * calm.length / 3, days)) {
-        const m = calm[Math.floor(Math.random() * calm.length)];
-        m.risk = bizDay(b) + BIZ.talkDays; m.riskAt = Date.now();
-        const why = b.unpaid ? 'the place looks short of money' : fee.n === 'Pricey' ? 'the fee feels too high' : ['they feel overlooked', 'something at home weighs on them', 'a rival place tempts them'][Math.floor(Math.random() * 3)];
-        bizLog(b, '😟 ' + m.n + ' is unhappy – ' + why + '. Talk to them within ' + BIZ.talkDays + ' days');
-        const q = questAdd({ kind: 'talk', who: m.n, title: 'Talk to ' + m.n + ' (' + why + ')', giver: b.name });
-        if (q) { const all = getQuests(); const mine = all.find((x) => x.id === q.id); if (mine) { mine.biz = 1; setQuests(all); } }
-        parts.push('😟 ' + m.n + ' is unhappy');
+      // 😊 every mood moves toward what the place gives them; now and then a bad day
+      for (const m of b.members || []) {
+        const tg = moodTarget(b, m);
+        const was = moodOf(m);
+        let mood = was + (tg.t - was) * (1 - Math.pow(1 - MOOD.pace, days));
+        let why = tg.t < was ? tg.why : '';
+        if (Math.random() < 1 - Math.pow(1 - MOOD.dip, days)) { mood -= MOOD.dipBy; why = MOOD_DIPS[Math.floor(Math.random() * MOOD_DIPS.length)]; }
+        moodSet(m, mood, why || m.why);
+        if (m.mood >= MOOD.happy) m.why = '';
       }
     }
     // 📖 what the story itself told
+    if (ev) for (const x of ev.mood || []) {
+      const m = (b.members || []).find((y) => y.n.toLowerCase() === String(x.n).toLowerCase() || y.n.toLowerCase().split(' ')[0] === String(x.n).toLowerCase().split(' ')[0]);
+      if (!m) continue;
+      moodSet(m, moodOf(m) + (x.v > 0 ? 1 : -1) * MOOD.story, x.v < 0 ? x.why : '');
+      bizLog(b, (x.v > 0 ? '😊 ' : '😞 ') + m.n + (x.v > 0 ? ' is pleased' : ' is upset') + (x.why ? ' – ' + x.why : '') + ' (in the story)');
+      parts.push(moodFace(m.mood) + ' ' + m.n + (x.v > 0 ? ' pleased' : ' upset'));
+    }
+    if (days > 0 || (ev && (ev.mood || []).length)) {
+      // 😟 unhappy: they want a talk – a 💬 quest; 😄 delighted: now and then they bring a friend (one at a time)
+      let friended = false;
+      for (const m of b.members || []) {
+        if (moodOf(m) < MOOD.unhappy && !m.risk) {
+          m.risk = bizDay(b) + BIZ.talkDays; m.riskAt = Date.now();
+          const why = m.why || moodTarget(b, m).why || 'they feel overlooked';
+          bizLog(b, '😟 ' + m.n + ' is unhappy – ' + why + '. Talk to them within ' + BIZ.talkDays + ' days');
+          const q = questAdd({ kind: 'talk', who: m.n, title: 'Talk to ' + m.n + ' (' + why + ')', giver: b.name });
+          if (q) { const all = getQuests(); const mine = all.find((x) => x.id === q.id); if (mine) { mine.biz = 1; setQuests(all); } }
+          parts.push('😟 ' + m.n + ' is unhappy');
+        }
+        if (days > 0 && moodOf(m) >= MOOD.glad && (b.friends || []).length < 3 && Math.random() < 1 - Math.pow(1 - MOOD.friend, days)) {
+          let fn = '';
+          try {
+            const taken = mapNamesTaken();
+            for (const y of [...(b.members || []), ...(b.friends || [])]) taken.add(String(y.n).toLowerCase().split(/\s+/)[0]);
+            fn = mapNewPerson(mapMeta().theme, 'town', taken).n;
+          } catch (e) { fn = ''; }
+          if (fn && !(b.members || []).some((y) => y.n === fn) && !(b.friends || []).some((y) => y.n === fn) && !friended) {
+            friended = true;
+            b.friends = (b.friends || []).concat({ n: fn, d: 'a friend of ' + m.n, by: m.n });
+            bizLog(b, '👋 ' + m.n + ' told a friend about ' + b.name + ': ' + fn + ' wants to come by – 🤝 Recruit');
+            parts.push('👋 ' + m.n + ' brought a friend');
+          }
+        }
+      }
+    }
     if (ev) {
       for (const j of ev.join || []) { const m = bizJoin(b, j.n, j.d, 'in the story'); if (m) parts.push('🤝 ' + m.n + ' joined'); }
       for (const n of ev.leave || []) { const m = bizLeave(b, n, 'in the story'); if (m) parts.push('👋 ' + m.n + ' left'); }
@@ -7536,6 +7595,7 @@
         if (who) {
           box.appendChild(line('Win over ' + who.n + (who.d ? ' (' + who.d + ')' : '') + '. Pick how – 🎲 d20 + that stat against ' + ['an easy', 'a medium', 'a hard'][who.diff - 1] + ' ' + RPG.dice.task(who.diff) + (feeLv.d ? ' (' + feeLv.n.toLowerCase() + ' fees: ' + (feeLv.d > 0 ? 'harder' : 'easier') + ')' : '') + '. Win or lose, the story tells it.'));
           const extra = fx.rec ? [['🏗 ' + (b.fac || []).filter((f) => f.fx && f.fx.rec).map((f) => f.n).join(', '), fx.rec]] : [];
+          if (moodRec(b)) extra.push([moodFace(moodAvg(b)) + ' word of mouth', moodRec(b)]);
           for (const s of STATS) {
             const bonus = diceBonus(v, s.k, extra).total;
             const ch = Math.round(diceChance(bonus, RPG.dice.task(who.diff)) * 100);
@@ -7570,6 +7630,10 @@
           const diffOf = (q) => { const base = q && q.foe ? 3 : 2; return Math.max(1, Math.min(3, base + feeLv.d)); };
           for (const p of host.people().filter((x) => x && x.n && !x.foe && !x.beast && !mine.has(x.n.toLowerCase())).slice(0, 6)) {
             box.appendChild(fightBtn(d, '👤 ' + p.n + (p.job ? ' – ' + String(p.job).slice(0, 50) : ''), 'Someone on this map', () => { who = { n: p.n, d: p.job || '', diff: diffOf(p), stat: k.stat, q: p }; paint(); }));
+          }
+          for (const f of b.friends || []) { // 👋 brought by a happy member: easy to win over
+            if (mine.has(f.n.toLowerCase())) continue;
+            box.appendChild(fightBtn(d, '👋 ' + f.n + ' – ' + f.d + '  ·  easy', f.by + ' is happy at ' + b.name + ' and told them about it', () => { who = { n: f.n, d: f.d, diff: 1, stat: 'cha' }; paint(); }));
           }
           for (const c of cands || []) {
             if (mine.has(String(c.n).toLowerCase())) continue;
@@ -7658,6 +7722,7 @@
       h.textContent = k.icon + ' ' + b.name;
       const pl = placeName(b);
       box.append(h, line(k.n + (pl ? ' at ' + pl : ' (not on the map)') + ' · day ' + bizDay(b) + ' · ' + (b.members || []).length + '/' + cap + ' ' + k.whos +
+        ((b.members || []).length ? ' ' + moodFace(moodAvg(b)) + ' ' + moodWord(moodAvg(b)) + (moodRec(b) ? ' (word of mouth ' + (moodRec(b) > 0 ? '+1' : '−1') + ' on recruiting)' : '') : '') +
         ' · a day: +' + dl.gross + ' − ' + dl.upkeep + ' upkeep = ' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰 · earned so far ' + (b.earned || 0) + ' 💰' +
         (scriptAtLeast(3, 51) ? '' : '  ⚠️ Import Story Illustrator 3.51+ so time is read from the story.')));
       const list = d.createElement('div');
@@ -7665,14 +7730,33 @@
       if (!(b.members || []).length) list.appendChild(line('No ' + k.whos + ' yet – 🤝 recruit some.', 'empty'));
       for (const m of b.members || []) {
         const r = d.createElement('div');
+        const md = moodOf(m);
         r.className = 'gear' + (m.risk ? ' risk' : '');
         const a = d.createElement('div');
         const nm = d.createElement('strong');
-        nm.textContent = (m.risk ? '😟 ' : '') + m.n;
+        nm.textContent = moodFace(md) + ' ' + m.n;
+        const bar = d.createElement('span');
+        bar.className = 'moodbar';
+        bar.title = moodWord(md) + ' (' + md + '/100)';
+        bar.style.setProperty('--m', md + '%');
+        bar.style.setProperty('--c', md >= MOOD.happy ? '#69db7c' : md >= 50 ? '#ffd43b' : md >= MOOD.unhappy ? '#ffa94d' : '#ff6b6b');
         const fx = d.createElement('small');
-        fx.textContent = '+' + m.fee + ' 💰/day · since day ' + m.since + (m.d ? ' · ' + m.d : '') + (m.risk ? ' · talk to them by day ' + m.risk : '');
-        a.append(nm, fx);
-        r.append(a, fightBtn(d, '✖', 'Let ' + m.n + ' go', () => { const nb = bizGet(); bizLeave(nb, m.n, 'you let them go'); bizSet(nb); paint(); }));
+        fx.textContent = moodWord(md) + (md < 50 && m.why ? ' – ' + m.why : '') + ' · +' + Math.round(m.fee * moodPay(md) * 10) / 10 + ' 💰/day' + (moodPay(md) > 1 ? ' (tips)' : moodPay(md) < 1 ? ' (pays less)' : '') +
+          ' · since day ' + m.since + (m.d ? ' · ' + m.d : '') + (m.risk ? ' · talk to them by day ' + m.risk : '');
+        a.append(nm, bar, fx);
+        const talked = m.talked === bizDay(b);
+        const tb = fightBtn(d, '💬', talked ? 'You already talked with ' + m.n + ' today (in the story\'s time)' : 'Talk with ' + m.n + ' – the story tells it; their mood goes up (+' + MOOD.talk + ')', () => {
+          const nb = bizGet(); const mm = (nb.members || []).find((y) => y.n === m.n); if (!mm) return;
+          const how = moodWord(moodOf(mm)) + (mm.why ? ', because ' + mm.why : '');
+          moodSet(mm, moodOf(mm) + MOOD.talk); mm.talked = bizDay(nb);
+          if (mm.risk) { mm.risk = 0; const qs = getQuests(); for (const q of qs) if (q.biz && !q.done && q.who === mm.n) { q.done = Date.now(); q.left = 0; } setQuests(qs); }
+          bizLog(nb, '💬 You talked with ' + mm.n + ' – ' + moodFace(mm.mood) + ' ' + moodWord(mm.mood));
+          bizSet(nb);
+          bizTell('You talk with ' + mm.n + '.', { event: 'take ' + mm.n + ' aside at ' + nb.name + ' and talk with them about how they are doing', about: mm.n + ' is ' + how + (mm.d ? '; ' + mm.d : '') }, host.say);
+          paint();
+        });
+        tb.disabled = talked;
+        r.append(a, tb, fightBtn(d, '✖', 'Let ' + m.n + ' go', () => { const nb = bizGet(); bizLeave(nb, m.n, 'you let them go'); bizSet(nb); paint(); }));
         list.appendChild(r);
       }
       box.appendChild(list);
@@ -7695,6 +7779,7 @@
           const names = (b.members || []).map((m) => m.n);
           const happen = ['an ordinary busy day', 'a visitor asks questions about the place', 'one of the ' + k.whos + ' shows real promise', 'something breaks and has to be mended', 'a rival comes by to look', 'more people than usual show up'][Math.floor(Math.random() * 6)];
           if (!scriptAtLeast(3, 51)) { const msg = bizTime(1, 'a day at work'); if (msg) host.say(msg); }
+          { const nb = bizGet(); if (nb.workDay !== bizDay(nb)) { nb.workDay = bizDay(nb); for (const m of nb.members || []) moodSet(m, moodOf(m) + MOOD.work); bizSet(nb); } } // 😊 a day with you lifts them – once a day
           const toldDay = bizTell('You spend the day running ' + b.name + '.', { event: 'spend a whole day, from morning to evening, running ' + b.name + ' (a ' + k.n.toLowerCase() + ')', about: (names.length ? 'with ' + names.slice(0, 6).join(', ') : 'no ' + k.whos + ' yet') + '; ' + happen }, host.say);
           { const nv = rpgGet(); rpgSet(statAdd(nv, k.stat, 3 + bizFx(b).train).v); }
           if (toldDay) host.say(k.icon + ' A day at ' + b.name + ' – the story tells it; the money comes in when the day has passed in the story.');

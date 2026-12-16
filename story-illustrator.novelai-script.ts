@@ -2295,7 +2295,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.52.0';
+const SCRIPT_VERSION = '3.53.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -5431,6 +5431,7 @@ async function bizClock(force = false) {
           'Join: <name> | <who they are, a few words>   (someone becomes one of the ' + bizClean(b.whos || 'members', 30) + ' of ' + bizClean(b.name, 40) + ')\n' +
           'Leave: <name>   (one of the ' + bizClean(b.whos || 'members', 30) + ' quits or is sent away)\n' +
           'Money: <+ or - amount in gold> | <why, a few words>   (the business earns or loses money beyond its everyday income: a big order, a prize, a broken wall, a theft)\n' +
+          'Mood: <name> | better or worse | <why, a few words>   (one of the ' + bizClean(b.whos || 'members', 30) + ' is clearly pleased or upset by something in the text)\n' +
           'No other lines.' },
       ] as any,
       { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 120 } as any,
@@ -5439,7 +5440,7 @@ async function bizClock(force = false) {
     );
     const raw = String((response && response.choices && response.choices[0] && response.choices[0].text) || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
     let days = 0;
-    const join: any[] = [], leave: string[] = [], money: any[] = [];
+    const join: any[] = [], leave: string[] = [], money: any[] = [], mood: any[] = [];
     for (const l of raw.split('\n').map((x) => x.replace(/^[\s*•-]+/, '').trim())) {
       let m: RegExpExecArray | null;
       if ((m = /^time\s*:\s*(?:about\s+)?(\d+(?:[.,]\d+)?|an?|one|half(?:\s+an?)?)\s*(minute|hour|day|night|week|month)/i.exec(l))) {
@@ -5453,6 +5454,9 @@ async function bizClock(force = false) {
       } else if ((m = /^leave\s*:\s*(.+)$/i.exec(l))) {
         const n = bizClean(m[1].split('|')[0], 40);
         if (n && !/^(none|no one|nobody|-)$/i.test(n)) leave.push(n);
+      } else if ((m = /^mood\s*:\s*([^|]+?)\s*\|\s*(better|worse|up|down|happier|unhappier|pleased|upset)[^|]*(?:\|\s*(.+))?$/i.exec(l))) {
+        const n = bizClean(m[1], 40);
+        if (n && members.some((x) => x.toLowerCase().split(' ')[0] === n.toLowerCase().split(' ')[0])) mood.push({ n, v: /better|up|happier|pleased/i.test(m[2]) ? 1 : -1, why: bizClean(m[3], 60) });
       } else if ((m = /^money\s*:\s*([+-−]?)\s*(\d+)[^|]*(?:\|\s*(.+))?$/i.exec(l))) {
         const v = (m[1] === '-' || m[1] === '−' ? -1 : 1) * Math.min(200, parseInt(m[2], 10) || 0);
         if (v) money.push({ v, why: bizClean(m[3], 60) });
@@ -5461,9 +5465,9 @@ async function bizClock(force = false) {
     days = Math.max(0, Math.min(60, Math.round(days * 1000) / 1000));
     if (days < 1 / 48) days = 0; // under half an hour: nothing to pay
     await markEnd();
-    if (!days && !join.length && !leave.length && !money.length) return;
+    if (!days && !join.length && !leave.length && !money.length && !mood.length) return;
     const qu: any[] = (await api.v1.storyStorage.get('il-bizQ')) || [];
-    qu.push({ id: 'k' + Date.now().toString(36), days, join: join.slice(0, 3), leave: leave.slice(0, 3), money: money.slice(0, 2) });
+    qu.push({ id: 'k' + Date.now().toString(36), days, join: join.slice(0, 3), leave: leave.slice(0, 3), money: money.slice(0, 2), mood: mood.slice(0, 3) });
     await api.v1.storyStorage.set('il-bizQ', qu.slice(-12));
     await pushCastData();
   } catch (e) {
