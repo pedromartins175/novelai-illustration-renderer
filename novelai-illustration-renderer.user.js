@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.2.0
+// @version      5.3.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -836,6 +836,7 @@
     .nai-il-biz .gear.ask{outline:1px solid #74c0fc;text-align:left}
     .nai-il-biz .gear.event{outline:2px solid #ffd43b;flex-wrap:wrap;text-align:left}
     .nai-il-biz .gear.event>button{flex:1 1 100%;text-align:left;margin-top:3px}
+    .nai-il-biz .gear.promo{outline-color:#b197fc}
     .nai-il-biz .gear.staff{outline:1px dashed rgba(255,255,255,.35)}
     .nai-il-bizlore{z-index:11}
     .nai-il-biz .moodbar{display:block;height:5px;border-radius:3px;margin:2px 0;background:linear-gradient(90deg,var(--c) var(--m),rgba(255,255,255,.15) var(--m))}
@@ -7470,6 +7471,80 @@
     bizLog(b, '⚡ ' + title + ': ' + label + (t ? ' → ' + t : ''));
     return t;
   }
+  // 🎉 Promotions: events you hold to bring new people in – played like a quest in steps (attempts with your stats,
+  // a real fight quest on the map), told in the story. Each step won makes the result better: more newcomers, of a
+  // higher status, and a happier place. Unfinished within its days, it fizzles.
+  const BIZ_PROMO = {
+    publicity: { n: 'Publicity day', icon: '📣', cost: 30, days: 5, about: 'flyers around town and an open day', steps: [
+      { n: 'hand out flyers all over town', kind: 'try', stat: 'cha', d: 1 },
+      { n: 'show what the place can do to the crowd on the open day', kind: 'try', stat: 'own', d: 2 }],
+      reward: { base: 1, per: 1, tiers: [1, 2], mood: 6 } },
+    championship: { n: 'Championship', icon: '🏆', cost: 80, days: 7, for: ['dojo', 'guild'], about: 'a tournament at the place, with prizes', steps: [
+      { n: 'announce the championship and draw fighters from all around', kind: 'try', stat: 'cha', d: 2 },
+      { n: 'beat the challengers', kind: 'quest', enemy: 'challenger', count: 3, str: 2 },
+      { n: 'win the final against the strongest fighter', kind: 'try', stat: 'str', d: 3 }],
+      reward: { base: 1, per: 1.5, tiers: [2, 3], mood: 15, gold: 60 } },
+    contest: { n: 'Contest', icon: '🏆', cost: 60, days: 7, for: ['smithy', 'shop', 'tavern', 'inn', 'other'], about: 'a contest everyone in town talks about', steps: [
+      { n: 'spread the word about the contest', kind: 'try', stat: 'cha', d: 2 },
+      { n: 'run the contest day without a hitch', kind: 'try', stat: 'int', d: 2 },
+      { n: 'outshine the best entrant in the end', kind: 'try', stat: 'own', d: 3 }],
+      reward: { base: 1, per: 1.5, tiers: [2, 3], mood: 12, gold: 40 } },
+  };
+  const CONTEST_NAME = { smithy: 'Forging contest', shop: 'Grand sale', tavern: 'Music night', inn: 'Harvest feast', other: 'Grand contest' };
+  const promoName = (b, id) => (id === 'contest' ? CONTEST_NAME[b.kind] || CONTEST_NAME.other : BIZ_PROMO[id].n);
+  const promoFor = (b) => Object.keys(BIZ_PROMO).filter((id) => !BIZ_PROMO[id].for || BIZ_PROMO[id].for.includes(b.kind));
+  const promoStat = (b, s) => (s === 'own' ? bizKind(b).stat : s);
+  // the end: newcomers (walk-ins in 🤝 Recruit), mood, prize money
+  function promoFinish(b, why) {
+    const p = b.promo;
+    if (!p) return '';
+    const def = BIZ_PROMO[p.id];
+    const won = (p.steps || []).filter((s) => s.won).length, all = (p.steps || []).length;
+    const rw = def.reward;
+    const n = Math.max(0, Math.round(rw.base + rw.per * won));
+    const top = won === all ? rw.tiers[1] : rw.tiers[0];
+    const names = [];
+    for (let i = 0; i < n && (b.friends || []).length < 8; i++) {
+      let fn = '';
+      try { const taken = mapNamesTaken(); for (const y of [...(b.members || []), ...(b.friends || []), ...(b.staff || [])]) taken.add(String(y.n).toLowerCase().split(/\s+/)[0]); fn = mapNewPerson(mapMeta().theme, 'town', taken).n; } catch (e) { fn = ''; }
+      if (!fn) break;
+      const tier = i === 0 ? top : Math.max(1, top - (i % 2));
+      b.friends = (b.friends || []).concat({ n: fn, d: 'came after the ' + p.name.toLowerCase(), by: p.name, tier });
+      names.push(fn + ' ' + BIZ_TIER[tier].st);
+    }
+    const mood = Math.round(rw.mood * (all ? won / all : 0)) - (won ? 0 : 5);
+    for (const m of b.members || []) moodSet(m, moodOf(m) + mood);
+    let gold = 0;
+    if (rw.gold && won === all) { gold = rw.gold; const v = rpgGet(); rpgSet({ ...v, money: v.money + gold }); b.earned = (b.earned || 0) + gold; }
+    const line = p.icon + ' ' + p.name + (why ? ' ' + why : ' is over') + ': ' + won + ' of ' + all + ' steps went well' + (names.length ? ' – ' + names.length + ' newcomer' + (names.length > 1 ? 's' : '') + ' want to join (' + names.join(', ') + ')' : ' – nobody new came') +
+      (mood ? ', mood ' + (mood > 0 ? '+' : '−') + Math.abs(mood) : '') + (gold ? ', +' + gold + ' 💰 from sponsors' : '');
+    bizLog(b, line);
+    b.promoDone = (b.promoDone || 0) + 1;
+    b.promo = null;
+    return line;
+  }
+  // a fight step: its quest on the map
+  function promoQuest(b) {
+    const p = b.promo;
+    const s = p && p.steps[p.at];
+    if (!s || s.kind !== 'quest' || s.q) return '';
+    const q = questAdd({ enemy: s.enemy, count: s.count, str: s.str, title: p.name + ': beat the ' + s.enemy + 's', giver: b.name });
+    if (!q) return '📜 Three quests are open already – finish one, then come back.';
+    s.q = q.id;
+    return '';
+  }
+  // has the fight quest been won (or given up)? → moves on
+  function promoCheck(b) {
+    const p = b.promo;
+    const s = p && p.steps[p.at];
+    if (!s || s.kind !== 'quest' || !s.q) return false;
+    const q = getQuests().find((x) => x.id === s.q);
+    if (q && !q.done) return false;
+    s.done = 1; s.won = q ? 1 : 0;
+    bizLog(b, p.icon + ' ' + p.name + ': ' + (q ? 'the ' + s.enemy + 's are beaten' : 'the fights were given up'));
+    p.at++;
+    return true;
+  }
   const BIZ_ASK = { chance: 0.07, wait: 2, listen: 15, ignore: -8, max: 3,
     glad: ['wants to learn something new from you', 'has an idea for the place', 'wants to thank you', 'brought you a small gift', 'asks about your past'],
     fine: ['has a question about training', 'wants advice about something personal', 'brings some news from town', 'asks if they could bring a friend along one day'],
@@ -7599,6 +7674,12 @@
           if (fn) { const tr = Math.random() < 0.6 ? 1 : 2; b.friends = (b.friends || []).concat({ n: fn, d: 'heard ' + cr.n + ' the crier', by: cr.n, tier: tr }); bizLog(b, '📣 ' + cr.n + '\'s calling brought ' + fn + ' – 🤝 Recruit'); parts.push('📣 ' + fn + ' came by'); }
         } }
       if (bizAway(b) && !b.awayTold) { b.awayTold = 1; bizLog(b, '⚠️ Nobody has run ' + b.name + ' for days – half the income; the ' + bizKind(b).whos + ' feel it. 🥋 A day at work, or hire ' + aAn(staffName(b, 'boss').toLowerCase())); parts.push('⚠️ nobody runs it'); }
+      // 🎉 a promotion: its fight step, and its last day
+      if (b.promo) {
+        promoCheck(b);
+        if (b.promo && b.promo.at >= b.promo.steps.length) parts.push(promoFinish(b));
+        else if (b.promo && bizDay(b) > b.promo.until) { const qid = (b.promo.steps[b.promo.at] || {}).q; if (qid) setQuests(getQuests().filter((q) => q.id !== qid)); parts.push(promoFinish(b, 'ran out of time')); }
+      }
       // ⚡ an event: left alone too long, it answers itself; now and then a new one
       if (b.event && bizDay(b) > b.event.until) {
         const ig = (b.event.choices || []).find((c) => c.kind === 'ignore');
@@ -7696,7 +7777,16 @@
     }
     if (done.length) sendCastRequest({ bizack: { ids: done } });
   }
-  setInterval(() => { try { const cd = readCastData(); if (cd) bizClockWatch(cd); } catch (e) { /* next time */ } }, 2500);
+  setInterval(() => {
+    try { const cd = readCastData(); if (cd) bizClockWatch(cd); } catch (e) { /* next time */ }
+    try { // 🎉 the promotion's fight quest won on the map → on to the next step
+      const b = bizGet();
+      if (b && b.promo && promoCheck(b)) {
+        const msg = b.promo.at >= b.promo.steps.length ? promoFinish(b) : b.promo.icon + ' ' + b.promo.name + ': next – ' + b.promo.steps[b.promo.at].n + ' (🏯 business card).';
+        bizSet(b); bizSay(msg);
+      }
+    } catch (e) { /* next time */ }
+  }, 2500);
 
   // 📚 A new member: offer to add them to the Lorebook (the Lorebook Builder writes the entry from a few words).
   // Asks the script first whether they have an entry already; then a small card on the map.
@@ -7888,6 +7978,39 @@
         box.appendChild(row(fightBtn(d, '← Back', '', () => { view = 'main'; paint(); }), fightBtn(d, 'Close', '', close)));
         return;
       }
+      // ── 🎉 promotions to choose from
+      if (view === 'promo') {
+        h.textContent = '🎉 Promotions for ' + b.name;
+        const v = rpgGet();
+        box.append(h, line('Hold an event to bring new people in – played in steps like a quest, told in the story. Every step that goes well brings more newcomers, of a higher status. 💰 ' + v.money));
+        for (const id of promoFor(b)) {
+          const def = BIZ_PROMO[id];
+          const r = d.createElement('div'); r.className = 'gear';
+          const a = d.createElement('div');
+          a.append(Object.assign(d.createElement('strong'), { textContent: def.icon + ' ' + promoName(b, id) }),
+            Object.assign(d.createElement('small'), { textContent: def.about + ' · ' + def.steps.length + ' steps in ' + def.days + ' days: ' + def.steps.map((s) => s.n).join(' → ') +
+              ' · up to ' + Math.round(def.reward.base + def.reward.per * def.steps.length) + ' newcomers (' + BIZ_TIER[def.reward.tiers[1]].st + ' if all goes well)' + (def.reward.gold ? ', +' + def.reward.gold + ' 💰 from sponsors' : '') }));
+          const sb = fightBtn(d, 'Hold it · ' + def.cost + ' 💰', '', () => {
+            const nb = bizGet();
+            if (nb.promo) return;
+            const nv = rpgGet(); if (nv.money < def.cost) return;
+            rpgSet({ ...nv, money: nv.money - def.cost });
+            const name = promoName(nb, id);
+            nb.promo = { id, name, icon: def.icon, at: 0, until: bizDay(nb) + def.days, steps: def.steps.map((s) => ({ ...s })) };
+            bizLog(nb, def.icon + ' ' + name + ' planned (−' + def.cost + ' 💰): ' + def.steps.map((s) => s.n).join(' → '));
+            bizSet(nb);
+            bizTell('You plan a ' + name.toLowerCase() + ' at ' + nb.name + '.', { event: 'plan a ' + name.toLowerCase() + ' at ' + nb.name + ' – ' + def.about, about: 'spending ' + def.cost + ' gold; what comes next: ' + def.steps.map((s) => s.n).join(', then ') }, host.say);
+            view = 'main'; paint();
+          });
+          sb.disabled = v.money < def.cost || !!b.promo;
+          if (!sb.disabled) sb.className = 'rps';
+          r.append(a, sb);
+          box.appendChild(r);
+        }
+        if (b.promo) box.appendChild(line('One at a time: finish the ' + b.promo.name.toLowerCase() + ' first.'));
+        box.appendChild(row(fightBtn(d, '← Back', '', () => { view = 'main'; paint(); }), fightBtn(d, 'Close', '', close)));
+        return;
+      }
       // ── 👔 hiring
       if (view === 'hire') {
         h.textContent = '👔 Staff for ' + b.name;
@@ -8015,6 +8138,53 @@
         ((b.members || []).length ? ' ' + moodFace(moodAvg(b)) + ' ' + moodWord(moodAvg(b)) + (moodRec(b) ? ' (word of mouth ' + (moodRec(b) > 0 ? '+1' : '−1') + ' on recruiting)' : '') : '') +
         ' · a day: +' + dl.gross + ' − ' + dl.upkeep + ' upkeep = ' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰 · earned so far ' + (b.earned || 0) + ' 💰' +
         (scriptAtLeast(3, 51) ? '' : '  ⚠️ Import Story Illustrator 3.51+ so time is read from the story.')));
+      // 🎉 a promotion under way: its steps, and the next one to play
+      if (b.promo) {
+        if (promoCheck(b)) { if (b.promo.at >= b.promo.steps.length) host.say(promoFinish(b)); ownSet('biz', b); bizSync(b); }
+      }
+      if (b.promo) {
+        const p = b.promo;
+        const r = d.createElement('div'); r.className = 'gear event promo';
+        const tx = d.createElement('div');
+        tx.append(Object.assign(d.createElement('strong'), { textContent: p.icon + ' ' + p.name + ' – finish by day ' + p.until }),
+          Object.assign(d.createElement('small'), { textContent: p.steps.map((s, i) => (s.done ? (s.won ? '✅ ' : '❌ ') : i === p.at ? '▶ ' : '◻ ') + s.n).join(' · ') }));
+        r.appendChild(tx);
+        const s = p.steps[p.at];
+        if (s && s.kind === 'try') {
+          const sk = promoStat(b, s.stat);
+          const si = STATS.findIndex((x) => x.k === sk);
+          const vv = rpgGet();
+          const ch = Math.round(diceChance(diceBonus(vv, sk, []).total, RPG.dice.task(s.d)) * 100);
+          const go = fightBtn(d, STATS[si].icon + ' ' + s.n.charAt(0).toUpperCase() + s.n.slice(1) + '  ·  ' + ch + '%', STATS[si].n + ', ' + ['easy', 'medium', 'hard'][s.d - 1] + ' – win or lose, the story tells it; a step won makes the ' + p.name.toLowerCase() + ' better', () => {
+            close();
+            const th = host.tryHost(null);
+            const done0 = th.done, closed0 = th.closed;
+            let counted = false;
+            const result = (f) => {
+              if (counted || !f || !f.over) return; counted = true;
+              const nb = bizGet(); if (!nb || !nb.promo || nb.promo.id !== p.id || nb.promo.at !== p.at) return;
+              const st2 = nb.promo.steps[nb.promo.at]; st2.done = 1; st2.won = f.won ? 1 : 0;
+              bizLog(nb, p.icon + ' ' + p.name + ': ' + s.n + (f.won ? ' ✅' : ' ❌'));
+              nb.promo.at++;
+              let msg = '';
+              if (nb.promo.at >= nb.promo.steps.length) msg = promoFinish(nb);
+              else if (nb.promo.steps[nb.promo.at].kind === 'quest') msg = promoQuest(nb) || '⚔️ Next: ' + nb.promo.steps[nb.promo.at].n + ' – they are on the map (📜 quest).';
+              bizSet(nb);
+              if (msg) setTimeout(() => host.say(msg), 400);
+            };
+            th.done = (f, msg) => { result(f); if (done0) done0(f, msg); };
+            th.closed = (f) => { result(f); if (closed0) closed0(f); };
+            startTry(s.n + ' (the ' + p.name.toLowerCase() + ' of ' + b.name + ')', si, th, null, host.people(), s.d);
+          });
+          go.className = 'rps';
+          r.appendChild(go);
+        } else if (s && s.kind === 'quest') {
+          if (!s.q) r.appendChild(fightBtn(d, '⚔️ Start: ' + s.n, 'The ' + s.enemy + 's come to fight – a 📜 quest on the map', () => { const nb = bizGet(); const why = promoQuest(nb); bizSet(nb); host.say(why || '⚔️ The ' + s.enemy + 's are on the map – beat them all (📜 Quests).'); paint(); }));
+          else r.appendChild(Object.assign(d.createElement('small'), { textContent: '⚔️ ' + s.n + ': beat them on the map – 📜 Quests shows how many are left.' }));
+        }
+        r.appendChild(fightBtn(d, 'Call it off', 'Stop the ' + p.name.toLowerCase() + ' now – what went well still counts a little', () => { const nb = bizGet(); const msg = promoFinish(nb, 'was called off'); bizSet(nb); host.say(msg); paint(); }));
+        box.appendChild(r);
+      }
       // ⚡ the event waiting for an answer
       if (b.event) {
         const e = b.event;
@@ -8169,6 +8339,7 @@
           if (toldDay) host.say(k.icon + ' A day at ' + b.name + ' – the story tells it; the money comes in when the day has passed in the story.');
         }),
         fightBtn(d, '🏗 Facilities (' + (b.fac || []).length + ')', 'Buy rooms and equipment – each one appears on the map inside ' + b.name, () => { view = 'fac'; err = ''; paint(); }),
+        fightBtn(d, '🎉 Promotions', 'Hold a publicity day or a ' + promoName(b, promoFor(b).includes('championship') ? 'championship' : 'contest').toLowerCase() + ' to bring new people in – a quest in steps', () => { view = 'promo'; err = ''; paint(); }),
         fightBtn(d, '👔 Staff (' + (b.staff || []).length + ')', 'Hire ' + aAn(staffName(b, 'boss').toLowerCase()) + ' to run it while you are away, a caretaker, a crier', () => { view = 'hire'; hireRole = ''; err = ''; paint(); }));
       box.appendChild(acts);
       const log = d.createElement('div');
