@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.0.0
+// @version      5.1.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -827,6 +827,8 @@
     .nai-il-map-tile .nm{font:600 clamp(9px,1.9vmin,13px) sans-serif;line-height:1.15;max-width:100%;overflow:hidden;
       text-shadow:0 1px 2px rgba(0,0,0,.8);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
     .nai-il-map-tile .pin{position:absolute;top:1px;right:3px;font-size:12px}
+    .nai-il-map-board.deleting .nai-il-map-tile{cursor:not-allowed;outline:2px dashed rgba(255,107,107,.85)}
+    .nai-il-map-board.deleting .nai-il-map-tile:hover{background:rgba(255,80,80,.25)}
     .nai-il-map-tile .biz{position:absolute;top:-7px;left:-5px;font-size:15px;filter:drop-shadow(0 1px 2px #000)}
     .nai-il-biz{max-height:88%;overflow:auto}
     .nai-il-biz .members{display:flex;flex-direction:column;gap:4px;margin:6px 0;text-align:left}
@@ -9755,10 +9757,47 @@
     });
     const bEdit = mk('✏️ Edit', 'Change names, icons, colors, sizes, what a click sends – or delete places', () => {
       editing = !editing;
+      if (editing && deleting) { deleting = false; bDelete.classList.remove('on'); board.classList.remove('deleting'); }
       selected = '';
       bEdit.classList.toggle('on', editing);
       editor.style.display = 'none';
       say(editing ? HINT_EDIT : HINT_GO);
+      draw();
+    });
+    // 🗑 Delete buildings: a mode – each click on a place asks, then removes it with the maps inside it
+    let deleting = false;
+    const removeTile = (id) => { // → the removed place, or null
+      const st = mapStore();
+      const rec = mapRec(st);
+      const t = rec && (rec.tiles || []).find((x) => x.id === id);
+      if (!t) return null;
+      const gone = t.sub ? [t.sub] : [];
+      for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && gone.includes(r.parent) && !gone.includes(r.id)) { gone.push(r.id); grew = true; } }
+      rec.tiles = rec.tiles.filter((x) => x.id !== id);
+      if (rec.here === id) rec.here = '';
+      st.list = st.list.filter((x) => !gone.includes(x.id));
+      for (const k of Object.keys(st.link)) if (gone.includes(st.link[k])) st.link[k] = rec.id;
+      GM_setValue('maps', st);
+      return t;
+    };
+    const askRemove = (t) => {
+      const bz = bizGet();
+      const mine = bz && bz.at && bz.at.tile === t.id;
+      const inside = t.sub && mapStore().list.some((r) => r.id === t.sub);
+      if (!view0.confirm('Delete "' + t.n + '" from the map' + (inside ? ', with the map inside it' : '') + '?' + (mine ? '\n\nIt is your ' + bizKind(bz).n.toLowerCase() + ' – the business stays open and gets a new building when you open its card. To close it, use 🗑 Close it down there.' : '') + '\n\nThis cannot be undone.')) return false;
+      removeTile(t.id);
+      if (mine) { bz.at = null; ownSet('biz', bz); }
+      say('🗑 Removed "' + t.n + '" from the map.' + (deleting ? ' Click another place to delete it, or 🗑 Delete again to stop.' : ''));
+      draw();
+      return true;
+    };
+    const bDelete = mk('🗑 Delete', 'Delete buildings: click this, then click a place on the map to remove it (it asks first)', () => {
+      deleting = !deleting;
+      if (deleting && editing) { editing = false; bEdit.classList.remove('on'); }
+      selected = ''; editor.style.display = 'none';
+      bDelete.classList.toggle('on', deleting);
+      board.classList.toggle('deleting', deleting);
+      say(deleting ? '🗑 Click a place to delete it – it asks first. Press 🗑 Delete again to stop.' : HINT_GO);
       draw();
     });
     const bClose = mk('✕', 'Close the map', () => closeMap());
@@ -9847,7 +9886,7 @@
     const bPeople = mk('👥 People', 'Puts a few random people on this map, each with a name nobody else has. Click one to talk – it is sent as your turn', () => addPeople());
     const bBeasts = mk('🐾 Creatures', 'Puts a few creatures of the wild on this map – what lives in a forest, a cave, a swamp…, each with the class that fits it (a bear is a Warrior, a wolf an Assassin)', () => addBeasts());
     const bCast = mk('📚 Cast', 'Puts the characters of your Lorebook on this map: pick who stands here, then click one to talk', () => pickCast());
-    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bBeasts, bCast, bEdit, bClose);
+    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bBeasts, bCast, bEdit, bDelete, bClose);
 
     const openEditor = (id) => {
       const m = getMap();
@@ -9904,12 +9943,12 @@
       let sure = false;
       const bDel = mk('🗑 Delete', 'Remove this place from the map', () => {
         if (!sure) { sure = true; bDel.textContent = 'Delete – sure?'; return; }
-        const mm = getMap();
-        mm.tiles = mm.tiles.filter((x) => x.id !== id);
-        if (mm.here === id) mm.here = '';
+        const bz = bizGet();
+        removeTile(id);
+        if (bz && bz.at && bz.at.tile === id) { bz.at = null; ownSet('biz', bz); }
         selected = '';
         editor.style.display = 'none';
-        save(mm);
+        draw();
         say('Removed "' + t.n + '" from the map.');
       });
       const bSave = mk('💾 Save', 'Save the changes', apply);
@@ -10873,6 +10912,7 @@
             return;
           }
           if (e.type === 'pointercancel') return;
+          if (deleting) { askRemove(t); return; }
           if (editing) { openEditor(t.id); return; }
           visit(t);
         };
