@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797463892556
-version: 3.56.0
+updatedAt: 1797464334514
+version: 3.57.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -2308,7 +2308,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.56.0';
+const SCRIPT_VERSION = '3.57.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4164,7 +4164,8 @@ async function detectAndBuild(story: string) {
   if (await sceneLocked()) {
     await status('🔒 Scene locked – keeping the same location and characters.');
   } else if (await setting('il-autoCast')) {
-    const why = (await setting('il-autoLock')) !== false && (await setting('il-engine')) !== 'none' ? await sceneChange(story) : 'off';
+    const why = forceFullRead ? 'turns skipped' : (await setting('il-autoLock')) !== false && (await setting('il-engine')) !== 'none' ? await sceneChange(story) : 'off';
+    forceFullRead = false;
     if (!why) {
       // 🔒 nothing points to a change: keep the place and the characters, only plan the picture
       await api.v1.storage.set('il-autoLockRun', (Number(await setting('il-autoLockRun')) || 0) + 1);
@@ -4179,6 +4180,7 @@ async function detectAndBuild(story: string) {
   try { await buildPrompt(story); } // actions and scene details still follow the story
   finally { sameSceneNow = false; }
 }
+let forceFullRead = false; // ⏭ the picture after 3 skipped turns reads the scene in full
 let sameSceneNow = false; // 🪶 set for the one plan made right after the automatic lock found nothing changed
 
 // 🔒 Automatic lock. Looks at the NEW text (no AI, no tokens) for signs that the place or the people changed.
@@ -4195,6 +4197,8 @@ const CHANGE_WORDS = new RegExp('\\b(' + [
   'approach(es|ed|ing)?', 'appear(s|ed|ing)?', 'join(s|ed|ing)?', 'burst(s)? (in|into|through)', 'storm(s|ed)? (in|into|out)',
   'door (opens|opened|swings|swung|bursts|burst|creaks|creaked)', 'follow(s|ed|ing)? (him|her|them|you) (to|into|out)',
   // another place or time
+  'made (his|her|their|my|our|your) way', '(his|her|their|my|our|your) way (to|into|back|through|out)', 'reach(es|ed|ing)? the', 'found (himself|herself|themselves|myself|ourselves|yourself) (in|at|on|inside|outside)',
+  'arriv(al|ed at)', 'now (in|at|inside|outside)', 'inside (the|a|an)', 'set off', 'set out', 'took (him|her|them|you|me) to', 'led (him|her|them|you|me) (to|into|out|through)',
   'outside', 'upstairs', 'downstairs', 'meanwhile', 'elsewhere', 'later', 'next (morning|day|night|evening)', 'hours? (later|passed)', 'days? (later|passed)',
   'travel(s|ed|led|ing)?', 'rode', 'ride(s)? (to|into|out|off)', 'drove', 'drive(s)? (to|off|away)', 'flew', 'teleport(s|ed)?', 'wake(s)? up', 'woke',
   // someone new without a name
@@ -4236,6 +4240,29 @@ async function sceneChange(story: string): Promise<string> {
     const hint: any = JSON.parse(String((await setting('il-turnHint')) || '') || 'null');
     if (hint && hint.to && !inCast.has(String(hint.to).toLowerCase())) return hint.to + ' is the target of your turn';
   } catch (_) { /* no turn */ }
+  // a scene break (*** or ---)
+  if (/^\s*(\*\s*\*\s*\*|-{3,}|#{3,}|~{3,})\s*$/m.test(fresh)) return 'a scene break';
+  // a name nobody knows yet (a capitalised word inside a sentence that is no character, place or word of the story so far)
+  try {
+    const known = new Set<string>();
+    const add = (x: any) => { for (const w of String(x || '').toLowerCase().split(/[^\p{L}]+/u)) if (w) known.add(w); };
+    for (const m of cast) add(m.name);
+    for (const c of lore) { add(c.name); for (const k of c.keys || []) add(k); }
+    for (const g of await givenNames()) add(g.n);
+    add(await protagonist()); add(here);
+    try { for (const p of (await getLocationPresets()) || []) add((p as any).name); } catch (_) { /* none */ }
+    const before = story.slice(0, story.indexOf(marker));
+    const re = /(?<![\p{L}'’])(\p{Lu}\p{Ll}{2,})(?![\p{L}'’])/gu;
+    const seenBefore = new Set((before.match(re) || []).map((w) => w.toLowerCase()));
+    const lowerWords = new Set((story.match(/(?<![\p{L}])\p{Ll}{3,}(?![\p{L}])/gu) || [])); // "Then" at a sentence start is the word "then"
+    const STARTS = /^(the|she|he|they|then|and|but|when|while|with|her|his|their|its|this|that|these|those|there|here|what|who|where|why|how|you|your|yours|our|we|after|before|now|still|yet|just|even|maybe|perhaps|for|from|into|onto|over|under|again|once|soon|suddenly|finally|meanwhile|later|nothing|something|everything|someone|everyone|nobody|yes|not|all|one|two|three|some|each|every|both|instead|because|though|although|until|unless|if|so|as|at|by|in|on|of|to|or|no|my|mine|me|him|them|it|is|was|are|were|had|has|have|did|does|do|can|could|would|should|will|shall|might|must|let|please|thank|thanks|hello|hey|well|oh|ah|hmm|okay|sure|good|great|fine|look|wait|come|stop|go|another|other|only|very|too|much|many|more|most|few|less|inside|outside|upstairs|downstairs|later|nearby|across|behind|beside|above|below)$/i;
+    const COMMON = /^(god|gods|lord|lady|sir|madam|mister|miss|king|queen|prince|princess|captain|master|mistress|father|mother|sister|brother|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|english|christmas|okay|ok)$/i;
+    for (const w of fresh.match(re) || []) {
+      const lw = w.toLowerCase();
+      if (known.has(lw) || seenBefore.has(lw) || COMMON.test(w) || STARTS.test(w) || lowerWords.has(lw)) continue;
+      return 'a new name, "' + w + '"';
+    }
+  } catch (_) { /* no name check */ }
   // a change of clothes needs the full reading only when the plan does not check the outfits itself
   const m = CHANGE_WORDS.exec(fresh) || ((await setting('il-outfitFollow')) === false ? CLOTHES_WORDS.exec(fresh) : null);
   return m ? '"' + m[0] + '" in the new text' : '';
@@ -6133,6 +6160,7 @@ async function autoIllustrate() {
         await status('⏭ Same place and people – no new picture this turn (' + (run + 1) + ' of 3 at most, no AI tokens used). 🎨 Generate image draws it anyway.');
         return;
       }
+      if (!why) forceFullRead = true; // 3 turns skipped: what was missed may have changed the scene – read who and where again
       await api.v1.storage.set('il-skipRun', 0);
     }
     await runBusy(async () => {
