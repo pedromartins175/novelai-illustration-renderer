@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Business
 // @namespace    https://novelai.net/
-// @version      1.0.0
+// @version      1.1.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
@@ -39,7 +39,11 @@
   // till) get a 💬 quest: talk to them in time or they leave. Kept per map, like the stats, bag and quests.
   const BIZ_KINDS = {
     dojo: { n: 'Dojo', icon: '🥋', who: 'student', whos: 'students', fee: 3, upkeep: 4, stat: 'str', show: 'with a display of your skill' },
-    shop: { n: 'Shop', icon: '🏪', who: 'regular customer', whos: 'regular customers', fee: 4, upkeep: 5, stat: 'int', show: 'with your best wares' },
+    shop: { n: 'Shop', icon: '🛍️', who: 'regular customer', whos: 'regular customers', fee: 4, upkeep: 5, stat: 'int', show: 'with your best wares' },
+    // 🏪 The convenience store: open day and night, many small sales – regulars who stop by every day. More upkeep
+    // (stock, power, the coolers), and its own facilities, staff, events, promotions and days (see BIZ_FAC, BIZ_STAFF,
+    // bizEventLocal, BIZ_PROMO and BIZ_DAY below).
+    convenience: { n: 'Convenience store', icon: '🏪', who: 'regular', whos: 'regulars', fee: 3, upkeep: 6, stat: 'cha', show: 'with a free coffee and a smile at the counter' },
     tavern: { n: 'Tavern', icon: '🍺', who: 'regular', whos: 'regulars', fee: 3, upkeep: 5, stat: 'cha', show: 'with a round on the house' },
     smithy: { n: 'Smithy', icon: '⚒️', who: 'client', whos: 'clients', fee: 5, upkeep: 6, stat: 'str', show: 'with a piece of your finest work' },
     inn: { n: 'Inn', icon: '🛏', who: 'guest', whos: 'guests', fee: 5, upkeep: 6, stat: 'cha', show: 'with the best room in the house' },
@@ -61,12 +65,15 @@
   // 🏗 Facilities: what the place has. Each one bought shows up as a room or a corner on the map inside the business.
   // fx: cap = room for more members · fee = % more income · rec = + on recruiting rolls · calm = members grow unhappy less
   // (× this) · train = + stat experience on 🥋 A day at work · upkeep = 💰 a day.
-  const BIZ_BASE_ROOM = { dojo: ['Training hall', '🥋'], shop: ['Shop floor', '🏪'], tavern: ['Taproom', '🍺'], smithy: ['Forge', '⚒️'], inn: ['Common room', '🛏'], guild: ['Guild hall', '🛡'], other: ['Main room', '🏠'] };
-  const BIZ_HOUSE_KIND = { dojo: 'hall', shop: 'shop', tavern: 'tavern', smithy: 'smith', inn: 'tavern', guild: 'hall', other: 'house' };
+  const BIZ_BASE_ROOM = { dojo: ['Training hall', '🥋'], shop: ['Shop floor', '🛍️'], convenience: ['Sales floor', '🏪'], tavern: ['Taproom', '🍺'], smithy: ['Forge', '⚒️'], inn: ['Common room', '🛏'], guild: ['Guild hall', '🛡'], other: ['Main room', '🏠'] };
+  const BIZ_HOUSE_KIND = { dojo: 'hall', shop: 'shop', convenience: 'shop', tavern: 'tavern', smithy: 'smith', inn: 'tavern', guild: 'hall', other: 'house' };
   const BIZ_FAC = {
     dojo: [['Punching bags', '🥊', 60, { fee: 10, train: 2 }], ['Extra training room', '🏋️', 150, { cap: 6 }], ['Sparring ring', '🤼', 200, { rec: 2 }],
       ['Bathhouse', '♨️', 120, { calm: 0.5 }], ['Weapon rack', '🗡', 90, { fee: 15 }], ['Dormitory', '🛏', 250, { cap: 4, calm: 0.7 }]],
     shop: [['Shelves', '🧺', 60, { fee: 10 }], ['Storage room', '📦', 150, { cap: 6 }], ['Shop window', '🪟', 120, { rec: 2 }], ['Tea corner', '🍵', 100, { calm: 0.5 }], ['Painted sign', '🪧', 40, { rec: 1 }]],
+    convenience: [['Drink coolers', '🧃', 80, { fee: 12 }], ['Hot food counter', '🍢', 140, { fee: 18 }], ['Coffee machine', '☕', 90, { fee: 8 }],
+      ['Back storeroom', '📦', 150, { cap: 6 }], ['Eat-in corner', '🪑', 120, { cap: 3, calm: 0.7 }], ['Neon sign', '💡', 60, { rec: 1 }],
+      ['ATM', '🏧', 180, { rec: 2, fee: 5 }], ['Security camera', '📹', 100, { calm: 0.6 }], ['Self-checkout', '🧾', 160, { cap: 4, fee: 6 }]],
     tavern: [['Kitchen', '🍲', 120, { fee: 20 }], ['Stage', '🎻', 150, { rec: 2 }], ['Back room', '🚪', 150, { cap: 6 }], ['Wine cellar', '🍷', 100, { fee: 10 }], ['Fireplace', '🔥', 80, { calm: 0.5 }]],
     smithy: [['Second anvil', '⚒', 150, { cap: 6 }], ['Bellows', '🌬', 80, { fee: 15 }], ['Display rack', '🗡', 100, { rec: 2 }], ['Quench trough', '💧', 60, { fee: 5, train: 2 }], ['Rest corner', '🪑', 80, { calm: 0.5 }]],
     inn: [['Guest rooms', '🛏', 200, { cap: 6 }], ['Kitchen', '🍲', 120, { fee: 20 }], ['Stable', '🐎', 120, { rec: 2 }], ['Bath', '♨️', 120, { calm: 0.5 }], ['Painted sign', '🪧', 40, { rec: 1 }]],
@@ -259,9 +266,9 @@
   // a trait: steady, loyal (content more easily), lazy (does a bit less), ambitious (wants a raise now and then).
   // Staff have moods too; an unhappy one comes up to you, and one left too unhappy quits.
   const BIZ_STAFF = {
-    boss: { icon: '🧑‍🏫', does: 'runs the place while you are away', names: { dojo: 'Instructor', shop: 'Shopkeeper', tavern: 'Barkeep', smithy: 'Journeyman smith', inn: 'Innkeeper', guild: 'Steward', other: 'Manager' }, wage: [0, 4, 6, 9] },
-    care: { icon: '🧹', does: 'keeps the members happy', names: { other: 'Caretaker' }, wage: [0, 2, 3, 5] },
-    crier: { icon: '📣', does: 'brings in new people', names: { other: 'Crier' }, wage: [0, 2, 3, 5] },
+    boss: { icon: '🧑‍🏫', does: 'runs the place while you are away', names: { dojo: 'Instructor', shop: 'Shopkeeper', convenience: 'Store manager', tavern: 'Barkeep', smithy: 'Journeyman smith', inn: 'Innkeeper', guild: 'Steward', other: 'Manager' }, wage: [0, 4, 6, 9] },
+    care: { icon: '🧹', does: 'keeps the members happy', names: { convenience: 'Cashier', other: 'Caretaker' }, wage: [0, 2, 3, 5] },
+    crier: { icon: '📣', does: 'brings in new people', names: { convenience: 'Night-shift clerk', other: 'Crier' }, wage: [0, 2, 3, 5] },
   };
   const STAFF_TRAIT = { steady: 'steady', loyal: 'loyal – content more easily', lazy: 'lazy – does a bit less', ambitious: 'ambitious – wants a raise now and then' };
   const STAFF = { neglect: 3, away: 0.5, boss: 0.05, care: 6, crier: 0.05, quit: 15, low: 30, raiseEvery: 21 };
@@ -301,6 +308,40 @@
         { label: 'treat everyone to a meal', kind: 'pay', gold: 30, win: { gold: -30, mood: 8 } },
         { label: 'let them sort it out', kind: 'ignore', win: { gold: 0, mood: -8 } }] },
     ];
+    // 🏪 what happens at a convenience store (with one of the general ones now and then)
+    if (b.kind === 'convenience' && Math.random() < 0.8) {
+      const store = [
+        { title: 'A shoplifter', what: 'Someone slips a handful of snacks into a jacket at ' + b.name + ' and heads for the door.', choices: [
+          { label: 'run after them and catch them', kind: 'try', stat: 'Dexterity', d: 2, win: { gold: 10, mood: 8 }, lose: { gold: -10, mood: -4 } },
+          { label: 'call out and talk them into paying', kind: 'try', stat: 'Charisma', d: 2, win: { gold: 5, mood: 6 }, lose: { gold: -10, mood: -2 } },
+          { label: 'let it go', kind: 'ignore', win: { gold: -10, mood: -4 } }] },
+        { title: 'The delivery truck is late', what: 'The morning delivery has not come, and the shelves of ' + b.name + ' are half empty as the commuters arrive.', choices: [
+          { label: 'pay for an express delivery', kind: 'pay', gold: 35, win: { gold: -35, mood: 6 } },
+          { label: 'rearrange the stock so nobody notices', kind: 'try', stat: 'Intelligence', d: 2, win: { gold: 0, mood: 6 }, lose: { gold: -15, mood: -8 } },
+          { label: 'sell what is left', kind: 'ignore', win: { gold: -15, mood: -8 } }] },
+        { title: 'A power cut', what: 'The lights go out at ' + b.name + ' and the coolers stop humming.', choices: [
+          { label: 'rent a generator', kind: 'pay', gold: 40, win: { gold: -40, mood: 4 } },
+          { label: 'find the fault and fix it yourself', kind: 'try', stat: 'Intelligence', d: 3, win: { gold: 0, mood: 8 }, lose: { gold: -30, mood: -6 } },
+          { label: 'wait it out by candlelight', kind: 'ignore', win: { gold: -25, mood: -6 } }] },
+        { title: 'The after-school rush', what: 'A crowd of students floods ' + b.name + ' at once – sales, but noise, and the ' + k.whos + ' can barely reach the counter.', choices: [
+          { label: 'take the money and keep the line moving', kind: 'gain', gold: 30, win: { gold: 30, mood: -6 } },
+          { label: 'keep order and serve everyone', kind: 'try', stat: 'Charisma', d: 2, win: { gold: 25, mood: 4 }, lose: { gold: 10, mood: -8 } },
+          { label: 'close the door until it calms down', kind: 'ignore', win: { gold: 0, mood: 2 } }] },
+        { title: 'Trouble on the night shift', what: 'Late at night a rowdy group hangs around the door of ' + b.name + ' and scares the night customers.', choices: [
+          { label: 'see them off', kind: 'try', stat: 'Strength', d: 2, win: { gold: 0, mood: 10 }, lose: { gold: -15, mood: -8 } },
+          { label: 'calm them down with free coffee', kind: 'pay', gold: 15, win: { gold: -15, mood: 6 } },
+          { label: 'stay behind the counter', kind: 'ignore', win: { gold: 0, mood: -10 } }] },
+        { title: 'The health inspector', what: 'An inspector arrives unannounced and starts checking the dates on everything at ' + b.name + '.', choices: [
+          { label: 'walk them through every shelf', kind: 'try', stat: 'Intelligence', d: 2, win: { gold: 0, mood: 6 }, lose: { gold: -40, mood: -4 } },
+          { label: 'charm them over a coffee', kind: 'try', stat: 'Charisma', d: 3, win: { gold: 0, mood: 4 }, lose: { gold: -50, mood: -6 } },
+          { label: 'pay the small fine', kind: 'pay', gold: 25, win: { gold: -25, mood: 0 } }] },
+        { title: 'A regular needs a hand', what: (m ? m.n : 'An old regular') + ' cannot pay for the week\'s groceries and asks if it can go on credit.', choices: [
+          { label: 'let them pay later', kind: 'pay', gold: 20, win: { gold: -20, mood: 12 } },
+          { label: 'offer a small job at the store instead', kind: 'try', stat: 'Charisma', d: 1, win: { gold: 0, mood: 10 }, lose: { gold: 0, mood: -4 } },
+          { label: 'say no', kind: 'ignore', win: { gold: 0, mood: -8 } }] },
+      ];
+      return store[Math.floor(Math.random() * store.length)];
+    }
     return list[Math.floor(Math.random() * list.length)];
   }
   let bizEventBusy = false;
@@ -353,13 +394,24 @@
       { n: 'the bouts: your best students fight the challengers', kind: 'bouts' },
       { n: 'the final: coach your best student to victory', kind: 'final', stat: 'cha', d: 3 }],
       reward: { base: 1, per: 1.2, tiers: [2, 3], mood: 15, gold: 60 } },
-    contest: { n: 'Contest', icon: '🏆', cost: 60, days: 7, for: ['smithy', 'shop', 'tavern', 'inn', 'other'], about: 'a contest everyone in town talks about', steps: [
+    // 💳 a store's own promotion: cards with stamps, so people come back
+    loyalty: { n: 'Loyalty card', icon: '💳', cost: 40, days: 6, for: ['convenience', 'shop'], about: 'stamp cards – the tenth coffee is free', steps: [
+      { n: 'design the stamp cards and the rewards', kind: 'try', stat: 'int', d: 1 },
+      { n: 'sign up customers at the counter all week', kind: 'try', stat: 'cha', d: 2 },
+      { n: 'run a stamp-rally weekend without running out of stock', kind: 'try', stat: 'int', d: 2 }],
+      reward: { base: 2, per: 1.2, tiers: [1, 2], mood: 10 } },
+    contest: { n: 'Contest', icon: '🏆', cost: 60, days: 7, for: ['smithy', 'shop', 'convenience', 'tavern', 'inn', 'other'], about: 'a contest everyone in town talks about', steps: [
       { n: 'spread the word about the contest', kind: 'try', stat: 'cha', d: 2 },
       { n: 'run the contest day without a hitch', kind: 'try', stat: 'int', d: 2 },
       { n: 'outshine the best entrant in the end', kind: 'try', stat: 'own', d: 3 }],
       reward: { base: 1, per: 1.5, tiers: [2, 3], mood: 12, gold: 40 } },
   };
-  const CONTEST_NAME = { smithy: 'Forging contest', shop: 'Grand sale', tavern: 'Music night', inn: 'Harvest feast', other: 'Grand contest' };
+  // what a day at work can bring, for the places that have their own (the rest use the general list)
+  const BIZ_DAY = {
+    convenience: ['the morning rush of commuters grabbing coffee and breakfast', 'the delivery truck arrives and the shelves are restocked', 'a regular lingers at the counter to chat',
+      'a lost child waits at the store for a parent', 'a quiet night shift until a strange customer comes in', 'a group of students crowds the snack aisle', 'the coffee machine breaks in the middle of the rush'],
+  };
+  const CONTEST_NAME = { smithy: 'Forging contest', shop: 'Grand sale', convenience: 'Rice-ball eating contest', tavern: 'Music night', inn: 'Harvest feast', other: 'Grand contest' };
   const promoName = (b, id) => (id === 'contest' ? CONTEST_NAME[b.kind] || CONTEST_NAME.other : BIZ_PROMO[id].n);
   const promoFor = (b) => Object.keys(BIZ_PROMO).filter((id) => !BIZ_PROMO[id].for || BIZ_PROMO[id].for.includes(b.kind));
   const promoStat = (b, s) => (s === 'own' ? bizKind(b).stat : s);
@@ -818,10 +870,10 @@
           bizBuild(nb); // 🏯 its own place on the town map, with a map inside
           if (idea && idea.kind === pickKind) { if (idea.who) nb.who = idea.who; if (idea.whos) nb.whos = idea.whos; }
           if (pickKind === 'other' && idea && idea.kindName) nb.kindName = idea.kindName;
-          bizLog(nb, '🏯 ' + name + ' opens' + (nb.at ? ' at ' + nb.at.n : ''));
+          bizLog(nb, bizKind(nb).icon + ' ' + name + ' opens' + (nb.at ? ' at ' + nb.at.n : ''));
           for (const m of (idea && idea.members) || []) bizJoin(nb, m.n, m.d, 'already in the story');
           bizSet(nb);
-          host.say('🏯 ' + name + ' is yours – its building is on the map (drag it where it belongs; 🚪 Go inside for its rooms). Recruit ' + bizKind(nb).whos + ' – each pays every day the story lets pass.');
+          host.say(bizKind(nb).icon + ' ' + name + ' is yours – its building is on the map (drag it where it belongs; 🚪 Go inside for its rooms). Recruit ' + bizKind(nb).whos + ' – each pays every day the story lets pass.');
           if (tell) bizTell('You open ' + name + '.', { event: 'open ' + name + ', a ' + bizKind(nb).n.toLowerCase() + ' of their own, a building of its own in town', about: 'the first day: getting the place ready, hoping for the first ' + bizKind(nb).whos }, host.say);
           paint();
         };
@@ -836,7 +888,7 @@
           S.fightBtn(d, 'Close', '', close)));
         return;
       }
-      if (!bizPlaceOk(b)) { bizBuild(b); S.ownSet('biz', b); bizSync(b); host.say('🏯 ' + b.name + ' has its building on the map now.'); win.setTimeout(() => { const nb = bizGet(); if (nb) bizSet(nb); }, 0); } // an older business, or its place was deleted
+      if (!bizPlaceOk(b)) { bizBuild(b); S.ownSet('biz', b); bizSync(b); host.say(bizKind(b).icon + ' ' + b.name + ' has its building on the map now.'); win.setTimeout(() => { const nb = bizGet(); if (nb) bizSet(nb); }, 0); } // an older business, or its place was deleted
       const k = bizKind(b);
       const dl = bizDaily(b);
       const cap = bizCap(b);
@@ -1306,7 +1358,8 @@
         S.fightBtn(d, k.icon + ' A day at work', 'The story tells a day at ' + b.name + ' – the script reads the day passing and the money comes in (' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰)', () => {
           close();
           const names = (b.members || []).map((m) => m.n);
-          const happen = ['an ordinary busy day', 'a visitor asks questions about the place', 'one of the ' + k.whos + ' shows real promise', 'something breaks and has to be mended', 'a rival comes by to look', 'more people than usual show up'][Math.floor(Math.random() * 6)];
+          const days = BIZ_DAY[b.kind] || ['an ordinary busy day', 'a visitor asks questions about the place', 'one of the ' + k.whos + ' shows real promise', 'something breaks and has to be mended', 'a rival comes by to look', 'more people than usual show up'];
+          const happen = days[Math.floor(Math.random() * days.length)];
           if (!S.scriptAtLeast(3, 51)) { const msg = bizTime(1, 'a day at work'); if (msg) host.say(msg); }
           { const nb = bizGet(); nb.awayTold = 0; if (nb.workDay !== bizDay(nb)) { nb.workDay = bizDay(nb); for (const m of nb.members || []) moodSet(m, moodOf(m) + MOOD.work); bizSet(nb); } } // 😊 a day with you lifts them – once a day
           const toldDay = bizTell('You spend the day running ' + b.name + '.', { event: 'spend a whole day, from morning to evening, running ' + b.name + ' (a ' + k.n.toLowerCase() + ')', about: (names.length ? 'with ' + names.slice(0, 6).join(', ') : 'no ' + k.whos + ' yet') + '; ' + happen }, host.say);
@@ -1326,7 +1379,7 @@
         S.fightBtn(d, '🗑 Close it down', 'Give up the business (press twice)', (e) => {
           const t = e.currentTarget;
           if (t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = '🗑 Sure? Press again'; return; }
-          S.ownSet('biz', null); bizSync(null); bizSay('🏯 ' + b.name + ' is closed.'); paint();
+          S.ownSet('biz', null); bizSync(null); bizSay(bizKind(b).icon + ' ' + b.name + ' is closed.'); paint();
         }),
         S.fightBtn(d, 'Close', '', close)));
     };
