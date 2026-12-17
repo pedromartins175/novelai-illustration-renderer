@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.2.0
+// @version      6.2.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -48,10 +48,14 @@
     alert('Visual novel text is now ' + (GM_getValue('vnText', false) ? 'ON' : 'OFF') + '.');
     try { renderAll(); } catch (e) { /* not ready yet */ }
   });
-  GM_registerMenuCommand('🗺 Map of the story (click a place to go there)', () => {
-    if (!S.openMap) { alert('🗺 The map is an add-on: install the "NovelAI Living Map" script in Violentmonkey.'); return; }
-    try { S.openMap(); } catch (e) { alert('Open a story first.'); }
-  });
+  // 🗺 every map button goes through here: it says so when the Living Map add-on is missing or the map cannot open
+  // (it never fails without a word)
+  const goMap = () => {
+    if (!S.openMap) { alert('🗺 The map is an add-on: install the "NovelAI Living Map" script in Violentmonkey (and "NovelAI Battle" and "NovelAI Business" for fights and the business) – the links are in the README of the repository.'); return; }
+    try { S.openMap(); } catch (e) { alert('🗺 The map could not open: ' + (e && e.message ? e.message : e) + ' – open a story first.'); }
+  };
+  S.goMap = goMap;
+  GM_registerMenuCommand('🗺 Map of the story (click a place to go there)', goMap);
   GM_registerMenuCommand('💾 Save the scenes on this computer', () => {
     try { if (!S.lb) { const v = liveViewer(); openLightbox(null, v ? v.dataset.current : null, null, v); } openSaveCard(); } catch (e) { alert('Open a story first.'); }
   });
@@ -5008,7 +5012,7 @@
       }
       if ((e.key === 'm' || e.key === 'M') && !mini && !S.mapUi && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && S.mapOneScreen?.()) { // 🖥 one screen: M brings the map back
         const t0 = e.target;
-        if (!(t0 && t0.closest && t0.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]'))) { e.preventDefault(); e.stopPropagation(); S.openMap?.(); }
+        if (!(t0 && t0.closest && t0.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]'))) { e.preventDefault(); e.stopPropagation(); goMap(); }
         return;
       }
       if (e.key !== 'Escape') return;
@@ -5145,7 +5149,7 @@
       mapBack.title = 'Back to the map (key M)';
       mapBack.style.display = '';
       for (const ev of ['pointerdown', 'pointerup']) mapBack.addEventListener(ev, (e) => e.stopPropagation());
-      mapBack.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); S.openMap?.(); });
+      mapBack.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); goMap(); });
       center.appendChild(mapBack);
     }
     doc.body.appendChild(el);
@@ -5546,5 +5550,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.2.0';
+  S.parts.base = '6.2.1';
 })();
