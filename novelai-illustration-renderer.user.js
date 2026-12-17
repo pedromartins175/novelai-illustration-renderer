@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.0.0
+// @version      6.1.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -4109,6 +4109,18 @@
     }
     return scenesCache.list.slice();
   }
+  // 🖼 the picture of where the story is now (the newest scene's chosen picture, or the newest picture made) → object URL or null
+  async function sceneNowUrl() {
+    const list = getScenes();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const ids = list[i].imgs || [];
+      for (const id of [ids[Math.min(list[i].pick || 0, ids.length - 1)], ...[...ids].reverse()]) { if (!id) continue; const u = await urlFor(id).catch(() => null); if (u) return u; }
+    }
+    const h = getHistory();
+    for (let j = h.length - 1; j >= 0 && j >= h.length - 8; j--) { const u = await urlFor(h[j].id).catch(() => null); if (u) return u; }
+    return null;
+  }
+  S.sceneNowUrl = sceneNowUrl;
   function setScenes(list, k) {
     k = k === undefined ? storyKey() : k;
     if (!k) return;
@@ -5534,5 +5546,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.0.0';
+  S.parts.base = '6.1.0';
 })();

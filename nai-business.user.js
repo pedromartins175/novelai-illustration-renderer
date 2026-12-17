@@ -1389,6 +1389,6 @@
     host.parent.appendChild(box);
     S.gearBox = { el: box, parent: host.parent, kind: 'biz' };
   }
-  S.parts.biz = '1.0.0';
+  S.parts.biz = '1.1.0';
   }
 })();

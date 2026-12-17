@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.0.0
+// @version      1.1.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -2490,53 +2490,161 @@
     S.startFight?.(q, host, [], { stat, act, d, extra: extra || [] });
     return true;
   }
-  // 🎲 Ideas: the AI reads the scene and offers three things to try, each with its stat and difficulty; picking one
-  // starts the attempt. host = { d, parent, say, done, closed } as for a fight.
+  // 🎯 What do you do? – a visual-novel choice screen over the map: the picture of the scene behind, the choices as wide
+  // bars, and the story's last line (who said it, if someone did) in the dialogue box below. The AI reads where the story
+  // stands and offers three things to try, each with its stat and difficulty; the last bar is your own idea. Picking one
+  // plays it out (🎲 dice or ⏱ timing, from ⚔️ Battle) and the story tells what comes of it.
   let ideasBox = null;
+  const CHOICE_CSS = `
+    .nai-il-choice{position:absolute;inset:0;z-index:12;overflow:hidden;border-radius:inherit;font-family:Georgia,'Times New Roman',serif;color:#fff;
+      display:flex;flex-direction:column;justify-content:center;align-items:center;background:#0b1020}
+    .nai-il-choice>.bg{position:absolute;inset:0;background:#141a2e center/cover no-repeat;filter:saturate(1.05)}
+    .nai-il-choice>.bg::after{content:'';position:absolute;inset:0;background:linear-gradient(rgba(5,8,20,.25),rgba(5,8,20,.45) 60%,rgba(5,8,20,.7))}
+    .nai-il-choice>.top{position:absolute;top:10px;right:12px;display:flex;gap:8px;z-index:2}
+    .nai-il-choice.nai-il-ideas>.top button{font:600 clamp(12px,1.6vw,15px) sans-serif;color:#fff;background:rgba(10,14,30,.55);border:2px solid rgba(255,255,255,.85);
+      border-radius:999px;padding:6px 16px;cursor:pointer;letter-spacing:.04em}
+    .nai-il-choice.nai-il-ideas>.top button:hover{background:rgba(60,90,170,.6)}
+    .nai-il-choice>.bars{position:relative;z-index:1;width:min(860px,90%);display:flex;flex-direction:column;gap:clamp(10px,2.2vh,22px);margin-bottom:clamp(90px,22%,190px)}
+    .nai-il-choice.nai-il-ideas button.bar{position:relative;display:flex;align-items:center;justify-content:center;gap:12px;width:100%;box-sizing:border-box;border-radius:0;min-height:clamp(48px,9vh,86px);padding:8px 56px;
+      background:rgba(0,0,0,.88);border:2px solid #9ec3ff;box-shadow:0 0 0 1px rgba(20,40,90,.9),0 0 14px rgba(120,170,255,.35);
+      clip-path:polygon(18px 0,100% 0,100% calc(100% - 18px),calc(100% - 18px) 100%,0 100%,0 18px);cursor:pointer;color:#fff;text-align:center;
+      font:500 clamp(16px,2.6vw,30px)/1.2 Georgia,'Times New Roman',serif;transition:background .15s,box-shadow .15s,transform .15s}
+    .nai-il-choice.nai-il-ideas button.bar::before{content:'';position:absolute;inset:0;opacity:.18;pointer-events:none;
+      background:repeating-linear-gradient(45deg,transparent 0 22px,rgba(255,255,255,.35) 22px 23px),repeating-linear-gradient(-45deg,transparent 0 22px,rgba(255,255,255,.35) 22px 23px)}
+    .nai-il-choice.nai-il-ideas button.bar:hover,.nai-il-choice.nai-il-ideas button.bar:focus-visible{background:rgba(18,32,70,.95);box-shadow:0 0 0 1px #c9ddff,0 0 22px rgba(150,190,255,.7);transform:scale(1.012);outline:none}
+    .nai-il-choice.nai-il-ideas button.bar .st{position:absolute;left:18px;font-size:.8em}
+    .nai-il-choice.nai-il-ideas button.bar .ch{position:absolute;right:20px;font:600 clamp(11px,1.4vw,14px) sans-serif;color:#cfe0ff;opacity:.9}
+    .nai-il-choice.nai-il-ideas button.bar.own{background:rgba(8,12,28,.78);border-style:dashed;font-style:italic}
+    .nai-il-choice.nai-il-ideas button.bar.wait{cursor:default;color:rgba(255,255,255,.55);animation:nai-il-choice-wait 1.4s ease-in-out infinite}
+    @keyframes nai-il-choice-wait{50%{opacity:.55}}
+    .nai-il-choice>.talk{position:absolute;left:2%;right:2%;bottom:2.5%;z-index:1;min-height:clamp(70px,17%,170px);box-sizing:border-box;
+      padding:clamp(14px,2.4vh,26px) clamp(18px,4%,70px);border-radius:6px;
+      background:linear-gradient(rgba(30,60,130,.86),rgba(22,44,100,.9));border-top:2px solid rgba(160,200,255,.6);
+      font:400 clamp(15px,2.3vw,28px)/1.35 Georgia,'Times New Roman',serif;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+    .nai-il-choice>.talk .who{position:absolute;left:-2px;top:0;transform:translateY(-82%);padding:4px 34px 4px 22px;
+      background:linear-gradient(90deg,#3a6fd0,#2a56b0 70%,rgba(42,86,176,0));border-left:3px solid #c9ddff;
+      clip-path:polygon(14px 0,100% 0,100% 100%,14px 100%,0 50%);font:500 clamp(16px,2.4vw,30px) Georgia,serif}
+    .nai-il-choice>.talk .say{display:block;max-height:4.2em;overflow:hidden}
+    .nai-il-choice>.talk .msg{display:block;margin-top:6px;font:500 clamp(11px,1.4vw,14px) sans-serif;color:#d8e6ff;opacity:.9}
+  `;
+  function choiceCss(d) {
+    if (d.getElementById('nai-il-choice-css')) return;
+    const st = d.createElement('style');
+    st.id = 'nai-il-choice-css';
+    st.textContent = CHOICE_CSS;
+    (d.head || d.documentElement).appendChild(st);
+  }
+  // the story's last line for the dialogue box: the last thing someone said (and who, when a known name is next to it),
+  // or else the last bit of narration
+  function lastSpoken() {
+    const cd = S.readCastData() || (S.lb && S.lb.castData) || {};
+    const names = [String(cd.hero || '').trim(), ...(cd.c || []).map((c) => String((c && c.n) || '').trim())].filter(Boolean);
+    const paras = String(S.storyText() || '').split('\n').map((t) => t.trim()).filter(Boolean).slice(-6);
+    const esc = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const nameIn = (s, lastOne) => {
+      let best = '', at = lastOne ? -1 : Infinity;
+      for (const n of names) for (const m of s.matchAll(new RegExp('(^|[^\\p{L}])' + esc(n) + '(?![\\p{L}])', 'gu'))) if (lastOne ? m.index > at : m.index < at) { at = m.index; best = n; }
+      return best;
+    };
+    for (let i = paras.length - 1; i >= 0 && i >= paras.length - 3; i--) {
+      const p = paras[i];
+      const qs = [...p.matchAll(/["“]([^"”]{2,260})["”]/g)];
+      if (!qs.length) continue;
+      const q = qs[qs.length - 1];
+      const who = nameIn(p.slice(q.index + q[0].length, q.index + q[0].length + 50), false) || nameIn(p.slice(0, q.index), true);
+      return { who, line: q[1].trim() };
+    }
+    let line = (paras[paras.length - 1] || '').replace(/^>\s*/, '');
+    if (line.length > 240) { const cut = line.slice(-240); line = '…' + cut.slice(Math.max(0, cut.search(/[.!?]\s/) + 2)); }
+    return { who: '', line };
+  }
   function openIdeas(host, people) {
     if (ideasBox) { ideasBox.remove(); ideasBox = null; }
-    if (!S.scriptAtLeast(3, 35)) { host.say('🎲 Ideas need Story Illustrator 3.35 or newer – import the latest script.'); return; }
-    const id = 'o' + Date.now().toString(36);
-    if (!S.sendCastRequest({ options: { id } })) { host.say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
-    host.say('🎲 Reading the scene for things you could try…');
-    let n = 0;
-    const timer = setInterval(() => {
-      n++;
-      const ans = S.readMapAnswer(id);
-      if (!ans && n < 60) return;
-      clearInterval(timer);
-      if (!ans || !ans.ok || !Array.isArray(ans.opts) || !ans.opts.length) { host.say('🎲 No ideas this time' + (ans && ans.err ? ': ' + ans.err : ' – the script did not answer') + '.'); return; }
-      const d = host.d;
-      const box = d.createElement('div');
-      box.className = 'nai-il-map-fight nai-il-ideas';
-      for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
-      const h = d.createElement('b');
-      h.textContent = '🎲 What could you try?';
-      const st = d.createElement('div');
-      st.className = 'log';
-      const v = rpgGet();
-      st.textContent = 'Read from where the story stands. Pick one to play it out – win or lose, the story tells what comes of it.';
-      box.append(h, st);
-      for (const o of ans.opts.slice(0, 3)) {
-        const i = STATS.findIndex((x) => x.n.toLowerCase() === String(o.stat).toLowerCase());
-        if (i < 0 || !o.act) continue;
-        const diff = Math.max(1, Math.min(3, o.d | 0 || 2));
-        const b = fightBtn(d, STATS[i].icon + ' ' + String(o.act).charAt(0).toUpperCase() + String(o.act).slice(1) + '  ·  ' + ['easy', 'medium', 'hard'][diff - 1],
-          STATS[i].n + ' ' + v[STATS[i].k] + ' against difficulty ' + diff + '. Winning gives +' + STAT.exp(diff) + ' ' + STATS[i].n + ' experience; a failure costs something – the story decides what',
-          () => { box.remove(); ideasBox = null; startTry(o.act, i, host, null, people, diff); });
-        b.className = 'idea';
-        box.appendChild(b);
-      }
-      const foot = d.createElement('div');
-      foot.className = 'row';
-      foot.append(fightBtn(d, '🎲 Other ideas', 'Ask again: three new ideas (one more short AI call)', () => { box.remove(); ideasBox = null; openIdeas(host, people); }),
-        fightBtn(d, 'Close', '', () => { box.remove(); ideasBox = null; }));
-      box.appendChild(foot);
-      box._parent = host.parent;
-      host.parent.appendChild(box);
-      ideasBox = box;
-      host.say('🎲 Three ideas from the scene.');
-    }, 500);
+    const d = host.d;
+    choiceCss(d);
+    const box = d.createElement('div');
+    box.className = 'nai-il-choice nai-il-ideas';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'wheel']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const bg = d.createElement('div');
+    bg.className = 'bg';
+    Promise.resolve(S.sceneNowUrl ? S.sceneNowUrl() : null).then((u) => { if (u) bg.style.backgroundImage = 'url("' + u + '")'; }).catch(() => {});
+    const close = () => { box.remove(); if (ideasBox === box) ideasBox = null; };
+    const top = d.createElement('div');
+    top.className = 'top';
+    const again = Object.assign(d.createElement('button'), { type: 'button', textContent: '🎲 Other ideas', title: 'Three new ideas from the scene (one more short AI call)' });
+    const shut = Object.assign(d.createElement('button'), { type: 'button', textContent: 'Close ✕', title: 'Back to the map' });
+    shut.addEventListener('click', close);
+    top.append(again, shut);
+    const bars = d.createElement('div');
+    bars.className = 'bars';
+    const talk = d.createElement('div');
+    talk.className = 'talk';
+    const said = lastSpoken();
+    if (said.who) talk.appendChild(Object.assign(d.createElement('span'), { className: 'who', textContent: said.who }));
+    talk.appendChild(Object.assign(d.createElement('span'), { className: 'say', textContent: said.line || 'What do you do?' }));
+    const msg = Object.assign(d.createElement('span'), { className: 'msg', textContent: '' });
+    talk.appendChild(msg);
+    box.append(bg, top, bars, talk);
+    const v = rpgGet();
+    const play = (act, i, diff) => { close(); startTry(act, i, host, null, people, diff); };
+    const chance = (i, diff) => (diceOn() ? Math.round(diceChance(diceBonus(v, STATS[i].k, []).total, RPG.dice.task(diff)) * 100) + '%' : ['easy', 'medium', 'hard'][diff - 1]);
+    const bar = (cls, label, tip, fn, st, ch) => {
+      const b = d.createElement('button');
+      b.type = 'button';
+      b.className = 'bar' + (cls ? ' ' + cls : '');
+      if (st) b.appendChild(Object.assign(d.createElement('span'), { className: 'st', textContent: st }));
+      b.appendChild(Object.assign(d.createElement('span'), { textContent: label }));
+      if (ch) b.appendChild(Object.assign(d.createElement('span'), { className: 'ch', textContent: ch }));
+      b.title = tip || '';
+      if (fn) b.addEventListener('click', fn);
+      return b;
+    };
+    const ownBar = () => bar('own', '✏️ Something of my own…', 'Write what you try – sneak past the guard, pick the lock, solve the riddle. The stat comes from your words', () => {
+      const win = d.defaultView || window;
+      const act = tryClean(win.prompt('What do you try?\ne.g. sneak past the guard · pick the lock · solve the riddle on the door', '') || '');
+      if (act.length < 3) return;
+      let stat = statGuess(act);
+      if (stat < 0) stat = askStat(win, act);
+      if (stat < 0) return;
+      play(act, stat, null);
+    });
+    const ask = () => {
+      bars.replaceChildren();
+      for (let k = 0; k < 3; k++) bars.appendChild(bar('wait', '…', 'Reading the scene', null));
+      bars.appendChild(ownBar());
+      if (!S.scriptAtLeast(3, 35)) { bars.querySelectorAll('.wait').forEach((x) => x.remove()); msg.textContent = '🎲 Ideas from the story need the Story Illustrator script 3.35 or newer.'; return; }
+      const id = 'o' + Date.now().toString(36);
+      if (!S.sendCastRequest({ options: { id } })) { bars.querySelectorAll('.wait').forEach((x) => x.remove()); msg.textContent = 'Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open. You can still try something of your own.'; return; }
+      msg.textContent = '🎲 Reading the scene for things you could try…';
+      again.disabled = true;
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        if (!box.isConnected && !box._parent) { clearInterval(timer); return; }
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 60) return;
+        clearInterval(timer);
+        again.disabled = false;
+        bars.querySelectorAll('.wait').forEach((x) => x.remove());
+        if (!ans || !ans.ok || !Array.isArray(ans.opts) || !ans.opts.length) { msg.textContent = '🎲 No ideas this time' + (ans && ans.err ? ': ' + ans.err : ' – the script did not answer') + '. You can still try something of your own.'; return; }
+        const own = bars.lastChild;
+        for (const o of ans.opts.slice(0, 3)) {
+          const i = STATS.findIndex((x) => x.n.toLowerCase() === String(o.stat).toLowerCase());
+          if (i < 0 || !o.act) continue;
+          const diff = Math.max(1, Math.min(3, o.d | 0 || 2));
+          bars.insertBefore(bar('idea', String(o.act).charAt(0).toUpperCase() + String(o.act).slice(1) + '.',
+            STATS[i].n + ' ' + v[STATS[i].k] + ' against difficulty ' + diff + ' (' + ['easy', 'medium', 'hard'][diff - 1] + '). Winning gives +' + STAT.exp(diff) + ' ' + STATS[i].n + ' experience; a failure costs something – the story decides what',
+            () => play(o.act, i, diff), STATS[i].icon, chance(i, diff)), own);
+        }
+        msg.textContent = S.startFight ? '' : '🎯 Playing an attempt out needs the ⚔️ NovelAI Battle add-on script.';
+      }, 500);
+    };
+    again.addEventListener('click', ask);
+    box._parent = host.parent;
+    host.parent.appendChild(box);
+    ideasBox = box;
+    ask();
+    host.say('🎯 What do you do? – pick one, or write your own.');
   }
   const askStat = (win, act) => { // no telling word in the text: which stat is it?
     const a = (win || window).prompt('Which stat does "' + act + '" take?\n1 Strength   2 Intelligence   3 Charisma   4 Dexterity', '3');
@@ -3802,13 +3910,12 @@
       const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v) + ') and armor (' + gearName('armor', v.a, v) + ') – buy better ones', (e) => { e.stopPropagation(); S.openGearCard?.({ d, parent: board, say }); });
       const ty = mk(classLabel(v), classTip(v), (e) => { e.stopPropagation(); S.openClassCard?.({ d, parent: board, say }); });
       const b = mk('📊 Stats', STATS.map((x) => x.icon + ' ' + x.n + ' ' + v[x.k] + ' (' + ((v.sx && v.sx[x.k]) || 0) + '/' + STAT.need(v[x.k]) + ' exp)').join(' · ') + ' – click for what each does, and to train', (e) => { e.stopPropagation(); openStatsCard({ d, parent: board, say }); });
-      const tryB = mk('🎯 Try', 'Try something that is not a fight – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); tryHere(null); });
-      const ideaB = mk('🎲 Ideas', 'The AI reads where the story stands and offers three things you could try, each with its stat and difficulty (one short AI call)', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
+      const tryB = mk('🎯 Try', 'What do you do? Three ideas read from the scene, or one of your own – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
       const invB = mk('👜 Inventory', 'What you carry (' + invGet().length + ') – things picked up in the story and bought at shops; ✨ use one and the story goes on with it', (e) => { e.stopPropagation(); openInvCard({ d, parent: board, say, after: (msg) => { expectReaction(); afterAct(msg); } }); });
       const bz = S.bizGet?.();
       const bizB = mk(bz ? S.bizKind?.(bz).icon + ' ' + (bz.name.length > 16 ? bz.name.slice(0, 15) + '…' : bz.name) : '🏯 Business', bz ? (bz.members || []).length + ' ' + S.bizKind?.(bz).whos + ', ' + (S.bizDaily?.(bz).net >= 0 ? '+' : '−') + Math.abs(S.bizDaily?.(bz).net) + ' 💰 a day – recruit, set the fees, grow the place' : 'Own a business – a dojo, a shop, a tavern…: members pay every day the story lets pass', (e) => { e.stopPropagation(); S.openBizCard?.({ d, parent: board, say, tryHost, people: () => mapPeople().map((x) => ({ ...x })), enter: (id) => { useMap(mapStore(), id); selected = ''; editor.style.display = 'none'; draw(); } }); });
       // 🎒 gear and the class need the ⚔️ Battle add-on, 🏯 the business its own add-on
-      const btns0 = [S.openClassCard ? ty : null, b, S.openGearCard ? gearB : null, invB, S.openBizCard ? bizB : null, tryB, ideaB].filter(Boolean);
+      const btns0 = [S.openClassCard ? ty : null, b, S.openGearCard ? gearB : null, invB, S.openBizCard ? bizB : null, tryB].filter(Boolean);
       stats.append(a, ...btns0);
       // 📱 too narrow for the whole bar (a phone): the buttons go into a ☰ list under it
       const fold = () => {
@@ -5014,6 +5121,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.0.0';
+  S.parts.map = '1.1.0';
   }
 })();
