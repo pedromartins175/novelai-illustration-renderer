@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797465998988
-version: 3.59.0
+updatedAt: 1797468874020
+version: 3.60.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -68,7 +68,7 @@ const IMAGE_MODELS: [string, string][] = [
   ['nai-diffusion-4-full', 'V4 Full'],
   ['nai-diffusion-4-curated', 'V4 Curated'],
   ['nai-diffusion-3', 'V3 Anime'],
-  ['nai-diffusion-3-furry', 'V3 Furry'],
+  ['nai-diffusion-furry-3', 'V3 Furry'],
   ['custom', 'Custom (type the id below)'],
 ];
 
@@ -126,10 +126,11 @@ const DEFAULTS: { [k: string]: any } = {
   'il-cfgRescale': 0,
   'il-sampler': 'k_euler_ancestral',
   'il-seed': '',
-  'il-qualityToggle': true,
-  'il-prefix': 'masterpiece, best quality, ',
+  'il-qualityToggle': true, // 🎨 the model's own quality tags (e.g. V5: very aesthetic, masterpiece, no text), written in by the renderer
+  'il-ucPreset': 'heavy', // 🎨 the model's own negative preset: heavy, light or none – your negative prompt is added on top
+  'il-prefix': '',
   'il-suffix': '',
-  'il-negative': 'lowres, bad anatomy, bad hands, text, watermark, blurry, worst quality',
+  'il-negative': '',
   'il-skipReview': false,
   'il-display': 'panel',
   'il-autoIllustrate': false,
@@ -825,15 +826,24 @@ const POS_X: { [k: string]: number } = { 'far left': 0.1, left: 0.3, center: 0.5
 //          or 'natural' (the picture, the place and each character's action in plain English sentences). Looks, outfits,
 //          your prefix and suffix stay tags in every style.
 //   length: how much the AI writes in the first place – 'short', 'medium' or 'detailed'. Nothing is cut afterwards.
-type PromptShape = { style: string; len: string; base: string; action: string; words: string; setting: boolean };
+//   The amounts follow NAI Studio's Scene Creator; V5 Full reads about three times as much prompt as the other models,
+//   so it gets the full amounts and the others a little less (their prompts are cut off after ~512 tokens).
+type PromptShape = { style: string; len: string; base: string; action: string; expr: string; words: string; setting: boolean };
 async function promptShape(): Promise<PromptShape> {
   const style = String(await setting('il-promptStyle')) || 'mixed';
   const len = String(await setting('il-promptLength')) || 'medium';
+  let big = false;
+  try { big = /^nai-diffusion-5-full/.test(await imageModelId()); } catch (_) { /* custom model without an id */ }
+  const base = big
+    ? { short: '12 to 20 tags – only what matters most', medium: '25 to 40 tags', detailed: '45 to 70 tags – the place, background objects, light, weather, composition and mood in detail' }
+    : { short: '10 to 15 tags – only what matters most', medium: '18 to 28 tags', detailed: '30 to 45 tags – the place, background objects, light, weather, composition and mood in detail' };
+  const L = (['short', 'medium', 'detailed'].includes(len) ? len : 'medium') as 'short' | 'medium' | 'detailed';
   return {
     style: ['tags', 'mixed', 'natural'].includes(style) ? style : 'mixed',
-    len: ['short', 'medium', 'detailed'].includes(len) ? len : 'medium',
-    base: len === 'short' ? '4 to 6 tags – only what matters most' : len === 'detailed' ? '14 to 20 tags – the place, objects, light, weather and mood in detail' : '8 to 12 tags',
-    action: len === 'short' ? '2 to 3 tags' : len === 'detailed' ? '5 to 8 tags' : '3 to 5 tags',
+    len: L,
+    base: base[L],
+    action: L === 'short' ? '4 to 6 tags' : L === 'detailed' ? '8 to 12 tags' : '5 to 9 tags',
+    expr: L === 'short' ? '1 to 2 tags' : '1 to 4 tags',
     words: len === 'short' ? 'at most 12 words' : len === 'detailed' ? '20 to 35 words' : 'at most 20 words',
     setting: style === 'natural',
   };
@@ -850,6 +860,23 @@ async function promptBudget(model: string): Promise<{ max: number }> {
   return { max: /^nai-diffusion-5-full/.test(model) ? 1471 : /^nai-diffusion-5/.test(model) ? 703 : /^nai-diffusion-3/.test(model) ? 225 : 512 };
 }
 const splitTags = (s: string) => String(s || '').split(',').map((t) => t.trim()).filter(Boolean);
+
+// 👥 The subject count goes first in the Base Prompt, as NovelAI's own prompts do: 1girl, solo / 2girls / 1boy, 1girl …
+// (read from the first tag of each character's look: 1girl, 1boy or 1other)
+function subjectCount(looks: string[]): string {
+  if (!looks.length) return '';
+  let g = 0, b = 0, o = 0;
+  for (const l of looks) {
+    const t = splitTags(l).map((x) => x.toLowerCase());
+    if (t.some((x) => /^1?(girl|woman)$/.test(x))) g++;
+    else if (t.some((x) => /^1?(boy|man)$/.test(x))) b++;
+    else o++;
+  }
+  const one = (n: number, w: string) => (!n ? '' : n === 1 ? '1' + w : (n >= 6 ? '6+' : n) + w + 's');
+  const tags = [one(g, 'girl'), one(b, 'boy'), one(o, 'other')].filter(Boolean);
+  if (looks.length === 1) tags.push('solo');
+  return tags.join(', ');
+}
 
 async function composeFinalPrompt(): Promise<string> {
   const perCharacter = !!(await setting('il-charPrompts'));
@@ -919,7 +946,7 @@ async function composeFinalPrompt(): Promise<string> {
     }
     // Nobody in the scene → ask for pure scenery so the image model doesn't invent people.
     if (noOne) base = mergeTags([base, 'no humans']);
-    base = mergeTags([prefix, base, suffix]);
+    base = mergeTags([perCharacter && v4 ? subjectCount(cast.map((c) => c.prompt)) : '', prefix, base, suffix]);
     return formatPromptText(base, charPrompts);
   };
   // 📏 the length is only shown: nothing is ever left out (NovelAI cuts the end of a prompt over its limit, so it warns)
@@ -1374,7 +1401,8 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
       'Position ' + (k + 1) + ': <far left, left, center, right or far right>\n' +
       (doingAsk ? 'Doing ' + (k + 1) + ': <ONE sentence without the name and without commas: what ' + names[k] + ' is doing ' +
       'in the key moment, e.g. she leaps onto the table and slashes with her dagger – ' + ps.words + '>\n' : '') +
-      'Action ' + (k + 1) + ': <' + ps.action + ' for ' + names[k] + "'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n" +
+      'Action ' + (k + 1) + ': <' + ps.action + ' for what ' + names[k] + " is doing IN THE KEY MOMENT: pose, movement, where they look, what they hold, how they relate to the place – no clothing and no facial expression, e.g. sitting, leaning forward, elbows on table, holding mug, looking at another>\n" +
+      'Expression ' + (k + 1) + ': <' + ps.expr + ' for ' + names[k] + "'s face in the key moment, following what happens and what they say, e.g. smile, blush / angry, clenched teeth / surprised, open mouth>\n" +
       'Interaction ' + (k + 1) + ': <ONE short action tag ' + names[k] + ' does TO another character, then -> and that ' +
       'character\'s name (e.g. "hug -> ' + (names[(k + 1) % names.length] || 'Name') + '"); use <-> if both do it to each ' +
       'other; write none if ' + names[k] + ' is not doing anything to anyone>' +
@@ -1389,7 +1417,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     {
       model: String(await setting('il-glmModel')),
       temperature: Math.min(0.5, Number(await setting('il-temperature')) || 0.5), // stick close to the text
-      max_tokens: light ? 500 : 1200,
+      max_tokens: (light ? 500 : 1200) + (ps.len === 'detailed' ? 400 : ps.len === 'medium' ? 200 : 0),
     } as any,
     undefined,
     'background'
@@ -1425,6 +1453,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
   const POS = ['far left', 'left', 'center', 'right', 'far right'];
   const sentence = (v: string) => stripEmphasis(v).replace(/["“”]/g, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' ').replace(/[.!]+$/, '').trim();
   const actions: string[] = [];
+  const expressions: string[] = []; // 🙂 the face, asked apart from the pose (NAI Studio's Scene Creator) and added after it
   const interactions: { verb: string; target: string }[] = [];
   const guides: string[] = [];
   const outfits: string[] = [];
@@ -1453,6 +1482,8 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     if (dg) { const v = dg[2].trim(); doings[Number(dg[1]) - 1] = /^(none|nothing|-|n\/a)\.?$/i.test(v) ? '' : sentence(v); continue; }
     const am = /^\s*action\s*(\d+)\s*:\s*(.*)$/i.exec(line);
     if (am) { actions[Number(am[1]) - 1] = cleanTags(stripEmphasis(am[2])); continue; }
+    const ex = /^\s*expression\s*(\d+)\s*:\s*(.*)$/i.exec(line);
+    if (ex) { const v = ex[2].trim(); expressions[Number(ex[1]) - 1] = /^(none|nothing|-|n\/a|same)\.?$/i.test(v) ? '' : cleanTags(stripEmphasis(v)); continue; }
     const gm = /^\s*guide\s*(\d+)\s*:\s*(.*)$/i.exec(line);
     if (gm) {
       const v = gm[2].trim();
@@ -1517,7 +1548,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     const { m, i } = cast[k];
     if (!m.append) continue; // the user fills this character's action by hand
     // Always replace (or clear) – an old action must never carry over into a new picture.
-    await api.v1.storage.set(sk(i, 'action'), actions[k] || '');
+    await api.v1.storage.set(sk(i, 'action'), mergeTags([actions[k] || '', expressions[k] || '']));
     await api.v1.storage.set(sk(i, 'doing'), doings[k] || '');
     await api.v1.storage.set(sk(i, 'pos'), positions[k] || '');
     await api.v1.storage.set(sk(i, 'inshot'), inShot[k] !== false);
@@ -2308,7 +2339,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.59.0';
+const SCRIPT_VERSION = '3.60.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4050,6 +4081,7 @@ async function requestLine(prompt: string): Promise<string> {
     cr: Number(await setting('il-cfgRescale')),
     sa: String(await setting('il-sampler')).trim(),
     q: !!(await setting('il-qualityToggle')),
+    uc: String(await setting('il-ucPreset')) || 'heavy', // 🎨 the model's negative preset (renderer 5.6+)
     s: seedText ? Number(seedText) : null,
     t: lastNewText || lastStoryText || (await readStory()), // story text for the visual-novel text box
   };
@@ -4382,7 +4414,8 @@ async function detectAndPlan(story: string) {
     (light && ps.style !== 'natural' ? '' :
       'Doing N: <ONE sentence without the name and without commas: what this character is doing ' +
       'in the key moment, e.g. she leaps onto the table and slashes with her dagger – ' + ps.words + '>\n') +
-    'Action N: <' + ps.action + ' for this character\'s pose and expression IN THE KEY MOMENT, e.g. sitting, smiling, looking at viewer>\n' +
+    'Action N: <' + ps.action + ' for what this character is doing IN THE KEY MOMENT: pose, movement, where they look, what they hold, how they relate to the place – no clothing and no facial expression, e.g. sitting, leaning forward, holding mug, looking at another>\n' +
+    'Expression N: <' + ps.expr + ' for this character\'s face in the key moment, following what happens and what they say, e.g. smile, blush / angry, clenched teeth>\n' +
     'Interaction N: <ONE short action tag this character does TO another character, then -> and that character\'s name ' +
     '(e.g. "hug -> Name"); use <-> if both do it to each other; write none if this character is not doing anything to anyone>' +
     (q.guide ? '\nGuide N: <extra appearance tags this character needs so the image follows the GUIDELINES (e.g. body type), or none>' : '');
@@ -4394,7 +4427,7 @@ async function detectAndPlan(story: string) {
     {
       model: String(await setting('il-glmModel')),
       temperature: Math.min(0.4, Number(await setting('il-temperature')) || 0.4),
-      max_tokens: light ? 800 : 1500,
+      max_tokens: (light ? 800 : 1500) + (ps.len === 'detailed' ? 400 : ps.len === 'medium' ? 200 : 0),
     } as any,
     undefined,
     'background'
@@ -4441,7 +4474,7 @@ function renumberPlan(raw: string, castNames: string[], lore: LoreEntry[], hero:
   const out: string[] = [];
   for (const line of lines) {
     if (/^\s*\**(who\s*\d+|present|new|location)\**\s*:/i.test(line)) continue;
-    const m = /^(\s*)\**(in\s*shot|position|doing|action|interaction|guide)\s*(\d+)\**(\s*:.*)$/i.exec(line);
+    const m = /^(\s*)\**(in\s*shot|position|doing|action|expression|interaction|guide)\s*(\d+)\**(\s*:.*)$/i.exec(line);
     if (!m) { out.push(line); continue; }
     const k = slotOf(Number(m[3]));
     if (k >= 0) out.push(m[1] + m[2] + ' ' + (k + 1) + m[4]);
@@ -5874,11 +5907,21 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
   },
   promptLength: {
     key: 'il-promptLength',
-    title: 'Image prompt length',
+    title: 'Image prompt detail',
     options: [
-      ['short', 'Short – a few background tags and the action (your style counts most)'],
-      ['medium', 'Medium – the usual amount'],
-      ['detailed', 'Detailed – a fuller background, light and mood, more detail per character'],
+      ['short', 'Short – about 12-20 tags for the picture (10-15 below V5 Full), 4-6 per character (your style counts most)'],
+      ['medium', 'Medium – about 25-40 tags for the picture (18-28 below V5 Full), 5-9 per character plus the expression'],
+      ['detailed', 'Detailed – about 45-70 tags (30-45 below V5 Full): background objects, light, composition, more per character'],
+    ],
+    open: false,
+  },
+  ucPreset: {
+    key: 'il-ucPreset',
+    title: 'Negative preset (the model\'s own Undesired Content)',
+    options: [
+      ['heavy', 'Heavy – NovelAI\'s full preset for the model (recommended)'],
+      ['light', 'Light – NovelAI\'s short preset'],
+      ['none', 'None – only your own negative prompt'],
     ],
     open: false,
   },
@@ -5988,10 +6031,11 @@ function buildPanelContent(): any[] {
   ...txt('Seed (blank = random)', 'il-seed'),
   ...txt('Sampler', 'il-sampler'),
   note('Samplers: k_euler_ancestral, k_euler, k_dpmpp_2s_ancestral, k_dpmpp_2m_sde, k_dpmpp_2m, k_dpmpp_sde'),
-  ...check('Add NovelAI quality tags', 'il-qualityToggle'),
+  ...check('Add the model\'s own quality tags (e.g. V5: very aesthetic, masterpiece, no text)', 'il-qualityToggle'),
   ...area('Base Prompt prefix (quality / art style tags – no characters)', 'il-prefix'),
   ...txt('Suffix', 'il-suffix'),
-  ...area('Negative prompt', 'il-negative'),
+  ...dropdownParts('ucPreset'),
+  ...area('Negative prompt (added on top of the preset)', 'il-negative'),
   ...check('Keep extra people out (adds "extra people, crowd…" to Undesired Content; "no humans" when nobody is in the scene)', 'il-noExtras'),
 
   heading('Character prompts'),
@@ -6066,6 +6110,12 @@ async function rebuildPanel() {
     for (const k of Object.keys(DEFAULTS)) await api.v1.storage.setIfAbsent(k, DEFAULTS[k]);
     // 3.58: automatic pictures plan the scene in full, like 🤖 Rewrite (the short plan left scenes and actions behind)
     if ((await api.v1.storage.getOrDefault('il-mig358', false)) !== true) { await api.v1.storage.set('il-sameLight', false); await api.v1.storage.set('il-mig358', true); }
+    // 3.60: the renderer now writes in each model's own quality tags and negative preset – the old general defaults would only repeat them
+    if ((await api.v1.storage.getOrDefault('il-mig360', false)) !== true) {
+      if (String(await api.v1.storage.getOrDefault('il-prefix', '')) === 'masterpiece, best quality, ') await api.v1.storage.set('il-prefix', '');
+      if (String(await api.v1.storage.getOrDefault('il-negative', '')) === 'lowres, bad anatomy, bad hands, text, watermark, blurry, worst quality') await api.v1.storage.set('il-negative', '');
+      await api.v1.storage.set('il-mig360', true);
+    }
   } catch (e) {
     logError('saving default settings', e);
   }

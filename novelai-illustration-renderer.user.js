@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.5.0
+// @version      5.6.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -353,39 +353,100 @@
   // ---------------------------------------------------------------
   // NovelAI image API
   // ---------------------------------------------------------------
+  // 🎨 NovelAI's own quality tags and negative presets per model – written into the prompt the way the NovelAI site
+  // (and NAI Studio) do it. q: false = no quality tags; uc: 'heavy' (default), 'light' or 'none'.
+  const IMG_HEAVY5 = 'nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page';
+  const IMG_PRESETS = [
+    [/^nai-diffusion-5/, { group: 'v5', q: 'very aesthetic, masterpiece, no text', heavy: IMG_HEAVY5,
+      light: 'nsfw, lowres, bad hands, bad anatomy, artistic error, sepia, white haze, worst quality, very displeasing, jpeg artifacts, 0::ai-generated::' }],
+    [/^nai-diffusion-4-5-curated/, { group: 'v4.5', q: 'location, masterpiece, no text, -0.8::feet::, rating:general',
+      heavy: 'blurry, lowres, upscaled, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, halftone, multiple views, logo, too many watermarks, negative space, blank page',
+      light: 'blurry, lowres, upscaled, artistic error, scan artifacts, jpeg artifacts, logo, too many watermarks, negative space, blank page' }],
+    [/^nai-diffusion-4-5/, { group: 'v4.5', q: 'location, very aesthetic, masterpiece, no text',
+      heavy: 'nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page',
+      light: 'nsfw, lowres, artistic error, scan artifacts, worst quality, bad quality, jpeg artifacts, multiple views, very displeasing, too many watermarks, negative space, blank page' }],
+    [/^nai-diffusion-4-curated/, { group: 'v4', legacyUc: true, q: 'rating:general, amazing quality, very aesthetic, absurdres',
+      heavy: 'blurry, lowres, error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, logo, dated, signature, multiple views, gigantic breasts',
+      light: 'blurry, lowres, error, worst quality, bad quality, jpeg artifacts, very displeasing, logo, dated, signature' }],
+    [/^nai-diffusion-4/, { group: 'v4', legacyUc: true, q: 'no text, best quality, very aesthetic, absurdres',
+      heavy: 'nsfw, blurry, lowres, error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, multiple views, logo, too many watermarks, white blank page, blank page',
+      light: 'nsfw, blurry, lowres, error, worst quality, bad quality, jpeg artifacts, very displeasing, white blank page, blank page' }],
+    [/^nai-diffusion-(furry-3|3-furry)/, { group: 'v3', q: '{best quality}, {amazing quality}',
+      heavy: 'nsfw, {{worst quality}}, [displeasing], {unusual pupils}, guide lines, {{unfinished}}, {bad}, url, artist name, {{tall image}}, mosaic, {sketch page}, comic panel, impact (font), [dated], {logo}, ych, {what}, {where is your god now}, {distorted text}, repeated text, {floating head}, {1994}, {widescreen}, absolutely everyone, sequence, {compression artifacts}, hard translated, {cropped}, {commissioner name}, unknown text, high contrast',
+      light: 'nsfw, {worst quality}, guide lines, unfinished, bad, url, tall image, widescreen, compression artifacts, unknown text' }],
+    [/^nai-diffusion-3/, { group: 'v3', q: 'best quality, amazing quality, very aesthetic, absurdres',
+      heavy: 'nsfw, lowres, {bad}, error, fewer, extra, missing, worst quality, jpeg artifacts, bad quality, watermark, unfinished, displeasing, chromatic aberration, signature, extra digits, artistic error, username, scan, [abstract]',
+      light: 'nsfw, lowres, jpeg artifacts, worst quality, watermark, blurry, very displeasing' }],
+  ];
+  function imgPreset(model) {
+    const f = IMG_PRESETS.find(([re]) => re.test(model));
+    return f ? f[1] : null;
+  }
+  // the quality tags go at the end of the prompt, once (NAI Studio's addQuality)
+  function imgAddQuality(prompt, q) {
+    if (!q) return prompt;
+    const base = String(prompt || '').replace(/[\s,.]+$/, '');
+    if (base.endsWith(q)) return base;
+    return base ? base + ', ' + q : q;
+  }
+  // the preset first, then your own negative prompt; "nsfw" leaves the negative when the prompt asks for it (NAI Studio's mergeUc)
+  function imgMergeUc(preset, user, prompt) {
+    user = String(user || '').trim();
+    const have = new Set(splitTagsLower(user));
+    const pre = String(preset || '').split(',').map((t) => t.trim()).filter((t) => t && !have.has(t.toLowerCase()));
+    let uc = [pre.join(', '), user].filter(Boolean).join(', ');
+    if (/(?<![\w-])nsfw(?![\w-])/.test(prompt)) uc = uc.split(',').map((t) => t.trim()).filter((t) => t && t !== 'nsfw').join(', ');
+    return uc;
+  }
+  function splitTagsLower(s) { return String(s || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean); }
+
   function callImageApi(m) {
     const model = m.m || 'nai-diffusion-4-5-full';
-    const neg = m.n || '';
-    const prompt = m.p || '';
+    const pre = imgPreset(model);
+    const ucKey = ['heavy', 'light', 'none'].includes(m.uc) ? m.uc : 'heavy';
+    const qualityOn = m.q !== false;
+    const prompt = pre && qualityOn ? imgAddQuality(m.p || '', pre.q) : (m.p || '');
+    const neg = pre && ucKey !== 'none' ? imgMergeUc(pre[ucKey], m.n || '', prompt) : (m.n || '');
     const seed = Number.isFinite(m.s) && m.s !== null ? m.s : Math.floor(Math.random() * 4294967295);
+    const sampler = m.sa || 'k_euler_ancestral';
     const parameters = {
-      params_version: 3,
+      params_version: 4,
       width: m.w || 832,
       height: m.h || 1216,
       scale: m.sc ?? 5,
-      sampler: m.sa || 'k_euler_ancestral',
+      sampler,
       steps: m.st || 28,
       n_samples: 1,
       seed,
-      ucPreset: 0,
-      qualityToggle: m.q !== false,
+      ucPresetId: pre ? ucKey : 'none',
+      qualityPresetId: qualityOn ? 'standard' : 'none',
+      autoSmea: false,
       cfg_rescale: m.cr || 0,
-      noise_schedule: 'karras',
-      sm: false, sm_dyn: false, dynamic_thresholding: false,
+      skip_cfg_above_sigma: null,
+      dynamic_thresholding: false,
       legacy: false, legacy_v3_extend: false, add_original_image: true,
       controlnet_strength: 1,
       negative_prompt: neg,
+      image_format: 'png',
     };
+    // the website's sampler settings: Karras, and for Euler Ancestral the fixed (non-legacy) noise
+    if (!['k_dpm_fast', 'ddim_v3'].includes(sampler)) parameters.noise_schedule = sampler === 'k_dpm_2' ? 'exponential' : 'karras';
+    if (sampler === 'k_euler_ancestral') { parameters.deliberate_euler_ancestral_bug = false; parameters.prefer_brownian = true; }
+    if (pre && pre.group === 'v5') Object.assign(parameters, { straight_alpha: true, tag_hint_qt: 1, tag_hint_uc_preset: 2 });
+    else if (pre && pre.group === 'v4.5') Object.assign(parameters, { tag_hint_qt: 1, tag_hint_uc_preset: 2 });
+    if (model.startsWith('nai-diffusion-3') || model.startsWith('nai-diffusion-furry')) { parameters.sm = false; parameters.sm_dyn = false; }
     const chars = Array.isArray(m.c) ? m.c.filter((c) => c && c.p) : [];
     let input = prompt;
-    if (model.startsWith('nai-diffusion-3')) {
-      if (chars.length) input = [prompt, ...chars.map((c) => c.p)].filter(Boolean).join(', ');
+    if (model.startsWith('nai-diffusion-3') || model.startsWith('nai-diffusion-furry')) {
+      if (chars.length) input = imgAddQuality([m.p || '', ...chars.map((c) => c.p)].filter(Boolean).join(', '), pre && qualityOn ? pre.q : '');
     } else {
       // 🎬 positions from the director step (left … right); without them NovelAI places the characters itself
       const coords = chars.length > 0 && chars.every((c) => typeof c.x === 'number');
       const at = (c) => (coords ? { x: Math.min(0.9, Math.max(0.1, c.x)), y: typeof c.y === 'number' ? c.y : 0.5 } : { x: 0.5, y: 0.5 });
+      const legacyUc = !!(pre && pre.legacyUc);
       Object.assign(parameters, {
         use_coords: coords,
+        legacy_uc: legacyUc,
         characterPrompts: chars.map((c) => ({ prompt: c.p, uc: c.u || '', center: at(c), enabled: true })),
         v4_prompt: {
           caption: { base_caption: prompt, char_captions: chars.map((c) => ({ char_caption: c.p, centers: [at(c)] })) },
@@ -394,7 +455,7 @@
         },
         v4_negative_prompt: {
           caption: { base_caption: neg, char_captions: chars.map((c) => ({ char_caption: c.u || '', centers: [at(c)] })) },
-          legacy_uc: false,
+          legacy_uc: legacyUc,
         },
       });
     }
@@ -9957,7 +10018,7 @@
       try {
         const buf = await callImageApi({
           p: 'top-down view, from above, bird\'s-eye view, rpg game map, 16-bit pixel art, tileset, town map, ' + mapThemeOf(mapMeta().theme).paint + ', ' + desc +
-            ', scenery, no humans, very aesthetic, masterpiece',
+            ', scenery, no humans',
           n: 'people, person, 1girl, 1boy, text, watermark, signature, isometric, perspective, horizon, sky, side view, blurry, lowres, worst quality, jpeg artifacts',
           w: 1216, h: 832, st: 28, sc: 6,
         });
