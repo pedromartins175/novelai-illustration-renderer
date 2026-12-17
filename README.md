@@ -1,21 +1,33 @@
 # NovelAI Illustration Renderer
 
-Illustrates NovelAI stories and turns them into a visual novel. Two parts:
+Illustrates NovelAI stories, turns them into a visual novel, and – with the add-ons – a living world with a map, fights and a business. Each feature is its own script, so you install only what you want.
 
-| File | What it is | Install |
+### Violentmonkey (in the browser – they update themselves)
+
+| Script | What it does | Needs |
 |---|---|---|
-| `novelai-illustration-renderer.user.js` | Violentmonkey script: generates the pictures, full screen, visual-novel views (scene and layered), character cards | Open the [install link](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js) with Violentmonkey installed – it then updates itself |
-| `Story Illustrator.naiscript` | NovelAI user script: reads the story, detects location and characters, builds prompts, settings | NovelAI → User Scripts (Alt+X) → Import |
-| `Story Illustrator script.txt` | The same NovelAI script as plain text | NovelAI → User Scripts → New script → paste |
-| `story-illustrator.novelai-script.ts` | Source of the NovelAI script | – |
-| `Lorebook Builder.naiscript` | Separate NovelAI user script: creates Lorebook entries (World, Character, Location) and keeps them up to date with the story | NovelAI → User Scripts (Alt+X) → Import |
+| [NovelAI Illustration Renderer](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js) | 🎨 Makes the pictures; scene viewer, visual novel, full screen, window, 📚 scenes, Your turn box with 🎤 voice | – |
+| [NovelAI Living Map](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js) | 🗺 The map of the story: places, people, travel; your character (stats, level, inventory, equipment); quests; the saved game | Renderer |
+| [NovelAI Battle](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js) | ⚔️ Turn-based fights with classes, skills and spells; creatures on the map; the class and gear screens | Renderer + Living Map |
+| [NovelAI Business](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js) | 🏯 Run a business (dojo, shop, tavern…): members, moods, staff, facilities, events, promotions | Renderer + Living Map |
 
-Both scripts are needed; the NovelAI script's 🎨 Illustration panel must stay open while using the full-screen views.
+Open a link with Violentmonkey installed and press *Install*. The add-ons keep their data in the renderer's storage, so maps, inventory and businesses saved before the split are still there.
+
+### NovelAI scripts (NovelAI → User Scripts, Alt+X → Import)
+
+| Script | What it does | Needs |
+|---|---|---|
+| `Story Illustrator.naiscript` | Reads the story, detects place and characters, plans the picture, settings; the bridge to the Violentmonkey scripts | – |
+| `Living World.naiscript` | The AI side of the map, the fights and the business; keeps the saved game in the story | Story Illustrator |
+| `Story Tools.naiscript` | 📜 Running summary kept in Memory, 📖 New chapter | (works best with the Story Illustrator) |
+| `Lorebook Builder.naiscript` | Creates Lorebook entries (World, Character, Location) and keeps them up to date | – |
+
+Each NovelAI script has its own AI allowance. The `… script.txt` files are the same scripts as text (User Scripts → New script → paste). Sources: `*.novelai-script.ts`. The Story Illustrator's 🎨 Illustration panel must stay open while using the full-screen views and the map. The first time each story is opened, Living World and Story Tools take over what the Story Illustrator kept for them before the split (saved game, business, summary).
 
 ## Updates
 
-- **Renderer:** updates itself from this repository. Violentmonkey checks about once a day; to get a change right away open the Violentmonkey dashboard and click *Check for updates* (↻).
-- **NovelAI script:** NovelAI can't update user scripts by themselves – when it changes, import the new `Story Illustrator.naiscript` (or paste `Story Illustrator script.txt`) again. Build the files with `python3 build-script.py`.
+- **Violentmonkey scripts:** update themselves from this repository. Violentmonkey checks about once a day; to get a change right away open the Violentmonkey dashboard and click *Check for updates* (↻).
+- **NovelAI scripts:** NovelAI can't update user scripts by themselves – when one changes, import its new `.naiscript` again. Build them with `python3 build-script.py`.
 
 ## Desktop app (Windows)
 

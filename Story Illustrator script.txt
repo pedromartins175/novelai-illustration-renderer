@@ -973,9 +973,9 @@ async function castLine(): Promise<string> {
     sv: SCRIPT_VERSION,
     md: String((await api.v1.storyStorage.getOrDefault('il-mood', '')) || ''), // 🌗 the mood set in the Author's Note
     sid: await storyTag(), // 📖 which story this is – the renderer keeps maps, scenes and pictures per story by it
-    chs: String((await api.v1.storyStorage.getOrDefault('il-chSave', '')) || ''), // 📖 "save the game now" – a new chapter is being made
-    chap: (await api.v1.storyStorage.getOrDefault('il-chapterOf', null)) || undefined, // 📖 this story is a new chapter: take over the saved game
-    bq: ((await api.v1.storyStorage.getOrDefault('il-bizQ', null)) || []).slice(-6), // 🏯 ⏳ time read from the story, for the business
+    chs: String((castExtra.st && castExtra.st.chs) || ''), // 📖 "save the game now" – a new chapter is being made (Story Tools)
+    chap: (castExtra.st && castExtra.st.chap) || undefined, // 📖 this story is a new chapter: take over the saved game (Story Tools)
+    bq: ((castExtra.lw && castExtra.lw.bq) || []).slice(-6), // 🏯 ⏳ time read from the story, for the business (Living World)
   });
 }
 
@@ -1000,129 +1000,16 @@ async function applyCastEdit() {
       await fixAndRedraw(req.fix, !!req.remember);
       return;
     }
-    // 🗺 📚 Does a place of the map have a Lorebook entry? (the map asks before it offers to make one)
-    if (req.lorecheck) {
-      const id = String(req.lorecheck.id || '').replace(/[^\w-]/g, '').slice(0, 24);
-      const name = String(req.lorecheck.name || '').trim().toLowerCase();
-      if (!id || !name) return;
-      let has = false;
-      try {
-        const entries: any[] = (await api.v1.lorebook.entries()) || [];
-        has = entries.some((e) => String(e.displayName || '').trim().toLowerCase() === name);
-      } catch (_) { /* no lorebook */ }
-      await showMapAnswer(id, { has });
-      return;
-    }
+    // 🗺 ⚔️ 🏯 The map's, the fights' and the business's requests → the Living World script (its own AI allowance and story data)
+    if (isLwRequest(req)) { await forwardToLw(req); return; }
     // 🗺 📍 You went to a place on the map
     if (req.mood && typeof req.mood === 'object') await setMood(req.mood);
     if (req.place && typeof req.place === 'object') {
       await arriveAt(req.place);
       return;
     }
-    // 🗺 👥 The map asks who is in the Lorebook, to put those characters on the map
-    if (req.lorepeople) {
-      const id = String(req.lorepeople.id || '').replace(/[^\w-]/g, '').slice(0, 24);
-      if (!id) return;
-      const people: { n: string; g: string; a?: string }[] = [];
-      let more = 0;
-      let size = 0;
-      try {
-        for (const c of await listLoreCharacters()) {
-          const n = String(c.name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
-          if (!n) continue;
-          if (people.length >= 60 || size + n.length > 3000) { more++; continue; } // what fits in the hidden answer lines
-          // she or he? – counted from the entry's own words; '' when it does not say
-          const t = ' ' + c.text.toLowerCase() + ' ';
-          const f = (t.match(/\b(she|her|hers|herself|woman|girl|female|1girl)\b/g) || []).length;
-          const m = (t.match(/\b(he|him|his|himself|man|boy|male|1boy)\b/g) || []).length;
-          const a = spriteHints((c.appearance || '') + ' ' + (c.prose || '') + ' ' + c.text); // 🧍 for the little figure on the map
-          people.push(a ? { n, g: f > m ? 'f' : m > f ? 'm' : '', a } : { n, g: f > m ? 'f' : m > f ? 'm' : '' } as any);
-          size += n.length + 18 + (a ? a.length + 7 : 0);
-        }
-      } catch (_) { /* no lorebook */ }
-      await showMapAnswer(id, { people, more });
-      return;
-    }
-    // 🗺 ✨ The first map of a story: the AI reads the Lorebook and the story and lays it out
-    if (req.quest && typeof req.quest === 'object') {
-      await questFromText(req.quest);
-      return;
-    }
-    if (req.options && typeof req.options === 'object') {
-      await tryIdeas(req.options);
-      return;
-    }
-    if (req.heroclass && typeof req.heroclass === 'object') {
-      await heroClass(req.heroclass);
-      return;
-    }
-    if (req.fightline && typeof req.fightline === 'object') {
-      await fightLine(req.fightline);
-      return;
-    }
-    if (req.mapstart) {
-      await mapFromStory(req.mapstart);
-      return;
-    }
-    // 🗺 ✨ A whole town from one description: the AI lists the places and where they stand
-    if (req.gamesave) {
-      await gameSave(req.gamesave);
-      return;
-    }
-    if (req.gameload) {
-      await gameLoad(req.gameload);
-      return;
-    }
-    if (req.biz !== undefined) { // 🏯 the business the map keeps: the clock reads the story for it
-      const was: any = await api.v1.storyStorage.get('il-biz');
-      const b = req.biz && req.biz.name ? { name: bizClean(req.biz.name, 40), kind: bizClean(req.biz.kind, 30), who: bizClean(req.biz.who, 30), whos: bizClean(req.biz.whos, 30),
-        members: (Array.isArray(req.biz.members) ? req.biz.members : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 30) } : null;
-      await api.v1.storyStorage.set('il-biz', b);
-      if (b && !(was && was.name)) { const full = (await storyLines()).join('\n'); await api.v1.storyStorage.set('il-bizMark', normalizeWithMap(full).out.slice(-300)); } // counts from now on
-      return;
-    }
-    if (req.bizack) {
-      const ids: string[] = Array.isArray(req.bizack.ids) ? req.bizack.ids.map(String) : [];
-      const qu: any[] = (await api.v1.storyStorage.get('il-bizQ')) || [];
-      const left = qu.filter((x: any) => !ids.includes(String(x.id)));
-      if (left.length !== qu.length) { await api.v1.storyStorage.set('il-bizQ', left); await pushCastData(); }
-      return;
-    }
     if (req.translate) { await translateTurn(req.translate); return; }
-    if (req.bizidea) { await bizIdea(req.bizidea); return; }
-    if (req.bizfind) { await bizFind(req.bizfind); return; }
-    if (req.bizfac) { await bizFac(req.bizfac); return; }
-    if (req.bizhire) { await bizHire(req.bizhire); return; }
-    if (req.bizevent) { await bizEvent(req.bizevent); return; }
-    if (req.chaptersaved) { // 📖 the map saved the game for the new chapter
-      await api.v1.storyStorage.set('il-chSaved', { n: String(req.chaptersaved.n || ''), err: String(req.chaptersaved.err || '').slice(0, 80) });
-      return;
-    }
-    if (req.items) {
-      await itemsFromText(req.items);
-      return;
-    }
-    if (req.shop) {
-      await shopOffer(req.shop);
-      return;
-    }
-    if (req.mapfind) {
-      await mapFind(req.mapfind);
-      return;
-    }
-    if (req.worldgen) {
-      await worldFromIdea(req.worldgen);
-      return;
-    }
-    if (req.mapgen) {
-      await mapFromDescription(req.mapgen);
-      return;
-    }
-    // 🗺 A place made on the map → a Lorebook entry (written by the Lorebook Builder when it is installed)
-    if (req.lore && typeof req.lore === 'object') { // (a number here is the character card's "add to lorebook", handled further down)
-      await loreFromMap(req.lore);
-      return;
-    }
+    if (req.chaptersaved) { await busSend({ type: 'suite:st-req', req }); return; } // 📖 → Story Tools
     // 🔒 Lock / unlock one character's outfit (hold the character in the viewer)
     if (req.olock) {
       const who = String(req.olock.who || '').trim();
@@ -2413,7 +2300,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.64.0';
+const SCRIPT_VERSION = '3.65.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -3071,35 +2958,7 @@ async function characterCategoryId(): Promise<string | null> {
 // ---------------------------------------------------------------
 const MAP_IDLE = '[[illustration-map]]';
 const MAP_PARTS = 4;
-const MAP_KIND_LIST = ['house', 'hall', 'smith', 'tavern', 'shop', 'market', 'yard', 'plaza', 'forest', 'water', 'farm', 'cave', 'camp', 'tower'];
 const mapLines: string[] = [];
-// 🧍 The few words of a character entry that the map needs to draw a small figure: hair, ears, skin, beard, age.
-const SPRITE_HAIR = 'dark brown|light brown|light blue|dark blue|black|brown|brunette|blonde|blond|golden|yellow|auburn|ginger|orange|copper|red|crimson|white|silver|grey|gray|blue|cyan|aqua|teal|turquoise|pink|purple|violet|lavender|green';
-function spriteHints(text: string): string {
-  const t = ' ' + String(text || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
-  const out: string[] = [];
-  const m = new RegExp('\\b(' + SPRITE_HAIR + ')(?:[ -](?!eyes?\\b)[a-z]+){0,2}[ -]hair(?:ed)?\\b').exec(t)
-    || new RegExp('\\bhair (?:is|was|are|were|of|:|colou?r:?)\\s*(?:[a-z]+ ){0,2}?(' + SPRITE_HAIR + ')\\b').exec(t)
-    || /\b(blonde|brunette)\b/.exec(t);
-  if (m) out.push(m[1] + ' hair'); else if (/\bredhead\b/.test(t)) out.push('red hair');
-  if (/\b(bald|shaved head)\b/.test(t)) out.push('bald');
-  else if (/\b(twintails?|twin tails?|pigtails?)\b/.test(t)) out.push('twintails');
-  else if (/\b(ponytail|braid|braided)\b/.test(t)) out.push('ponytail');
-  else if (/\b(bob cut|bobbed hair|bob hair)\b/.test(t)) out.push('bob cut');
-  else if (/\blong(?:[ -][a-z]+){0,2}[ -]hair\b/.test(t)) out.push('long hair');
-  else if (/\b(short(?:[ -][a-z]+){0,2}[ -]hair|cropped hair|buzz cut)\b/.test(t)) out.push('short hair');
-  if (/\b(cat[ -]?(?:girl|boy|ears|woman|man|folk)|catgirl|nekomimi|feline)\b/.test(t)) out.push('cat ears');
-  else if (/\b(fox[ -]?(?:girl|boy|ears|woman|man)|kitsune)\b/.test(t)) out.push('fox ears');
-  else if (/\b((?:wolf|dog)[ -]?(?:girl|boy|ears|woman|man)|werewolf)\b/.test(t)) out.push('wolf ears');
-  else if (/\b(?:rabbit|bunny)[ -]?(?:girl|boy|ears)\b/.test(t)) out.push('rabbit ears');
-  else if (/\b(elf|elven|pointy ears|pointed ears)\b/.test(t)) out.push('elf');
-  if (/\b(dark[ -]skin(?:ned)?|brown skin|ebony skin)\b/.test(t)) out.push('dark skin');
-  else if (/\b(tan(?:ned)?[ -]skin(?:ned)?|tanned|olive skin)\b/.test(t)) out.push('tan skin');
-  else if (/\b(?:pale|fair)[ -]skin(?:ned)?\b/.test(t)) out.push('pale skin');
-  if (/\bbeard(?:ed)?\b/.test(t)) out.push('beard');
-  if (/\b(old (?:man|woman)|elderly|wrinkled|grandmother|grandfather)\b/.test(t)) out.push('elderly');
-  return out.join(', ');
-}
 async function showMapAnswer(id: string, data: any) {
   const json = JSON.stringify(data);
   const size = 900;
@@ -3108,769 +2967,7 @@ async function showMapAnswer(id: string, data: any) {
   try { await api.v1.ui.updateParts(mapLines.map((t, k) => ({ id: 'il-map-' + k, text: t || MAP_IDLE })) as any); } catch (_) { /* panel may be closed */ }
   await refreshReviewWindow();
 }
-// 💾 The game state of the map (maps, stats, inventory, quests) saved INTO the story, so it travels with the story to
-// other devices. The viewer sends it in pieces ({gamesave: {id, part, of, data}}) – a request box holds only so much –
-// and reads it back in pieces ({gameload: {id, part}}), because one answer holds only a few thousand characters.
-const GAME_KEY = 'il-game';
-const GAME_PIECE = 2200; // characters of the saved state per answer (escaped inside the answer's JSON)
-const gameParts: Record<string, string[]> = {};
-async function gameSave(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  const part = Math.floor(Number(raw && raw.part)), of = Math.floor(Number(raw && raw.of));
-  if (!id || !(of >= 1 && of <= 400) || !(part >= 0 && part < of)) return;
-  const got = gameParts[id] || (gameParts[id] = []);
-  got[part] = String((raw && raw.data) || '');
-  if (part < of - 1) return; // the last piece answers for all
-  for (const k of Object.keys(gameParts)) if (k !== id) delete gameParts[k];
-  const missing = [...Array(of).keys()].filter((k) => typeof got[k] !== 'string');
-  if (missing.length) { delete gameParts[id]; await showMapAnswer(id, { err: missing.length + ' of ' + of + ' pieces did not arrive – try again' }); return; }
-  const text = got.join('');
-  delete gameParts[id];
-  try { JSON.parse(text); } catch (_) { await showMapAnswer(id, { err: 'the saved game arrived damaged – try again' }); return; }
-  try {
-    await api.v1.storyStorage.set(GAME_KEY, text);
-    await api.v1.storyStorage.set(GAME_KEY + 'At', Date.now());
-    await showMapAnswer(id, { ok: true, size: text.length });
-    await status('💾 Game saved into this story (' + Math.round(text.length / 1024) + ' KB).');
-  } catch (e: any) {
-    await showMapAnswer(id, { err: 'the story would not keep it: ' + String(e && e.message ? e.message : e).slice(0, 60) });
-  }
-}
-async function gameLoad(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  const part = Math.max(0, Math.floor(Number(raw && raw.part) || 0));
-  if (!id) return;
-  let text = '';
-  try { text = String((await api.v1.storyStorage.get(GAME_KEY)) || ''); } catch (_) { text = ''; }
-  if (!text) { await showMapAnswer(id, { none: true }); return; }
-  let at = 0;
-  try { at = Number(await api.v1.storyStorage.get(GAME_KEY + 'At')) || 0; } catch (_) { at = 0; }
-  const of = Math.ceil(text.length / GAME_PIECE);
-  await showMapAnswer(id, { part, of, at, size: text.length, data: text.slice(part * GAME_PIECE, (part + 1) * GAME_PIECE) });
-}
-
-// 🌍 World builder, step 1: the world itself – the outermost map. From the player's idea, or (with none) from the
-// Lorebook and the story. Answers { name, about, look }. One short AI call.
-async function worldFromIdea(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  const idea = String((raw && raw.idea) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-  const avoid = String((raw && raw.avoid) || '').replace(/[^\p{L}\p{N} ,'-]/gu, '').slice(0, 200);
-  const looks: string[] = Array.isArray(raw && raw.looks) ? raw.looks.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, 12) : [];
-  const lookKeys = looks.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  await status('🌍 Imagining the world…');
-  try {
-    let worldText = '', placeNames: string[] = [];
-    try {
-      const all = await readLorebook();
-      worldText = all.filter((e) => e.kind === 'world').map((w) => w.name + ': ' + loreBody(w)).join(' ').slice(0, 700);
-      placeNames = all.filter((e) => e.kind === 'location').map((e) => e.name).slice(0, 12);
-    } catch (_) { /* no lorebook */ }
-    const opening = (await storyLines()).join('\n').slice(0, 1000);
-    if (!idea && !worldText && opening.trim().length < 60) { await showMapAnswer(id, { err: 'there is nothing to read yet – type an idea for the world' }); return; }
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You are a world builder for a role-playing story. You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (idea ? 'The player\'s idea for the world:\n"""\n' + idea + '\n"""\n\n' : '') +
-          (worldText ? 'The world as the Lorebook describes it:\n' + worldText + '\n\n' : '') +
-          (placeNames.length ? 'Places of the Lorebook: ' + placeNames.join(', ') + '\n\n' : '') +
-          (opening.trim().length >= 60 ? 'How the story begins:\n"""\n' + opening + '\n"""\n\n' : '') +
-          'Create the WORLD MAP of this story: the most zoomed-out land where its cities lie' + (idea ? ', following the player\'s idea' : ', fitting the Lorebook and the story') + '.' +
-          (avoid ? ' Make it clearly different from: ' + avoid + '.' : '') + '\n\n' +
-          'Answer in EXACTLY this format, nothing else:\n' +
-          'Name: <the name of the land, max 4 words, a proper name>\n' +
-          'About: <two sentences: its landscape and climate, its people and mood, max 40 words>\n' +
-          (looks.length ? 'Look: <ONE word before the = sign, the look that fits: ' + looks.join('; ') + '>\n' : '') },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 160 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const one = (label: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + label + '\\**\\s*:\\s*\\**\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*/g, '').trim().replace(/^["']|["']$/g, '') : ''; };
-    const name = one('name').replace(/[.]$/, '').slice(0, 40), about = one('about').slice(0, 300);
-    const lookWord = (one('look').match(/[a-z_0-9]+/i) || [''])[0].toLowerCase();
-    if (!name || !about) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
-    await showMapAnswer(id, { name, about, look: lookKeys.includes(lookWord) ? lookWord : '' });
-    await status('🌍 World: ' + name + '.');
-  } catch (e: any) {
-    const msg = String(e && e.message ? e.message : e);
-    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
-  }
-}
-
-// 🔍 Places the story has gone to or talks about that are not on the map yet. The map says what it shows (a region,
-// a town, the inside of a building) and which places the story's maps already have; the AI reads the story (and the
-// Lorebook's places) and lists the missing ones that belong on THIS map. One AI call.
-async function mapFind(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  const clean = (v: any, n: number) => String(v || '').replace(/[\[\]{}<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
-  const what = clean(raw.what, 80) || 'place: its buildings and spots';
-  const name = clean(raw.name, 60), desc = clean(raw.desc, 300);
-  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => clean(x, 40)).filter(Boolean).slice(0, 80) : [];
-  const kindLines: string[] = Array.isArray(raw && raw.kinds) ? raw.kinds.map((x: any) => String(x).replace(/[^\w =\/,-]/g, '').slice(0, 50)).filter(Boolean).slice(0, 20) : [];
-  const kindKeys = kindLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  await status('🔍 Looking for places in the story…');
-  try {
-    const full = (await storyLines()).join('\n');
-    if (full.trim().length < 80) { await showMapAnswer(id, { err: 'there is hardly any story to read yet' }); return; }
-    const text = full.length > 7000 ? full.slice(0, 1200) + '\n[…]\n' + full.slice(-5800) : full;
-    let lorePlaces: string[] = [];
-    try { lorePlaces = (await readLorebook()).filter((e) => e.kind === 'location').map((e) => e.name + ': ' + loreBody(e).slice(0, 100)).slice(0, 16); } catch (_) { /* no lorebook */ }
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You keep the top-view map of a role-playing story up to date. You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          'This map shows a ' + what + (name ? ' – "' + name + '"' : '') + (desc ? ' (' + desc + ')' : '') + '.\n' +
-          (have.length ? 'Already on the story\'s maps (do NOT list these, nor other names for them): ' + have.join(', ') + '\n' : '') +
-          (lorePlaces.length ? 'Places of the Lorebook:\n' + lorePlaces.map((p) => '- ' + p).join('\n') + '\n' : '') +
-          '\nThe story:\n"""\n' + text + '\n"""\n\n' +
-          'List the places the story goes to or clearly talks about that are NOT on the map yet and belong on THIS map – ' +
-          (/region/i.test(what) ? 'towns, cities, villages and landmarks of the land' : /building|rooms/i.test(what) ? 'rooms and parts of this building' : 'buildings and spots of this place') +
-          '. Places of a different scale do not belong here (a room is not a town). Only real places of the story, nothing made up. At most 8; none is a fine answer.\n\n' +
-          'Answer in EXACTLY this format, one line each, nothing else (or the single word none):\n' +
-          'Place: <name as the story calls it, or a short fitting name> | <kind> | <size S, M or L> | <what it looks like, max 10 words> | <why: where the story mentions it, max 10 words>\n' +
-          (kindLines.length ? 'kind: ONE of these words (the word before the = sign): ' + kindLines.join('; ') + '.\n' : '') },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.3, max_tokens: 420 } as any,
-      undefined,
-      'background'
-    );
-    const out = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const places: any[] = [];
-    const known = new Set(have.map((h) => h.toLowerCase()));
-    for (const line of out.split(/\r?\n/)) {
-      const m = /^\s*[-*]?\s*\d*[.)]?\s*\**place\**\s*:\s*(.+)$/i.exec(line);
-      if (!m) continue;
-      const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
-      const nm = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
-      if (!nm || known.has(nm.toLowerCase()) || places.some((p) => p[0].toLowerCase() === nm.toLowerCase())) continue;
-      const kind = kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
-      const size = /^l/i.test(c[2] || '') ? 'L' : /^s/i.test(c[2] || '') ? 'S' : 'M';
-      places.push([nm, kind, 0, 0, size, (c[3] || '').replace(/\.$/, '').slice(0, 70), (c[4] || '').replace(/\.$/, '').slice(0, 80)]);
-      if (places.length >= 8) break;
-    }
-    await showMapAnswer(id, { places });
-    await status('🔍 ' + (places.length ? 'Found in the story: ' + places.map((p) => p[0]).join(', ') + '.' : 'No new places found in the story.'));
-  } catch (e: any) {
-    const msg = String(e && e.message ? e.message : e);
-    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
-  }
-}
-
-// 👜 Inventory. (1) What did the protagonist gain or lose in this piece of the story? ("Selka picks up the old book")
-// (2) A shop where the story is: a few things to buy, with prices. Both one short AI call; the viewer keeps the bag.
-const ICON_OK = /^\p{Extended_Pictographic}(️|‍\p{Extended_Pictographic})*$/u;
-async function itemsFromText(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  const passage = String((raw && raw.text) || '').slice(-1400);
-  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => String(x).slice(0, 40)).slice(0, 40) : [];
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none' || passage.trim().length < 20) { await showMapAnswer(id, { add: [], lose: [] }); return; }
-  try {
-    const hero = await protagonist();
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You keep the inventory of the protagonist of an adventure story. You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          'Passage:\n"""\n' + passage + '\n"""\n\n' +
-          (hero ? 'The protagonist ("you") is ' + hero + '.\n' : '') +
-          (have.length ? 'Already carried: ' + have.join(', ') + '\n' : 'Carried: nothing yet.\n') +
-          'Which OBJECTS does the protagonist pick up, take, receive, buy, find and keep in this passage – and which does the protagonist lose, give away, sell or use up? ' +
-          'Only things the protagonist really ends up carrying (a book, a key, a potion, a letter, a weapon, money as an item does not count). Not things only looked at, put back or worn as clothes. Usually there are none.\n\n' +
-          'Answer in EXACTLY this format, one line each, or the single word none:\n' +
-          'Gain: <short name, e.g. Old leather book> | <ONE emoji> | <what it is, max 10 words>\n' +
-          'Lose: <the name as it is in the carried list>' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 140 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const add: any[] = [], lose: string[] = [];
-    for (const line of text.split(/\r?\n/)) {
-      const g = /^\s*[-*]?\s*\**gain\**\s*:\s*(.+)$/i.exec(line);
-      if (g) {
-        const c = g[1].split('|').map((x) => x.replace(/[*"“”]/g, '').trim());
-        const n = (c[0] || '').replace(/[.]$/, '').slice(0, 40);
-        if (n && !/^none$/i.test(n) && !add.some((a) => a.n.toLowerCase() === n.toLowerCase())) add.push({ n, icon: ICON_OK.test(c[1] || '') ? c[1] : '', d: (c[2] || '').replace(/[.]$/, '').slice(0, 80) });
-        continue;
-      }
-      const l = /^\s*[-*]?\s*\**lose\**\s*:\s*(.+)$/i.exec(line);
-      if (l) { const n = l[1].replace(/[*"“”]/g, '').trim().replace(/[.]$/, '').slice(0, 40); if (n && !/^none$/i.test(n)) lose.push(n); }
-    }
-    await showMapAnswer(id, { add: add.slice(0, 4), lose: lose.slice(0, 4) });
-  } catch (e: any) {
-    await showMapAnswer(id, { err: String(e && e.message ? e.message : e).slice(0, 80) });
-  }
-}
-async function shopOffer(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  const money = Math.max(0, Math.floor(Number(raw && raw.money) || 0));
-  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => String(x).slice(0, 40)).slice(0, 40) : [];
-  const avoid: string[] = Array.isArray(raw && raw.avoid) ? raw.avoid.map((x: any) => String(x).slice(0, 40)).slice(0, 20) : [];
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const hero = await protagonist();
-    const tail = (await storyLines()).join('\n').slice(-1500);
-    const where = String((await setting('il-location')) || '').trim();
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You run the shops of an adventure story. You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (tail ? 'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' : '') +
-          (where ? 'Where the protagonist is: ' + where + '.\n' : '') +
-          (hero ? 'The protagonist is ' + hero + ', with ' + money + ' gold.\n' : 'The protagonist has ' + money + ' gold.\n') +
-          (have.length ? 'Already carried: ' + have.join(', ') + '\n' : '') +
-          'Someone nearby sells things: a shop, a stall or a travelling trader that fits this place and this world. Offer 4 different things the protagonist could buy, ' +
-          'each useful or interesting for the story right now (a tool, a potion, a book, a map, food, a trinket…), with a fair price from 5 to 80 gold – some cheap, one dearer.' +
-          (avoid.length ? ' Not these again: ' + avoid.join(', ') + '.' : '') + '\n\n' +
-          'Answer in EXACTLY this format, nothing else:\n' +
-          'Shop: <who sells, max 6 words, e.g. Old Marta\'s herb stall>\n' +
-          'Item: <short name> | <ONE emoji> | <price in gold, a number> | <what it is, max 10 words>\n(4 Item lines)' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 170 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const shop = ((/^\s*[-*]?\s*\**shop\**\s*:\s*(.+)$/im.exec(text) || [])[1] || '').replace(/[*"“”]/g, '').trim().replace(/[.]$/, '').slice(0, 50);
-    const items: any[] = [];
-    for (const line of text.split(/\r?\n/)) {
-      const m = /^\s*[-*]?\s*\d*[.)]?\s*\**item\**\s*:\s*(.+)$/i.exec(line);
-      if (!m) continue;
-      const c = m[1].split('|').map((x) => x.replace(/[*"“”]/g, '').trim());
-      const n = (c[0] || '').replace(/[.]$/, '').slice(0, 40);
-      const price = Math.max(1, Math.min(500, Math.round(Number((/\d+/.exec(c[2] || '') || ['0'])[0])) || 0));
-      if (!n || !price || items.some((x) => x.n.toLowerCase() === n.toLowerCase())) continue;
-      items.push({ n, icon: ICON_OK.test(c[1] || '') ? c[1] : '', price, d: (c[3] || '').replace(/[.]$/, '').slice(0, 80) });
-      if (items.length >= 4) break;
-    }
-    if (!items.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
-    await showMapAnswer(id, { shop: shop || 'A trader', items });
-  } catch (e: any) {
-    const msg = String(e && e.message ? e.message : e);
-    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
-  }
-}
-
-async function mapFromDescription(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  const desc = String((raw && raw.desc) || '').trim().slice(0, 1200);
-  const have: string[] = Array.isArray(raw && raw.have) ? raw.have.map((x: any) => String(x)).slice(0, 30) : [];
-  if (!id || !desc) return;
-  // the map can be a region, a place or the inside of a building – it says which, and which kinds it can draw
-  const what = String((raw && raw.what) || 'place: its buildings and spots').replace(/[^\w ,:'-]/g, '').slice(0, 80);
-  const kindLines: string[] = Array.isArray(raw && raw.kinds) ? raw.kinds.map((x: any) => String(x).replace(/[^\w =\/,-]/g, '').slice(0, 50)).filter(Boolean).slice(0, 20) : [];
-  const kindKeys = kindLines.length ? kindLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean) : MAP_KIND_LIST;
-  // 🎨 the map can also ask which of its looks fits the description (a "ninja village" → the Japanese village look)
-  const lookLines: string[] = Array.isArray(raw && raw.looks) ? raw.looks.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, 24) : [];
-  const lookKeys = lookLines.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
-  // 🌍 the world builder asks for an exact number, sometimes of one sort only, and for different ideas on a retry
-  const count = Math.max(0, Math.min(8, Math.floor(Number(raw && raw.count) || 0)));
-  const only = String((raw && raw.only) || '').replace(/[^\w ,:;()'-]/g, '').slice(0, 160);
-  const avoid: string[] = Array.isArray(raw && raw.avoid) ? raw.avoid.map((x: any) => String(x).slice(0, 40)).slice(0, 20) : [];
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  await status('🗺 Laying out the town from your description…');
-  try {
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You lay out a place for the top-view map of a role-playing game (a region, a town or the rooms of a building). You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          'Description of the place:\n"""\n' + desc + '\n"""\n\n' +
-          (have.length ? 'Already on the map (do NOT list these again): ' + have.join(', ') + '\n\n' : '') +
-          (lookLines.length ? 'First read what kind of place this is (its culture, era and landscape) and write ONE line:\nLook: <word>\n' +
-            'word: the ONE word before the = sign whose look fits the description best: ' + lookLines.join('; ') + '.\n\nThen the places. ' : '') +
-          'This is the map of a ' + what + '. ' +
-          (count ? 'List EXACTLY ' + count + (only ? ' – ' + only : '') + '. Each needs its own proper name and character, so they feel different from each other. ' +
-              (avoid.length ? 'Do NOT reuse these names or ideas: ' + avoid.join(', ') + '. ' : '')
-            : 'List them – every one the description names, and a few fitting ones if it names fewer than 4. At most 10. ') +
-          'One line each, in EXACTLY this format:\n' +
-          'Place: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 10 words>\n\n' +
-          'name: the name the description uses, or a short fitting one (e.g. Blacksmith, The Rusty Mug).\n' +
-          (kindLines.length ? 'kind: ONE of these words (the word before the = sign): ' + kindLines.join('; ') + '.\n'
-            : 'kind: ONE of ' + MAP_KIND_LIST.join(', ') + ' (hall = a big building such as a temple, castle, guild; plaza = an open square with a well; ' +
-              'yard = training ground; water = lake, pond or river).\n') +
-          'column: 1 = far west, 3 = middle, 5 = far east. row: 1 = north, 4 = south. Follow where the description puts things ' +
-          '(west, north, centre, next to…); spread the rest out. Never two places in the same column and row.\n' +
-          'size: L for the biggest one or two, S for small ones, M otherwise.' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: count ? 0.8 : 0.4, max_tokens: 420 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const places: any[] = [];
-    let look = '';
-    for (const line of text.split(/\r?\n/)) {
-      const lk = /^\s*[-*]?\s*\**look\**\s*:\s*\**\s*([a-z_0-9]+)/i.exec(line);
-      if (lk) { if (!look && lookKeys.includes(lk[1].toLowerCase())) look = lk[1].toLowerCase(); continue; }
-      const m = /^\s*[-*]?\s*\**place\**\s*:\s*(.+)$/i.exec(line);
-      if (!m) continue;
-      const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
-      const name = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
-      if (!name || places.some((p) => p[0].toLowerCase() === name.toLowerCase()) || have.some((h) => h.toLowerCase() === name.toLowerCase())) continue;
-      if (count && places.length >= count) break;
-      const kind = kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
-      const col = Math.max(1, Math.min(5, Math.round(Number((/\d/.exec(c[2] || '') || ['3'])[0])) || 3));
-      const row = Math.max(1, Math.min(4, Math.round(Number((/\d/.exec(c[3] || '') || ['2'])[0])) || 2));
-      const size = /^l/i.test(c[4] || '') ? 'L' : /^s/i.test(c[4] || '') ? 'S' : 'M';
-      places.push([name, kind, col, row, size, (c[5] || '').replace(/\.$/, '').slice(0, 70)]);
-      if (places.length >= 10) break;
-    }
-    if (!places.length && !look) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🗺 The AI\'s answer for the map could not be read.'); return; }
-    await showMapAnswer(id, look ? { places, look } : { places });
-    await status('🗺 ' + (look ? 'Look: ' + look + '. ' : '') + (places.length ? 'Laid out: ' + places.map((p) => p[0]).join(', ') + '.' : 'No new places.'));
-  } catch (e: any) {
-    const msg = String(e && e.message ? e.message : e);
-    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
-    await status('🗺 The town could not be laid out: ' + msg);
-  }
-}
-
-// 🗺 ✨ The first map of a story. No description is typed: the AI reads the places and the world of the Lorebook and
-// the story itself, decides whether the setting is a region (several towns and landmarks) or one place (a town and
-// its buildings), picks the look, lays out the places and says where the story begins.
-// ⚔️ How a fight ended, told as story: the viewer says who fought whom and how it went; the AI reads the end of the
-// story and writes one or two sentences in the same voice. They are added as plain story text (not as an action), and
-// the story continues from there. One short AI call. If anything goes wrong the viewer is told and sends its plain turn.
-async function fightLine(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  const clean = (v: any, n: number) => String(v || '').replace(/[\[\]{}<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
-  const foes = clean(raw.foes, 120);
-  const act = clean(raw.act, 140); // 🎯 an attempt that is not a fight: "persuade Tom to let her into the prison"
-  const event = clean(raw.event, 160); // 🗺 something the protagonist simply does: "go to the Casino"
-  if (!foes && !act && !event) { await showMapAnswer(id, { err: 'no opponent given' }); return; }
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const hero = await protagonist();
-    const tail = (await storyLines()).join('\n').slice(-1500);
-    const who = hero || 'the protagonist';
-    const facts = event ? [
-      'The protagonist now does this: ' + event + '.',
-      clean(raw.about, 200) ? 'About it: ' + clean(raw.about, 200) : '',
-      clean(raw.hint, 200) ? 'Where the scene should go: ' + clean(raw.hint, 200) : '',
-    ].filter(Boolean).join('\n') : act ? [
-      who + ' tried to ' + act + ' and ' + (raw.won ? 'SUCCEEDED' : raw.gaveUp ? 'GAVE UP' : 'FAILED') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',
-      clean(raw.stat, 30) ? 'It was a matter of ' + clean(raw.stat, 30) + '.' : '',
-      foes ? 'The one it was tried on: ' + foes + '.' : '',
-    ].filter(Boolean).join('\n') : [
-      who + ' fought ' + foes + (clean(raw.foeKind, 60) ? ' (' + clean(raw.foeKind, 60) + ')' : '') + ' and ' + (raw.won ? 'WON' : raw.gaveUp ? 'LOST by giving up and backing off' : 'LOST') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',
-      clean(raw.hero, 80) ? who + ' fights with ' + clean(raw.hero, 80) + '.' : '',
-      clean(raw.foe, 80) ? 'The opponent fights with ' + clean(raw.foe, 80) + '.' : '',
-      clean(raw.note, 120),
-    ].filter(Boolean).join('\n');
-    // 💀 a loss or a failure costs something: the viewer offers what it could be, the AI picks the one that fits the story
-    const costs = !event && !raw.won && Array.isArray(raw.setbacks) ? raw.setbacks.map((x: any) => clean(x, 110)).filter(Boolean).slice(0, 5) : [];
-    const costPart = costs.length ? '\n\nBecause of this, something goes wrong for ' + who + '. Pick the ONE of these that fits the story best:\n' +
-      costs.map((c: string, i: number) => (i + 1) + ') ' + c).join('\n') + '\nShow it happening in the passage.' : '';
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You write the next lines of an adventure story: a short passage that tells how ' + (event ? 'the protagonist does something, growing out of what was just happening' : act ? 'something the protagonist tried turned out' : 'a fight ended') + '. You write only the passage itself – no preface, no notes, no quotation marks around it.' },
-        { role: 'user', content:
-          (tail ? 'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' : '') +
-          (hero ? 'The protagonist is ' + hero + '.\n' : '') +
-          (event ? 'What happens next:\n' : act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + costPart + '\n\n' +
-          (costs.length ? 'First write one line: Setback: <its number> | <2 to 4 words naming it, e.g. Bruised ribs, Lost purse, Locked out>\nThen, on the next line, the passage.\n' : '') +
-          'Write 1 or 2 sentences (at most ' + (costs.length ? 55 : 45) + ' words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
-          '- Use the same narration as the story so far: the same person ("you" or "she/he"), the same tense, the same tone.\n' +
-          (event ? '- Tie it to what was just happening: how the protagonist breaks off or finishes what they were doing, why they go or do it now, a small detail of the way, the first impression on getting there.\n' +
-            '- Keep to the characters of the story. No new named characters, no spoken lines in quotation marks, and stop at the moment it is done (on arriving) – do not tell what happens next.\n'
-          : act ? '- Be concrete: what the protagonist did and what came of it. If it succeeded, the thing is achieved – e.g. the guard is persuaded, steps aside, and she walks into the prison. If it failed, show how it was refused or went wrong.\n' +
-            '- Keep to the place and the characters of the story. No new characters, no spoken lines in quotation marks, and stop right at the result.\n'
-          : '- Be concrete and physical: who struck whom, and who went down or gave way – e.g. the opponent\'s blow lands and the protagonist falls to the ground.\n' +
-            '- Keep to the place and the characters of the story. No new characters, no dialogue, nothing that happens after the fight.\n') +
-          (event ? '- The protagonist must really do exactly what is given above.' : '- The outcome must be exactly the one given above.') },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: costs.length ? 150 : 110 } as any,
-      undefined,
-      'background'
-    );
-    let raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    let pick = 0, name = '';
-    if (costs.length) {
-      const m = raw0.match(/setback\s*[:#-]?\s*(\d)\s*(?:[|:,–-]\s*([^\n|]{2,40}))?/i);
-      if (m) { pick = Math.min(costs.length, Math.max(1, parseInt(m[1], 10))); name = String(m[2] || '').replace(/[^\p{L}' -]/gu, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 4).join(' '); }
-      raw0 = raw0.replace(/setback\s*[:#-]?\s*\d[^\n]*/gi, ' ');
-    }
-    let line = raw0.replace(/\[\[[^\]]*\]\]/g, ' ').replace(/^\s*(passage|here[^:\n]*)\s*:\s*/i, '').replace(/[*_#>]/g, '').replace(/\s+/g, ' ').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
-    const sentences = line.match(/[^.!?…]+[.!?…]+["”']?/g);
-    if (sentences) line = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim(); // whole sentences only, two at most
-    else line = '';
-    if (line.length < 15 || line.length > 420) { await showMapAnswer(id, { err: 'the AI gave no usable text' }); return; }
-    if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds what happens to the story.'))) { await showMapAnswer(id, { err: 'permission to edit the story was not granted' }); return; }
-    await api.v1.document.appendParagraph({ text: line } as any);
-    await api.v1.storage.set('il-turnHint', '');
-    await showMapAnswer(id, pick ? { ok: true, line, pick, name } : { ok: true, line });
-    await continueStory();
-  } catch (e: any) {
-    logError('telling how the fight ended', e);
-    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
-  }
-}
-
-// 🎲 What could the protagonist try right now? The AI reads the end of the story and suggests three attempts that grow
-// out of the scene, each with the stat it takes and how hard it is. The viewer shows them as buttons; picking one is
-// played as the timing game. One short AI call.
-// 🎭 A class for the protagonist (RPG Maker style), picked by the AI from their Lorebook entry and the story.
-// raw = { id, hero, classes: [{ id, n, w: [weapon kinds], about }] } → { ok, cls, wk, why }
-async function heroClass(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const list: any[] = (Array.isArray(raw.classes) ? raw.classes : []).filter((c: any) => c && c.id).slice(0, 12).map((c: any) => ({
-      id: String(c.id).replace(/[^\w-]/g, '').slice(0, 20), n: String(c.n || c.id).slice(0, 24),
-      w: (Array.isArray(c.w) ? c.w : []).map((x: any) => String(x).replace(/[^\w ]/g, '').slice(0, 16)).filter(Boolean).slice(0, 5),
-      about: String(c.about || '').replace(/\s+/g, ' ').slice(0, 120) }));
-    if (!list.length) { await showMapAnswer(id, { err: 'no classes to choose from' }); return; }
-    const hero = String((raw && raw.hero) || '').trim().slice(0, 40) || await protagonist();
-    let who = '';
-    try { const e = hero ? findLore(await listLoreCharacters(), hero) : null; if (e) who = String(e.prose || e.text || '').slice(0, 1500); } catch (_) { /* no lorebook */ }
-    const tail = (await storyLines()).join('\n').slice(-1200);
-    if (!who && tail.trim().length < 40) { await showMapAnswer(id, { err: 'there is no Lorebook entry for ' + (hero || 'the protagonist') + ' and not enough story yet' }); return; }
-    const q = '"""';
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You are the game master of a role-playing game made from a story. You give the protagonist the character class that fits them best. You answer in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (who ? 'The protagonist' + (hero ? ', ' + hero : '') + ', as the Lorebook describes them:\n' + q + '\n' + who + '\n' + q + '\n\n' : 'The protagonist is ' + (hero || 'the main character') + '.\n\n') +
-          (tail.trim() ? 'The end of the story so far:\n' + q + '\n' + tail + '\n' + q + '\n\n' : '') +
-          'The classes (id: name – weapons – what they are):\n' + list.map((c) => c.id + ': ' + c.n + ' – ' + c.w.join(', ') + ' – ' + c.about).join('\n') + '\n\n' +
-          'Pick the ONE class that fits this character best – their job, skills, fighting style and personality – and the one weapon of that class they would carry.\n' +
-          'Answer in EXACTLY this format, one line:\nClass: <id> | Weapon: <one weapon of that class> | <why, 8 to 16 words>' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 70 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const m = /class\s*:?\s*\**\s*([\w-]+)\s*\**\s*\|\s*weapon\s*:?\s*\**\s*([\w ]+?)\s*\**\s*(?:\|\s*(.+))?$/im.exec(text);
-    let c = m ? list.find((x) => x.id.toLowerCase() === m[1].toLowerCase() || x.n.toLowerCase() === m[1].toLowerCase()) : null;
-    if (!c) c = list.find((x) => new RegExp('\\b(' + x.id + '|' + x.n + ')\\b', 'i').test(text)) || null;
-    if (!c) { await showMapAnswer(id, { err: 'the AI gave no usable class' }); return; }
-    const wq = m ? m[2].trim().toLowerCase() : '';
-    const wk = c.w.find((w: string) => wq && (wq === w.toLowerCase() || wq.includes(w.toLowerCase()) || w.toLowerCase().includes(wq))) || c.w[0] || '';
-    const why = (m && m[3] ? m[3] : '').replace(/[*_"“”\[\]{}<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
-    await showMapAnswer(id, { ok: true, cls: c.id, wk, why });
-  } catch (e: any) {
-    await showMapAnswer(id, { err: 'the AI could not pick a class: ' + String((e && e.message) || e).slice(0, 80) });
-  }
-}
-
-async function tryIdeas(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const hero = await protagonist();
-    const tail = (await storyLines()).join('\n').slice(-1800);
-    if (tail.trim().length < 40) { await showMapAnswer(id, { err: 'there is not enough story yet' }); return; }
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You are the game master of an adventure story. You read where the story stands and offer the player things to try. You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          'The end of the story so far:\n"""\n' + tail + '\n"""\n\n' +
-          (hero ? 'The protagonist is ' + hero + '.\n' : '') +
-          'Suggest 3 DIFFERENT things the protagonist could try right now. Each must grow out of this exact moment – the people present, the place, what is at stake – could plausibly FAIL, and would move the story somewhere interesting. Make them different in kind, with a different stat each:\n' +
-          '- strength: forcing, lifting, breaking, overpowering\n' +
-          '- intelligence: solving, noticing, working something out, knowing\n' +
-          '- charisma: persuading, charming, bluffing, bargaining, calming\n' +
-          '- dexterity: sneaking, stealing, climbing, dodging, sleight of hand\n' +
-          'One of the three may be bold or risky. Name the person it is tried on, if there is one.\n\n' +
-          'Answer in EXACTLY this format, three lines, nothing else:\n' +
-          '1. <strength, intelligence, charisma or dexterity> | <easy, medium or hard> | <the attempt as a short command, 4 to 10 words, e.g. persuade Tom to open the cell>\n' +
-          '2. …\n3. …' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 130 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const opts: { stat: string; d: number; act: string }[] = [];
-    for (const line of text.split('\n')) {
-      const m = /^\s*[-*]?\s*\d?[.)]?\s*\**\s*(strength|intelligence|charisma|dexterity)\s*\**\s*\|\s*\**\s*(easy|medium|hard)\s*\**\s*\|\s*(.+)$/i.exec(line);
-      if (!m) continue;
-      const act = m[3].replace(/[*_"“”\[\]{}<>]/g, '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '').slice(0, 90);
-      if (act.length < 6 || opts.some((o) => o.act.toLowerCase() === act.toLowerCase())) continue;
-      opts.push({ stat: m[1].toLowerCase(), d: m[2].toLowerCase() === 'easy' ? 1 : m[2].toLowerCase() === 'hard' ? 3 : 2, act: act.charAt(0).toLowerCase() + act.slice(1) });
-      if (opts.length >= 3) break;
-    }
-    if (!opts.length) { await showMapAnswer(id, { err: 'the AI gave no usable ideas' }); return; }
-    await showMapAnswer(id, { ok: true, opts });
-  } catch (e: any) {
-    logError('looking for things to try', e);
-    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
-  }
-}
-
-// 📜 Quests: does this piece of the story give the protagonist a task – enemies to defeat, someone to go and talk to,
-// something to deliver? Asked by the viewer when the newest text sounds like it; the map then puts the enemies or the
-// person on the board. One short AI call.
-async function questFromText(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  const passage = String((raw && raw.text) || '').replace(/\[\[[^\]]*\]\]/g, ' ').trim().slice(-1200);
-  if (!id) return;
-  if (passage.length < 20) { await showMapAnswer(id, { quest: false }); return; }
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const hero = await protagonist();
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You read a passage of an adventure story and say whether it gives the protagonist a task. You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          'Passage:\n"""\n' + passage + '\n"""\n\n' +
-          (hero ? 'The protagonist ("you") is ' + hero + '.\n' : '') +
-          'Does the passage give the protagonist a task of one of these kinds?\n' +
-          '- fight: someone asks, orders, hires or begs the protagonist to fight, defeat, drive away or get rid of enemies – or enemies appear that must be dealt with.\n' +
-          '- talk: the protagonist is told to go and talk to, find, meet or see a certain person who is not here right now.\n' +
-          '- deliver: the protagonist is given something (a letter, a package, a message, an item) to bring or give to a certain person.\n' +
-          'A fight that is already over, a memory, a conversation that is happening right now, or a vague wish is NOT a task.\n\n' +
-          'Answer in EXACTLY this format, nothing else:\n' +
-          'Quest: <yes or no>\n' +
-          'Kind: <fight, talk or deliver>\n' +
-          'Title: <the task in at most 6 words, e.g. Defeat the thugs / Talk to Tom / Bring the letter to Tom>\n' +
-          'Enemy: <fight only: ONE enemy, singular, 1 to 3 words, lower case, e.g. thug; otherwise none>\n' +
-          'Person: <talk or deliver only: who to go to – their name, or what they are if no name is given, e.g. Tom / the blacksmith; otherwise none>\n' +
-          'Item: <deliver only: what to bring, e.g. the letter; otherwise none>\n' +
-          'Count: <fight only: how many must be beaten, 1 to 5; "some" or "a few" = 3; one named enemy = 1>\n' +
-          'Strength: <fight only: 1 weak, 2 ordinary, 3 tough, 4 dangerous, 5 deadly>\n' +
-          'Giver: <who gave the task, or none>' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 120 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const one = (label: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + label + '\\**\\s*:\\s*\\**\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*/g, '').trim().replace(/^["']|["'.]$/g, '') : ''; };
-    const num = (label: string, lo: number, hi: number, dflt: number) => { const m = /\d+/.exec(one(label)); return m ? Math.max(lo, Math.min(hi, parseInt(m[0], 10))) : dflt; };
-    const none = (t: string) => !t || /^(none|n\/a|-|no one|nobody|nothing)$/i.test(t);
-    const giverRaw = one('giver');
-    const giver = none(giverRaw) || /^none\b/i.test(giverRaw) ? '' : giverRaw.slice(0, 40);
-    const kindRaw = one('kind').toLowerCase();
-    const kind = /deliver|bring/.test(kindRaw) ? 'deliver' : /talk|find|meet/.test(kindRaw) ? 'talk' : 'fight';
-    if (!/^y/i.test(one('quest'))) { await showMapAnswer(id, { quest: false }); return; }
-    if (kind !== 'fight') { // 📦 💬 go to someone
-      const who = one('person').replace(/[^\p{L}\p{N}' .-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
-      const itemRaw = one('item');
-      const item = none(itemRaw) ? '' : itemRaw.replace(/[^\p{L}\p{N}' -]/gu, '').trim().slice(0, 40);
-      if (none(who) || (hero && who.toLowerCase() === hero.toLowerCase())) { await showMapAnswer(id, { quest: false }); return; }
-      await showMapAnswer(id, {
-        quest: true, kind, who, item: kind === 'deliver' ? item : '',
-        title: (one('title') || (kind === 'deliver' ? 'Bring ' + (item || 'it') + ' to ' + who : 'Talk to ' + who)).slice(0, 50),
-        giver,
-      });
-      await status('📜 New quest read from the story.');
-      return;
-    }
-    const enemy = one('enemy').toLowerCase().replace(/[^a-z' -]/g, '').replace(/^(an?|the|some)\s+/, '').trim().slice(0, 30);
-    if (!enemy || /^none$/.test(enemy)) { await showMapAnswer(id, { quest: false }); return; }
-    await showMapAnswer(id, {
-      quest: true,
-      kind: 'fight',
-      title: (one('title') || 'Defeat the ' + enemy).slice(0, 50),
-      enemy,
-      count: num('count', 1, 5, 3),
-      str: num('strength', 1, 5, 2),
-      giver,
-    });
-    await status('📜 New quest read from the story.');
-  } catch (e) {
-    logError('reading the story for a quest', e);
-    await showMapAnswer(id, { err: 'the AI could not be asked just now' });
-  }
-}
-
-async function mapFromStory(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  const lines = (v: any, n: number) => (Array.isArray(v) ? v.map((x: any) => String(x).replace(/[^\w =\/,()'-]/g, '').slice(0, 110)).filter(Boolean).slice(0, n) : []);
-  const looksP = lines(raw.looksPlace, 24), looksR = lines(raw.looksRegion, 12), kindsP = lines(raw.kindsPlace, 20), kindsR = lines(raw.kindsRegion, 20);
-  const keys = (list: string[]) => list.map((k) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  await status('🗺 Reading the Lorebook and the story to lay out the map…');
-  try {
-    let places: LoreAny[] = [], world: LoreAny[] = [], people: string[] = [];
-    try { const all = await readLorebook(); places = all.filter((e) => e.kind === 'location'); world = all.filter((e) => e.kind === 'world'); people = all.filter((e) => e.kind === 'character').map((e) => e.name); }
-    catch (_) { /* no lorebook */ }
-    const full = (await storyLines()).join('\n');
-    const opening = full.slice(0, 1400), latest = full.length > 2600 ? full.slice(-800) : '';
-    const worldNote = String((await presetGetValue('il-world', '')) || '').trim();
-    if (!places.length && !world.length && full.trim().length < 80) {
-      await showMapAnswer(id, { err: 'there is no Lorebook place and hardly any story text to read yet' });
-      await status('🗺 Nothing to build the map from yet: no Lorebook places and no story text.');
-      return;
-    }
-    let worldText = world.map((w) => w.name + ': ' + loreBody(w)).join(' ').slice(0, 700);
-    if (worldNote) worldText = (worldText + ' ' + worldNote).trim().slice(0, 900);
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You lay out a place for the top-view map of a role-playing game (a region, a town or the rooms of a building). You answer with short lines in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (worldText ? 'The world (from the lorebook):\n' + worldText + '\n\n' : '') +
-          (places.length ? 'Places of the lorebook:\n' + places.slice(0, 14).map((pl) => '- ' + pl.name + ': ' + loreBody(pl).slice(0, 180)).join('\n') + '\n\n' : '') +
-          (people.length ? 'Characters of the lorebook (a home or workplace of one of them can be a place): ' + people.slice(0, 14).join(', ') + '\n\n' : '') +
-          'How the story begins:\n"""\n' + opening + '\n"""\n\n' +
-          (latest ? 'Where the story is now:\n"""\n' + latest + '\n"""\n\n' : '') +
-          'Make the STARTING MAP of this story.\n' +
-          '1. Decide what the map shows: "region" when the places above are towns, cities and landmarks spread over a land; ' +
-          '"place" when they are the buildings and spots of ONE town, village, camp or city district.\n' +
-          '2. Read what kind of world this is (culture, era, landscape) and pick the look that fits it.\n' +
-          '3. List the places: every lorebook place first, with its EXACT name, then the places the story text names, then a few fitting ones if there are fewer than 5. At most 10.\n\n' +
-          'Answer in EXACTLY this format, nothing else:\n' +
-          'Level: <region or place>\n' +
-          'Look: <ONE word before the = sign. For a place: ' + looksP.join('; ') + '. For a region: ' + looksR.join('; ') + '>\n' +
-          'Name: <the name of this town or region, max 4 words>\n' +
-          'About: <one sentence describing it, max 25 words>\n' +
-          'Start: <the name of the place from your list where the story is right now>\n' +
-          'Place: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 10 words>\n(one Place line per place)\n\n' +
-          'kind: ONE word before the = sign. For a place: ' + kindsP.join('; ') + '. For a region: ' + kindsR.join('; ') + '.\n' +
-          'column: 1 = far west, 3 = middle, 5 = far east. row: 1 = north, 4 = south. Follow what the texts say about where things are; spread the rest out. ' +
-          'Never two places in the same column and row.\nsize: L for the biggest one or two, S for small ones, M otherwise.' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 560 } as any,
-      undefined,
-      'background'
-    );
-    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const one = (label: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + label + '\\**\\s*:\\s*\\**\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*/g, '').trim().replace(/^["']|["'.]$/g, '') : ''; };
-    const level = /^region/i.test(one('level')) ? 'region' : 'town';
-    const lookKeys = keys(level === 'region' ? looksR : looksP), kindKeys = keys(level === 'region' ? kindsR : kindsP);
-    const lookWord = (one('look').match(/[a-z_0-9]+/i) || [''])[0].toLowerCase();
-    const out: any[] = [];
-    for (const line of text.split(/\r?\n/)) {
-      const m = /^\s*[-*]?\s*\**place\**\s*:\s*(.+)$/i.exec(line);
-      if (!m) continue;
-      const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
-      const name = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
-      if (!name || out.some((p) => p[0].toLowerCase() === name.toLowerCase())) continue;
-      const kind = kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '';
-      const col = Math.max(1, Math.min(5, Math.round(Number((/\d/.exec(c[2] || '') || ['3'])[0])) || 3));
-      const row = Math.max(1, Math.min(4, Math.round(Number((/\d/.exec(c[3] || '') || ['2'])[0])) || 2));
-      const size = /^l/i.test(c[4] || '') ? 'L' : /^s/i.test(c[4] || '') ? 'S' : 'M';
-      out.push([name, kind, col, row, size, (c[5] || '').replace(/\.$/, '').slice(0, 70)]);
-      if (out.length >= 10) break;
-    }
-    if (!out.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🗺 The AI\'s answer for the map could not be read.'); return; }
-    const loreNames = places.map((pl) => pl.name.trim().toLowerCase());
-    const start = one('start').toLowerCase();
-    const startHit = out.find((p) => p[0].toLowerCase() === start) || out.find((p) => start && (p[0].toLowerCase().includes(start) || start.includes(p[0].toLowerCase())));
-    await showMapAnswer(id, { level, look: lookKeys.includes(lookWord) ? lookWord : '', name: one('name').slice(0, 40), about: one('about').slice(0, 200),
-      start: startHit ? startHit[0] : '', places: out, known: out.map((p) => p[0]).filter((n) => loreNames.includes(n.toLowerCase())) });
-    await status('🗺 Map laid out from the Lorebook and the story: ' + out.map((p) => p[0]).join(', ') + '.');
-  } catch (e: any) {
-    const msg = String(e && e.message ? e.message : e);
-    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
-    await status('🗺 The map could not be laid out: ' + msg);
-  }
-}
-
-// ---------------------------------------------------------------
-// 🗺 → 📚 A place added on the map, with a short description, becomes a Lorebook entry.
-// The request is handed to the Lorebook Builder script, which writes the entry with its own AI allowance.
-// If that script does not answer (not installed, or an older version), the entry is made here with the
-// description as typed, so a place is never lost.
-// ---------------------------------------------------------------
-const LB_MSG = { create: 'lorebook-builder:create', ack: 'lorebook-builder:ack', done: 'lorebook-builder:done' };
-const loreWaiting: { [id: string]: { ack: boolean; done: any | null } } = {};
-let loreListening = false;
-function listenForLorebookBuilder() {
-  if (loreListening) return;
-  try {
-    (api.v1 as any).messaging.onMessage((message: any) => {
-      const d = message && message.data;
-      if (!d || !d.id || !loreWaiting[d.id]) return;
-      if (d.type === LB_MSG.ack) loreWaiting[d.id].ack = true;
-      if (d.type === LB_MSG.done) { loreWaiting[d.id].ack = true; loreWaiting[d.id].done = d; }
-    });
-    loreListening = true;
-  } catch (_) { /* no messaging in this NovelAI version */ }
-}
 const waitMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-async function categoryIdByName(wanted: string): Promise<string | null> {
-  try {
-    const cats = (await api.v1.lorebook.categories()) || [];
-    const found = cats.find((c: any) => String(c.name || '').trim().toLowerCase() === wanted.toLowerCase());
-    if (found) return found.id;
-    const created: any = await api.v1.lorebook.createCategory({ id: newEntryId(), name: wanted, enabled: true } as any);
-    return created && (created.id || created);
-  } catch (e) {
-    logError('finding the lorebook category', e);
-    return null;
-  }
-}
-async function loreFromMap(raw: any) {
-  const name = String((raw && raw.name) || '').trim();
-  const desc = String((raw && raw.desc) || '').trim();
-  if (!name) { await status('🗺 The entry needs a name.'); return; }
-  const update = !!(raw && raw.update);
-  const isChar = /^char/i.test(String((raw && raw.type) || '')); // 👤 a person (a new member of your business) – else a place
-  let existing: any = null;
-  try {
-    const entries: any[] = (await api.v1.lorebook.entries()) || [];
-    existing = entries.find((e) => String(e.displayName || '').trim().toLowerCase() === name.toLowerCase()) || null;
-    if (existing && !update) {
-      await status('📚 "' + name + '" is already in the Lorebook – nothing was added.');
-      return;
-    }
-    if (existing && !desc) { await status('📚 "' + name + '" already has a Lorebook entry – type a description to update it.'); return; }
-  } catch (_) { /* the builder checks again */ }
-  // 1) ask the Lorebook Builder
-  listenForLorebookBuilder();
-  const id = newId();
-  let handed = false;
-  if (loreListening) {
-    loreWaiting[id] = { ack: false, done: null };
-    try {
-      await (api.v1 as any).messaging.broadcast({ type: LB_MSG.create, id, entry: { type: isChar ? 'character' : 'location', name, desc, update } });
-      for (let k = 0; k < 16 && !loreWaiting[id].ack; k++) await waitMs(250); // it answers at once when it is there
-      handed = loreWaiting[id].ack;
-    } catch (e) {
-      logError('asking the Lorebook Builder', e);
-    }
-  }
-  if (handed) {
-    await status('📚 Lorebook Builder is ' + (existing ? 'rewriting' : 'writing') + ' the entry for "' + name + '" from your idea…');
-    for (let k = 0; k < 180 && !loreWaiting[id].done; k++) await waitMs(500);
-    const d = loreWaiting[id].done;
-    delete loreWaiting[id];
-    await status(d ? String(d.note || (d.ok ? '📚 Added "' + name + '" to the Lorebook.' : 'The Lorebook Builder could not add "' + name + '".'))
-      : '📚 The Lorebook Builder is still working on "' + name + '" – check the Lorebook in a moment.');
-    return;
-  }
-  delete loreWaiting[id];
-  // 2) no answer: make the entry here, with the description as typed
-  try {
-    if (!(await api.v1.permissions.request('lorebookEdit', 'Story Illustrator adds the places of your map to the lorebook.'))) {
-      await status('Permission denied – no Lorebook entry was made for "' + name + '".');
-      return;
-    }
-    if (existing) { // the place has an entry: add the description as a new line
-      const old = String(existing.text || '');
-      if (old.toLowerCase().replace(/\s+/g, ' ').includes(desc.toLowerCase().replace(/\s+/g, ' '))) {
-        await status('📚 The Lorebook entry of "' + name + '" already says that – nothing changed.');
-        return;
-      }
-      await api.v1.lorebook.updateEntry(existing.id, { text: old.replace(/\s+$/, '') + '\n' + desc } as any);
-      await status('📚 Added your description to the Lorebook entry of "' + name + '" as typed – the Lorebook Builder did not answer, so the AI could not write it out (install or update it to 1.8.0).');
-      return;
-    }
-    const entry: any = { id: newEntryId(), displayName: name, text: (isChar ? 'Character: ' : 'Location: ') + name + (desc ? '\n' + desc : ''), keys: [name], enabled: true };
-    const cat = isChar ? await characterCategoryId() : await categoryIdByName('Locations');
-    if (cat) entry.category = cat;
-    await api.v1.lorebook.createEntry(entry);
-    await status('📚 Added "' + name + '" to the Lorebook with your description as typed – the Lorebook Builder did not answer, so the AI could not write it out (install or update it to 1.8.0).');
-  } catch (e: any) {
-    logError('adding the place to the lorebook', e);
-    await status('Could not add "' + name + '" to the Lorebook: ' + (e && e.message ? e.message : String(e)));
-  }
-}
 
 // Personality + physical appearance prose for the new entry, in the Lorebook Builder's style.
 async function describeForLorebook(name: string, story: string, look: string, outfit: string): Promise<{ personality: string; appearance: string }> {
@@ -5126,689 +4223,9 @@ async function resetSettings() {
   }
   await refreshAllDropdowns();
   await status('Settings reset to default.');
-}
-
-
-// ---------------------------------------------------------------
-// 📜 Story summary – a running summary of the story so far
-// ---------------------------------------------------------------
-// The AI summarizes the story once and then, every few generations, folds only the NEW part into the summary, so a long
-// story is never sent whole. It is kept per story, shown in the 📜 Story summary section, and (when switched on) written into
-// the story's Memory inside one block "[ Story so far: … ]" – only that block is ever changed, the rest of Memory stays yours.
-// You can edit it here or right in the Memory box: your edit is kept and the next update builds on it.
-// Undo: the last few summaries are kept with the place in the story they reach; if the story is undone or edited to before
-// that place, the summary goes back to the newest one that still fits.
-const SUM_CHUNK = 6000;          // characters of story read per AI call
-const SUM_KEEP = 8;              // checkpoints kept for undo
-const SUM_RESERVE = 900;         // AI tokens an automatic summary leaves for the next picture's plan
-const SUM_BLOCK_RE = /\[ ?Story so far:\s*([\s\S]*?)\s*\]/;
-type SumPoint = { tail: string; text: string; at: number };
-let sumRunning = false;
-let sumBeat = 0; // when the summary last showed progress (a run that stops showing any for 5 minutes no longer blocks the buttons)
-
-// 📜 What the summary is doing, right in its own section (the main status line is far up the panel) – and in the status line too.
-async function sumStatus(text: string, quiet = false) {
-  sumBeat = Date.now();
-  const time = new Date().toTimeString().slice(0, 5);
-  try { await api.v1.ui.updateParts([{ id: 'il-sum-status', text: text + '  (' + time + ')' } as any]); } catch (_) { /* sidebar closed */ }
-  if (!quiet) await status(text);
-}
-
-async function sumPoints(): Promise<SumPoint[]> {
-  try { const v = await api.v1.storyStorage.get('il-sum'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
-}
-async function sumSave(points: SumPoint[]) {
-  await api.v1.storyStorage.set('il-sum', points.slice(-SUM_KEEP));
-}
-function tailPos(full: string, tail: string): number {
-  if (!tail) return 0;
-  const { out, map } = normalizeWithMap(full);
-  for (const len of [300, 150, 70, 35]) {
-    const t = String(tail).slice(-len);
-    if (t.length < Math.min(len, 20)) continue;
-    const at = out.lastIndexOf(t);
-    if (at < 0) continue;
-    const end = at + t.length;
-    return end >= map.length ? full.length : map[end];
-  }
-  return -1;
-}
-// The newest summary whose place is still in the story (undo / edits), and where it reaches.
-async function sumBase(full: string): Promise<{ text: string; pos: number; points: SumPoint[] }> {
-  const points = await sumPoints();
-  while (points.length) {
-    const p = points[points.length - 1];
-    const pos = tailPos(full, p.tail);
-    if (pos >= 0) return { text: String(p.text || ''), pos, points };
-    points.pop(); // that part of the story is gone
-  }
-  return { text: '', pos: 0, points };
-}
-const sumClean = (t: string) => String(t || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*(updated\s+)?(story\s+)?summary\s*:\s*/i, '')
-  .replace(/[\[\]]/g, '').replace(/\n{3,}/g, '\n\n').trim();
-
-async function memoryBlock(): Promise<string | null> {
-  try { const m = SUM_BLOCK_RE.exec(String((await (api.v1 as any).memory.get()) || '')); return m ? m[1].trim() : null; } catch (e) { return null; }
-}
-// Put the summary in Memory (or take it out): only the "[ Story so far: … ]" block is touched.
-async function writeMemory(text: string, quiet = false): Promise<boolean> {
-  const on = (await setting('il-sumMemory')) !== false;
-  try {
-    const mem = (api.v1 as any).memory;
-    const old = String((await mem.get()) || '');
-    if (!on && !SUM_BLOCK_RE.test(old)) return true;
-    if (!(await api.v1.permissions.request('storyEdit' as any, 'Story Illustrator writes the story summary into Memory.'))) {
-      if (!quiet) await sumStatus('⚠️ Permission to change Memory was not granted – the summary is only kept here in the 📜 section.');
-      return false;
-    }
-    const block = on && text ? '[ Story so far: ' + text + ' ]' : '';
-    let next: string;
-    if (SUM_BLOCK_RE.test(old)) next = old.replace(SUM_BLOCK_RE, () => block).replace(/\n{3,}/g, '\n\n').trim();
-    else next = (old.replace(/\s+$/, '') + (old.trim() ? '\n\n' : '') + block).trim();
-    if (next !== old) await mem.set(next);
-    return true;
-  } catch (e) {
-    logError('writing the summary into Memory', e);
-    return false;
-  }
-}
-
-async function showSummary() {
-  const points = await sumPoints();
-  const p = points[points.length - 1];
-  let info = '📜 No summary yet – it starts after the next generation, or press 📜 Update summary now.';
-  if (p && p.text) {
-    let left = 0;
-    try { const full = (await storyLines()).join('\n'); const pos = tailPos(full, p.tail); left = pos >= 0 ? full.length - pos : full.length; } catch (_) { /* ignore */ }
-    const words = p.text.split(/\s+/).filter(Boolean).length;
-    info = '📜 ' + words + ' words · ' + (left > 40 ? 'about ' + left.toLocaleString('en-US') + ' characters of new story not in it yet' : 'up to date') + '\n\n' + p.text;
-  }
-  try { await api.v1.ui.updateParts([{ id: 'il-sum-text', text: info } as any]); } catch (_) { /* sidebar closed */ }
-  try { await api.v1.storage.set('il-sumEdit', p ? p.text : ''); } catch (_) { /* ignore */ }
-}
-
-// One AI call: the summary so far + the next piece of story → the new summary.
-async function sumStep(prev: string, piece: string, first: boolean): Promise<string> {
-  const words = Math.max(80, Math.min(1500, Math.floor(Number(await setting('il-sumWords')) || 300)));
-  const response = await glmGenerate(
-    [
-      { role: 'system', content: 'You keep a running summary of a story. You write plain prose: past tense, third person, no title, no lists, no comments.' },
-      { role: 'user', content:
-        (prev ? 'SUMMARY OF THE STORY SO FAR:\n"""\n' + prev + '\n"""\n\n' : '') +
-        (first ? 'THE STORY (from the start):\n' : 'WHAT HAPPENED NEXT IN THE STORY:\n') + '"""\n' + piece + '\n"""\n\n' +
-        'Write the ' + (prev ? 'updated ' : '') + 'summary of the whole story so far, at most ' + words + ' words. Keep: the names of the people and ' +
-        'places, the important events in order, how the characters feel about each other, promises, secrets and goals still open, and items or ' +
-        'wounds that matter. Tell older events more briefly than recent ones. End with where the story stands now: where the main characters are, ' +
-        'who is with them and what they are doing. Use only what the story says. Answer with the summary only.' },
-    ] as any,
-    { model: String(await setting('il-glmModel')), temperature: 0.3, max_tokens: Math.round(words * 1.7) + 80 } as any,
-    undefined,
-    'background'
-  );
-  const out = sumClean(String((response && response.choices && response.choices[0] && response.choices[0].text) || ''));
-  if (!out || out.length < 30) throw new Error('The summary came back empty.');
-  return out;
-}
-
-// Bring the summary up to date. auto: one piece at most and only with enough tokens left (pictures come first);
-// manual: every piece, waiting for the AI tokens to come back between pieces; rebuild: start over from the first line.
-async function updateSummary(mode: 'auto' | 'manual' | 'rebuild') {
-  if (sumRunning && Date.now() - sumBeat < 300000) {
-    if (mode !== 'auto') await sumStatus('📜 Already working on the summary – see the line above for how far it is.');
-    return;
-  }
-  sumRunning = true;
-  sumBeat = Date.now();
-  const quiet = mode === 'auto';
-  await sumStatus(mode === 'auto' ? '📜 Checking if the summary needs an update…' : mode === 'rebuild' ? '📜 Starting over – reading the whole story…' : '📜 Reading the story…', quiet);
-  try {
-    const full = (await storyLines()).join('\n');
-    if (!full.trim()) { await sumStatus('📜 The story is empty – nothing to summarize yet.', quiet); return; }
-    let { text, pos, points } = mode === 'rebuild' ? { text: '', pos: 0, points: [] as SumPoint[] } : await sumBase(full);
-    // an edit you made in Memory counts as the summary
-    if (mode !== 'rebuild' && text && (await setting('il-sumMemory')) !== false) {
-      const inMem = await memoryBlock();
-      if (inMem && inMem.replace(/\s+/g, ' ') !== text.replace(/\s+/g, ' ')) {
-        text = inMem;
-        if (points.length) points[points.length - 1].text = inMem;
-      }
-    }
-    const every = Math.max(500, Number(await setting('il-sumEvery')) || 3000);
-    if (mode === 'auto' && full.length - pos < every) { await sumStatus('📜 Up to date enough – the next update comes after about ' + (every - (full.length - pos)).toLocaleString('en-US') + ' more characters of story.', true); return; }
-    if (full.length - pos < 40) { await sumSave(points); await writeMemory(text, mode === 'auto'); await showSummary(); await sumStatus('📜 The summary is already up to date.', quiet); return; }
-    const words = Math.max(80, Math.floor(Number(await setting('il-sumWords')) || 300));
-    const need = Math.round(words * 1.7) + 80;
-    let done = 0;
-    const total = Math.max(1, Math.ceil((full.length - pos) / SUM_CHUNK));
-    while (full.length - pos >= 40) {
-      // the AI allowance: auto leaves room for the next picture; by hand it waits for the tokens to come back
-      for (let waited = 0; ; waited += 15) {
-        const left = await allowedOutput();
-        if (left === null || left >= need + (mode === 'auto' ? SUM_RESERVE : 0)) break;
-        if (mode === 'auto') { await showSummary(); await sumStatus('📜 AI tokens are low (' + left + ') – kept for the pictures; the summary catches up after a later generation (or press 📜 Update summary now).', true); return; }
-        if (waited > 600) throw new Error('Out of AI tokens for too long – press the button again later; what was done is kept.');
-        await sumStatus('⏳ Waiting for AI tokens (' + left + ' left, about ' + need + ' needed) – they come back about 4 minutes after use. Next: part ' + (done + 1) + ' of ' + total + (done ? ' (' + done + ' done and saved)' : '') + '…');
-        await waitMs(15000);
-      }
-      if (mode === 'auto') for (let k = 0; busy && k < 60; k++) { if (k % 10 === 0) await sumStatus('📜 Waiting for the picture to finish first…', true); await waitMs(1000); } // a picture is being made: let it go first
-      let end = Math.min(full.length, pos + SUM_CHUNK);
-      if (end < full.length) { const nl = full.lastIndexOf('\n', end); if (nl > pos + SUM_CHUNK / 2) end = nl; }
-      const piece = full.slice(pos, end).trim();
-      await sumStatus('🤖 The AI is summarizing part ' + (done + 1) + ' of ' + total + ' (about 20–60 seconds)…', quiet);
-      text = await sumStep(text, piece, pos === 0 && !text);
-      pos = end;
-      points.push({ tail: normalizeWithMap(full.slice(0, pos)).out.slice(-300), text, at: Date.now() });
-      await sumSave(points);
-      done++;
-      await showSummary();
-      if (mode === 'auto') break; // one piece per generation; the rest follows on the next ones
-    }
-    await writeMemory(text, mode === 'auto');
-    await showSummary();
-    await sumStatus('✅ Summary ' + (mode === 'rebuild' ? 'rebuilt' : 'updated') + ((await setting('il-sumMemory')) !== false ? ' and written into Memory.' : '.') +
-      (full.length - pos >= 40 ? ' (More of the story follows after the next generations.)' : ''), false);
-  } catch (e: any) {
-    logError('updating the story summary', e);
-    await sumStatus('❌ Summary failed: ' + (e && e.message ? e.message : String(e)), false);
-  } finally {
-    sumRunning = false;
-  }
-}
-
-// Your own edit, typed in the 📜 section.
-async function saveSummaryEdit() {
-  const t = sumClean(String((await api.v1.storage.get('il-sumEdit')) || ''));
-  const points = await sumPoints();
-  if (!points.length) {
-    if (!t) return;
-    const full = (await storyLines()).join('\n');
-    points.push({ tail: normalizeWithMap(full).out.slice(-300), text: t, at: Date.now() });
-  } else points[points.length - 1].text = t;
-  await sumSave(points);
-  await writeMemory(t);
-  await showSummary();
-  await sumStatus('💾 Your summary is saved' + ((await setting('il-sumMemory')) !== false ? ' and in Memory.' : '.') + ' The next update builds on it.');
-}
-async function clearSummary() {
-  await sumSave([]);
-  await writeMemory('');
-  await showSummary();
-  await sumStatus('🗑 Summary cleared and taken out of Memory.');
-}
-function summaryParts(): any[] {
-  return [
-    heading('📜 Story summary'),
-    note('A running summary of the story so far. The AI updates it every few generations with only the new part, so it costs few AI tokens ' +
-         '(and waits when a picture needs them). With "write into Memory" on, NovelAI\'s story AI remembers it too: it goes in one block ' +
-         '`[ Story so far: … ]` in Memory – the rest of your Memory is never changed. You can also edit it right in the Memory box.'),
-    ...check('Update the summary automatically after generations', 'il-sumAuto'),
-    ...check('Write the summary into the story\'s Memory', 'il-sumMemory'),
-    ...num('Update after this many new characters of story (3000 ≈ a few generations)', 'il-sumEvery'),
-    ...num('Summary length in words (at most)', 'il-sumWords'),
-    { type: 'text', id: 'il-sum-status', text: '📜 Press a button below – what it is doing shows here.', noTemplate: true },
-    { type: 'button', text: '📜 Update summary now', callback: () => { updateSummary('manual'); } },
-    { type: 'button', text: '🔁 Rebuild the summary from the start', callback: () => { updateSummary('rebuild'); } },
-    { type: 'text', id: 'il-sum-text', text: '📜 …', noTemplate: true },
-    ...area('Edit the summary (then press Save)', 'il-sumEdit'),
-    { type: 'button', text: '💾 Save my edit', callback: () => { saveSummaryEdit(); } },
-    { type: 'button', text: '🗑 Clear the summary', callback: () => { clearSummary(); } },
-  ];
-}
-
-
-// ---------------------------------------------------------------
-// 📖 New chapter – the story goes on in a fresh, empty story that keeps everything
-// ---------------------------------------------------------------
-// A script cannot make a new story by itself, so it happens in two steps:
-// ① In the story that ends: 📖 New chapter brings the 📜 summary up to the end, asks the map (renderer) to save its maps,
-//   stats, bag and quests into the story, and packs up Memory (with the summary), the Author's Note, the Lorebook and this
-//   story's own Illustrator data (characters' looks, outfits, wardrobe, places, names, mood, the saved game…).
-// ② In the new story (made with NovelAI's Duplicate, or a New Story): the same button sets it up as "<title> - Chapter N":
-//   empty text, everything above copied in, and the map takes over the saved game by itself.
-// The old story is never changed, except its summary and saved game being brought up to date.
-const CH_PACKET = 'il-chapterPacket'; // account storage: it must travel to the other story
-const CH_SKIP = /^(il-storyTag|il-sum|il-chSave|il-chSaved|il-chapterOf|il-chapter|il-bizQ)$|Mark$/i; // kept per story, not copied
-let chRunning = false;
-let chConfirmUntil = 0;
-
-async function chStatus(text: string) {
-  const time = new Date().toTimeString().slice(0, 5);
-  try { await api.v1.ui.updateParts([{ id: 'il-ch-status', text: text + '  (' + time + ')' } as any]); } catch (_) { /* sidebar closed */ }
-  await status(text);
-}
-const chBase = (title: string) => String(title || '').replace(/\s*[-–—:]\s*Chapter\s+\d+\s*$/i, '').trim() || 'Story';
-const chHead = (full: string) => normalizeWithMap(full).out.slice(0, 300);
-async function chStoryId(): Promise<string> { try { return String((await (api.v1 as any).story.id()) || ''); } catch (_) { return ''; } }
-async function chTitle(): Promise<string> { try { return String((await (api.v1 as any).story.title.get()) || ''); } catch (_) { return ''; } }
-async function chPacket(): Promise<any> { try { const p = await api.v1.storage.get(CH_PACKET); return p && typeof p === 'object' && p.n ? p : null; } catch (_) { return null; } }
-async function pushCastData() { try { await api.v1.ui.updateParts([{ id: 'il-cast-data', text: await castLine() } as any]); } catch (_) { /* panel closed */ } }
-
-// Can this story take the waiting chapter? Not the story it came from, and no text of its own: empty, or a copy of that story.
-async function chCanReceive(p: any): Promise<{ ok: boolean; why: string; clear: boolean }> {
-  if (!p) return { ok: false, why: '', clear: false };
-  const id = await chStoryId();
-  if (id && id === p.from) return { ok: false, why: 'this is the story the chapter was made from', clear: false };
-  const of: any = await api.v1.storyStorage.get('il-chapterOf');
-  if (of && (!of.id || of.id === id)) return { ok: false, why: 'this story is already a chapter', clear: false }; // (a Duplicate of a chapter carries its mark: that one is not this story)
-  const full = (await storyLines()).join('\n').trim();
-  if (!full) return { ok: true, why: '', clear: false };
-  // the text of a copy is removed only when the stories can be told apart for sure – never the original's
-  if (id && p.from && p.head && chHead(full).slice(0, 200) === String(p.head).slice(0, 200)) return { ok: true, why: '', clear: true };
-  return { ok: false, why: 'this story already has its own text', clear: false };
-}
-
-// What the 📖 button says here.
-async function showChapter() {
-  let text = '📖 New chapter', line = '📖 Ends this chapter: the next one starts empty, with the summary, Memory, Lorebook, looks, maps, stats and bag carried over.';
-  try {
-    const p = await chPacket();
-    const n = Math.max(1, Number(await api.v1.storyStorage.get('il-chapter')) || 1);
-    const can = await chCanReceive(p);
-    if (can.ok) {
-      text = '📖 Make this story Chapter ' + p.n + ' of "' + p.base + '"';
-      line = '📖 Chapter ' + p.n + ' of "' + p.base + '" is waiting. Press the button to set it up here' + (can.clear ? ' – this copy\'s text is removed (the original story stays as it is).' : '.');
-    } else if (p && p.from === (await chStoryId())) {
-      line = '📖 Chapter ' + p.n + ' is ready. Now: ① in NovelAI\'s story list, Duplicate this story (or start a New Story) ② open it ③ press 📖 there.';
-    } else if (n > 1) line = '📖 This is Chapter ' + n + '. 📖 New chapter ends it and gets Chapter ' + (n + 1) + ' ready.';
-  } catch (_) { /* keep the plain button */ }
-  try { await api.v1.ui.updateParts([{ id: 'il-ch-btn', text } as any, { id: 'il-ch-status', text: line } as any]); } catch (_) { /* sidebar closed */ }
-}
-
-async function chapterButton() {
-  if (chRunning) { await chStatus('📖 Already working – see the line above.'); return; }
-  chRunning = true;
-  try {
-    const p = await chPacket();
-    const can = await chCanReceive(p);
-    if (can.ok) await chapterReceive(p, can.clear);
-    else if (p && p.from !== (await chStoryId()) && Date.now() > chConfirmUntil) {
-      // a chapter of another story is still waiting: don't replace it by accident
-      chConfirmUntil = Date.now() + 8000;
-      await chStatus('📖 Chapter ' + p.n + ' of "' + p.base + '" is still waiting for its new story' + (can.why ? ' (' + can.why + ')' : '') +
-        '. Press 📖 again within 8 seconds to end THIS story\'s chapter instead.');
-    } else { chConfirmUntil = 0; await chapterPrepare(); }
-  } catch (e: any) {
-    logError('the new chapter', e);
-    await chStatus('❌ New chapter: ' + (e && e.message ? e.message : String(e)));
-  } finally {
-    chRunning = false;
-  }
-}
-
-// ① The story that ends.
-async function chapterPrepare() {
-  const full = (await storyLines()).join('\n').trim();
-  if (!full) { await chStatus('📖 This story is empty – write a chapter first.'); return; }
-  const title = await chTitle();
-  const n = Math.max(1, Number(await api.v1.storyStorage.get('il-chapter')) || 1) + 1;
-  // the summary, up to the last line (it waits for AI tokens when it must)
-  await chStatus('📖 Step 1 of 3: bringing the 📜 summary up to the end of the story…');
-  await updateSummary('manual');
-  const pts = await sumPoints();
-  const sum = pts.length ? String(pts[pts.length - 1].text || '') : '';
-  // the map saves its maps, stats, bag and quests into this story
-  await chStatus('📖 Step 2 of 3: asking the map to save the maps, stats, bag and quests into the story…');
-  const nonce = 'c' + Date.now().toString(36);
-  await api.v1.storyStorage.set('il-chSave', nonce);
-  await pushCastData();
-  let saved = '';
-  for (let k = 0; k < 45; k++) {
-    await waitMs(1000);
-    const v: any = await api.v1.storyStorage.get('il-chSaved');
-    if (v && v.n === nonce) { saved = v.err ? 'err:' + v.err : 'ok'; break; }
-    if (k % 10 === 9) await pushCastData();
-  }
-  await api.v1.storyStorage.set('il-chSave', '');
-  await pushCastData();
-  // everything else
-  await chStatus('📖 Step 3 of 3: packing Memory, Author\'s Note, Lorebook and the Illustrator data…');
-  let memory = '', an = '';
-  try { memory = String((await (api.v1 as any).memory.get()) || ''); } catch (_) { memory = ''; }
-  try { an = String((await (api.v1 as any).an.get()) || ''); } catch (_) { an = ''; }
-  if (sum && (await setting('il-sumMemory')) !== false) {
-    const block = '[ Story so far: ' + sum + ' ]';
-    memory = SUM_BLOCK_RE.test(memory) ? memory.replace(SUM_BLOCK_RE, () => block) : (memory.trim() ? memory.replace(/\s+$/, '') + '\n\n' : '') + block;
-  }
-  let cats: any[] = [], entries: any[] = [];
-  try { cats = (await api.v1.lorebook.categories()) || []; } catch (_) { cats = []; }
-  try { entries = (await api.v1.lorebook.entries()) || []; } catch (_) { entries = []; }
-  const store: Record<string, any> = {};
-  try {
-    for (const k of (await (api.v1.storyStorage as any).list()) || []) {
-      if (CH_SKIP.test(String(k))) continue;
-      const v = await api.v1.storyStorage.get(k);
-      if (v !== undefined) store[k] = v;
-    }
-  } catch (e) { logError('reading this story\'s Illustrator data', e); }
-  const packet = { n, base: chBase(title), title, from: await chStoryId(), at: Date.now(), head: chHead(full), memory, an, sum,
-    lore: { cats: JSON.parse(JSON.stringify(cats)), entries: JSON.parse(JSON.stringify(entries)) }, store, game: !!store[GAME_KEY] };
-  await api.v1.storage.set(CH_PACKET, packet);
-  await showChapter();
-  await chStatus('✅ Chapter ' + n + ' is ready (' + entries.length + ' Lorebook entries, ' + Object.keys(store).length + ' Illustrator items' +
-    (saved === 'ok' ? ', maps and stats saved' : saved ? ', but the map could not save: ' + saved.slice(4) : store[GAME_KEY] ? ', the map did not answer – its last saved game goes along' : ', no map saved – keep the map open next time') +
-    '). Now: ① in NovelAI\'s story list, Duplicate this story (or start a New Story) ② open it ③ press 📖 in this panel there.');
-}
-
-// ② The new story.
-async function chapterReceive(p: any, clear: boolean) {
-  for (const [perm, why] of [['storyEdit', 'Story Illustrator sets the title, Memory and Author\'s Note of the new chapter.'],
-    ['documentEdit', 'Story Illustrator empties this copy of the story for the new chapter.'], ['lorebookEdit', 'Story Illustrator copies the Lorebook into the new chapter.']] as [string, string][]) {
-    if (perm === 'documentEdit' && !clear) continue;
-    if (!(await api.v1.permissions.request(perm as any, why))) { await chStatus('📖 Permission was not granted (' + perm + ') – nothing was changed.'); return; }
-  }
-  const title = p.base + ' - Chapter ' + p.n;
-  await chStatus('📖 Setting up "' + title + '"…');
-  if (clear) {
-    const all: any[] = await api.v1.document.scan();
-    const ids = all.map((s: any) => s.sectionId).filter(Boolean);
-    if (ids.length) await api.v1.document.removeParagraphs(ids);
-  }
-  try { await (api.v1 as any).story.title.set(title); } catch (e) { logError('setting the chapter title', e); }
-  await (api.v1 as any).memory.set(String(p.memory || ''));
-  await (api.v1 as any).an.set(String(p.an || ''));
-  // the Lorebook: copied unless this story has one already (a Duplicate keeps it)
-  let lore = 0;
-  const have: any[] = (await api.v1.lorebook.entries()) || [];
-  if (!have.length && p.lore) {
-    const catId: Record<string, string> = {};
-    const haveCats: any[] = (await api.v1.lorebook.categories()) || [];
-    for (const c of p.lore.cats || []) {
-      const same = haveCats.find((x: any) => String(x.name || '').toLowerCase() === String(c.name || '').toLowerCase());
-      if (same) { catId[c.id] = same.id; continue; }
-      const copy = { ...c }; delete copy.id;
-      try { const made: any = await api.v1.lorebook.createCategory(copy); catId[c.id] = made && (made.id || made); } catch (e) { logError('copying a lorebook category', e); }
-    }
-    for (const e of p.lore.entries || []) {
-      const copy = { ...e }; delete copy.id;
-      if (copy.category) { if (catId[copy.category]) copy.category = catId[copy.category]; else delete copy.category; }
-      try { await api.v1.lorebook.createEntry(copy); lore++; } catch (err) { logError('copying a lorebook entry', err); }
-    }
-  }
-  // this story's own Illustrator data, then what makes it a chapter of its own
-  for (const k of Object.keys(p.store || {})) await api.v1.storyStorage.set(k, p.store[k]);
-  try { await api.v1.storyStorage.remove('il-storyTag'); } catch (_) { await api.v1.storyStorage.set('il-storyTag', ''); } // a new tag: the map keeps this chapter apart
-  await api.v1.storyStorage.set('il-chapter', p.n);
-  await api.v1.storyStorage.set('il-chapterOf', { n: p.n, base: p.base, at: Date.now(), game: !!p.game, id: await chStoryId() });
-  await api.v1.storyStorage.set('il-sum', p.sum ? [{ tail: '', text: String(p.sum), at: Date.now() }] : []);
-  await api.v1.storage.set(CH_PACKET, null); // used
-  loreChars = await listLoreCharacters();
-  await pushCastData();
-  await refreshCast();
-  await showSummary();
-  await showChapter();
-  await chStatus('✅ This is now "' + title + '": empty, with the summary in Memory' + (lore ? ', ' + lore + ' Lorebook entries copied' : have.length ? ', its Lorebook kept' : '') +
-    ', the characters\' looks and outfits' + (p.game ? ', and the map takes over the maps, stats, bag and quests when it opens' : '') + '. Write the first lines – or press ▶ Continue story.');
-}
-
-
-// ---------------------------------------------------------------
-// 🏯 The protagonist's business (renderer 4.95+): the map keeps the members, fees and money; the script reads the story
-// for it. ⏳ The clock: after generations, the new text is read for how much time passed in it ("the next morning",
-// "three days later") and whether the story itself had someone join or quit, or money come in or go out – queued in the
-// story and shown to the map in the panel's hidden line, which applies each entry once and acknowledges it.
-// ---------------------------------------------------------------
-let bizClockRunning = false;
-const bizClean = (t: any, n: number) => String(t || '').replace(/[\[\]{}<>"|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
-
-async function bizClock(force = false) {
-  const b: any = await api.v1.storyStorage.get('il-biz');
-  if (!b || !b.name || bizClockRunning) return;
-  bizClockRunning = true;
-  try {
-    const full = (await storyLines()).join('\n');
-    const tail0 = String((await api.v1.storyStorage.get('il-bizMark')) || '');
-    const pos = tail0 ? tailPos(full, tail0) : -1;
-    const markEnd = async () => { await api.v1.storyStorage.set('il-bizMark', normalizeWithMap(full).out.slice(-300)); };
-    if (pos < 0) { await markEnd(); return; } // first time (or the story was cut before the mark): count from here on
-    const piece = full.slice(pos).trim();
-    if (piece.length < (force ? 40 : 400)) return;
-    const left = await allowedOutput();
-    if (left !== null && left < 120 + (force ? 0 : 350)) return; // pictures come first; next generation
-    for (let k = 0; (busy || sumRunning) && k < 60; k++) await waitMs(1000);
-    const members: string[] = (Array.isArray(b.members) ? b.members : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 30);
-    const q = '"""';
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You keep the calendar and the books of a business in a story. You read a part of the story and answer in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          'The protagonist owns ' + bizClean(b.name, 40) + ', a ' + bizClean(b.kind, 30).toLowerCase() + '. Its ' + bizClean(b.whos || 'members', 30) + ': ' + (members.length ? members.join(', ') : 'none yet') + '.\n\n' +
-          'The newest part of the story:\n' + q + '\n' + piece.slice(-6000) + '\n' + q + '\n\n' +
-          'How much time passes in this part? Count only time the text shows passing: a night\'s sleep or "the next morning" is about 12 hours, "that evening" a few hours, "three days later" 3 days, "a week went by" 1 week. A talk, a fight or a walk across town is minutes.\n' +
-          'Answer with this line:\nTime: <number> <minutes|hours|days|weeks|months>\n' +
-          'Then add these lines ONLY when the text clearly shows it happening:\n' +
-          'Join: <name> | <who they are, a few words>   (someone becomes one of the ' + bizClean(b.whos || 'members', 30) + ' of ' + bizClean(b.name, 40) + ')\n' +
-          'Leave: <name>   (one of the ' + bizClean(b.whos || 'members', 30) + ' quits or is sent away)\n' +
-          'Money: <+ or - amount in gold> | <why, a few words>   (the business earns or loses money beyond its everyday income: a big order, a prize, a broken wall, a theft)\n' +
-          'Mood: <name> | better or worse | <why, a few words>   (one of the ' + bizClean(b.whos || 'members', 30) + ' is clearly pleased or upset by something in the text)\n' +
-          'No other lines.' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.2, max_tokens: 120 } as any,
-      undefined,
-      'background'
-    );
-    const raw = String((response && response.choices && response.choices[0] && response.choices[0].text) || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    let days = 0;
-    const join: any[] = [], leave: string[] = [], money: any[] = [], mood: any[] = [];
-    for (const l of raw.split('\n').map((x) => x.replace(/^[\s*•-]+/, '').trim())) {
-      let m: RegExpExecArray | null;
-      if ((m = /^time\s*:\s*(?:about\s+)?(\d+(?:[.,]\d+)?|an?|one|half(?:\s+an?)?)\s*(minute|hour|day|night|week|month)/i.exec(l))) {
-        const nw = m[1].toLowerCase();
-        const n = /^half/.test(nw) ? 0.5 : /^(a|an|one)$/.test(nw) ? 1 : parseFloat(nw.replace(',', '.')) || 0;
-        const u = m[2].toLowerCase();
-        days = n * (u === 'minute' ? 1 / 1440 : u === 'hour' ? 1 / 24 : u === 'night' ? 0.5 : u === 'week' ? 7 : u === 'month' ? 30 : 1);
-      } else if ((m = /^join\s*:\s*([^|]+?)\s*(?:\|\s*(.+))?$/i.exec(l))) {
-        const n = bizClean(m[1], 40);
-        if (n && !/^(none|no one|nobody|-)$/i.test(n)) join.push({ n, d: bizClean(m[2], 80) });
-      } else if ((m = /^leave\s*:\s*(.+)$/i.exec(l))) {
-        const n = bizClean(m[1].split('|')[0], 40);
-        if (n && !/^(none|no one|nobody|-)$/i.test(n)) leave.push(n);
-      } else if ((m = /^mood\s*:\s*([^|]+?)\s*\|\s*(better|worse|up|down|happier|unhappier|pleased|upset)[^|]*(?:\|\s*(.+))?$/i.exec(l))) {
-        const n = bizClean(m[1], 40);
-        if (n && members.some((x) => x.toLowerCase().split(' ')[0] === n.toLowerCase().split(' ')[0])) mood.push({ n, v: /better|up|happier|pleased/i.test(m[2]) ? 1 : -1, why: bizClean(m[3], 60) });
-      } else if ((m = /^money\s*:\s*([+-−]?)\s*(\d+)[^|]*(?:\|\s*(.+))?$/i.exec(l))) {
-        const v = (m[1] === '-' || m[1] === '−' ? -1 : 1) * Math.min(200, parseInt(m[2], 10) || 0);
-        if (v) money.push({ v, why: bizClean(m[3], 60) });
-      }
-    }
-    days = Math.max(0, Math.min(60, Math.round(days * 1000) / 1000));
-    if (days < 1 / 48) days = 0; // under half an hour: nothing to pay
-    await markEnd();
-    if (!days && !join.length && !leave.length && !money.length && !mood.length) return;
-    const qu: any[] = (await api.v1.storyStorage.get('il-bizQ')) || [];
-    qu.push({ id: 'k' + Date.now().toString(36), days, join: join.slice(0, 3), leave: leave.slice(0, 3), money: money.slice(0, 2), mood: mood.slice(0, 3) });
-    await api.v1.storyStorage.set('il-bizQ', qu.slice(-12));
-    await pushCastData();
-  } catch (e) {
-    logError('reading the time that passed in the story', e);
-  } finally {
-    bizClockRunning = false;
-  }
-}
-
-
-// 🏗 Your own facility for the business: from its name and your words, what it does – within the limits the map gives.
-// raw = { id, name, desc, biz, kind, whos, limit: { cap, fee, rec, calm, train } } → { ok, fx, ic, why }
-async function bizFac(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const lim = raw.limit || {};
-    const L = { cap: Math.min(12, Number(lim.cap) || 8), fee: Math.min(40, Number(lim.fee) || 25), rec: Math.min(4, Number(lim.rec) || 3), train: Math.min(6, Number(lim.train) || 4) };
-    const whos = bizClean(raw.whos || 'members', 30);
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You are the game master of a story game with a business to manage. You judge what a new facility does, fairly: most facilities do one or two things, and modestly. You answer in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          'The business: ' + bizClean(raw.biz, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + '. Its ' + whos + ' pay a small fee every day.\n' +
-          'The new facility: ' + bizClean(raw.name, 40) + (raw.desc ? ' – ' + bizClean(raw.desc, 240) : '') + '\n\n' +
-          'What does it do for the business? Give each effect a number; 0 when it does not do that. Only what really follows from the description – a small, simple thing does little, a big or special one more.\n' +
-          'Room: <0 to ' + L.cap + '>   (places for more ' + whos + ')\n' +
-          'Income: <0 to ' + L.fee + '>   (% more money from each of the ' + whos + ', because they get more or better)\n' +
-          'Recruiting: <0 to ' + L.rec + '>   (it makes people want to join: it is seen, impressive, known)\n' +
-          'Calm: <0 to 50>   (% less often the ' + whos + ' grow unhappy: rest, comfort, care)\n' +
-          'Training: <0 to ' + L.train + '>   (it helps the protagonist practise their skill)\n' +
-          'Icon: <one emoji>\n' +
-          'Why: <one short sentence>' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.3, max_tokens: 110 } as any,
-      undefined,
-      'background'
-    );
-    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const num = (k: string) => { const m = new RegExp('^\\s*' + k + '\\s*:\\s*[+]?(\\d+(?:\\.\\d+)?)', 'im').exec(raw0); return m ? parseFloat(m[1]) : 0; };
-    const clamp = (v: number, hi: number) => Math.max(0, Math.min(hi, Math.round(v)));
-    const fx: any = {};
-    const cap = clamp(num('Room'), L.cap), fee = clamp(num('Income'), L.fee), rec = clamp(num('Recruiting'), L.rec), calm = clamp(num('Calm'), 50), train = clamp(num('Training'), L.train);
-    if (cap) fx.cap = cap; if (fee) fx.fee = fee; if (rec) fx.rec = rec; if (train) fx.train = train;
-    if (calm) fx.calm = Math.round((1 - calm / 100) * 100) / 100;
-    const icm = /^\s*icon\s*:\s*(\S+)/im.exec(raw0);
-    const ic = icm && /\p{Extended_Pictographic}/u.test(icm[1]) ? icm[1].slice(0, 4) : '';
-    const why = bizClean((/^\s*why\s*:\s*(.+)$/im.exec(raw0) || [])[1], 120);
-    await showMapAnswer(id, { ok: true, fx, ic, why });
-  } catch (e: any) {
-    logError('working out what the facility does', e);
-    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
-  }
-}
-
-
-// 🪪 A name the AI offers for someone new must be their own: the same name as a story character means that character;
-// a different person who shares a first name with someone already there is left out.
-const NAME_TITLE = /^(old|young|little|big|lady|lord|sir|dame|master|mistress|mother|father|brother|sister|granny|grandpa|grandma|uncle|aunt|mister|miss|mrs|mr|ms|dr|doctor|captain|elder)\s+/i;
-const nameFirst = (n: string) => String(n || '').toLowerCase().replace(NAME_TITLE, '').trim().split(/\s+/)[0];
-function nameClash(n: string, taken: Set<string>, story: string[]): boolean {
-  const low = n.toLowerCase(), first = nameFirst(n);
-  if (taken.has(low) || [...taken].some((t) => nameFirst(t) === first)) return true;
-  const same = story.find((x) => nameFirst(x) === first);
-  return !!same && same.toLowerCase() !== low;
-}
-
-// 👔 Someone to hire for the business. raw = { id, name, kind, role, does, staff: [names], members: [names], skip } → { ok, c: [{ n, about, skill, trait, why }] }
-async function bizHire(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const hero = await protagonist();
-    const known: string[] = [...(Array.isArray(raw.staff) ? raw.staff : []), ...(Array.isArray(raw.members) ? raw.members : []), ...(Array.isArray(raw.skip) ? raw.skip : [])].map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 40);
-    let lore = '';
-    try { lore = (await listLoreCharacters()).filter((e) => e.name && e.name !== hero).slice(0, 25).map((e) => e.name + ': ' + String(e.prose || e.text || '').replace(/\s+/g, ' ').slice(0, 120)).join('\n'); } catch (_) { /* no lorebook */ }
-    const pts = await sumPoints();
-    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1200) : '';
-    const tail = (await storyLines()).join('\n').slice(-2000);
-    const q = '"""';
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You are the game master of a story game. You answer in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
-          (lore ? 'Characters in the Lorebook:\n' + lore + '\n\n' : '') +
-          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ', and wants to hire a ' + bizClean(raw.role, 30).toLowerCase() + ' (' + bizClean(raw.does, 80) + ').\n' +
-          (known.length ? 'Not these (already there or already offered): ' + known.join(', ') + '.\n' : '') +
-          'Name 3 people who could take the job: people from the story or the Lorebook who would fit first, then believable new people (each with a unique proper name, never a job as a name).\n' +
-          'One line each:\n<name> | <who they are, a few words> | <skill: 1 fair, 2 good, 3 excellent> | <one trait: steady, loyal, lazy or ambitious> | <why they want the job, a few words>' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 200 } as any,
-      undefined,
-      'background'
-    );
-    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const out: any[] = [];
-    const taken = new Set([...known, hero].map((x) => String(x || '').toLowerCase()).filter(Boolean));
-    let storyNames: string[] = [];
-    try { storyNames = (await listLoreCharacters()).map((e) => e.name).filter(Boolean); } catch (_) { /* no lorebook */ }
-    for (const l of raw0.split('\n')) {
-      const p = l.replace(/^[\s*•\d.)-]+/, '').split('|').map((x) => x.trim());
-      if (p.length < 3) continue;
-      const n = bizClean(p[0], 40);
-      if (!n || /^(name|the )/i.test(n) || nameClash(n, taken, storyNames)) continue;
-      taken.add(n.toLowerCase());
-      const trait = (/(steady|loyal|lazy|ambitious)/i.exec(p[3] || '') || [])[1] || 'steady';
-      out.push({ n, about: bizClean(p[1], 60), skill: Math.max(1, Math.min(3, parseInt(p[2], 10) || 2)), trait: trait.toLowerCase(), why: bizClean(p[4], 80) });
-      if (out.length >= 3) break;
-    }
-    if (!out.length) { await showMapAnswer(id, { err: 'the AI named no one' }); return; }
-    await showMapAnswer(id, { ok: true, c: out });
-  } catch (e: any) {
-    logError('looking for someone to hire', e);
-    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
-  }
-}
-
-// ⚡ Something happens at the business, grown out of the story: what, and 2–3 ways to answer it.
-// raw = { id, name, kind, whos, members, staff, fac, mood, money } →
-// { ok, title, what, choices: [{ label, kind: 'try'|'pay'|'gain'|'ignore', stat, d, gold, win: { gold, mood }, lose: { gold, mood } }] }
-async function bizEvent(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
-  try {
-    const hero = await protagonist();
-    const pts = await sumPoints();
-    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1500) : '';
-    const tail = (await storyLines()).join('\n').slice(-2000);
-    const list = (k: string, n: number) => (Array.isArray(raw[k]) ? raw[k] : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, n);
-    const q = '"""';
-    const whos = bizClean(raw.whos || 'members', 30);
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You are the game master of a story game where the protagonist runs a business. You invent one event for it that grows out of the story, with ways to answer it. Losing can make a better story. You answer in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
-          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + '.\n' +
-          'Its ' + whos + ': ' + (list('members', 20).join(', ') || 'none yet') + '. Staff: ' + (list('staff', 6).join(', ') || 'none') + '. It has: ' + (list('fac', 10).join(', ') || 'nothing special') + '.\n' +
-          'Mood of the ' + whos + ': ' + bizClean(raw.mood, 20) + '. Money: ' + (Number(raw.money) || 0) + ' gold.\n\n' +
-          'Invent ONE event at the business that fits the story now – a rival, a visitor, an offer, trouble with a ' + bizClean(raw.who || 'member', 20) + ', an accident, a festival, a thief… Use people from the story or the members where it fits; a new person gets a unique proper name.\n' +
-          'Then 2 or 3 ways to answer it. Each is one of:\n' +
-          '- try: the protagonist attempts something with a stat (Strength, Intelligence, Charisma or Dexterity), difficulty 1 easy to 3 hard\n' +
-          '- pay: spend gold to settle it\n' +
-          '- gain: take money that comes with a downside for the ' + whos + '\' mood\n' +
-          '- ignore: do nothing (it costs a little)\n' +
-          'Answer with:\n' +
-          'Title: <a few words>\n' +
-          'What: <one or two sentences, what happens>\n' +
-          'Choice: <what the protagonist does, a few words> | try | <stat> | <difficulty> | <gold if it works, -150 to 150> | <mood if it works, -20 to 20> | <gold if it fails> | <mood if it fails>\n' +
-          'Choice: <…> | pay | <gold it costs, 10 to 150> | 0 | 0 | <mood after, -20 to 20> | 0 | 0\n' +
-          'Choice: <…> | gain | <gold gained, 10 to 150> | 0 | 0 | <mood after, -20 to 0> | 0 | 0\n' +
-          'Choice: <…> | ignore | 0 | 0 | 0 | <mood after, -15 to 0> | 0 | 0\n' +
-          '(use 2 or 3 Choice lines, of the kinds that fit)' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 300 } as any,
-      undefined,
-      'background'
-    );
-    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const get = (k: string) => { const m = new RegExp('^\\s*' + k + '\\s*:\\s*(.+)$', 'im').exec(raw0); return m ? m[1].trim() : ''; };
-    const num = (x: any, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(parseFloat(String(x || '0').replace(/[^\d.-]/g, '')) || 0)));
-    const choices: any[] = [];
-    for (const l of raw0.split('\n')) {
-      const m = /^\s*choice\s*:\s*(.+)$/i.exec(l);
-      if (!m) continue;
-      const p = m[1].split('|').map((x) => x.trim());
-      const kind = (p[1] || '').toLowerCase().replace(/[^a-z]/g, '');
-      if (!['try', 'pay', 'gain', 'ignore'].includes(kind) || !p[0]) continue;
-      const c: any = { label: bizClean(p[0], 70), kind };
-      if (kind === 'try') {
-        const st = (/(strength|intelligence|charisma|dexterity)/i.exec(p[2] || '') || [])[1] || 'Charisma';
-        c.stat = st.charAt(0).toUpperCase() + st.slice(1).toLowerCase();
-        c.d = num(p[3], 1, 3) || 2;
-        c.win = { gold: num(p[4], -150, 150), mood: num(p[5], -20, 20) };
-        c.lose = { gold: num(p[6], -150, 150), mood: num(p[7], -20, 20) };
-      } else if (kind === 'pay') { c.gold = num(p[2], 10, 150); c.win = { gold: -c.gold, mood: num(p[5], -20, 20) }; }
-      else if (kind === 'gain') { c.gold = num(p[2], 10, 150); c.win = { gold: c.gold, mood: Math.min(0, num(p[5], -20, 0)) }; }
-      else c.win = { gold: 0, mood: Math.min(0, num(p[5], -15, 0)) || -5 };
-      choices.push(c);
-      if (choices.length >= 3) break;
-    }
-    const title = bizClean(get('Title'), 60), what = bizClean(get('What'), 300);
-    if (!title || !what || choices.length < 2) { await showMapAnswer(id, { err: 'the AI gave no usable event' }); return; }
-    await showMapAnswer(id, { ok: true, title, what, choices });
-  } catch (e: any) {
-    logError('making a business event', e);
-    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
-  }
-}
+} // account storage: it must travel to the other story
+const CH_SKIP = /^(il-storyTag|il-sum|il-chSave|il-chSaved|il-chapterOf|il-chapter|il-bizQ)$|Mark$/i;
+async function pushCastData() { try { await api.v1.ui.updateParts([{ id: 'il-cast-data', text: await castLine() } as any]); } catch (_) { /* panel closed */ } try { await suiteCtx(); } catch (_) { /* next time */ } }
 
 // ✨ Does the protagonist already have a business in the story? raw = { id, kinds: [...] } → { ok, name, kind, who, whos, kindName, members: [{n, d}], why }
 // 🎤 🌐 What you said or typed in your language (the viewer's Your turn box) → English for the story.
@@ -5845,108 +4262,6 @@ async function translateTurn(raw: any) {
     await showMapAnswer(id, t ? { t: t.slice(0, 2000) } : { err: 'the AI gave no text' });
   } catch (e: any) {
     await showMapAnswer(id, { err: e && e.message ? String(e.message).slice(0, 120) : 'the AI failed' });
-  }
-}
-
-async function bizIdea(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const kinds: string[] = (Array.isArray(raw.kinds) ? raw.kinds : []).map((x: any) => String(x).replace(/[^\w]/g, '').slice(0, 12)).filter(Boolean).slice(0, 10);
-    const hero = await protagonist();
-    let who = '';
-    try { const e = hero ? findLore(await listLoreCharacters(), hero) : null; if (e) who = String(e.prose || e.text || '').slice(0, 1200); } catch (_) { /* no lorebook */ }
-    const pts = await sumPoints();
-    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1500) : '';
-    const tail = (await storyLines()).join('\n').slice(-2500);
-    const q = '"""';
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You read a story and answer in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (who ? 'The protagonist' + (hero ? ', ' + hero : '') + ':\n' + q + '\n' + who + '\n' + q + '\n\n' : '') +
-          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') +
-          'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
-          'The protagonist runs (or is about to run) a business. Name it from the story if it has one; otherwise make up a fitting one for this character and world.\n' +
-          'Answer with these lines:\n' +
-          'Name: <the business\'s name>\n' +
-          'Kind: <one of: ' + kinds.join(', ') + '>\n' +
-          'Called: <what one member is called, e.g. student> | <many, e.g. students>\n' +
-          'Members: <names the story already gives as its members, separated by commas – or none>\n' +
-          'Why: <one short sentence>' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.5, max_tokens: 140 } as any,
-      undefined,
-      'background'
-    );
-    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const get = (k: string) => { const m = new RegExp('^\\s*' + k + '\\s*:\\s*(.+)$', 'im').exec(raw0); return m ? m[1].trim() : ''; };
-    const name = bizClean(get('Name'), 40);
-    if (!name) { await showMapAnswer(id, { err: 'the AI gave no name' }); return; }
-    let kind = get('Kind').toLowerCase().replace(/[^a-z]/g, '');
-    const kindName = kinds.includes(kind) ? '' : bizClean(get('Kind'), 20);
-    if (!kinds.includes(kind)) kind = 'other';
-    const called = get('Called').split('|').map((x) => bizClean(x, 24).toLowerCase());
-    const members = get('Members').split(',').map((x) => bizClean(x, 40)).filter((x) => x && !/^(none|no one|nobody|-)$/i.test(x) && x !== hero).slice(0, 6).map((n) => ({ n, d: '' }));
-    await showMapAnswer(id, { ok: true, name, kind, kindName, who: called[0] || '', whos: called[1] || '', members, why: bizClean(get('Why'), 140) });
-  } catch (e: any) {
-    logError('reading the story for a business', e);
-    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
-  }
-}
-
-// ✨ People in the story who could join. raw = { id, name, kind, who, members, skip } → { ok, c: [{ n, about, d, stat, why }] }
-async function bizFind(raw: any) {
-  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
-  if (!id) return;
-  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
-  try {
-    const hero = await protagonist();
-    const members: string[] = (Array.isArray(raw.members) ? raw.members : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 30);
-    const skip: string[] = (Array.isArray(raw.skip) ? raw.skip : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 12);
-    let lore = '';
-    try { lore = (await listLoreCharacters()).filter((e) => e.name && e.name !== hero).slice(0, 25).map((e) => e.name + ': ' + String(e.prose || e.text || '').replace(/\s+/g, ' ').slice(0, 140)).join('\n'); } catch (_) { /* no lorebook */ }
-    const pts = await sumPoints();
-    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1200) : '';
-    const tail = (await storyLines()).join('\n').slice(-2500);
-    const q = '"""';
-    const response = await glmGenerate(
-      [
-        { role: 'system', content: 'You are the game master of a story game. You answer in the exact format asked, nothing else.' },
-        { role: 'user', content:
-          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') +
-          'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
-          (lore ? 'Characters in the Lorebook:\n' + lore + '\n\n' : '') +
-          (hero ? hero : 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ', and is looking for a new ' + bizClean(raw.who, 30) + '.\n' +
-          (members.length ? 'Already in it: ' + members.join(', ') + '.\n' : '') + (skip.length ? 'Not these: ' + skip.join(', ') + '.\n' : '') +
-          'Name 3 people who could join: first people from the story or the Lorebook who would fit, then, if needed, new people who would believably be around (give each new person a unique proper name, never a job as a name).\n' +
-          'One line each:\n<name> | <who they are, a few words> | <how hard to win over: 1 easy, 2 medium, 3 hard> | <the best way: Strength, Intelligence, Charisma or Dexterity> | <why they might join, a few words>' },
-      ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: 200 } as any,
-      undefined,
-      'background'
-    );
-    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-    const out: any[] = [];
-    const taken = new Set([...members, ...skip, hero].map((x) => String(x || '').toLowerCase()).filter(Boolean));
-    let storyNames: string[] = [];
-    try { storyNames = (await listLoreCharacters()).map((e) => e.name).filter(Boolean); } catch (_) { /* no lorebook */ }
-    for (const l of raw0.split('\n')) {
-      const p = l.replace(/^[\s*•\d.)-]+/, '').split('|').map((x) => x.trim());
-      if (p.length < 3) continue;
-      const n = bizClean(p[0], 40);
-      if (!n || /^(name|the )/i.test(n) || nameClash(n, taken, storyNames)) continue;
-      taken.add(n.toLowerCase());
-      const stat = (/(strength|intelligence|charisma|dexterity)/i.exec(p[3] || '') || [])[1] || 'Charisma';
-      out.push({ n, about: bizClean(p[1], 60), d: Math.max(1, Math.min(3, parseInt(p[2], 10) || 2)), stat: stat.charAt(0).toUpperCase() + stat.slice(1).toLowerCase(), why: bizClean(p[4], 80) });
-      if (out.length >= 3) break;
-    }
-    if (!out.length) { await showMapAnswer(id, { err: 'the AI named no one' }); return; }
-    await showMapAnswer(id, { ok: true, c: out });
-  } catch (e: any) {
-    logError('looking for people to recruit', e);
-    await showMapAnswer(id, { err: (e && e.message ? e.message : String(e)).slice(0, 120) });
   }
 }
 
@@ -6225,8 +4540,6 @@ function buildPanelContent(): any[] {
   { type: 'text', id: 'il-status', text: 'Ready.', noTemplate: true },
   { type: 'text', id: 'il-tokens', text: '🪙 AI tokens: …', noTemplate: true },
   { type: 'button', text: '▶ Continue story', callback: () => { continueStory(); } },
-  { type: 'button', id: 'il-ch-btn', text: '📖 New chapter', callback: () => { chapterButton(); } },
-  { type: 'text', id: 'il-ch-status', text: '📖 …', noTemplate: true },
   ...area('Last prompt (editable)', 'il-lastPrompt'),
 
   ...castParts(),
@@ -6295,7 +4608,6 @@ function buildPanelContent(): any[] {
   ...num('Last paragraphs to read', 'il-paragraphs'),
   ...num('Max characters', 'il-maxChars'),
   ...check('Skip the review and generate the image immediately', 'il-skipReview'),
-  ...summaryParts(),
 
   { type: 'button', text: 'Reset all settings', callback: () => { resetSettings(); } },
   note('Images appear in a separate window (drawn by the **NovelAI Illustration Renderer** Violentmonkey script) – nothing is added to your story. ' +
@@ -6313,13 +4625,127 @@ async function rebuildPanel() {
   }
   await refreshAllDropdowns();
   await refreshCast();
-  await showSummary();
-  await showChapter();
   await status('Loaded ' + loreChars.length + ' lorebook characters.');
+}
+
+
+// ---------------------------------------------------------------
+// 🧩 The story suite: Story Illustrator, Living World and Story Tools are three NovelAI scripts that talk to each
+// other through NovelAI's script messages (each one has its own AI allowance and its own story data).
+// ---------------------------------------------------------------
+type BusHandler = (d: any) => void | Promise<void>;
+const busHandlers: BusHandler[] = [];
+let busListening = false;
+function busListen(h: BusHandler) {
+  busHandlers.push(h);
+  if (busListening) return;
+  try {
+    (api.v1 as any).messaging.onMessage(async (message: any) => {
+      const d = message && message.data;
+      if (!d || typeof d !== 'object') return;
+      for (const f of busHandlers.slice()) {
+        try { await f(d); } catch (_) { /* the next one */ }
+      }
+    });
+    busListening = true;
+  } catch (_) { /* no script messages in this NovelAI version */ }
+}
+async function busSend(d: any) { try { await (api.v1 as any).messaging.broadcast(d); } catch (_) { /* no script messages */ } }
+// Story data that belongs to each script (it moved out of the Story Illustrator in 3.65 – asked for once per story)
+const LW_STORY = ['il-game', 'il-gameAt', 'il-biz', 'il-bizQ', 'il-bizMark'];
+const ST_STORY = ['il-sum', 'il-chapter', 'il-chapterOf'];
+
+// 🧩 The other scripts of the suite: 🗺 Living World (map, fights, business) and 📚 Story Tools (summary, chapter)
+const suite: Record<string, string> = {};
+const castExtra: Record<string, any> = {}; // their part of the [[illustration-cast]] line: bq (Living World), chs / chap (Story Tools)
+const LW_REQ = ['lorecheck', 'lorepeople', 'quest', 'options', 'heroclass', 'fightline', 'mapstart', 'gamesave', 'gameload', 'biz', 'bizack',
+  'bizidea', 'bizfind', 'bizfac', 'bizhire', 'bizevent', 'items', 'shop', 'mapfind', 'worldgen', 'mapgen'];
+function isLwRequest(req: any): boolean {
+  return LW_REQ.some((k) => (k === 'biz' ? req.biz !== undefined : !!req[k])) || !!(req.lore && typeof req.lore === 'object');
+}
+async function forwardToLw(req: any) {
+  if (!suite.lw) {
+    await busSend({ type: 'suite:ping' });
+    for (let k = 0; k < 10 && !suite.lw; k++) await waitMs(250);
+  }
+  if (!suite.lw) {
+    let id = '';
+    for (const k of Object.keys(req)) if (req[k] && typeof req[k] === 'object' && req[k].id) id = String(req[k].id).replace(/[^\w-]/g, '').slice(0, 24);
+    if (id) await showMapAnswer(id, { err: 'this needs the "Living World" NovelAI script – add it in Scripts and turn it on' });
+    await status('🗺 The map, fights and business need the "Living World" NovelAI script – add it (Scripts) and turn it on.');
+    return;
+  }
+  await busSend({ type: 'suite:lw-req', req });
+}
+// Before 3.65 this script kept the map's and the summary's story data itself: handed over once, when asked
+async function suiteMigAnswer(d: any) {
+  const story: Record<string, any> = {}, acct: Record<string, any> = {};
+  for (const k of Array.isArray(d.story) ? d.story : []) {
+    try { const v = await api.v1.storyStorage.get(String(k)); if (v !== undefined && v !== null) story[k] = v; } catch (_) { /* none */ }
+  }
+  if (!d.acctDone) for (const k of Array.isArray(d.acct) ? d.acct : []) {
+    try { const v = await api.v1.storage.get(String(k)); if (v !== undefined && v !== null) acct[k] = v; } catch (_) { /* none */ }
+  }
+  await busSend({ type: 'suite:mig-data', to: d.who, story, acct });
+}
+// 📖 New chapter (Story Tools): this script's own story data goes along
+async function suiteChPack(d: any) {
+  const store: Record<string, any> = {};
+  try {
+    for (const k of (await (api.v1.storyStorage as any).list()) || []) {
+      const key = String(k);
+      if (CH_SKIP.test(key) || LW_STORY.includes(key) || ST_STORY.includes(key)) continue;
+      const v = await api.v1.storyStorage.get(key);
+      if (v !== undefined) store[key] = v;
+    }
+  } catch (e) { logError('packing this story\'s Illustrator data', e); }
+  await busSend({ type: 'suite:ch-packed', nonce: d.nonce, from: 'il', store });
+}
+async function suiteChUnpack(d: any) {
+  const store = (d.store && d.store.il) || {};
+  for (const k of Object.keys(store)) await api.v1.storyStorage.set(k, store[k]);
+  try { await api.v1.storyStorage.remove('il-storyTag'); } catch (_) { await api.v1.storyStorage.set('il-storyTag', ''); } // a new tag: the map keeps this chapter apart
+  try { loreChars = await listLoreCharacters(); } catch (_) { /* keep */ }
+  await loadSceneState();
+  await busSend({ type: 'suite:ch-unpacked', nonce: d.nonce, from: 'il' });
+  await pushCastData();
+  await refreshCast();
+}
+// The story's context for the other scripts: who "you" are, where the story is, and the AI settings made here
+let suiteCtxSent = '';
+async function suiteCtx(force = false) {
+  const ctx = {
+    hero: await protagonist(),
+    loc: String((await setting('il-location')) || ''),
+    cat: String((await setting('il-loreCategory')) || ''),
+    glm: String((await setting('il-glmModel')) || ''),
+    think: (await setting('il-aiThink')) === true,
+    engine: String((await setting('il-engine')) || 'glm'),
+  };
+  const j = JSON.stringify(ctx);
+  if (!force && j === suiteCtxSent) return;
+  suiteCtxSent = j;
+  await busSend({ type: 'suite:ctx', ctx });
+}
+function suiteListen() {
+  busListen(async (d: any) => {
+    switch (d.type) {
+      case 'suite:hello': if (d.who === 'lw' || d.who === 'st') suite[d.who] = String(d.v || '?'); break;
+      case 'suite:ping': await busSend({ type: 'suite:hello', who: 'il', v: SCRIPT_VERSION }); await suiteCtx(true); break;
+      case 'suite:answer': if (d.id) await showMapAnswer(String(d.id).replace(/[^\w-]/g, '').slice(0, 24), d.data); break;
+      case 'suite:status': if (d.text) await status(String(d.text).slice(0, 300)); break;
+      case 'suite:cast': if ((d.from === 'lw' || d.from === 'st') && d.data && typeof d.data === 'object') { castExtra[d.from] = d.data; await pushCastData(); } break;
+      case 'suite:mig-ask': if (d.who === 'lw' || d.who === 'st') await suiteMigAnswer(d); break;
+      case 'suite:ch-pack': await suiteChPack(d); break;
+      case 'suite:ch-unpack': await suiteChUnpack(d); break;
+    }
+  });
 }
 
 // Fill in defaults first so the inputs show them, then add the panel.
 (async () => {
+  // 🧩 listen to the other scripts first, whatever happens below
+  try { suiteListen(); await busSend({ type: 'suite:hello', who: 'il', v: SCRIPT_VERSION }); await busSend({ type: 'suite:ping' }); } catch (e) { logError('the suite messages', e); }
   try {
     for (const k of Object.keys(DEFAULTS)) await api.v1.storage.setIfAbsent(k, DEFAULTS[k]);
     // 3.58: automatic pictures plan the scene in full, like 🤖 Rewrite (the short plan left scenes and actions behind)
@@ -6344,8 +4770,6 @@ async function rebuildPanel() {
     try { await renderPanel(); api.v1.log('[Illustrator] bottom panel registered'); } catch (e) { logError('bottom panel', e); }
     await refreshAllDropdowns();
     await refreshCast();
-    await showSummary();
-    await showChapter();
   } catch (e) {
     logError('sidebar panel', e);
   }
@@ -6447,11 +4871,10 @@ async function autoIllustrate() {
 try {
   api.v1.hooks.register('onGenerationEnd', () => {
     (async () => {
-      // 🎨 the picture first: reading the scene and planning it get the AI (and its tokens) before anything else
+      // 🎨 the picture first: Story Tools (summary) and Living World (business clock) wait for 'done' before they use the AI
+      await busSend({ type: 'suite:pic', state: 'start' });
       try { if (await vnLayersOn()) await vnUpdate(false); else await autoIllustrate(); } catch (e) { logError('automatic illustration', e); }
-      // 📜 then the summary, 🏯 then the business's clock – one after the other, with what AI tokens the picture left
-      try { if ((await setting('il-sumAuto')) !== false) await updateSummary('auto'); } catch (e) { logError('the summary after a generation', e); }
-      try { await bizClock(); } catch (e) { logError('the business clock', e); }
+      await busSend({ type: 'suite:pic', state: 'done' });
     })();
   });
   api.v1.log('[Illustrator] automatic illustration hook registered');

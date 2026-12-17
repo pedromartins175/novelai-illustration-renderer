@@ -1,0 +1,5019 @@
+// ==UserScript==
+// @name         NovelAI Living Map
+// @namespace    https://novelai.net/
+// @version      1.0.0
+// @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
+// @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
+// @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
+// @description  Add-on to the NovelAI Illustration Renderer – 🗺 the living map of the story: places, people, travel, your character (stats, level, inventory, equipment), quests and the saved game.
+// @match        https://novelai.net/*
+// @grant        GM_getValue
+// @grant        unsafeWindow
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+  const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  // Waits for the 🎨 NovelAI Illustration Renderer – this script is an add-on to it.
+  let tries = 0;
+  (function wait() {
+    const S = W.__NAIIL;
+    if (!S || !S.parts || !S.parts.base) {
+      if (++tries === 150) console.warn('[NovelAI Living Map] waiting for: base – is the 🎨 NovelAI Illustration Renderer installed and on?');
+      setTimeout(wait, 200);
+      return;
+    }
+    if (S.parts.map) return; // already running (installed twice)
+    start(S);
+  })();
+  function start(S) {
+  Object.assign(S, { mapSpriteLook, mapSpriteDraw, mapHintFor, mapNamesTaken, mapNewPerson, mapStore, mapRec, mapMeta, mapZoomIn, useMap, ownSlot, questAdd, questHit, questDeliver, questScan, statAdd, fighterType, partyNow, classSet, diceBonus, rpgAddExp, rpgBuy, invLose, invScan, openInvCard, gameSaveNow, gameLoadNow, openStatsCard, startTry, openIdeas, diceRoll, setbackOptions, payCost, tellViewer, sendLively, openMap });
+
+
+  // ---------------------------------------------------------------
+  // 🗺 Map: a top view of the story's places. Each place is a square you can drag where you like; a click on it
+  // sends your move to the story through the NovelAI script's "Your turn" ("> You go to Selka's house.").
+  // One map per story, kept in this browser.
+  // ---------------------------------------------------------------
+  // 👥 People on the map: random passers-by with a name of their own, to talk to.
+  const MAP_NAMES = {
+    fantasy: {
+      f: ['Mira', 'Elowen', 'Tamsin', 'Brisa', 'Odette', 'Linnea', 'Maren', 'Ysolde', 'Petra', 'Corliss', 'Fenna', 'Hilde', 'Isaura', 'Jessamy', 'Kestrel', 'Liora', 'Nerys', 'Orla', 'Rosalind', 'Sabine', 'Thea', 'Wilhelmina', 'Zinnia', 'Greta', 'Annika', 'Dalia', 'Edda', 'Runa', 'Sunniva', 'Vesna'],
+      m: ['Bram', 'Aldric', 'Corwin', 'Dunstan', 'Edric', 'Fintan', 'Garrick', 'Halvard', 'Ivo', 'Jorah', 'Kellan', 'Leofric', 'Merrick', 'Niall', 'Osric', 'Perrin', 'Quillon', 'Roderic', 'Soren', 'Tobias', 'Ulric', 'Wystan', 'Anselm', 'Benedikt', 'Cedric', 'Emeric', 'Lothar', 'Magnus', 'Rurik', 'Torsten'] },
+    modern: {
+      f: ['Alice', 'Bianca', 'Camila', 'Daphne', 'Elena', 'Fiona', 'Gabriela', 'Hannah', 'Ingrid', 'Julia', 'Karen', 'Larissa', 'Monica', 'Nicole', 'Olivia', 'Paula', 'Rachel', 'Sophie', 'Tessa', 'Valerie', 'Wendy', 'Yasmin', 'Zoe', 'Amanda', 'Clara', 'Diana', 'Helena', 'Irene', 'Lucia', 'Nadia'],
+      m: ['Adam', 'Bruno', 'Caleb', 'Daniel', 'Ethan', 'Felix', 'Gustavo', 'Henry', 'Isaac', 'Jonas', 'Kevin', 'Lucas', 'Marcus', 'Nathan', 'Oscar', 'Patrick', 'Rafael', 'Samuel', 'Thomas', 'Victor', 'Walter', 'Xavier', 'Andre', 'Diego', 'Edgar', 'Hugo', 'Leon', 'Martin', 'Owen', 'Simon'] },
+    japan: {
+      f: ['Akane', 'Chiyo', 'Emi', 'Fumiko', 'Hana', 'Izumi', 'Kaede', 'Mai', 'Natsuki', 'Rin', 'Sayuri', 'Tomoe', 'Umeko', 'Yui', 'Ayame', 'Kiku', 'Mitsu', 'Nao', 'Suzu', 'Yae'],
+      m: ['Daichi', 'Eiji', 'Goro', 'Haruto', 'Isamu', 'Jiro', 'Kenta', 'Masaru', 'Noboru', 'Ryota', 'Shinji', 'Takumi', 'Yasuo', 'Kazuo', 'Tetsuya', 'Hiroshi', 'Makoto', 'Renji', 'Sota', 'Genta'] },
+  };
+  S.MAP_NAMES = MAP_NAMES;
+  const MAP_JOBS = {
+    village: ['farmer', 'baker', 'blacksmith\'s apprentice', 'town guard', 'traveling merchant', 'herbalist', 'hunter', 'bard', 'carpenter', 'innkeeper\'s helper', 'shepherd', 'old storyteller', 'stable hand', 'weaver'],
+    city: ['office worker', 'college student', 'barista', 'police officer', 'courier', 'street musician', 'photographer', 'taxi driver', 'journalist', 'nurse on a break', 'jogger', 'food truck cook', 'tourist', 'programmer'],
+    shopping: ['shop clerk', 'shopper with too many bags', 'security guard', 'florist', 'street performer', 'fashion student', 'cafe waiter', 'bookseller', 'delivery worker', 'jeweler', 'tourist', 'toy shop owner'],
+    beach: ['lifeguard', 'surfer', 'fisher', 'ice cream seller', 'tourist', 'boat mechanic', 'diver', 'beach bar bartender', 'shell collector', 'volleyball player', 'sailor', 'painter'],
+    japan: ['shrine attendant', 'tea house owner', 'carpenter', 'wandering swordsman', 'monk', 'rice farmer', 'merchant', 'potter', 'fisher', 'calligrapher', 'festival drummer', 'innkeeper'],
+    castle: ['town guard', 'knight', 'squire', 'court scribe', 'cloth merchant', 'stable master', 'herald', 'stonemason', 'baker', 'tax collector', 'minstrel', 'armorer'],
+    snow: ['trapper', 'ice fisher', 'woodcutter', 'fur trader', 'hunter', 'innkeeper', 'sled driver', 'old storyteller', 'baker', 'mountain guide'],
+    desert: ['caravan trader', 'water seller', 'spice merchant', 'camel driver', 'carpet weaver', 'town guard', 'fortune teller', 'potter', 'date farmer', 'storyteller'],
+    harbor: ['sailor', 'dock worker', 'fishmonger', 'ship captain', 'net mender', 'harbour guard', 'shipwright', 'tavern cook', 'lighthouse keeper', 'smuggler in a nice coat'],
+    camp: ['scout', 'camp cook', 'hunter', 'lookout guard', 'quartermaster', 'healer', 'fletcher', 'messenger', 'tracker', 'old veteran'],
+    ruins: ['treasure hunter', 'wandering scholar', 'grave keeper', 'mapmaker', 'pilgrim', 'relic trader', 'hermit', 'ranger', 'stone carver'],
+    farm: ['farmer', 'shepherd', 'miller', 'dairy farmer', 'beekeeper', 'farmhand', 'cart driver', 'orchard keeper', 'cook', 'horse breeder'],
+    school: ['teacher', 'librarian', 'janitor', 'sports coach', 'school nurse', 'cafeteria cook', 'art teacher', 'security guard', 'music teacher', 'gardener'],
+    scifi: ['engineer', 'shuttle pilot', 'android technician', 'security guard', 'trader', 'medic', 'hydroponics farmer', 'cargo loader', 'bartender', 'scientist'],
+    region: ['traveling merchant', 'ranger', 'pilgrim', 'hunter', 'courier', 'wandering knight', 'mapmaker', 'herb gatherer', 'caravan guard', 'traveling bard', 'prospector', 'shepherd'],
+    inside: ['cook', 'housekeeper', 'guest', 'caretaker', 'visitor', 'guard', 'servant', 'old friend of the house', 'repair worker', 'messenger'],
+  };
+  // 🧍 Little pixel people: everyone on the map (and you) is drawn as a small sprite. Hair, ears, skin and so on come from
+  // what is known about the character (Lorebook entry or the scene's appearance tags); the rest is made up from the name, always the same.
+  const MAP_HAIR_WORDS = [['dark brown', '#4a3020'], ['light brown', '#a8703a'], ['light blue', '#7fc4f0'], ['dark blue', '#2c4a9a'], ['black', '#2b2b33'], ['brown', '#7a4a2a'],
+    ['brunette', '#6a4028'], ['blonde', '#e8c95a'], ['blond', '#e8c95a'], ['golden', '#e8c95a'], ['yellow', '#e8c95a'], ['auburn', '#8b3a1a'], ['ginger', '#d2691e'], ['orange', '#e07b28'],
+    ['copper', '#b5612a'], ['red', '#c0392b'], ['crimson', '#b02a2a'], ['white', '#f2f2f2'], ['silver', '#c4c8d2'], ['grey', '#a9adb6'], ['gray', '#a9adb6'], ['blue', '#3f7fe0'],
+    ['cyan', '#5cc8d8'], ['aqua', '#5cc8d8'], ['teal', '#3aa6a0'], ['turquoise', '#3fc0b8'], ['pink', '#f08ab8'], ['purple', '#9a6bd6'], ['violet', '#9a6bd6'], ['lavender', '#b79ae8'], ['green', '#4caf50']];
+  const MAP_HAIR_RE = MAP_HAIR_WORDS.map((w) => w[0]).join('|');
+  function mapLookFromText(text) {
+    const t = ' ' + String(text || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+    const out = { hair: '', style: '', ears: '', skin: '', beard: false, old: false, g: '' };
+    const m = new RegExp('\\b(' + MAP_HAIR_RE + ')(?:[ -](?!eyes?\\b)[a-z]+){0,2}[ -]hair(?:ed)?\\b').exec(t)
+      || new RegExp('\\bhair (?:is|was|are|were|of|:|colou?r:?)\\s*(?:[a-z]+ ){0,2}?(' + MAP_HAIR_RE + ')\\b').exec(t)
+      || /\b(blonde|brunette)\b/.exec(t) || (/\bredhead\b/.test(t) ? [0, 'red'] : null);
+    if (m) out.hair = (MAP_HAIR_WORDS.find((w) => w[0] === m[1]) || [0, ''])[1];
+    if (/\b(bald|shaved head)\b/.test(t)) out.style = 'bald';
+    else if (/\b(twintails?|twin tails?|pigtails?)\b/.test(t)) out.style = 'twin';
+    else if (/\b(ponytail|braid|braided)\b/.test(t)) out.style = 'pony';
+    else if (/\b(bob cut|bobbed hair|bob hair)\b/.test(t)) out.style = 'bob';
+    else if (/\blong(?:[ -][a-z]+){0,2}[ -]hair\b/.test(t)) out.style = 'long';
+    else if (/\b(short(?:[ -][a-z]+){0,2}[ -]hair|cropped hair|buzz cut)\b/.test(t)) out.style = 'short';
+    if (/\b(cat[ -]?(?:girl|boy|ears|woman|man|folk)|catgirl|nekomimi|feline)\b/.test(t)) out.ears = 'cat';
+    else if (/\b(fox[ -]?(?:girl|boy|ears|woman|man)|kitsune)\b/.test(t)) out.ears = 'fox';
+    else if (/\b((?:wolf|dog)[ -]?(?:girl|boy|ears|woman|man)|werewolf)\b/.test(t)) out.ears = 'wolf';
+    else if (/\b(?:rabbit|bunny)[ -]?(?:girl|boy|ears)\b/.test(t)) out.ears = 'rabbit';
+    else if (/\b(elf|elven|pointy ears|pointed ears)\b/.test(t)) out.ears = 'elf';
+    if (/\b(dark[ -]skin(?:ned)?|brown skin|ebony skin)\b/.test(t)) out.skin = 'dark';
+    else if (/\b(tan(?:ned)?[ -]skin(?:ned)?|tanned|olive skin)\b/.test(t)) out.skin = 'tan';
+    else if (/\b(?:pale|fair)[ -]skin(?:ned)?\b/.test(t)) out.skin = 'pale';
+    out.beard = /\bbeard(?:ed)?\b/.test(t);
+    out.old = /\b(old (?:man|woman)|elderly|wrinkled|grandmother|grandfather)\b/.test(t);
+    out.g = /\b(1girl|girl|woman|female)\b/.test(t) ? 'f' : /\b(1boy|boy|man|male)\b/.test(t) ? 'm' : '';
+    return out;
+  }
+  function mapSpriteLook(name, g, job, hint, color, hero) {
+    let h = 2166136261;
+    for (const ch of String(name || 'someone')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+    const rnd = () => { h += 0x6D2B79F5; let t = h; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    const t = mapLookFromText(hint);
+    const j = String(job || '').toLowerCase();
+    const sex = g || t.g || (rnd() < 0.5 ? 'f' : 'm');
+    const r = { skin: pick(['#f6d3b3', '#f6d3b3', '#eec39a', '#eec39a', '#d9a577', '#b97f55']), hair: pick(['#2b2b33', '#4a3020', '#7a4a2a', '#7a4a2a', '#e8c95a', '#c0392b', '#d2691e', '#a8703a']),
+      style: sex === 'f' ? pick(['long', 'long', 'pony', 'bob', 'twin']) : pick(['short', 'short', 'short', 'bob']), pants: pick(['#3b4a6b', '#4a3b2a', '#2f3a2f', '#5a5a66', '#6b2f3a']),
+      dress: sex === 'f' && rnd() < 0.55, beard: sex === 'm' && rnd() < 0.18, shirt: color || pick(MAP_COLORS), ears: t.ears, hat: '', hero: !!hero };
+    if (/\bold\b/.test(j) || t.old) { r.hair = '#c4c8d2'; if (sex === 'm') r.beard = true; }
+    if (t.skin) r.skin = { dark: '#8a5a3a', tan: '#d2a074', pale: '#fbe3cf' }[t.skin];
+    if (t.hair) r.hair = t.hair;
+    if (t.style) r.style = t.style;
+    if (hint) r.beard = t.beard; // known people only have a beard when it is said
+    if (/guard|knight/.test(j)) { r.hat = 'helmet'; r.dress = false; }
+    else if (/police/.test(j)) { r.hat = 'cap'; r.shirt = '#26335c'; r.pants = '#1f2847'; r.dress = false; }
+    else if (/farmer|shepherd|fisher|herb gatherer/.test(j)) r.hat = 'straw';
+    else if (/baker|cook\b/.test(j)) { r.hat = 'chef'; r.shirt = '#f4f1ea'; }
+    else if (/monk/.test(j)) { r.style = 'bald'; r.shirt = '#d9822b'; r.dress = true; r.beard = false; }
+    else if (/shrine/.test(j)) { r.shirt = '#f4f1ea'; r.pants = '#c0392b'; r.dress = false; }
+    else if (/lifeguard/.test(j)) r.shirt = '#d0352b';
+    return r;
+  }
+  // dir: down (facing you) · up (seen from behind) · left · right — frame: 0 standing, 1 and 2 walking
+  function mapSpriteDraw(cv, L, dir, frame) {
+    const g = cv.getContext('2d');
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, 16, 20);
+    const px = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w || 1, h || 1); };
+    const back = dir === 'up', sx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+    const hair = L.hair, hairL = shadeHex(hair, 0.28), shirtD = shadeHex(L.shirt, -0.28);
+    const furry = L.ears === 'cat' || L.ears === 'fox' || L.ears === 'wolf';
+    if (furry) { const tx = sx < 0 ? 3 : 12, o = sx < 0 ? -1 : 1; px(hair, tx, 15); px(hair, tx + o, 13, 1, 2); px(L.ears === 'fox' ? '#ffffff' : hair, tx + o, 12); }
+    const lf = frame === 1 ? 1 : 0, rf = frame === 2 ? 1 : 0; // the lifted foot
+    const leg = L.dress ? L.skin : L.pants;
+    px(leg, 5, 16, 2, 2 - lf); px(leg, 9, 16, 2, 2 - rf);
+    px('#3a2a20', 5, 18 - lf, 2, 1); px('#3a2a20', 9, 18 - rf, 2, 1);
+    px(L.shirt, 5, 11, 6, 5);
+    if (L.dress) { px(L.shirt, 4, 14, 8, 3); px(shirtD, 4, 16, 8, 1); } else px(shirtD, 5, 15, 6, 1);
+    px(L.shirt, 4, 11, 1, 3 - rf); px(L.skin, 4, 14 - rf, 1, 1); px(L.shirt, 11, 11, 1, 3 - lf); px(L.skin, 11, 14 - lf, 1, 1); // arms swing with the steps
+    px(L.skin, 4, 5, 8, 6);
+    g.clearRect(4, 10, 1, 1); g.clearRect(11, 10, 1, 1);
+    if (!back) {
+      px('#22222a', 6 + sx, 7, 1, 2); px('#22222a', 9 + sx, 7, 1, 2);
+      if (L.beard) px(hair, 5, 9, 6, 2);
+    }
+    if (L.style !== 'bald') {
+      px(hair, 5, 2, 6, 1); px(hair, 4, 3, 8, 2); px(hairL, 6, 3, 3, 1);
+      if (back) px(hair, 4, 5, 8, L.style === 'short' ? 4 : 5);
+      else { px(hair, 4, 5, 8, 1); px(hair, 4, 6, 1, 1); px(hair, 11, 6, 1, 1); if (sx) px(hair, sx < 0 ? 10 : 4, 6, 2, 2); }
+      if (L.style === 'long') { px(hair, 3, 4, 1, 9); px(hair, 12, 4, 1, 9); if (back) px(hair, 4, 9, 8, 4); else { px(hair, 4, 6, 1, 4); px(hair, 11, 6, 1, 4); } }
+      else if (L.style === 'bob') { px(hair, 3, 4, 1, 6); px(hair, 12, 4, 1, 6); if (back) px(hair, 4, 9, 8, 2); }
+      else if (L.style === 'twin') { px(hair, 2, 5, 2, 7); px(hair, 12, 5, 2, 7); }
+      else if (L.style === 'pony') { if (back) px(hair, 7, 9, 2, 5); else { const o = sx < 0 ? -1 : 1, bx = sx < 0 ? 2 : 12; px(hair, bx, 4, 2, 2); px(hair, bx + (o > 0 ? 1 : 0), 6, 1, 4); } }
+    }
+    if (L.ears === 'cat') { px(hair, 4, 1, 1, 2); px(hair, 5, 2); px(hair, 11, 1, 1, 2); px(hair, 10, 2); if (!back) { px('#f7a8b8', 4, 2); px('#f7a8b8', 11, 2); } }
+    else if (L.ears === 'fox' || L.ears === 'wolf') { px(hair, 4, 0, 1, 3); px(hair, 5, 1, 1, 2); px(hair, 3, 1, 1, 2); px(hair, 11, 0, 1, 3); px(hair, 10, 1, 1, 2); px(hair, 12, 1, 1, 2); if (L.ears === 'fox') { px('#ffffff', 4, 0); px('#ffffff', 11, 0); } }
+    else if (L.ears === 'rabbit') { px(hair, 5, 0, 1, 3); px(hair, 10, 0, 1, 3); if (!back) { px('#f7a8b8', 5, 1); px('#f7a8b8', 10, 1); } }
+    else if (L.ears === 'elf') { px(L.skin, 3, 7); px(L.skin, 2, 6); px(L.skin, 12, 7); px(L.skin, 13, 6); }
+    if (L.hat === 'straw') { px('#d9b55a', 2, 4, 12, 1); px('#e6c877', 5, 2, 6, 2); px('#b8923a', 5, 3, 6, 1); }
+    else if (L.hat === 'helmet') { px('#9aa3ad', 4, 2, 8, 3); px('#c9d0d8', 5, 2, 3, 1); px('#6f7780', 4, 5, 8, 1); }
+    else if (L.hat === 'cap') { px('#26335c', 4, 2, 8, 3); if (!back) { px('#1a2342', 4, 5, 8, 1); px('#e8c860', 7, 3, 2, 1); } }
+    else if (L.hat === 'chef') { px('#fafafa', 5, 0, 6, 3); px('#fafafa', 4, 3, 8, 2); px('#d4d4d4', 4, 4, 8, 1); }
+    // a dark line around the figure, so it reads on grass, stone and sand alike
+    const im = g.getImageData(0, 0, 16, 20), a = im.data, edge = [];
+    const solid = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 20 && a[(y * 16 + x) * 4 + 3] > 0;
+    for (let y = 0; y < 20; y++) for (let x = 0; x < 16; x++) if (!solid(x, y) && (solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1))) edge.push(x, y);
+    for (let k = 0; k < edge.length; k += 2) px('#1c1a22', edge[k], edge[k + 1]);
+    g.globalCompositeOperation = 'destination-over';
+    px(L.hero ? 'rgba(61,123,255,.95)' : 'rgba(0,0,0,.38)', 3, 18, 10, 2); // the ground under the feet: blue is you
+    g.globalCompositeOperation = 'source-over';
+  }
+  // what was last read from the Lorebook (names and looks of its characters) – kept per story
+  function loreMem() {
+    const all = S.GM_getValue('mapLore', null);
+    const m = all && typeof all === 'object' ? all[S.storyKey() || ''] : null;
+    return { names: m && Array.isArray(m.names) ? m.names : [], looks: m && m.looks && typeof m.looks === 'object' ? m.looks : {} };
+  }
+  function loreMemSet(names, looks) {
+    let all = S.GM_getValue('mapLore', null);
+    if (!all || typeof all !== 'object') all = {};
+    all[S.storyKey() || ''] = { names, looks, at: Date.now() };
+    const keys = Object.keys(all);
+    if (keys.length > 30) for (const dead of keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).slice(0, keys.length - 30)) delete all[dead];
+    S.GM_setValue('mapLore', all);
+  }
+  const mapLooksKnown = () => loreMem().looks;
+  // What is known about how a named character looks: the Lorebook (read by 📚 Cast), else the appearance tags of the current scene.
+  function mapHintFor(name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return { a: '', g: '' };
+    const known = mapLooksKnown()[key];
+    if (known && known.a) return { a: String(known.a), g: known.g || '' };
+    const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+    const c = cd && (cd.c || []).find((x) => x && String(x.n || '').trim().toLowerCase() === key);
+    return { a: c && c.l ? String(c.l) : '', g: (known && known.g) || '' };
+  }
+  const MAP_PEOPLE_MAX = 12;
+  // ✨ The living map reads the hour and the weather from the latest text of the story.
+  const MAP_TIME_WORDS = {
+    night: /\b(night|tonight|midnight|moonlight|moonlit|the moon|starry|starlight|after dark|pitch[- ]dark)\b/g,
+    dusk: /\b(dusk|sunset|twilight|evening|nightfall|sun (?:was |is )?setting)\b/g,
+    dawn: /\b(dawn|sunrise|daybreak|first light|early morning)\b/g,
+    day: /\b(noon|midday|morning|afternoon|sunlight|sunny|daylight|broad day|the sun (?:was |is )?(?:high|shining|bright))\b/g,
+  };
+  const MAP_SKY_WORDS = {
+    rain: /\b(rain|rains|raining|rained|rainy|drizzle|drizzling|downpour|pouring)\b/g,
+    storm: /\b(storm|thunder|thunderstorm|lightning)\b/g,
+    snow: /\b(snow|snowing|snowed|snowy|snowfall|snowflakes?|blizzard)\b/g,
+    fog: /\b(fog|foggy|mist|misty)\b/g,
+    clear: /\b(clear sk(?:y|ies)|cloudless|sunshine|sunny|stopped raining|stopped snowing|the (?:rain|snow|storm|fog|mist) (?:had |has |finally |just |slowly )*(?:stopped|passed|ended|let up|lifted|cleared))\b/g,
+  };
+  function mapMoodFromStory() {
+    const t = String(S.storyText() || '').slice(-2500).toLowerCase();
+    const latest = (words, fallback) => {
+      let best = fallback, bestAt = -1;
+      for (const k of Object.keys(words)) {
+        const re = words[k];
+        re.lastIndex = 0;
+        let m, at = -1;
+        while ((m = re.exec(t))) at = m.index + m[0].length; // where the mention ends, so "the rain stopped" comes after "rain"
+        if (at >= 0 && at >= bestAt) { bestAt = at; best = k; } // the one mentioned last counts ("clear" is checked last and wins a tie)
+      }
+      return best;
+    };
+    return { time: latest(MAP_TIME_WORDS, 'day'), sky: latest(MAP_SKY_WORDS, 'clear') };
+  }
+  const MAP_MOOD_LABEL = { night: '🌙 Night', dusk: '🌇 Evening', dawn: '🌅 Dawn', day: '☀️ Day', rain: '🌧 Rain', storm: '⛈ Storm', snow: '🌨 Snow', fog: '🌫 Fog', clear: '' };
+  const MAP_HELLO = {
+    met: ['Good to see you again!', 'Back already?', 'Oh, it\'s you!', 'Hello again!'],
+    lore: ['There you are.', 'Hey!', 'I was hoping to see you.', '…'],
+    fresh: ['Hello there!', 'Oh! A new face.', 'Need something?', 'Good day to you.', 'Hm? Yes?'],
+    night: ['Out so late?', 'Careful in the dark.', 'Can\'t sleep either?'],
+    dusk: ['Getting late, isn\'t it?', 'Lovely evening.'],
+    dawn: ['Up early, I see.', 'Morning!'],
+    rain: ['Awful weather…', 'You\'re soaked!'], storm: ['We should get inside!', 'Did you hear that thunder?'],
+    snow: ['Cold enough for you?', 'Watch the ice.'], fog: ['Can barely see a thing…'],
+  };
+  const mapNameSet = (theme) => (/japan/.test(theme) ? 'japan' : /^(city|shopping|beach|in_modern|school|in_school|scifi|in_scifi)$/.test(theme) ? 'modern' : 'fantasy');
+  S.mapNameSet = mapNameSet;
+  const mapJobSet = (theme, level) => (level === 'region' ? 'region' : level === 'inside' ? (theme === 'in_school' ? 'school' : theme === 'in_scifi' ? 'scifi' : theme === 'in_cave' ? 'ruins' : 'inside') : MAP_JOBS[theme] ? theme : 'village');
+  const mapPeople = () => { const rec = mapRec(mapStore()); return rec && Array.isArray(rec.people) ? rec.people : []; };
+  // Every name in use: the story's characters and the people of every map.
+  function mapNamesTaken() {
+    const taken = new Set();
+    const add = (n) => { const w = String(n || '').trim().toLowerCase().split(/\s+/)[0]; if (w) taken.add(w); };
+    const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+    if (cd) { add(cd.hero); for (const c of cd.c || []) add(c && c.n); }
+    { const st = mapStore(); for (const rec of mapMine(st)) for (const q of rec.people || []) add(q.n); }
+    for (const n of loreMem().names) add(n); // the Lorebook's characters, as last seen
+    return taken;
+  }
+  // A random person nobody else is called like.
+  function mapNewPerson(theme, level, taken) {
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const g = Math.random() < 0.5 ? 'f' : 'm';
+    const sets = [MAP_NAMES[mapNameSet(theme)], MAP_NAMES.fantasy, MAP_NAMES.modern, MAP_NAMES.japan];
+    let name = '';
+    for (const set of sets) { const free = set[g].filter((n) => !taken.has(n.toLowerCase())); if (free.length) { name = pick(free); break; } }
+    if (!name) return null;
+    taken.add(name.toLowerCase());
+    return { id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: name, g, job: pick(MAP_JOBS[mapJobSet(theme, level)]), c: pick(MAP_COLORS) };
+  }
+  const MAP_COLORS = ['#8a5a3c', '#a8443c', '#3f6fb0', '#5c8a3a', '#7a55a6', '#b08a2e', '#4a8f8f', '#6b6f7a'];
+  S.MAP_COLORS = MAP_COLORS;
+  const MAP_SIZES = { s: 11, m: 15, l: 21 };
+  S.MAP_SIZES = MAP_SIZES; // side of the square, in % of the board's width
+  const MAP_ICONS = [[/house|home|cottage|hut|cabin/i, '🏠'], [/smith|forge/i, '⚒️'], [/tavern|inn|bar|pub/i, '🍺'], [/shop|store|market|merchant/i, '🛒'],
+    [/castle|palace|keep|fort/i, '🏰'], [/temple|church|shrine|chapel/i, '⛪'], [/forest|wood|grove/i, '🌲'], [/cave|mine|dungeon/i, '🕳️'],
+    [/lake|river|sea|beach|port|dock|harbor/i, '🌊'], [/mountain|hill|peak/i, '⛰️'], [/farm|field|barn/i, '🌾'], [/school|academy|library/i, '📚'],
+    [/guild|hall|town|square|plaza/i, '🏛️'], [/camp|hideout|tent/i, '⛺'], [/tower/i, '🗼'], [/gate|bridge|road/i, '🚪'], [/hospital|healer|clinic/i, '⚕️']];
+  MAP_ICONS.unshift([/lighthouse/i, '🗼'], [/bed|sleep|dorm/i, '🛏'], [/kitchen|pantry/i, '🍳'], [/bath|toilet|wash/i, '🛁'], [/stairs|upstairs|ladder/i, '🪜'], [/throne/i, '👑'], [/cell|prison|jail/i, '⛓'],
+    [/living|lounge|sitting/i, '🛋'], [/study|library|office/i, '📚'], [/storage|cellar|attic|vault/i, '📦'], [/village|town\b|city|capital/i, '🏘']);
+  const mapIconFor = (name) => (MAP_ICONS.find(([re]) => re.test(name)) || [null, '📍'])[1];
+  S.mapIconFor = mapIconFor;
+  // Maps are kept in one list, each with a name and the story it belongs to. A story sees its own maps only and
+  // remembers which of them it is on; a story without a map starts with an empty one (and can copy another story's).
+  function mapStore() {
+    let st = S.GM_getValue('maps', null);
+    if (st && Array.isArray(st.list)) { if (st.perStory !== 2) mapOwners(st); return st; }
+    st = { list: [], link: {}, last: '' };
+    // maps saved by 4.32–4.34 were kept one per story key – collect them
+    try {
+      const keys = typeof S.GM_listValues === 'function' ? S.GM_listValues() : ['map:default', 'map:' + (S.storyKey() || 'default')];
+      for (const k of keys) {
+        if (String(k).indexOf('map:') !== 0) continue;
+        const m = S.GM_getValue(k, null);
+        if (!m || !Array.isArray(m.tiles) || !m.tiles.length) continue;
+        const id = 'm' + Date.now().toString(36) + st.list.length;
+        st.list.push({ id, name: 'Map ' + (st.list.length + 1), tiles: m.tiles, here: m.here || '' });
+        st.link[String(k).slice(4)] = id;
+        st.last = id;
+      }
+    } catch (e) { /* start empty */ }
+    S.GM_setValue('maps', st);
+    return st;
+  }
+  // 📖 Every map belongs to the story it was made in; a story sees only its own maps (another story's can be copied in).
+  // The maps made before this was added go, once, to the story that last used them.
+  function mapOwners(st) {
+    const k = S.storySure();
+    if (!k) return; // not before the story can be told for sure (address id, or the tag of NovelAI script 3.26+)
+    const rootOf = (rec) => { let r = rec; for (let n = 0; r && r.parent && n < 8; n++) { const up = st.list.find((x) => x.id === r.parent); if (!up) break; r = up; } return r; };
+    const users = {}; // root map → the stories that used it, in the order they first did
+    for (const sk of Object.keys(st.link || {})) {
+      const rec = st.list.find((x) => x.id === st.link[sk]);
+      if (rec) (users[rootOf(rec).id] = users[rootOf(rec).id] || []).push(sk);
+    }
+    // a map several stories used belongs to the story that is really built on it: the open one if it is a grown story,
+    // otherwise (a story just being set up) the other story that used it most recently
+    const grown = String(S.storyText() || '').length >= 1200;
+    const pick = (list) => { if (!list || !list.length) return ''; if (list.length === 1) return list[0]; if (list.includes(k) && grown) return k; const rest = list.filter((x) => x !== k); return rest[rest.length - 1] || k; };
+    for (const rec of st.list) {
+      const list = users[rootOf(rec).id];
+      if (rec.story === undefined) rec.story = pick(list);
+      else if (st.perStory === 1 && list && list.length > 1) rec.story = pick(list); // 4.54 gave a shared map to whichever story was open
+    }
+    st.perStory = 2;
+    S.GM_setValue('maps', st);
+  }
+  const mapMine = (st) => { const k = S.storyKey() || ''; return st.list.filter((x) => (x.story || '') === k); };
+  S.mapMine = mapMine;
+  // the top maps of other stories (with what is inside them), to copy from
+  const mapOthers = (st) => { const k = S.storyKey() || ''; return st.list.filter((x) => (x.story || '') !== k && !(x.parent && st.list.some((y) => y.id === x.parent)) && ((x.tiles || []).length || st.list.some((y) => y.parent === x.id))); };
+  function mapCopyTree(st, rootId) {
+    const ids = [rootId];
+    for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && ids.includes(r.parent) && !ids.includes(r.id)) { ids.push(r.id); grew = true; } }
+    const fresh = {};
+    ids.forEach((id, i) => { fresh[id] = 'm' + Date.now().toString(36) + 'k' + i; });
+    let top = null;
+    for (const id of ids) {
+      const src = st.list.find((x) => x.id === id);
+      if (!src) continue;
+      const c = JSON.parse(JSON.stringify(src));
+      c.id = fresh[id];
+      c.story = S.storyKey() || '';
+      if (id === rootId) { c.parent = ''; c.ptile = ''; } else c.parent = fresh[c.parent] || '';
+      for (const t of c.tiles || []) { if (t.sub && fresh[t.sub]) t.sub = fresh[t.sub]; else delete t.sub; }
+      st.list.push(c);
+      if (id === rootId) top = c;
+    }
+    return top;
+  }
+  function mapRec(st) {
+    const k = S.storyKey() || '';
+    const mine = st.list.filter((x) => (x.story || '') === k);
+    const rec = mine.find((x) => x.id === st.link[k]) || mine.find((x) => !x.parent) || mine[0] || null;
+    if (rec || S.storyKeySolid) return rec;
+    // an older NovelAI script: the story cannot be told for sure (its key can drift), so the map used last is shown, as before
+    return st.list.find((x) => x.id === st.link[k]) || st.list.find((x) => x.id === st.last) || st.list[0] || null;
+  }
+  const mapNow = () => { const r = mapRec(mapStore()); return r ? r.id : ''; };
+  function getMap() {
+    const rec = mapRec(mapStore());
+    return rec ? { tiles: rec.tiles || [], here: rec.here || '' } : { tiles: [], here: '' };
+  }
+  function setMap(m) {
+    const st = mapStore();
+    let rec = mapRec(st);
+    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (mapMine(st).length + 1), tiles: [], here: '', story: S.storyKey() || '' }; st.list.push(rec); }
+    rec.tiles = m.tiles || [];
+    rec.here = m.here || '';
+    useMap(st, rec.id);
+  }
+  // Things kept with the map besides its places: how it is drawn, the town's description, a painted background.
+  function mapMeta() {
+    const rec = mapRec(mapStore());
+    const level = rec && MAP_LEVELS[rec.level] ? rec.level : 'town';
+    return { id: rec ? rec.id : 'new', look: (rec && rec.look) || 'tiles', desc: (rec && rec.desc) || '', bg: (rec && rec.bg) || '', level,
+      name: rec ? rec.name : '', parent: (rec && rec.parent) || '',
+      auto: rec ? rec.themeAuto === true || (rec.themeAuto === undefined && !rec.theme) : true, // ✨ the AI picks the look from the description
+      theme: rec && MAP_THEMES[rec.theme] && MAP_THEMES[rec.theme].level === level ? rec.theme : MAP_LEVEL_THEME[level] };
+  }
+  function setMapMeta(change) {
+    const st = mapStore();
+    let rec = mapRec(st);
+    if (!rec) { rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (mapMine(st).length + 1), tiles: [], here: '', story: S.storyKey() || '' }; st.list.push(rec); }
+    Object.assign(rec, change);
+    useMap(st, rec.id);
+  }
+  // 🔍 Zoom: a place can hold a map of its own (a town in a region, the rooms of a building).
+  const MAP_DEEPER = { region: 'town', town: 'inside' };
+  const MAP_WIDER = { inside: 'town', town: 'region' };
+  // From the outermost map down to the current one.
+  function mapPath() {
+    const st = mapStore();
+    const out = [];
+    for (let rec = mapRec(st), n = 0; rec && n < 6; rec = st.list.find((x) => x.id === rec.parent) || null, n++) out.unshift({ id: rec.id, name: rec.name, level: MAP_LEVELS[rec.level] ? rec.level : 'town' });
+    return out;
+  }
+  // Opens the map inside a place, making it the first time. Returns a message when it cannot.
+  function mapZoomIn(tileId) {
+    const st = mapStore();
+    const cur = mapRec(st);
+    const t = cur && (cur.tiles || []).find((x) => x.id === tileId);
+    if (!t) return 'That place is gone.';
+    const level = MAP_LEVELS[cur.level] ? cur.level : 'town';
+    let child = t.sub ? st.list.find((x) => x.id === t.sub) : null;
+    if (!child) {
+      const deeper = MAP_DEEPER[level];
+      if (!deeper) return 'A room is the innermost level.';
+      const kind = mapKindOf(t, level);
+      const ct = MAP_THEMES[cur.theme] || MAP_THEMES.village;
+      const theme = deeper === 'town' ? (mapThemeGuess(t.n + ' ' + (t.d || ''), 'town') || { r_desert: 'desert', r_snow: 'snow', r_dark: 'ruins', r_isles: 'harbor' }[cur.theme]
+          || (kind === 'r_castle' ? 'castle' : kind === 'r_ruins' ? 'ruins' : kind === 'camp' ? 'camp' : kind === 'farm' ? 'farm' : 'village'))
+        : ct.build === 'scifi' ? 'in_scifi' : ct.school ? 'in_school' : kind === 'cave' || ct.build === 'ruin' ? 'in_cave'
+        : ct.build === 'japanese' ? 'in_japan' : ct.build === 'modern' || ct.build === 'store' ? 'in_modern' : kind === 'hall' || kind === 'tower' || ct.build === 'stone' ? 'in_stone' : 'in_wood';
+      child = { id: 'm' + Date.now().toString(36) + 'c', story: cur.story || '', name: t.n, tiles: [], here: '', level: deeper, parent: cur.id, ptile: t.id, theme, themeAuto: true, desc: t.d || '' };
+      st.list.push(child);
+      t.sub = child.id;
+    }
+    useMap(st, child.id);
+    return '';
+  }
+  // Goes to the map this one lies in, making it the first time (the current map becomes one place on it).
+  function mapZoomOut() {
+    const st = mapStore();
+    let cur = mapRec(st);
+    if (!cur) { cur = { id: 'm' + Date.now().toString(36), name: 'Map 1', tiles: [], here: '', story: S.storyKey() || '' }; st.list.push(cur); }
+    let parent = cur.parent ? st.list.find((x) => x.id === cur.parent) : null;
+    if (!parent) {
+      const wider = MAP_WIDER[MAP_LEVELS[cur.level] ? cur.level : 'town'];
+      if (!wider) return 'The region is the outermost level.';
+      const tid = 't' + Date.now().toString(36) + 'p';
+      const ct = MAP_THEMES[cur.theme] || MAP_THEMES.village;
+      parent = { id: 'm' + Date.now().toString(36) + 'p', story: cur.story || '', name: wider === 'region' ? 'Region' : 'Town', here: tid, level: wider, themeAuto: true,
+        theme: wider === 'region' ? (ct.port ? 'r_isles' : ct.sea || ct.build === 'adobe' ? 'r_desert' : ct.snowy ? 'r_snow' : 'r_green')
+          : cur.theme === 'in_school' ? 'school' : ct.floor === 'metal' ? 'scifi' : ct.floor === 'rock' ? 'ruins' : ct.floor === 'tatami' ? 'japan' : ct.floor === 'tile' ? 'city' : ct.floor === 'stone' ? 'castle' : 'village',
+        tiles: [{ id: tid, n: cur.name, ic: mapIconFor(cur.name), c: MAP_COLORS[0], s: 'm', msg: '', d: cur.desc || '', x: 42, y: 40, sub: cur.id,
+          k: wider === 'region' ? 'r_town' : '' }] };
+      st.list.push(parent);
+      cur.parent = parent.id;
+      cur.ptile = tid;
+    }
+    useMap(st, parent.id);
+    return '';
+  }
+  // This story uses this map from now on.
+  function useMap(st, id) {
+    const k = S.storyKey();
+    if (k) st.link[k] = id;
+    st.last = id;
+    S.GM_setValue('maps', st);
+  }
+  const mapSay = (name, text) => String(text || '').trim().replace(/\{name\}/gi, name) || '';
+  // ---------------------------------------------------------------
+  // 🗺 The map drawn as a little top-view town: grass, trees, stone roads, and each place as a building, a market,
+  // a yard, a plaza… Everything is painted with plain shapes on a small canvas that is shown enlarged with hard
+  // pixels, so it reads like a tile map. What a place looks like comes from its name, its kind and its description.
+  // ---------------------------------------------------------------
+  const MAP_LW = 480; // the drawing is this many pixels wide, whatever the size on screen
+  const MAP_KINDS = [
+    ['plaza', /plaza|square|well\b|fountain|cent(er|re)\b|courtyard|bonfire/i], ['market', /market|bazaar|stalls?\b/i],
+    ['yard', /training|yard|arena|barracks|practice|dojo|court\b|volleyball|playground|stadium|parking/i], ['forest', /forest|\bwoods\b|grove|jungle|thicket|\bpark\b|bamboo/i],
+    ['water', /lake|pond|river|\bsea\b|beach|ocean|swamp|dock|harbou?r|\bport\b|spring/i], ['farm', /farm|field|orchard|ranch|garden|vineyard/i],
+    ['cave', /cave|\bmine\b|dungeon|cavern|lair|crypt|ruins?\b/i], ['camp', /camp|hideout|tents?\b/i], ['tower', /tower|lighthouse|spire|pagoda|skyscraper|high-?rise/i],
+    ['hall', /castle|palace|temple|church|shrine|cathedral|guild|hall\b|academy|school|library|manor|mansion|\bkeep\b|fort|hospital|office|station|department|mall|museum|theat(er|re)|cinema|hotel|onsen|bathhouse/i],
+    ['smith', /smith|forge|garage|workshop|mechanic/i], ['tavern', /tavern|\binn\b|\bbar\b|\bpub\b|caf[eé]|restaurant|tea ?house|izakaya|ramen|diner/i],
+    ['shop', /shop|store|merchant|apothecary|bakery|butcher|tailor|boutique|pharmacy|arcade|kiosk|salon/i],
+    ['house', /house|home|cottage|hut|cabin|residence/i],
+  ];
+  const MAP_KIND_NAMES = { house: 'House', hall: 'Hall / temple / castle', smith: 'Blacksmith', tavern: 'Tavern / inn', shop: 'Shop', market: 'Market',
+    yard: 'Training yard', plaza: 'Plaza with a well', forest: 'Forest', water: 'Lake / water', farm: 'Farm', cave: 'Cave / mine', camp: 'Camp', tower: 'Tower' };
+  const mapKindOf = (t, level) => {
+    if (t.k && mapKindNames(level)[t.k]) return t.k;
+    const hit = mapKindTable(level).find(([, re]) => re.test(t.n || ''));
+    return hit ? hit[0] : mapKindDefault(level);
+  };
+  const MAP_WORD_COLORS = [[/\bred\b|crimson|scarlet/i, '#b0403a'], [/\bblue\b|azure|navy/i, '#3f5fb0'], [/purple|violet|indigo/i, '#5a3f9a'],
+    [/\bgreen\b|emerald|moss/i, '#4f8a3a'], [/orange|terracotta|clay/i, '#cf6b2e'], [/yellow|gold(en)?\b|straw|thatch/i, '#c9a53a'],
+    [/white|marble|pale/i, '#d9d9d9'], [/\bgr[ae]y\b|slate|silver/i, '#8d9299'], [/black|dark|charred/i, '#3b3b44'], [/brown|wooden|timber/i, '#8a5a3c'], [/pink|rose\b/i, '#c9708f']];
+  // Looks taken from the words of the name and the description.
+  function mapStyleOf(t, th) {
+    const text = (t.n || '') + ' ' + (t.d || '');
+    const kind = mapKindOf(t, th ? th.level : 'town');
+    const word = MAP_WORD_COLORS.find(([re]) => re.test(t.d || ''));
+    const build = th ? th.build : 'cottage';
+    // each preset has its own usual roof; a colour word in the description always wins
+    const usual = build === 'stone' ? (kind === 'hall' ? '#b0403a' : kind === 'tower' ? '#3f5fb0' : '#566070') : build === 'barn' ? (kind === 'hall' ? '#5a4a40' : '#8a5a3c')
+      : build === 'scifi' ? (t.c && t.c !== MAP_COLORS[0] ? t.c : '#49c6d8') : build === 'ruin' ? '#8d9299'
+      : build === 'japanese' ? (kind === 'hall' ? '#2f3f4f' : '#3d4656') : build === 'hut' ? '#c9a53a'
+      : build === 'cottage' && kind === 'hall' ? '#d9d9d9' : t.c || '#cf6b2e';
+    const roof = word ? word[1] : usual;
+    const wall = /stone|marble|granite|rock/i.test(text) || kind === 'hall' || kind === 'tower' ? 'stone'
+      : /brick/i.test(text) || kind === 'tavern' ? 'brick' : /wood|timber|log|plank/i.test(text) || kind === 'smith' ? 'wood' : 'plaster';
+    return { kind, roof, wall, text };
+  }
+  function shadeHex(hex, f) {
+    const n = parseInt(String(hex).replace('#', ''), 16) || 0;
+    const ch = (v) => Math.max(0, Math.min(255, Math.round(f < 0 ? v * (1 + f) : v + (255 - v) * f)));
+    return 'rgb(' + ch((n >> 16) & 255) + ',' + ch((n >> 8) & 255) + ',' + ch(n & 255) + ')';
+  }
+  const MAP_WALLS = { stone: ['#b9bcc2', '#9a9da4'], brick: ['#a8573f', '#8a4432'], wood: ['#a9713c', '#8a5a2e'], plaster: ['#e2c9a4', '#c9ad86'] };
+
+  // ---- 🔍 three levels of map: a REGION holds places (towns, forests…), a PLACE holds buildings, a building holds ROOMS ----
+  const MAP_LEVELS = { region: { icon: '🌍', name: 'Region', verb: 'travel to ' }, town: { icon: '🏘', name: 'Place', verb: 'go to ' }, inside: { icon: '🏠', name: 'Inside', verb: 'go to ' } };
+  S.MAP_LEVELS = MAP_LEVELS;
+  const MAP_REGION_KINDS = [
+    ['r_castle', /castle|capital|city|citadel|fortress|kingdom|palace|stronghold/i], ['r_town', /town|port|harbou?r|market|borough/i],
+    ['r_ruins', /ruin|arena|battlefield|graveyard|cemetery|temple|shrine|monument/i], ['forest', /forest|\bwoods?\b|grove|jungle|thicket/i],
+    ['water', /lake|pond|\bsea\b|bay|ocean|swamp|marsh|river|spring|oasis/i], ['farm', /farm|field|orchard|ranch|vineyard|plantation/i],
+    ['r_mount', /mountain|peak|hill|cave|\bmine\b|cavern|volcano|cliff|canyon|pass\b/i], ['camp', /camp|hideout|tents?\b|outpost/i], ['tower', /tower|lighthouse|spire/i],
+    ['r_village', /village|hamlet|settlement|home/i],
+  ];
+  const MAP_REGION_NAMES = { r_village: 'Village', r_town: 'Town', r_castle: 'Castle / city', r_ruins: 'Ruins / shrine', forest: 'Forest', water: 'Lake / sea', farm: 'Farmland',
+    r_mount: 'Mountains / cave', camp: 'Camp', tower: 'Tower' };
+  const MAP_ROOM_KINDS = [
+    ['bed', /bed|sleep|dorm|quarters|guest room|nursery/i], ['kitchen', /kitchen|pantry|galley|cook/i], ['bath', /bath|toilet|wash|lavatory|onsen|shower/i],
+    ['class', /class|lecture|homeroom/i], ['tech', /bridge|control|reactor|engine|\blab\b|laborator|server|cockpit|med ?bay|cryo|console|hangar/i],
+    ['store', /storage|store ?room|cellar|basement|attic|closet|vault|armou?ry|warehouse|stock/i], ['study', /study|library|office|lab|archive|classroom/i],
+    ['forge', /forge|smithy|workshop|furnace/i], ['bar', /\bbar\b|tavern|taproom|dining|mess hall|canteen|common room|restaurant|caf[eé]/i],
+    ['counter', /counter|shop|sales|front desk|reception/i], ['stairs', /stairs|upstairs|downstairs|ladder|staircase/i],
+    ['throne', /throne|altar|shrine|chapel|sanctum|audience/i], ['cell', /\bcell\b|prison|jail|dungeon|cage/i], ['garden', /garden|courtyard|balcony|terrace|yard|greenhouse/i],
+    ['entry', /entrance|entry|foyer|hall|lobby|porch|corridor|genkan/i], ['living', /living|lounge|sitting|parlou?r|den\b|family room|tea room/i],
+  ];
+  const MAP_ROOM_NAMES = { room: 'Room', bed: 'Bedroom', kitchen: 'Kitchen', living: 'Living room', bath: 'Bathroom', store: 'Storage / cellar', study: 'Study / library', forge: 'Forge / workshop',
+    bar: 'Bar / dining room', class: 'Classroom', tech: 'Control room / lab', counter: 'Shop counter', entry: 'Entrance / hall', stairs: 'Stairs', throne: 'Throne / altar', cell: 'Cell', garden: 'Garden / courtyard' };
+  const mapKindTable = (level) => (level === 'region' ? MAP_REGION_KINDS : level === 'inside' ? MAP_ROOM_KINDS : MAP_KINDS);
+  const mapKindNames = (level) => (level === 'region' ? MAP_REGION_NAMES : level === 'inside' ? MAP_ROOM_NAMES : MAP_KIND_NAMES);
+  const mapKindDefault = (level) => (level === 'region' ? 'r_village' : level === 'inside' ? 'room' : 'house');
+
+  // A tiny house for the region map.
+  function mapTinyHouse(g, x, y, roof, s) {
+    s = s || 1; const w = Math.round(8 * s), h = Math.round(7 * s);
+    g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(x + 1, y + h, w, 1);
+    g.fillStyle = '#ead9b8'; g.fillRect(x, y + Math.round(h * 0.45), w, Math.round(h * 0.55));
+    g.fillStyle = roof; g.beginPath(); g.moveTo(x - 1, y + Math.round(h * 0.5)); g.lineTo(x + w / 2, y); g.lineTo(x + w + 1, y + Math.round(h * 0.5)); g.closePath(); g.fill();
+    g.fillStyle = '#5a3418'; g.fillRect(x + Math.round(w / 2) - 1, y + h - 3, 2, 3);
+  }
+  // 🌍 a place on the region map: a cluster of houses, a castle, mountains…
+  function mapDrawRegionPlace(g, r, st, rnd, th) {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const cx = x + Math.round(w / 2), cy = y + Math.round(h / 2);
+    const roofs = [st.roof, shadeHex(st.roof, -0.2), '#b0403a', '#8a5a3c', '#3f5fb0'];
+    const cluster = (n, spread) => {
+      const pts = [];
+      for (let k = 0; k < n; k++) { const a = (k / n) * 6.283 + rnd() * 0.6, d = spread * (0.45 + rnd() * 0.55); pts.push([cx + Math.cos(a) * d * 1.2, cy + Math.sin(a) * d * 0.8]); }
+      pts.sort((a, b) => a[1] - b[1]).forEach(([px, py], k) => mapTinyHouse(g, Math.round(px - 4), Math.round(py - 4), roofs[k % roofs.length], 1));
+    };
+    const patch = (c) => { g.fillStyle = c; g.beginPath(); g.ellipse(cx, cy + 2, w * 0.42, h * 0.34, 0, 0, 7); g.fill(); };
+    switch (st.kind) {
+      case 'r_town': patch('rgba(190,170,120,.75)'); cluster(7, w * 0.26); mapTinyHouse(g, cx - 5, cy - 6, st.roof, 1.4); return { x: cx, y: Math.round(cy + h * 0.36) };
+      case 'r_castle': {
+        patch('rgba(190,170,120,.6)');
+        const s = Math.round(Math.min(w, h) * 0.5), wx = cx - Math.round(s / 2), wy = cy - Math.round(s / 2) + 2;
+        g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(wx + 2, wy + s, s, 3);
+        g.fillStyle = '#9a9da4'; g.fillRect(wx, wy, s, s); g.fillStyle = '#c3c6cc'; g.fillRect(wx + 3, wy + 3, s - 6, s - 6);
+        g.fillStyle = '#7d8088'; for (const [tx, ty] of [[wx - 2, wy - 2], [wx + s - 4, wy - 2], [wx - 2, wy + s - 4], [wx + s - 4, wy + s - 4]]) { g.fillRect(tx, ty, 6, 6); g.fillStyle = st.roof; g.fillRect(tx + 1, ty - 2, 4, 3); g.fillStyle = '#7d8088'; }
+        g.fillStyle = '#b9bcc2'; g.fillRect(cx - 5, cy - 7, 10, 12); g.fillStyle = st.roof; g.beginPath(); g.moveTo(cx - 7, cy - 7); g.lineTo(cx, cy - 15); g.lineTo(cx + 7, cy - 7); g.closePath(); g.fill();
+        g.fillStyle = '#3a2a1a'; g.fillRect(cx - 2, wy + s - 5, 4, 5);
+        mapTinyHouse(g, wx + 5, wy + s - 12, '#b0403a', 0.8); mapTinyHouse(g, wx + s - 12, wy + s - 12, '#8a5a3c', 0.8);
+        return { x: cx, y: wy + s + 1 };
+      }
+      case 'r_ruins': {
+        patch('rgba(150,150,140,.5)');
+        for (let k = 0; k < 6; k++) { const px = cx - Math.round(w * 0.28) + Math.floor(rnd() * w * 0.56), py = cy - Math.round(h * 0.2) + Math.floor(rnd() * h * 0.4), ph = 4 + Math.floor(rnd() * 8);
+          g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(px + 1, py + 1, 4, 2); g.fillStyle = '#b9bcc2'; g.fillRect(px, py - ph, 3, ph + 1); g.fillStyle = '#d9dce2'; g.fillRect(px - 1, py - ph - 1, 5, 2); }
+        g.fillStyle = '#8d9299'; g.fillRect(cx - 8, cy + 6, 16, 3);
+        return { x: cx, y: Math.round(cy + h * 0.3) };
+      }
+      case 'forest': {
+        const n = Math.max(8, Math.round((w * h) / 300)); const pts = [];
+        for (let k = 0; k < n; k++) pts.push([x + 6 + rnd() * (w - 12), y + 14 + rnd() * (h - 18)]);
+        pts.sort((a, b) => a[1] - b[1]).forEach(([px, py]) => mapDrawTree(g, Math.round(px), Math.round(py), 0.55 + rnd() * 0.25, th.trees[Math.floor(rnd() * th.trees.length)]));
+        return null;
+      }
+      case 'water': {
+        g.fillStyle = th.ground[2]; g.beginPath(); g.ellipse(cx, cy, w / 2 - 2, h / 2 - 5, 0, 0, 7); g.fill();
+        g.fillStyle = '#3f8fd8'; g.beginPath(); g.ellipse(cx, cy, w / 2 - 4, h / 2 - 7, 0, 0, 7); g.fill();
+        g.fillStyle = '#5aa8ea'; g.beginPath(); g.ellipse(cx - 3, cy - 2, w / 2 - 12, h / 2 - 14, 0, 0, 7); g.fill();
+        g.fillStyle = 'rgba(255,255,255,.55)'; for (let k = 0; k < 7; k++) g.fillRect(x + 12 + Math.floor(rnd() * (w - 26)), y + 14 + Math.floor(rnd() * (h - 28)), 5, 1);
+        return null;
+      }
+      case 'farm': {
+        const cols = ['#d9c04a', '#7ab04a', '#b98a4a', '#9ac25a'];
+        for (let k = 0; k < 4; k++) { const fx = x + 4 + (k % 2) * Math.round((w - 8) / 2), fy = y + 8 + Math.floor(k / 2) * Math.round((h - 16) / 2), fw = Math.round((w - 12) / 2), fh = Math.round((h - 20) / 2);
+          g.fillStyle = cols[k]; g.fillRect(fx, fy, fw, fh); g.fillStyle = 'rgba(0,0,0,.12)'; for (let j = fy + 2; j < fy + fh; j += 3) g.fillRect(fx, j, fw, 1); }
+        mapTinyHouse(g, cx - 5, cy - 5, '#b0403a', 1.2);
+        return { x: cx, y: y + h - 6 };
+      }
+      case 'r_mount': {
+        const snow = th.snow;
+        for (const [dx, s] of [[-0.24, 0.8], [0.22, 0.9], [0, 1.15]]) { const px = cx + Math.round(w * dx), base = cy + Math.round(h * 0.28), ph = Math.round(h * 0.5 * s), pw = Math.round(w * 0.24 * s);
+          g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(px + 3, base + 1, pw, 3, 0, 0, 7); g.fill();
+          g.fillStyle = '#7f8086'; g.beginPath(); g.moveTo(px - pw, base); g.lineTo(px, base - ph); g.lineTo(px + pw, base); g.closePath(); g.fill();
+          g.fillStyle = '#9fa0a6'; g.beginPath(); g.moveTo(px - pw, base); g.lineTo(px, base - ph); g.lineTo(px - pw * 0.1, base); g.closePath(); g.fill();
+          g.fillStyle = snow ? '#ffffff' : '#f1f3f6'; g.beginPath(); g.moveTo(px - pw * 0.32, base - ph * 0.68); g.lineTo(px, base - ph); g.lineTo(px + pw * 0.32, base - ph * 0.68); g.lineTo(px + pw * 0.1, base - ph * 0.6); g.lineTo(px - pw * 0.12, base - ph * 0.72); g.closePath(); g.fill(); }
+        if (/cave|mine|cavern|dungeon|lair/i.test(st.text || '')) { g.fillStyle = '#15151a'; g.beginPath(); g.ellipse(cx, cy + Math.round(h * 0.28), 5, 7, 0, Math.PI, 0); g.fill(); }
+        return { x: cx, y: cy + Math.round(h * 0.3) };
+      }
+      case 'camp': case 'tower': return null; // drawn by the shared code
+      default: patch('rgba(190,170,120,.55)'); cluster(4, w * 0.2); return { x: cx, y: Math.round(cy + h * 0.3) };
+    }
+  }
+  // 🏠 a room of a building, seen from above: floor, walls with a door, furniture
+  function mapDrawRoom(g, r, st, rnd, th) {
+    const x = Math.round(r.x) + 2, y = Math.round(r.y) + 2, w = Math.round(r.w) - 4, h = Math.round(r.h) - 4;
+    const cx = x + Math.round(w / 2), k = st.kind;
+    const box = (bx, by, bw, bh, c) => { g.fillStyle = c; g.fillRect(Math.round(bx), Math.round(by), Math.round(bw), Math.round(bh)); };
+    const disc = (dx, dy, rr, c) => { g.fillStyle = c; g.beginPath(); g.arc(dx, dy, rr, 0, 7); g.fill(); };
+    // floor
+    const tiled = k === 'kitchen' || k === 'bath', stone = k === 'store' || k === 'cell' || k === 'forge' || k === 'throne';
+    box(x, y, w, h, k === 'garden' ? '#6ab44c' : tiled ? '#e8ecef' : stone ? '#9aa0a8' : shadeHex(th.ground[1], 0.16));
+    if (tiled) { g.fillStyle = '#c9d3da'; for (let j = 0; j * 6 < h; j++) for (let i = j % 2; i * 6 < w; i += 2) g.fillRect(x + i * 6, y + j * 6, Math.min(6, w - i * 6), Math.min(6, h - j * 6)); }
+    else if (stone) { g.fillStyle = 'rgba(0,0,0,.12)'; for (let i = x; i < x + w; i += 9) g.fillRect(i, y, 1, h); for (let j = y; j < y + h; j += 9) g.fillRect(x, j, w, 1); }
+    else if (k === 'garden') { for (let i = 0; i < 14; i++) { g.fillStyle = ['#f2f2f2', '#ffd24a', '#e87aa8'][i % 3]; g.fillRect(x + 4 + Math.floor(rnd() * (w - 8)), y + 4 + Math.floor(rnd() * (h - 8)), 2, 2); } }
+    else { g.fillStyle = 'rgba(0,0,0,.1)'; for (let j = y + 5; j < y + h; j += 6) g.fillRect(x, j, w, 1); }
+    const sx = w / 66, sy = h / 66; // furniture is laid out for a 66-pixel room and stretched
+    const F = (fx, fy, fw, fh, c) => box(x + fx * sx, y + fy * sy, Math.max(2, fw * sx), Math.max(2, fh * sy), c);
+    const rug = (c) => { F(16, 22, 34, 24, c); g.fillStyle = 'rgba(255,255,255,.3)'; g.fillRect(Math.round(x + 18 * sx), Math.round(y + 24 * sy), Math.round(30 * sx), 1); g.fillRect(Math.round(x + 18 * sx), Math.round(y + 44 * sy), Math.round(30 * sx), 1); };
+    const table = (fx, fy) => { disc(x + fx * sx, y + fy * sy, 6 * Math.min(sx, sy), '#8a5a2e'); disc(x + fx * sx, y + fy * sy, 4.5 * Math.min(sx, sy), '#b98450'); for (const [ax, ay] of [[-9, 0], [9, 0], [0, -9]]) disc(x + (fx + ax) * sx, y + (fy + ay) * sy, 2.2 * Math.min(sx, sy), '#6b4423'); };
+    switch (k) {
+      case 'bed': rug(shadeHex(st.roof, 0.35)); F(6, 6, 22, 34, '#6b4423'); F(8, 8, 18, 30, '#f4f1ea'); F(8, 18, 18, 20, st.roof); F(10, 9, 14, 7, '#ffffff'); F(31, 6, 9, 9, '#8a5a2e'); F(33, 8, 5, 3, '#ffe9a0'); F(46, 5, 16, 8, '#7a4a22'); break;
+      case 'kitchen': F(4, 4, 58, 12, '#b9bcc2'); F(4, 14, 58, 2, '#8d9299'); F(8, 6, 12, 8, '#3c3c44'); disc(x + 11 * sx, y + 10 * sy, 2, '#e0564a'); disc(x + 17 * sx, y + 10 * sy, 2, '#e0564a'); F(28, 6, 12, 8, '#7fb6d9'); F(46, 5, 14, 10, '#eef0f3'); table(34, 40); break;
+      case 'living': rug(shadeHex(st.roof, 0.3)); F(12, 6, 42, 12, shadeHex(st.roof, -0.2)); F(14, 8, 38, 8, st.roof); F(12, 6, 5, 12, shadeHex(st.roof, -0.35)); F(49, 6, 5, 12, shadeHex(st.roof, -0.35)); F(24, 30, 18, 9, '#8a5a2e'); F(4, 46, 8, 14, '#3c3c44'); F(6, 50, 4, 6, '#f08a2e'); disc(x + 58 * sx, y + 54 * sy, 4, '#3d8f33'); break;
+      case 'bath': F(6, 6, 30, 18, '#ffffff'); F(9, 9, 24, 12, '#7fc4ea'); F(46, 6, 14, 10, '#ffffff'); disc(x + 53 * sx, y + 11 * sy, 3, '#7fc4ea'); F(48, 30, 10, 14, '#ffffff'); F(8, 40, 16, 10, st.roof); break;
+      case 'store': for (let i = 0; i < 9; i++) { const fx = 5 + Math.floor(rnd() * 46), fy = 5 + Math.floor(rnd() * 40); if (i % 3 === 2) { disc(x + (fx + 5) * sx, y + (fy + 5) * sy, 5 * Math.min(sx, sy), '#7a4a22'); disc(x + (fx + 5) * sx, y + (fy + 5) * sy, 3 * Math.min(sx, sy), '#9a6a3a'); } else { F(fx, fy, 11, 11, '#8a5a2e'); F(fx + 1, fy + 1, 9, 9, '#b98450'); F(fx + 1, fy + 5, 9, 1, '#8a5a2e'); } } break;
+      case 'study': F(4, 4, 58, 9, '#6b4423'); for (let i = 0; i < 13; i++) F(6 + i * 4.2, 5, 3, 7, ['#b0403a', '#3f5fb0', '#4f8a3a', '#c9a53a', '#7a55a6'][i % 5]); rug(shadeHex(st.roof, 0.3)); F(20, 26, 26, 12, '#8a5a2e'); F(22, 28, 10, 7, '#f4f1ea'); F(38, 28, 5, 5, '#ffe9a0'); F(29, 40, 8, 8, '#6b4423'); break;
+      case 'forge': F(6, 5, 22, 16, '#3c3c44'); F(10, 9, 14, 9, '#f08a2e'); F(13, 11, 8, 5, '#ffd24a'); F(40, 26, 14, 7, '#55585f'); F(44, 33, 6, 5, '#3c3c44'); disc(x + 14 * sx, y + 44 * sy, 6 * Math.min(sx, sy), '#7a4a22'); disc(x + 14 * sx, y + 44 * sy, 4 * Math.min(sx, sy), '#3f8fd8'); F(46, 5, 14, 8, '#8a5a2e'); F(48, 6, 2, 6, '#c8c8d0'); F(53, 6, 2, 6, '#c8c8d0'); break;
+      case 'bar': F(4, 4, 58, 6, '#6b4423'); for (let i = 0; i < 9; i++) F(7 + i * 6, 5, 3, 4, ['#7ac06a', '#e0564a', '#f0b23e'][i % 3]); F(4, 14, 58, 8, '#8a5a2e'); F(4, 14, 58, 2, '#b98450'); for (let i = 0; i < 4; i++) disc(x + (12 + i * 14) * sx, y + 26 * sy, 2.4, '#6b4423'); table(20, 44); table(48, 46); break;
+      case 'counter': F(4, 4, 58, 9, '#6b4423'); for (let i = 0; i < 9; i++) F(7 + i * 6, 5, 4, 7, ['#e0564a', '#f0b23e', '#5aa0e0', '#7ac06a'][i % 4]); F(8, 24, 50, 9, '#8a5a2e'); F(8, 24, 50, 2, '#b98450'); F(14, 26, 6, 5, '#c9a53a'); F(40, 26, 10, 5, '#f4f1ea'); disc(x + 33 * sx, y + 18 * sy, 3, st.roof); break;
+      case 'entry': F(24, 6, 18, 54, shadeHex(st.roof, -0.1)); F(26, 6, 14, 54, st.roof); disc(x + 9 * sx, y + 10 * sy, 4, '#3d8f33'); disc(x + 9 * sx, y + 12 * sy, 2.5, '#b0744a'); F(52, 6, 3, 14, '#6b4423'); F(49, 6, 9, 3, '#6b4423'); break;
+      case 'stairs': for (let i = 0; i < 9; i++) F(18, 6 + i * 6, 30, 5, i % 2 ? '#b98450' : '#8a5a2e'); F(16, 5, 2, 56, '#5a3418'); F(48, 5, 2, 56, '#5a3418'); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(cx, y + 8 * sy); g.lineTo(cx - 5, y + 16 * sy); g.lineTo(cx + 5, y + 16 * sy); g.closePath(); g.fill(); break;
+      case 'throne': F(26, 14, 14, 48, '#a8443c'); F(26, 14, 1, 48, '#e8c860'); F(39, 14, 1, 48, '#e8c860'); F(22, 4, 22, 5, '#8d9299'); F(27, 3, 12, 12, '#c9a53a'); F(29, 6, 8, 8, st.roof); for (const fx of [10, 52]) for (const fy of [20, 42]) { disc(x + fx * sx, y + fy * sy, 4, '#c3c6cc'); disc(x + fx * sx, y + fy * sy, 2.5, '#e4e6ea'); } break;
+      case 'cell': F(6, 6, 20, 10, '#6b4423'); F(7, 7, 18, 8, '#b9b09a'); disc(x + 52 * sx, y + 12 * sy, 4, '#7a4a22'); g.fillStyle = '#3c3c44'; for (let i = x + 3; i < x + w - 2; i += 5) g.fillRect(i, Math.round(y + h * 0.72), 2, Math.round(h * 0.28)); g.fillRect(x, Math.round(y + h * 0.72), w, 2); break;
+      case 'garden': mapDrawTree(g, Math.round(x + 16 * sx), Math.round(y + 26 * sy), 0.8, th.floor === 'tatami' ? 'sakura' : 'oak'); disc(x + 46 * sx, y + 22 * sy, 7 * Math.min(sx, sy), '#3f8fd8'); disc(x + 45 * sx, y + 21 * sy, 4 * Math.min(sx, sy), '#5aa8ea'); F(20, 46, 22, 5, '#8a5a2e'); break;
+      case 'class': F(8, 4, 50, 4, '#2f4a3a'); F(10, 5, 46, 2, '#3f6a52'); F(27, 11, 12, 5, '#7a4a22'); for (let rr = 0; rr < 3; rr++) for (let cc = 0; cc < 4; cc++) { F(9 + cc * 13, 22 + rr * 13, 9, 5, '#c99a5a'); F(11 + cc * 13, 28 + rr * 13, 5, 3, '#5a6a8a'); } break;
+      case 'tech': F(4, 4, 58, 8, '#2a3040'); for (let i = 0; i < 6; i++) F(7 + i * 9, 5, 6, 4, ['#49e0ff', '#7dffb0', '#ffb84a'][i % 3]); F(22, 28, 22, 14, '#3a4254'); F(24, 30, 18, 10, '#49e0ff'); F(26, 32, 14, 6, '#bff4ff');
+        disc(x + 12 * sx, y + 50 * sy, 5 * Math.min(sx, sy), '#5a6478'); disc(x + 54 * sx, y + 50 * sy, 5 * Math.min(sx, sy), '#5a6478'); F(4, 22, 5, 30, '#2a3040'); F(5, 24, 3, 3, '#ff5a5a'); F(5, 30, 3, 3, '#7dffb0'); break;
+      default: rug(shadeHex(st.roof, 0.25)); table(33, 34); F(6, 5, 16, 8, '#7a4a22'); disc(x + 56 * sx, y + 10 * sy, 4, '#3d8f33');
+    }
+    // walls, with the door at the bottom
+    g.fillStyle = th.wallc || '#4a3422';
+    g.fillRect(x - 2, y - 2, w + 4, 3); g.fillRect(x - 2, y - 2, 3, h + 4); g.fillRect(x + w - 1, y - 2, 3, h + 4); g.fillRect(x - 2, y + h - 1, w + 4, 3);
+    g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(x - 2, y - 2, w + 4, 1);
+    g.fillStyle = shadeHex(th.ground[1], 0.16); g.fillRect(cx - 5, y + h - 1, 10, 3); // doorway
+    g.fillStyle = '#7a4a22'; g.fillRect(cx - 5, y + h + 1, 2, 1); g.fillRect(cx + 3, y + h + 1, 2, 1);
+    return { x: cx, y: y + h + 2 };
+  }
+
+  // ---- 🎨 presets: the same places, another world. A preset sets the ground, the roads, the plants and how buildings look. ----
+  const MAP_THEMES = {
+    village: { name: '🌳 Grassy village', ground: ['#5aa63c', '#63b244', '#4f9835'], level: 'town', edge: 'ring', road: 'cobble', rw: 12, build: 'cottage', trees: ['oak'],
+      eg: 'a small town with a town hall in the north, a plaza with a well in the middle, a market to the west, a blacksmith to the east, a training yard in the south',
+      paint: 'fantasy village, green grass, cobblestone paths, cottage rooftops, trees' },
+    city: { name: '🏙 Modern city', ground: ['#a9adb3', '#b3b7bd', '#9ea2a8'], level: 'town', edge: 'street', road: 'asphalt', rw: 16, build: 'modern', trees: ['street'],
+      eg: 'a city block with an office tower in the north, a park in the middle, apartments to the west, a cafe and a garage to the east, a sports court in the south',
+      paint: 'modern city, asphalt roads, crosswalks, flat rooftops, office buildings, parked cars, street trees' },
+    shopping: { name: '🛍 Shopping district', ground: ['#dccfb6', '#e5d9c2', '#d0c3a8'], level: 'town', edge: 'street', road: 'paving', rw: 14, build: 'store', trees: ['planter'],
+      eg: 'a shopping street with a department store in the north, a fountain plaza in the middle, a bakery and a clothes shop to the west, a cafe and a bookstore to the east',
+      paint: 'shopping district, pedestrian street, storefronts with awnings, paved plaza, fountain, benches, planters' },
+    beach: { name: '🏖 Beach', ground: ['#ecd9a0', '#f4e4b4', '#e0cb8c'], level: 'town', edge: 'sea', sea: true, road: 'boardwalk', rw: 12, build: 'hut', trees: ['palm'],
+      eg: 'a beach with a surf shop in the north, a beach bar to the west, a lifeguard tower to the east, a volleyball yard and a bonfire plaza near the water',
+      paint: 'tropical beach, sand, turquoise ocean, waves, palm trees, wooden huts, boardwalk, parasols' },
+    japan: { name: '⛩ Japanese village', ground: ['#6aa64c', '#74b056', '#5f9842'], level: 'town', edge: 'ring', road: 'gravel', rw: 12, build: 'japanese', trees: ['sakura', 'pine', 'sakura'],
+      eg: 'a japanese village with a shrine in the north, a courtyard with a well in the middle, a tea house to the west, a dojo yard to the east, a koi pond in the south',
+      paint: 'traditional japanese village, tiled curved roofs, torii gate, cherry blossom trees, stone paths, koi pond, lanterns' },
+  };
+  Object.assign(MAP_THEMES, {
+    r_green: { name: '🌍 Green lands', level: 'region', edge: 'none', ground: ['#62a844', '#6cb44e', '#58993c'], road: 'dirt', rw: 6, build: 'region', trees: ['oak', 'pine', 'oak'],
+      eg: 'a green valley with a castle city in the north, a village in the middle, a dark forest to the west, mountains with a mine to the east and a lake in the south',
+      paint: 'fantasy world map, green plains, forests, mountains, small towns, dirt roads, lake' },
+    r_desert: { name: '🏜 Desert', level: 'region', edge: 'none', ground: ['#e3c98a', '#ecd59a', '#d6ba78'], road: 'dirt', rw: 6, build: 'region', trees: ['palm'],
+      eg: 'a desert with a walled city in the north, an oasis town in the middle, ruins to the west, a mountain pass to the east and a nomad camp in the south',
+      paint: 'fantasy world map, desert, sand dunes, oasis, walled city, ruins, caravan roads' },
+    r_snow: { name: '❄ Snowlands', level: 'region', edge: 'none', snow: true, ground: ['#e6edf2', '#f5f9fb', '#d5e0e8'], road: 'dirt', rw: 6, build: 'region', trees: ['pine'],
+      eg: 'a frozen land with a fortress in the north, a fishing village in the middle, a pine forest to the west, high mountains to the east and a frozen lake in the south',
+      paint: 'fantasy world map, snow, frozen lake, pine forests, mountains, small villages' },
+    in_wood: { name: '🏠 Wooden house', level: 'inside', edge: 'walls', floor: 'planks', wallc: '#4a3422', ground: ['#b98a55', '#c39661', '#a87a48'], road: 'carpet', rw: 8, build: 'inside', trees: ['oak'],
+      eg: 'a house with an entrance hall in the south, a living room in the middle, a kitchen to the west, a bedroom to the east and a storage room in the north',
+      paint: 'top-down house interior floor plan, wooden floors, rooms with furniture, walls' },
+    in_stone: { name: '🏰 Stone hall', level: 'inside', edge: 'walls', floor: 'stone', wallc: '#33373f', ground: ['#868c94', '#929aa2', '#787e86'], road: 'carpet', rw: 8, build: 'inside', trees: ['oak'],
+      eg: 'a castle with a throne room in the north, a great hall in the middle, an armory to the west, a library to the east and cells in the south',
+      paint: 'top-down castle interior floor plan, stone floors, throne room, pillars, red carpets' },
+    in_modern: { name: '🏢 Modern flat', level: 'inside', edge: 'walls', floor: 'tile', wallc: '#5a5f68', ground: ['#e4ded2', '#eee9de', '#d8d1c3'], road: 'carpet', rw: 8, build: 'inside', trees: ['street'],
+      eg: 'an apartment with an entrance in the south, a living room in the middle, a kitchen to the west, a bedroom and a bathroom to the east',
+      paint: 'top-down modern apartment floor plan, light floors, furniture, rooms' },
+    in_japan: { name: '🎎 Tatami house', level: 'inside', edge: 'walls', floor: 'tatami', wallc: '#3f2c1e', ground: ['#c8bf88', '#d4cb96', '#b9b07a'], road: 'carpet', rw: 8, build: 'inside', trees: ['sakura'],
+      eg: 'a japanese house with a genkan entrance in the south, a tea room in the middle, a kitchen to the west, a bedroom to the east and a garden in the north',
+      paint: 'top-down traditional japanese house floor plan, tatami mats, sliding doors, garden' },
+  });
+  Object.assign(MAP_THEMES, {
+    castle: { name: '🏰 Castle town', level: 'town', ground: ['#93a07a', '#9dab84', '#88956f'], edge: 'rampart', road: 'cobble', rw: 13, build: 'stone', deco: 'castle', trees: ['oak'],
+      eg: 'a walled town with the castle keep in the north, a market square with a well in the middle, the barracks to the west, a cathedral to the east and the gatehouse inn in the south',
+      paint: 'medieval walled city, stone houses, slate roofs, castle keep, town walls, towers, banners' },
+    snow: { name: '❄ Snowy village', level: 'town', snowy: true, ground: ['#eef3f7', '#fafcfd', '#dde7ee'], edge: 'ring', road: 'snow', rw: 12, build: 'cottage', deco: 'snow', trees: ['snowpine'],
+      eg: 'a snowed-in village with a longhouse in the north, a frozen pond in the middle, a trapper hut to the west, a smithy to the east and a tavern in the south',
+      paint: 'snowy mountain village, snow-covered roofs, pine trees, frozen pond, icicles' },
+    desert: { name: '🏜 Desert town', level: 'town', ground: ['#e6cf96', '#efdaa6', '#d9c084'], edge: 'sparse', road: 'sand', rw: 12, build: 'adobe', deco: 'desert', trees: ['palm', 'cactus', 'palm'],
+      eg: 'an oasis town with a domed palace in the north, a bazaar in the middle, a caravanserai to the west, a temple to the east and a well with palms in the south',
+      paint: 'desert oasis town, sandstone houses, flat roofs, domes, bazaar awnings, palm trees, sand' },
+    harbor: { name: '⚓ Harbour town', level: 'town', sea: true, port: true, ground: ['#a8a394', '#b3ae9f', '#9b9687'], edge: 'sea', road: 'cobble', rw: 12, build: 'cottage', deco: 'harbor', trees: ['oak'],
+      eg: 'a port with the harbour master in the north, a fish market in the middle, a shipwright to the west, a sailors tavern to the east and a lighthouse by the water',
+      paint: 'harbour town, docks, piers, sailing ships, warehouses, crates and barrels, lighthouse, sea' },
+    camp: { name: '🏕 Forest camp', level: 'town', dense: true, ground: ['#4f8a3a', '#599544', '#457c32'], edge: 'ring', road: 'dirt', rw: 9, build: 'tent', deco: 'camp', trees: ['pine', 'pine', 'oak'],
+      eg: 'a hidden camp with the leader tent in the north, a camp fire in the middle, a training yard to the west, a supply tent to the east and a lookout tower in the south',
+      paint: 'hidden forest camp, tents, camp fire, log piles, tall pine trees, dirt paths' },
+    ruins: { name: '🏛 Ruins', level: 'town', ground: ['#7f9a5c', '#8aa567', '#738d52'], edge: 'sparse', road: 'rubble', rw: 11, build: 'ruin', deco: 'ruins', trees: ['dead', 'oak', 'dead'],
+      eg: 'old ruins with a fallen temple in the north, a broken plaza in the middle, a collapsed tower to the west, a crypt to the east and a dried-up pond in the south',
+      paint: 'ancient overgrown ruins, broken columns, crumbling walls, moss, rubble, dead trees' },
+    farm: { name: '🌾 Farmland', level: 'town', ground: ['#8fc25a', '#9acd65', '#84b650'], edge: 'fence', road: 'dirt', rw: 10, build: 'barn', deco: 'farm', trees: ['oak'],
+      eg: 'a farm with the big barn in the north, the farmhouse in the middle, wheat fields to the west, an orchard to the east and a pond with a mill in the south',
+      paint: 'countryside farm, red barn, silo, crop fields, hay bales, wooden fences, scarecrow' },
+    school: { name: '🏫 School', level: 'town', school: true, ground: ['#c5cbb6', '#cfd5c0', '#bac0ab'], edge: 'street', road: 'paving', rw: 13, build: 'modern', trees: ['street'],
+      eg: 'a school campus with the main building in the north, a courtyard with a fountain in the middle, the gym to the west, the library to the east and the sports field in the south',
+      paint: 'school campus, main building, courtyard, sports field, gym, paved paths, trees' },
+    scifi: { name: '🚀 Sci-fi colony', level: 'town', ground: ['#3a4152', '#434b5e', '#323848'], edge: 'street', road: 'neon', rw: 13, build: 'scifi', deco: 'scifi', trees: ['street'],
+      eg: 'a colony with the command dome in the north, a plaza with a fountain in the middle, the hangar to the west, the med bay to the east and a neon bar in the south',
+      paint: 'futuristic sci-fi colony, metal habitat modules, glass domes, neon lights, antennas, dark metal ground' },
+    r_dark: { name: '🌋 Dark lands', level: 'region', lava: true, edge: 'none', ground: ['#4a3f4a', '#554958', '#3f353f'], road: 'ash', rw: 6, build: 'region', trees: ['dead'],
+      eg: 'cursed lands with the dark fortress in the north, a ruined town in the middle, a dead forest to the west, a volcano to the east and a bone camp in the south',
+      paint: 'dark fantasy world map, volcanic wasteland, lava pools, dead trees, black rocks, dark fortress' },
+    r_isles: { name: '🏝 Islands', level: 'region', isles: true, edge: 'none', ground: ['#2f8fc4', '#3a9bd0', '#2783b6'], road: 'sail', rw: 6, build: 'region', trees: ['palm'],
+      eg: 'an island sea with the port capital in the north, a fishing village in the middle, a jungle island to the west, a volcano island to the east and a pirate camp in the south',
+      paint: 'fantasy sea chart, blue ocean, tropical islands, sandy shores, ship routes, palm trees' },
+    in_cave: { name: '🕳 Cave / dungeon', level: 'inside', dark: true, edge: 'walls', floor: 'rock', wallc: '#231d1a', ground: ['#5f5a55', '#6a655f', '#544f4a'], road: 'dirt', rw: 8, build: 'inside', trees: ['oak'],
+      eg: 'a dungeon with the boss chamber in the north, a crossroads hall in the middle, a treasure vault to the west, prison cells to the east and the entrance in the south',
+      paint: 'top-down dungeon map, dark cave rock, torches, chambers and corridors, treasure' },
+    in_school: { name: '🏫 School building', level: 'inside', edge: 'walls', floor: 'tile', wallc: '#5f5648', ground: ['#d9c9a3', '#e3d4b0', '#cdbd96'], road: 'carpet', rw: 8, build: 'inside', trees: ['street'],
+      eg: 'a school with the entrance hall in the south, a corridor in the middle, classrooms to the west and east, the library in the north and the cafeteria beside it',
+      paint: 'top-down school floor plan, classrooms with desks, corridors, library, cafeteria' },
+    in_scifi: { name: '🛸 Starship / station', level: 'inside', edge: 'walls', floor: 'metal', wallc: '#1d2230', ground: ['#4a5266', '#535c72', '#414859'], road: 'neon', rw: 8, build: 'inside', trees: ['street'],
+      eg: 'a starship with the bridge in the north, a central corridor in the middle, the engine room to the west, the med bay to the east and the airlock in the south',
+      paint: 'top-down spaceship deck plan, metal floors, control consoles, glowing screens, corridors' },
+  });
+  const MAP_LEVEL_THEME = { town: 'village', region: 'r_green', inside: 'in_wood' };
+  const mapThemeOf = (key) => MAP_THEMES[key] || MAP_THEMES.village;
+  // A quick guess at the look from the words of a description – used until (or when) the AI does not say which look fits.
+  function mapThemeGuess(desc, level) {
+    const t = String(desc || '').toLowerCase();
+    const pick = (list) => { const hit = list.find(([, re]) => re.test(t)); return hit ? hit[0] : ''; };
+    if (level === 'region') return pick([['r_isles', /island|archipelago|\bisles?\b|pirate|\bsea\b|ocean|atoll/], ['r_dark', /volcan|lava|cursed|dark lands?|wasteland|demon|undead|hell|blight|ash\b/],
+      ['r_desert', /desert|dunes?\b|\bsand|oasis|savanna/], ['r_snow', /snow|\bice\b|frozen|tundra|glacier|winter|arctic/]]);
+    if (level === 'inside') return pick([['in_scifi', /starship|spaceship|space station|\bship'?s? bridge|airlock|reactor|sci-?fi|cyber|android|colony|\blab\b|laboratory/],
+      ['in_school', /school|classroom|academy|campus|dormitor|college|university/], ['in_cave', /\bcave|cavern|dungeon|\bmine\b|crypt|catacomb|lair|sewer|tomb/],
+      ['in_japan', /japan|ninja|dojo|shrine|tatami|samurai|shinobi|ryokan/], ['in_modern', /modern|office|apartment|hospital|mall|\bshop|station|hotel/],
+      ['in_stone', /castle|temple|tower|stone|fortress|cathedral|palace|keep\b/]]);
+    return pick([['scifi', /sci-?fi|space|colony|cyber|futuristic|android|starport|neon|mech\b/], ['school', /school|campus|academy|college|university/],
+      ['japan', /japan|ninja|samurai|shinobi|kunoichi|shrine|dojo|pagoda|torii|sakura|\bedo\b|hidden village|onsen/],
+      ['snow', /snow|frozen|\bice\b|icy|winter|frost|glacier|tundra/], ['desert', /desert|oasis|dunes?\b|bazaar|sandstone|caravan/],
+      ['harbor', /harbou?r|\bport\b|docks?\b|shipyard|wharf|pier\b|fishing (town|village)|pirate/], ['beach', /beach|island|seaside|tropical|\bsurf|lagoon|resort/],
+      ['castle', /castle|fortress|citadel|walled|capital|kingdom|stronghold|\bkeep\b|royal|medieval city/], ['ruins', /ruin|abandoned|ancient|forgotten|graveyard|cemetery|overgrown/],
+      ['camp', /\bcamp\b|hideout|bandit|encampment|tents?\b|outpost|nomad/], ['farm', /farm|ranch|countryside|orchard|vineyard|pasture|fields\b/],
+      ['shopping', /\bmall\b|shopping|boutique|storefront|market street|arcade/], ['city', /\bcity\b|modern|skyscraper|office|apartment|subway|downtown|metropolis|suburb/]]);
+  }
+  // What the AI is offered to choose from: the looks of one level, each with a few words on what it shows.
+  const mapLookChoices = (level) => Object.keys(MAP_THEMES).filter((k) => MAP_THEMES[k].level === level)
+    .map((k) => k + ' = ' + MAP_THEMES[k].name.replace(/^\S+\s/, '') + ' (' + String(MAP_THEMES[k].paint || '').slice(0, 52).replace(/,[^,]*$/, '') + ')');
+
+  function mapDrawTree(g, x, y, s, type) {
+    s = s || 1;
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.ellipse(x + 1, y + 1, 7 * s, 3 * s, 0, 0, 7); g.fill();
+    if (type === 'palm') {
+      g.strokeStyle = '#8a6a3a'; g.lineWidth = Math.max(2, 2.4 * s); g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 3 * s, y - 8 * s, x + 1 * s, y - 15 * s); g.stroke();
+      const tx = x + 1 * s, ty = y - 15 * s;
+      for (const [dx, dy, c] of [[-9, 2, '#2f8a3a'], [9, 2, '#2f8a3a'], [-7, -5, '#3da548'], [7, -5, '#3da548'], [0, -8, '#55bf55'], [-3, 5, '#2a7a33'], [4, 5, '#2a7a33']]) {
+        g.strokeStyle = c; g.lineWidth = Math.max(2, 2.6 * s); g.beginPath(); g.moveTo(tx, ty); g.quadraticCurveTo(tx + dx * 0.5 * s, ty + (dy - 4) * 0.6 * s, tx + dx * s, ty + dy * s); g.stroke();
+      }
+      g.fillStyle = '#6b4a22'; g.beginPath(); g.arc(tx, ty + 1, 1.6 * s, 0, 7); g.fill();
+      return;
+    }
+    if (type === 'pine') {
+      g.fillStyle = '#5a3a1e'; g.fillRect(Math.round(x - 1 * s), Math.round(y - 4 * s), Math.round(2 * s), Math.round(5 * s));
+      for (const [k, c] of [[0, '#1f5a2c'], [1, '#27703a'], [2, '#318646']]) { const yy = y - (4 + k * 5) * s, w = (8 - k * 2) * s;
+        g.fillStyle = c; g.beginPath(); g.moveTo(x - w, yy); g.lineTo(x, yy - 8 * s); g.lineTo(x + w, yy); g.closePath(); g.fill(); }
+      return;
+    }
+    if (type === 'snowpine') {
+      g.fillStyle = '#5a3a1e'; g.fillRect(Math.round(x - 1 * s), Math.round(y - 4 * s), Math.round(2 * s), Math.round(5 * s));
+      for (const [k, c] of [[0, '#1f5a3c'], [1, '#27704a'], [2, '#318656']]) { const yy = y - (4 + k * 5) * s, w = (8 - k * 2) * s;
+        g.fillStyle = c; g.beginPath(); g.moveTo(x - w, yy); g.lineTo(x, yy - 8 * s); g.lineTo(x + w, yy); g.closePath(); g.fill();
+        g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(x - w * 0.55, yy - 3.2 * s); g.lineTo(x, yy - 8 * s); g.lineTo(x + w * 0.55, yy - 3.2 * s); g.closePath(); g.fill(); }
+      return;
+    }
+    if (type === 'dead') {
+      g.strokeStyle = '#4a3a30'; g.lineWidth = Math.max(1.5, 2 * s); g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 12 * s); g.stroke();
+      g.lineWidth = 1; for (const [dx, dy, by] of [[-6, -5, -7], [6, -6, -9], [-4, -4, -11], [5, -3, -12]]) { g.beginPath(); g.moveTo(x, y + by * s); g.lineTo(x + dx * s, y + (by + dy) * s); g.stroke(); }
+      return;
+    }
+    if (type === 'cactus') {
+      g.fillStyle = '#3f8a4a'; g.fillRect(Math.round(x - 1.5 * s), Math.round(y - 12 * s), Math.round(3 * s), Math.round(13 * s));
+      g.fillRect(Math.round(x - 5 * s), Math.round(y - 8 * s), Math.round(4 * s), Math.round(2 * s)); g.fillRect(Math.round(x - 5 * s), Math.round(y - 11 * s), Math.round(2 * s), Math.round(4 * s));
+      g.fillRect(Math.round(x + 1 * s), Math.round(y - 6 * s), Math.round(4 * s), Math.round(2 * s)); g.fillRect(Math.round(x + 3.5 * s), Math.round(y - 10 * s), Math.round(2 * s), Math.round(5 * s));
+      g.fillStyle = '#5fb46a'; g.fillRect(Math.round(x - 1.5 * s), Math.round(y - 12 * s), 1, Math.round(13 * s));
+      return;
+    }
+    if (type === 'street' || type === 'planter') {
+      g.fillStyle = type === 'planter' ? '#b0744a' : '#6f757c'; g.fillRect(Math.round(x - 4 * s), Math.round(y - 3 * s), Math.round(8 * s), Math.round(5 * s));
+      g.fillStyle = '#5a3a1e'; g.fillRect(Math.round(x - 1), Math.round(y - 8 * s), 2, Math.round(6 * s));
+      g.fillStyle = '#2f7a34'; g.beginPath(); g.arc(x, y - 11 * s, 6 * s, 0, 7); g.fill();
+      g.fillStyle = '#49a04a'; g.beginPath(); g.arc(x - 1 * s, y - 12 * s, 4 * s, 0, 7); g.fill();
+      return;
+    }
+    const sak = type === 'sakura';
+    g.fillStyle = sak ? '#5a3a2a' : '#6b4423'; g.fillRect(Math.round(x - 1.5 * s), Math.round(y - 5 * s), Math.round(3 * s), Math.round(6 * s));
+    g.fillStyle = sak ? '#d9789c' : '#2c6e27'; g.beginPath(); g.arc(x, y - 11 * s, 8 * s, 0, 7); g.fill();
+    g.fillStyle = sak ? '#f0a3bf' : '#3d8f33'; g.beginPath(); g.arc(x - 1 * s, y - 12.5 * s, 6 * s, 0, 7); g.fill();
+    g.fillStyle = sak ? '#ffd3e2' : '#5ab446'; g.beginPath(); g.arc(x - 2.5 * s, y - 14 * s, 3 * s, 0, 7); g.fill();
+  }
+  function mapDrawBush(g, x, y) {
+    g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(x, y + 2, 5, 2, 0, 0, 7); g.fill();
+    g.fillStyle = '#2f7a2a'; g.beginPath(); g.arc(x, y - 2, 5, 0, 7); g.fill();
+    g.fillStyle = '#4da53e'; g.beginPath(); g.arc(x - 1, y - 3, 3, 0, 7); g.fill();
+  }
+  function mapCobble(g, x, y, w, h, rnd, light) {
+    x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+    g.fillStyle = light ? '#b8b8b8' : '#9c9c9c'; g.fillRect(x, y, w, h);
+    const n = Math.round((w * h) / 22);
+    for (let i = 0; i < n; i++) {
+      g.fillStyle = rnd() < 0.5 ? (light ? '#a6a6a6' : '#8a8a8a') : (light ? '#c9c9c9' : '#adadad');
+      g.fillRect(x + Math.floor(rnd() * Math.max(1, w - 2)), y + Math.floor(rnd() * Math.max(1, h - 1)), 3, 2);
+    }
+  }
+  // A stretch of road in the preset's material.
+  function mapRoad(g, r, rnd, kind) {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const along = w >= h; // runs left-right
+    if (kind === 'asphalt') {
+      g.fillStyle = '#4b4e56'; g.fillRect(x, y, w, h);
+      for (let i = 0; i < (w * h) / 60; i++) { g.fillStyle = rnd() < 0.5 ? '#555962' : '#42454c'; g.fillRect(x + Math.floor(rnd() * w), y + Math.floor(rnd() * h), 2, 1); }
+      g.fillStyle = '#e9e4c8';
+      if (along) for (let i = x + 4; i < x + w - 6; i += 12) g.fillRect(i, y + Math.floor(h / 2), 6, 1);
+      else for (let j = y + 4; j < y + h - 6; j += 12) g.fillRect(x + Math.floor(w / 2), j, 1, 6);
+    } else if (kind === 'paving') {
+      g.fillStyle = '#c98a66'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#b3744f';
+      for (let j = y; j < y + h; j += 4) g.fillRect(x, j, w, 1);
+      for (let j = y, k = 0; j < y + h; j += 4, k++) for (let i = x + (k % 2 ? 4 : 0); i < x + w; i += 8) g.fillRect(i, j, 1, 4);
+    } else if (kind === 'boardwalk') {
+      g.fillStyle = '#c29a62'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#9c7743';
+      if (along) for (let i = x + 3; i < x + w; i += 4) g.fillRect(i, y, 1, h); else for (let j = y + 3; j < y + h; j += 4) g.fillRect(x, j, w, 1);
+      g.fillStyle = '#dcb984'; if (along) g.fillRect(x, y, w, 1); else g.fillRect(x, y, 1, h);
+    } else if (kind === 'gravel') {
+      g.fillStyle = '#d3ccba'; g.fillRect(x, y, w, h);
+      for (let i = 0; i < (w * h) / 16; i++) { g.fillStyle = rnd() < 0.5 ? '#bfb8a4' : '#e3dccb'; g.fillRect(x + Math.floor(rnd() * w), y + Math.floor(rnd() * h), 1, 1); }
+      g.fillStyle = '#9a9488';
+      if (along) for (let i = x + 5; i < x + w - 5; i += 11) g.fillRect(i, y + Math.floor(h / 2) - 2, 6, 4);
+      else for (let j = y + 5; j < y + h - 5; j += 11) g.fillRect(x + Math.floor(w / 2) - 2, j, 4, 6);
+    } else if (kind === 'dirt') {
+      g.fillStyle = '#c9a66b'; g.fillRect(x, y, w, h);
+      for (let i = 0; i < (w * h) / 14; i++) { g.fillStyle = rnd() < 0.5 ? '#b8935a' : '#d9b87e'; g.fillRect(x + Math.floor(rnd() * w), y + Math.floor(rnd() * h), 2, 1); }
+    } else if (kind === 'snow' || kind === 'sand' || kind === 'ash') {
+      const c = kind === 'snow' ? ['#d3e0ea', '#c0d0dc', '#e8f0f6'] : kind === 'sand' ? ['#d9bd84', '#c9aa6e', '#e8d09c'] : ['#6b5f5e', '#5c5150', '#7c706e'];
+      g.fillStyle = c[0]; g.fillRect(x, y, w, h);
+      for (let i = 0; i < (w * h) / 14; i++) { g.fillStyle = rnd() < 0.5 ? c[1] : c[2]; g.fillRect(x + Math.floor(rnd() * w), y + Math.floor(rnd() * h), 2, 1); }
+    } else if (kind === 'rubble') {
+      mapCobble(g, x, y, w, h, rnd, false);
+      for (let i = 0; i < (w * h) / 55; i++) { g.fillStyle = rnd() < 0.6 ? '#7f9a5c' : '#738d52'; g.fillRect(x + Math.floor(rnd() * Math.max(1, w - 3)), y + Math.floor(rnd() * Math.max(1, h - 2)), 3 + Math.floor(rnd() * 3), 2); } // grass through the stones
+    } else if (kind === 'neon') {
+      g.fillStyle = '#262b38'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#313849'; if (along) for (let i = x + 5; i < x + w; i += 10) g.fillRect(i, y, 1, h); else for (let j = y + 5; j < y + h; j += 10) g.fillRect(x, j, w, 1);
+      g.fillStyle = '#49e0ff'; if (along) for (let i = x + 3; i < x + w - 5; i += 11) g.fillRect(i, y + Math.floor(h / 2), 6, 1); else for (let j = y + 3; j < y + h - 5; j += 11) g.fillRect(x + Math.floor(w / 2), j, 1, 6);
+    } else if (kind === 'sail') { // a ship route: a dotted line over the water
+      g.fillStyle = 'rgba(255,255,255,.8)'; if (along) for (let i = x + 2; i < x + w - 3; i += 8) g.fillRect(i, y + Math.floor(h / 2), 4, 1); else for (let j = y + 2; j < y + h - 3; j += 8) g.fillRect(x + Math.floor(w / 2), j, 1, 4);
+    } else if (kind === 'carpet') {
+      g.fillStyle = '#a8443c'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#e8c860'; if (along) { g.fillRect(x, y + 1, w, 1); g.fillRect(x, y + h - 2, w, 1); } else { g.fillRect(x + 1, y, 1, h); g.fillRect(x + w - 2, y, 1, h); }
+    } else mapCobble(g, x, y, w, h, rnd, false);
+  }
+  const MAP_ROAD_EDGE = { snow: '#b3c5d3', sand: '#b89a62', ash: '#463c3c', rubble: '#6f7a5c', neon: '#49c6d8', sail: 'rgba(0,0,0,0)', cobble: '#6f7a5c', asphalt: '#d9dbdf', paving: '#8f5f42', boardwalk: '#8a6a3c', gravel: '#8f8a78', dirt: '#a8854f', carpet: '#6b2a24' };
+  function mapSand(g, x, y, w, h, rnd) {
+    g.fillStyle = '#c9b46a'; g.fillRect(x - 1, y - 1, w + 2, h + 2);
+    g.fillStyle = '#e8d690'; g.fillRect(x, y, w, h);
+    for (let i = 0; i < (w * h) / 40; i++) { g.fillStyle = rnd() < 0.5 ? '#dcc77c' : '#f2e3a6'; g.fillRect(x + Math.floor(rnd() * (w - 1)), y + Math.floor(rnd() * (h - 1)), 2, 1); }
+  }
+  function mapFence(g, x, y, w, h, gapX) {
+    g.fillStyle = '#8a5a2e';
+    for (let i = x; i <= x + w; i += 5) { if (gapX !== undefined && Math.abs(i - gapX) < 8) continue; g.fillRect(i, y - 3, 2, 5); g.fillRect(i, y + h - 2, 2, 5); }
+    for (let j = y; j <= y + h; j += 5) { g.fillRect(x - 1, j - 2, 2, 5); g.fillRect(x + w, j - 2, 2, 5); }
+    g.fillStyle = '#a9713c';
+    g.fillRect(x, y - 1, w, 1); g.fillRect(x, y + h, w, 1); g.fillRect(x, y - 1, 1, h + 1); g.fillRect(x + w, y - 1, 1, h + 1);
+    if (gapX !== undefined) { g.fillStyle = '#e8d690'; g.fillRect(gapX - 7, y + h - 2, 14, 5); }
+  }
+  // A building seen a little from the front, as tile maps show them: roof above, wall with windows and a door below.
+  function mapDrawBuilding(g, r, st, rnd) {
+    const kind = st.kind;
+    const big = kind === 'hall';
+    const bw = Math.round(r.w - 4), bh = Math.round(r.h * (big ? 0.82 : 0.7));
+    const bx = Math.round(r.x + 2), by = Math.round(r.y + r.h - bh - r.h * 0.08);
+    const roofH = Math.round(bh * (big ? 0.5 : 0.56)), wallH = bh - roofH;
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
+    // roof
+    g.fillStyle = st.roof; g.fillRect(bx, by, bw, roofH);
+    g.fillStyle = shadeHex(st.roof, -0.22);
+    for (let yy = by + 3; yy < by + roofH; yy += 4) g.fillRect(bx, yy, bw, 1);
+    for (let yy = by, k = 0; yy < by + roofH; yy += 4, k++) for (let xx = bx + (k % 2 ? 3 : 0); xx < bx + bw; xx += 6) g.fillRect(xx, yy, 1, 3);
+    g.fillStyle = shadeHex(st.roof, 0.3); g.fillRect(bx, by, bw, 1);
+    g.fillStyle = shadeHex(st.roof, -0.45); g.fillRect(bx, by + roofH - 1, bw, 1);
+    // wall
+    const [wc, wd] = MAP_WALLS[st.wall] || MAP_WALLS.plaster;
+    const wy = by + roofH;
+    g.fillStyle = wc; g.fillRect(bx, wy, bw, wallH);
+    g.fillStyle = wd;
+    if (st.wall === 'wood') for (let xx = bx + 4; xx < bx + bw; xx += 5) g.fillRect(xx, wy, 1, wallH);
+    else if (st.wall !== 'plaster') {
+      for (let yy = wy + 3; yy < wy + wallH; yy += 4) g.fillRect(bx, yy, bw, 1);
+      for (let yy = wy, k = 0; yy < wy + wallH; yy += 4, k++) for (let xx = bx + (k % 2 ? 4 : 0); xx < bx + bw; xx += 8) g.fillRect(xx, yy, 1, 3);
+    } else g.fillRect(bx, wy + wallH - 2, bw, 2);
+    // door and windows
+    const cx = Math.round(bx + bw / 2);
+    const dh = Math.min(12, wallH - 2), dw = big ? 10 : 8;
+    g.fillStyle = '#5a3418'; g.fillRect(cx - dw / 2, wy + wallH - dh, dw, dh);
+    g.fillStyle = '#7a4a22'; g.fillRect(cx - dw / 2 + 1, wy + wallH - dh + 1, dw - 2, dh - 1);
+    g.fillStyle = '#e8c860'; g.fillRect(cx + dw / 2 - 3, wy + wallH - Math.round(dh / 2), 1, 1);
+    const win = (wx) => {
+      const s = Math.min(8, wallH - 6), y0 = wy + Math.max(2, Math.round((wallH - s) / 2) - 1);
+      g.fillStyle = '#5a3418'; g.fillRect(wx - s / 2 - 1, y0 - 1, s + 2, s + 2);
+      g.fillStyle = '#f3d98a'; g.fillRect(wx - s / 2, y0, s, s);
+      g.fillStyle = '#5a3418'; g.fillRect(wx - 0.5, y0, 1, s); g.fillRect(wx - s / 2, y0 + s / 2 - 0.5, s, 1);
+      if (big) { g.fillStyle = '#5a3418'; g.fillRect(wx - s / 2 - 1, y0 - 2, s + 2, 1); }
+    };
+    if (bw > 44) { win(Math.round(bx + bw * 0.22)); win(Math.round(bx + bw * 0.78)); } else if (bw > 30) win(Math.round(bx + bw * 0.24));
+    if (big && bw > 70) { win(Math.round(bx + bw * 0.38)); win(Math.round(bx + bw * 0.62)); }
+    // what kind of house it is
+    if (kind === 'smith') { g.fillStyle = '#3c3c44'; g.fillRect(cx + dw / 2 + 4, wy + 2, 10, 6); g.fillStyle = '#c8c8d0'; g.fillRect(cx + dw / 2 + 6, wy + 4, 6, 1); g.fillRect(cx + dw / 2 + 8, wy + 5, 2, 2);
+      g.fillStyle = '#4a4a4a'; g.fillRect(bx + bw - 9, by - 5, 6, 7); g.fillStyle = 'rgba(230,230,230,.7)'; g.fillRect(bx + bw - 8, by - 9, 3, 3); g.fillRect(bx + bw - 6, by - 13, 3, 3); }
+    if (kind === 'tavern') { g.fillStyle = '#5a3418'; g.fillRect(cx - dw / 2 - 12, wy + 1, 9, 8); g.fillStyle = '#f0c040'; g.fillRect(cx - dw / 2 - 10, wy + 3, 5, 4); g.fillStyle = '#fff'; g.fillRect(cx - dw / 2 - 10, wy + 3, 5, 1); }
+    if (kind === 'shop') { for (let xx = cx - 10, k = 0; xx < cx + 10; xx += 4, k++) { g.fillStyle = k % 2 ? '#ffffff' : '#d04a4a'; g.fillRect(xx, wy + wallH - dh - 4, 4, 4); } }
+    if (big) { g.fillStyle = '#8d9299'; for (let xx = bx; xx < bx + bw; xx += 6) g.fillRect(xx, by - 3, 3, 3);
+      g.fillStyle = '#5a3418'; g.fillRect(cx, by - 12, 1, 10); g.fillStyle = '#d04a4a'; g.fillRect(cx + 1, by - 12, 6, 4); }
+    g.strokeStyle = 'rgba(30,20,10,.75)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: cx, y: by + bh };
+  }
+  // 🏙 flat roof, rows of glass
+  function mapDrawModern(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 6), bh = Math.round(r.h * (big ? 0.88 : 0.74));
+    const bx = Math.round(r.x + 3), by = Math.round(r.y + r.h - bh - r.h * 0.06);
+    const roofH = Math.round(bh * (big ? 0.3 : 0.4)), wy = by + roofH, wallH = bh - roofH;
+    const cx = Math.round(bx + bw / 2);
+    g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(bx + 4, by + bh - 1, bw, 5);
+    g.fillStyle = '#c9ccd2'; g.fillRect(bx, by, bw, roofH); // roof slab
+    g.fillStyle = '#e4e6ea'; g.fillRect(bx + 2, by + 2, bw - 4, roofH - 4);
+    g.fillStyle = '#9da1a8'; g.fillRect(bx + 5, by + 4, 8, 6); g.fillRect(bx + bw - 14, by + roofH - 10, 9, 5); // roof units
+    g.fillStyle = '#7fb6d9'; g.fillRect(cx - 5, by + 4, 10, Math.max(3, roofH - 10)); // skylight
+    g.fillStyle = st.roof; g.fillRect(bx, wy - 2, bw, 3); // coloured band
+    g.fillStyle = st.wall === 'brick' ? '#a8573f' : '#eef0f3'; g.fillRect(bx, wy + 1, bw, wallH - 1);
+    const rows = Math.max(1, Math.floor((wallH - 12) / 9));
+    for (let k = 0; k < rows; k++) for (let xx = bx + 4; xx + 7 <= bx + bw - 3; xx += 10) {
+      g.fillStyle = rnd() < 0.25 ? '#ffe9a0' : '#6aa7d6'; g.fillRect(xx, wy + 4 + k * 9, 7, 6); g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(xx, wy + 4 + k * 9, 7, 1);
+    }
+    const dw = big ? 14 : 10, dh = 10;
+    g.fillStyle = '#2f3a4a'; g.fillRect(cx - dw / 2 - 1, wy + wallH - dh - 1, dw + 2, dh + 1);
+    g.fillStyle = '#9fd0ee'; g.fillRect(cx - dw / 2, wy + wallH - dh, dw / 2 - 1, dh); g.fillRect(cx + 1, wy + wallH - dh, dw / 2 - 1, dh);
+    if (st.kind === 'smith') { g.fillStyle = '#6f757c'; g.fillRect(bx + 4, wy + wallH - 12, 16, 12); g.fillStyle = '#8d939a'; for (let j = wy + wallH - 11; j < wy + wallH; j += 3) g.fillRect(bx + 4, j, 16, 1); }
+    if (st.kind === 'tavern' || st.kind === 'shop') { g.fillStyle = '#1d2230'; g.fillRect(cx - 14, wy + 2, 28, 7); g.fillStyle = st.kind === 'tavern' ? '#ff6ad5' : '#ffe36e'; g.fillRect(cx - 12, wy + 4, 24, 3); }
+    g.strokeStyle = 'rgba(20,24,34,.8)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: cx, y: by + bh };
+  }
+  // 🛍 a shop front: big window, striped awning, sign on the roof edge
+  function mapDrawStore(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 4), bh = Math.round(r.h * (big ? 0.84 : 0.72));
+    const bx = Math.round(r.x + 2), by = Math.round(r.y + r.h - bh - r.h * 0.07);
+    const roofH = Math.round(bh * 0.38), wy = by + roofH, wallH = bh - roofH;
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
+    g.fillStyle = '#d8d2c6'; g.fillRect(bx, by, bw, roofH); g.fillStyle = '#ebe6dc'; g.fillRect(bx + 2, by + 2, bw - 4, roofH - 5);
+    g.fillStyle = shadeHex(st.roof, -0.35); g.fillRect(bx + 3, by + roofH - 9, bw - 6, 8); // sign board
+    g.fillStyle = '#fff6d8'; g.fillRect(bx + 7, by + roofH - 6, Math.max(6, bw - 14), 2);
+    g.fillStyle = st.wall === 'brick' ? '#b5654a' : '#f3ead9'; g.fillRect(bx, wy, bw, wallH);
+    const aw = 6; // awning
+    for (let xx = bx - 1, k = 0; xx < bx + bw + 1; xx += 4, k++) { g.fillStyle = k % 2 ? '#ffffff' : st.roof; g.fillRect(xx, wy, Math.min(4, bx + bw + 1 - xx), aw); }
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(bx, wy + aw, bw, 1);
+    const dh = Math.max(8, wallH - aw - 2), top = wy + wallH - dh;
+    g.fillStyle = '#4a3a2a'; g.fillRect(bx + 3, top, bw - 6, dh);
+    g.fillStyle = '#a8d8f0'; g.fillRect(bx + 4, top + 1, Math.round((bw - 8) * 0.55), dh - 3); // display window
+    const goods = ['#e0564a', '#f0b23e', '#5aa0e0', '#7ac06a'];
+    for (let k = 0; k < 4; k++) { g.fillStyle = goods[Math.floor(rnd() * 4)]; g.fillRect(bx + 6 + k * 6, top + dh - 7, 4, 4); }
+    const dx = bx + 5 + Math.round((bw - 8) * 0.55) + 2, dw = Math.max(6, bx + bw - 4 - dx);
+    g.fillStyle = '#7a5232'; g.fillRect(dx, top + 1, dw, dh - 1); g.fillStyle = '#c8e6f5'; g.fillRect(dx + 1, top + 2, dw - 2, Math.round(dh / 2));
+    if (big) { g.fillStyle = '#d8d2c6'; g.fillRect(bx + 6, by - 8, bw - 12, 8); for (let xx = bx + 9; xx + 5 < bx + bw - 8; xx += 9) { g.fillStyle = '#6aa7d6'; g.fillRect(xx, by - 6, 6, 4); } }
+    g.strokeStyle = 'rgba(40,30,20,.75)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: Math.round(dx + dw / 2), y: by + bh };
+  }
+  // 🏖 a hut on short stilts with a thatched roof
+  function mapDrawHut(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w * (big ? 0.92 : 0.8)), bh = Math.round(r.h * 0.66);
+    const bx = Math.round(r.x + (r.w - bw) / 2), by = Math.round(r.y + r.h - bh - r.h * 0.1);
+    const roofH = Math.round(bh * 0.55), wy = by + roofH, wallH = bh - roofH;
+    const cx = Math.round(bx + bw / 2);
+    g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(bx + 3, by + bh + 2, bw, 3);
+    g.fillStyle = '#7a5a34'; for (const px of [bx + 3, bx + bw - 5, cx - 1]) g.fillRect(px, wy + wallH - 1, 2, 5); // stilts
+    g.fillStyle = st.wall === 'plaster' ? '#f4efe2' : '#c79a62'; g.fillRect(bx + 3, wy, bw - 6, wallH);
+    g.fillStyle = 'rgba(120,90,50,.45)'; for (let xx = bx + 7; xx < bx + bw - 4; xx += 5) g.fillRect(xx, wy, 1, wallH);
+    g.fillStyle = '#3a2a1a'; g.fillRect(cx - 4, wy + wallH - Math.min(11, wallH - 1), 8, Math.min(11, wallH - 1));
+    g.fillStyle = '#6fc3e6'; if (bw > 40) { g.fillRect(bx + 8, wy + 3, 7, 6); g.fillRect(bx + bw - 15, wy + 3, 7, 6); }
+    g.fillStyle = st.roof; g.beginPath(); g.moveTo(bx - 3, wy + 2); g.lineTo(bx + bw * 0.22, by); g.lineTo(bx + bw * 0.78, by); g.lineTo(bx + bw + 3, wy + 2); g.closePath(); g.fill();
+    g.strokeStyle = shadeHex(st.roof, -0.3); g.lineWidth = 1;
+    for (let xx = bx; xx < bx + bw; xx += 4) { g.beginPath(); g.moveTo(xx + 0.5, wy + 2); g.lineTo(cx + (xx - cx) * 0.56, by + 1); g.stroke(); }
+    g.fillStyle = shadeHex(st.roof, -0.45); g.fillRect(bx - 3, wy + 1, bw + 6, 2);
+    if (st.kind === 'tavern' || st.kind === 'shop') { g.fillStyle = '#e0564a'; g.fillRect(bx + bw - 12, wy + 2, 9, 6); g.fillStyle = '#fff'; g.fillRect(bx + bw - 10, wy + 4, 5, 2); }
+    if (st.kind === 'smith' || st.kind === 'shop') { g.fillStyle = '#4aa3d8'; g.fillRect(bx - 4, wy + wallH - 12, 3, 13); g.fillStyle = '#f0b23e'; g.fillRect(bx - 8, wy + wallH - 14, 3, 15); } // surf boards
+    return { x: cx, y: by + bh + 3 };
+  }
+  // ⛩ wide tiled roof with turned-up corners, white walls in a dark timber frame
+  function mapDrawJapanese(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 12), bh = Math.round(r.h * (big ? 0.8 : 0.68));
+    const bx = Math.round(r.x + 6), by = Math.round(r.y + r.h - bh - r.h * 0.09);
+    const roofH = Math.round(bh * 0.52), wy = by + roofH, wallH = bh - roofH;
+    const cx = Math.round(bx + bw / 2);
+    const roof = (x0, y0, w, h, over) => {
+      g.fillStyle = st.roof; g.beginPath(); g.moveTo(x0 - over, y0 + h); g.quadraticCurveTo(x0 + w * 0.12, y0 + h * 0.55, x0 + w * 0.26, y0);
+      g.lineTo(x0 + w * 0.74, y0); g.quadraticCurveTo(x0 + w * 0.88, y0 + h * 0.55, x0 + w + over, y0 + h); g.closePath(); g.fill();
+      g.fillStyle = shadeHex(st.roof, -0.3); for (let yy = y0 + 3; yy < y0 + h; yy += 3) { const k = (yy - y0) / h; g.fillRect(Math.round(x0 + w * 0.26 * (1 - k) - over * k), yy, Math.round(w * (0.48 + 0.52 * k) + 2 * over * k), 1); }
+      g.fillStyle = shadeHex(st.roof, 0.35); g.fillRect(Math.round(x0 + w * 0.24), y0 - 1, Math.round(w * 0.52), 2); // ridge
+      g.fillStyle = shadeHex(st.roof, -0.5); g.fillRect(x0 - over, y0 + h - 1, w + 2 * over, 2);
+      g.fillStyle = st.roof; g.fillRect(x0 - over - 2, y0 + h - 3, 3, 2); g.fillRect(x0 + w + over - 1, y0 + h - 3, 3, 2); // turned-up tips
+    };
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
+    g.fillStyle = '#6a5a48'; g.fillRect(bx - 2, wy + wallH - 3, bw + 4, 3); // stone base
+    g.fillStyle = big ? '#b83a2e' : '#f1ebdd'; g.fillRect(bx, wy, bw, wallH - 3);
+    g.fillStyle = big ? '#7d241c' : '#3f2c1e'; g.fillRect(bx, wy, bw, 1);
+    for (let xx = bx; xx <= bx + bw - 1; xx += Math.max(8, Math.round(bw / 5))) g.fillRect(xx, wy, 2, wallH - 3);
+    g.fillRect(bx + bw - 2, wy, 2, wallH - 3);
+    const dh = Math.max(6, wallH - 5);
+    g.fillStyle = '#fbf6ea'; g.fillRect(cx - 7, wy + wallH - 3 - dh, 14, dh); // sliding paper door
+    g.fillStyle = '#3f2c1e'; g.fillRect(cx - 0.5, wy + wallH - 3 - dh, 1, dh); g.fillRect(cx - 7, wy + wallH - 3 - Math.round(dh / 2), 14, 1); g.fillRect(cx - 4, wy + wallH - 3 - dh, 1, dh); g.fillRect(cx + 3, wy + wallH - 3 - dh, 1, dh);
+    if (big) { roof(bx + Math.round(bw * 0.16), by - Math.round(roofH * 0.55), Math.round(bw * 0.68), Math.round(roofH * 0.6), 4); g.fillStyle = '#b83a2e'; g.fillRect(bx + Math.round(bw * 0.24), by - 2, Math.round(bw * 0.52), 4); }
+    roof(bx, by, bw, roofH, 6);
+    if (big && /shrine|temple|torii|jinja/i.test(st.text || '')) { // a red gate before a shrine
+      const ty = by + bh + 2; g.fillStyle = '#c8362a'; g.fillRect(cx - 10, ty - 12, 2, 13); g.fillRect(cx + 8, ty - 12, 2, 13); g.fillRect(cx - 13, ty - 14, 26, 2); g.fillRect(cx - 10, ty - 9, 20, 2);
+    }
+    if (st.kind === 'tavern' || st.kind === 'shop') { g.fillStyle = '#2f4a7a'; g.fillRect(cx - 9, wy + 1, 18, 5); g.fillStyle = '#fff'; g.fillRect(cx - 6, wy + 3, 3, 1); g.fillRect(cx - 1, wy + 3, 3, 1); g.fillRect(cx + 4, wy + 3, 3, 1);
+      g.fillStyle = '#d8442e'; g.beginPath(); g.arc(bx + bw - 3, wy + 6, 3, 0, 7); g.fill(); }
+    return { x: cx, y: by + bh };
+  }
+  // Draws one place inside its square and returns where its road starts (null = no road goes there).
+  const mapUrban = (th) => th.build === 'modern' || th.build === 'store' || th.build === 'scifi';
+  // 🏰 stone houses with slate roofs; the hall is a keep with two towers and a gate
+  function mapDrawStone(g, r, st, rnd) {
+    if (st.kind !== 'hall') return mapDrawBuilding(g, r, Object.assign({}, st, { wall: st.wall === 'wood' || st.wall === 'brick' ? st.wall : 'stone' }), rnd);
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h), cx = x + Math.round(w / 2);
+    const top = y + Math.round(h * 0.26), bot = y + Math.round(h * 0.92), kw = Math.round(w * 0.6), kx = cx - Math.round(kw / 2), lift = Math.round(h * 0.13);
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x + 6, bot - 1, w - 8, 5);
+    const block = (bx, by, bw, bh) => {
+      g.fillStyle = '#b9bcc2'; g.fillRect(bx, by, bw, bh);
+      g.fillStyle = '#9a9da4'; for (let yy = by + 3; yy < by + bh; yy += 4) g.fillRect(bx, yy, bw, 1);
+      for (let yy = by, k = 0; yy < by + bh; yy += 4, k++) for (let xx = bx + (k % 2 ? 4 : 0); xx < bx + bw; xx += 8) g.fillRect(xx, yy, 1, 3);
+      g.fillStyle = '#c9ccd2'; for (let xx = bx; xx < bx + bw - 2; xx += 6) g.fillRect(xx, by - 3, 3, 3); // battlements
+      g.strokeStyle = 'rgba(30,30,40,.7)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    };
+    block(kx, top, kw, bot - top);
+    const tw = Math.max(10, Math.round(w * 0.2));
+    for (const tx of [x + 3, x + w - 3 - tw]) {
+      block(tx, top - lift, tw, bot - top + lift);
+      g.fillStyle = st.roof; g.beginPath(); g.moveTo(tx - 2, top - lift - 3); g.lineTo(tx + tw / 2, y + 1); g.lineTo(tx + tw + 2, top - lift - 3); g.closePath(); g.fill();
+      g.fillStyle = '#2a2f3a'; g.fillRect(tx + Math.round(tw / 2) - 1, top + 4, 2, 6);
+    }
+    g.fillStyle = '#3a2a1a'; g.fillRect(cx - 6, bot - 13, 12, 13); g.beginPath(); g.arc(cx, bot - 13, 6, Math.PI, 0); g.fill();
+    g.fillStyle = '#6b4423'; g.fillRect(cx - 5, bot - 13, 4, 13); g.fillRect(cx + 1, bot - 13, 4, 13);
+    g.fillStyle = '#f3d98a'; for (const dx of [-0.2, 0.2]) g.fillRect(cx + Math.round(kw * dx) - 2, top + 7, 4, 7);
+    g.fillStyle = '#6f7780'; g.fillRect(cx, top - 15, 1, 13); g.fillStyle = st.roof; g.fillRect(cx + 1, top - 15, 8, 5);
+    return { x: cx, y: bot };
+  }
+  // ❄ snow lying on a roof drawn by mapDrawBuilding (same measures), with icicles on the eave
+  function mapSnowCap(g, r, st) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 4), bh = Math.round(r.h * (big ? 0.82 : 0.7)), bx = Math.round(r.x + 2), by = Math.round(r.y + r.h - bh - r.h * 0.08), roofH = Math.round(bh * (big ? 0.5 : 0.56));
+    const sh = Math.round(roofH * 0.45);
+    g.fillStyle = '#ffffff'; g.fillRect(bx - 1, by - 2, bw + 2, sh);
+    for (let xx = bx - 1; xx < bx + bw; xx += 5) g.fillRect(xx, by - 2 + sh, 3, 1 + ((xx * 7) % 3));
+    g.fillStyle = '#d5e2ec'; g.fillRect(bx + 2, by - 2 + sh - 2, bw - 6, 1);
+    g.fillStyle = '#eef6fb'; for (let xx = bx + 2; xx < bx + bw - 2; xx += 7) g.fillRect(xx, by + roofH, 1, 2 + ((xx * 3) % 3));
+  }
+  // 🏜 sandstone houses with flat roofs; the hall has a dome
+  function mapDrawAdobe(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 6), bh = Math.round(r.h * (big ? 0.6 : 0.5)), bx = Math.round(r.x + 3), by = Math.round(r.y + r.h - bh - r.h * 0.08), cx = Math.round(bx + bw / 2);
+    const wall = '#e2c08a', dark = '#c9a56e', light = '#f2dbac';
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(bx + 4, by + bh - 1, bw, 4);
+    if (big) { const dr = Math.round(bw * 0.24); g.fillStyle = st.roof; g.beginPath(); g.arc(cx, by + 1, dr, Math.PI, 0); g.fill(); g.fillStyle = shadeHex(st.roof, 0.35); g.beginPath(); g.arc(cx - 3, by - 1, Math.round(dr * 0.45), Math.PI, 0); g.fill(); g.fillStyle = '#c9a53a'; g.fillRect(cx, by - dr - 5, 1, 6); }
+    else if (bw > 40) { const sw = Math.round(bw * 0.46), sh = Math.round(bh * 0.5); g.fillStyle = wall; g.fillRect(bx, by - sh, sw, sh + 1); g.fillStyle = light; g.fillRect(bx, by - sh, sw, 2); g.fillStyle = '#5a3a22'; g.fillRect(bx + Math.round(sw / 2) - 2, by - sh + 5, 4, 6); g.strokeStyle = 'rgba(90,60,30,.7)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by - sh + 0.5, sw - 1, sh); }
+    g.fillStyle = wall; g.fillRect(bx, by, bw, bh);
+    g.fillStyle = light; g.fillRect(bx, by, bw, 2);
+    g.fillStyle = dark; g.fillRect(bx, by + 5, bw, 1); for (let xx = bx + 3; xx < bx + bw - 2; xx += 7) g.fillRect(xx, by + 6, 2, 2);
+    for (let i = 0; i < (bw * bh) / 90; i++) { g.fillStyle = rnd() < 0.5 ? dark : light; g.fillRect(bx + 1 + Math.floor(rnd() * (bw - 3)), by + 9 + Math.floor(rnd() * Math.max(1, bh - 11)), 2, 1); }
+    const dh = Math.max(6, Math.min(12, bh - 13)), dw = big ? 10 : 8;
+    g.fillStyle = '#5a3a22'; g.fillRect(cx - dw / 2, by + bh - dh, dw, dh); g.beginPath(); g.arc(cx, by + bh - dh, dw / 2, Math.PI, 0); g.fill();
+    g.fillStyle = '#3a2a1a'; for (const wx of [bx + 6, bx + bw - 11]) if (Math.abs(wx + 2 - cx) > dw) g.fillRect(wx, by + bh - dh - 1, 5, 6);
+    g.fillStyle = st.roof; g.fillRect(cx - dw / 2 - 4, by + bh - dh - 8, dw + 8, 3); g.fillStyle = shadeHex(st.roof, 0.45); for (let xx = cx - dw / 2 - 4; xx < cx + dw / 2 + 4; xx += 4) g.fillRect(xx, by + bh - dh - 8, 2, 3); // awning
+    g.strokeStyle = 'rgba(90,60,30,.75)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: cx, y: by + bh };
+  }
+  // 🏕 a tent; the hall is the big one with a flag
+  function mapDrawTent(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h), cx = x + Math.round(w / 2);
+    const base = y + Math.round(h * 0.86), top = y + Math.round(h * (big ? 0.2 : 0.34)), half = Math.round(w * (big ? 0.44 : 0.36));
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.ellipse(cx + 2, base + 1, half, 4, 0, 0, 7); g.fill();
+    g.fillStyle = st.roof; g.beginPath(); g.moveTo(cx - half, base); g.lineTo(cx, top); g.lineTo(cx + half, base); g.closePath(); g.fill();
+    g.fillStyle = shadeHex(st.roof, -0.25); g.beginPath(); g.moveTo(cx, top); g.lineTo(cx + half, base); g.lineTo(cx + Math.round(half * 0.35), base); g.closePath(); g.fill();
+    g.fillStyle = shadeHex(st.roof, 0.3); g.beginPath(); g.moveTo(cx, top); g.lineTo(cx - Math.round(half * 0.55), base); g.lineTo(cx - half, base); g.closePath(); g.fill();
+    g.fillStyle = '#2a1c10'; g.beginPath(); g.moveTo(cx - 5, base); g.lineTo(cx, base - Math.round((base - top) * 0.5)); g.lineTo(cx + 5, base); g.closePath(); g.fill();
+    g.fillStyle = '#6b4a22'; g.fillRect(cx, top - 6, 1, 7); if (big) { g.fillStyle = '#e0564a'; g.fillRect(cx + 1, top - 6, 6, 3); }
+    g.strokeStyle = '#8a6a3c'; g.lineWidth = 1; for (const sgn of [-1, 1]) { g.beginPath(); g.moveTo(cx + sgn * half * 0.7, base - (base - top) * 0.3); g.lineTo(cx + sgn * (half + 6), base + 2); g.stroke(); }
+    if (st.kind === 'tavern' || st.kind === 'shop' || st.kind === 'smith') { g.fillStyle = '#7a4a22'; g.fillRect(cx + half - 3, base - 7, 7, 7); g.fillStyle = '#a9713c'; g.fillRect(cx + half - 3, base - 5, 7, 1); g.fillStyle = '#6f757c'; g.beginPath(); g.arc(cx - half + 2, base - 3, 3, 0, 7); g.fill(); }
+    return { x: cx, y: base + 1 };
+  }
+  // 🏛 what is left of a building: a cracked floor, broken walls and columns, moss
+  function mapDrawRuin(g, r, st, rnd) {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h), cx = x + Math.round(w / 2);
+    const bw = w - 10, bh = Math.round(h * 0.62), bx = x + 5, by = y + h - bh - Math.round(h * 0.1), fy = by + Math.round(bh * 0.4);
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
+    g.fillStyle = '#a9a79c'; g.fillRect(bx, fy, bw, by + bh - fy);
+    g.fillStyle = '#8f8d82'; for (let i = bx; i < bx + bw; i += 9) g.fillRect(i, fy, 1, by + bh - fy); for (let j = fy; j < by + bh; j += 7) g.fillRect(bx, j, bw, 1);
+    const n = Math.max(4, Math.floor(bw / 9)), big = st.kind === 'hall' || st.kind === 'tower';
+    for (let k = 0; k < n; k++) {
+      if (k > 0 && k < n - 1 && rnd() < 0.22) continue; // a gap where the wall fell
+      const ch = Math.round((fy - y - 2) * (0.25 + rnd() * (big ? 0.75 : 0.55))), px = bx + Math.round((k * (bw - 6)) / (n - 1));
+      g.fillStyle = '#bdbbb0'; g.fillRect(px, fy - ch, 6, ch + 2);
+      g.fillStyle = '#93917f'; for (let yy = fy - ch + 3; yy < fy; yy += 4) g.fillRect(px, yy, 6, 1);
+      g.fillStyle = '#d6d4c8'; g.fillRect(px, fy - ch, 4, 1); g.fillStyle = '#bdbbb0'; g.fillRect(px + 4, fy - ch + 1, 2, 1);
+      if (rnd() < 0.5) { g.fillStyle = '#5f9a44'; g.fillRect(px, fy - Math.round(ch * rnd()), 2, 3); }
+    }
+    if (big) { g.strokeStyle = '#bdbbb0'; g.lineWidth = 3; g.beginPath(); g.arc(cx, fy - 2, Math.round(bw * 0.2), Math.PI, 0); g.stroke(); g.fillStyle = st.roof; g.fillRect(cx - 3, fy + 4, 6, 8); g.fillStyle = shadeHex(st.roof, 0.4); g.fillRect(cx - 2, fy + 5, 4, 2); } // an arch and an altar stone
+    for (let i = 0; i < 9; i++) { g.fillStyle = rnd() < 0.5 ? '#bdbbb0' : '#8f8d82'; g.fillRect(bx + Math.floor(rnd() * (bw - 3)), fy + 3 + Math.floor(rnd() * Math.max(1, by + bh - fy - 5)), 3, 2); }
+    for (let i = 0; i < 6; i++) { g.fillStyle = '#5f9a44'; g.fillRect(bx + Math.floor(rnd() * bw), fy + Math.floor(rnd() * (by + bh - fy)), 2, 1); }
+    return { x: cx, y: by + bh };
+  }
+  // 🌾 farmhouses in wood; the hall is the big red barn with a silo
+  function mapDrawBarn(g, r, st, rnd) {
+    if (st.kind !== 'hall') return mapDrawBuilding(g, r, Object.assign({}, st, { wall: 'wood' }), rnd);
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const bw = Math.round(w * 0.68), bx = x + 4, bot = y + Math.round(h * 0.92), top = y + Math.round(h * 0.16), wallY = y + Math.round(h * 0.5), cx = bx + Math.round(bw / 2);
+    g.fillStyle = 'rgba(0,0,0,.24)'; g.fillRect(bx + 4, bot - 1, w - 10, 5);
+    g.fillStyle = '#c9ccd2'; g.fillRect(x + w - 16, y + Math.round(h * 0.3), 12, bot - y - Math.round(h * 0.3)); g.fillStyle = '#9da1a8'; for (let yy = y + Math.round(h * 0.3) + 5; yy < bot; yy += 6) g.fillRect(x + w - 16, yy, 12, 1);
+    g.fillStyle = '#8d9299'; g.beginPath(); g.arc(x + w - 10, y + Math.round(h * 0.3), 6, Math.PI, 0); g.fill(); // silo
+    g.fillStyle = '#a8322c'; g.fillRect(bx, wallY, bw, bot - wallY);
+    g.fillStyle = '#8a2420'; for (let xx = bx + 4; xx < bx + bw; xx += 5) g.fillRect(xx, wallY, 1, bot - wallY);
+    g.fillStyle = st.roof === '#b0403a' ? '#5a4a40' : st.roof; g.beginPath(); g.moveTo(bx - 3, wallY + 2); g.lineTo(bx + Math.round(bw * 0.16), top + Math.round((wallY - top) * 0.42)); g.lineTo(cx, top); g.lineTo(bx + Math.round(bw * 0.84), top + Math.round((wallY - top) * 0.42)); g.lineTo(bx + bw + 3, wallY + 2); g.closePath(); g.fill();
+    g.fillStyle = '#a8322c'; g.beginPath(); g.moveTo(bx + 3, wallY + 2); g.lineTo(bx + Math.round(bw * 0.2), top + Math.round((wallY - top) * 0.5)); g.lineTo(cx, top + 5); g.lineTo(bx + Math.round(bw * 0.8), top + Math.round((wallY - top) * 0.5)); g.lineTo(bx + bw - 3, wallY + 2); g.closePath(); g.fill();
+    g.fillStyle = '#f4f1ea'; g.fillRect(cx - 4, top + Math.round((wallY - top) * 0.55), 8, 7); g.fillStyle = '#3a2a1a'; g.fillRect(cx - 3, top + Math.round((wallY - top) * 0.55) + 1, 6, 5);
+    const dw = Math.min(20, Math.round(bw * 0.4)), dh = Math.min(bot - wallY - 2, 16);
+    g.fillStyle = '#f4f1ea'; g.fillRect(cx - dw / 2 - 1, bot - dh - 1, dw + 2, dh + 1); g.fillStyle = '#8a2420'; g.fillRect(cx - dw / 2, bot - dh, dw, dh);
+    g.strokeStyle = '#f4f1ea'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx - dw / 2, bot - dh); g.lineTo(cx + dw / 2, bot); g.moveTo(cx + dw / 2, bot - dh); g.lineTo(cx - dw / 2, bot); g.moveTo(cx + 0.5, bot - dh); g.lineTo(cx + 0.5, bot); g.stroke();
+    return { x: cx, y: bot };
+  }
+  // 🚀 a habitat module: pale metal, a glass dome or a slanted roof, light strips in the place's colour
+  function mapDrawScifi(g, r, st, rnd) {
+    const big = st.kind === 'hall';
+    const bw = Math.round(r.w - 8), bh = Math.round(r.h * (big ? 0.6 : 0.5)), bx = Math.round(r.x + 4), by = Math.round(r.y + r.h - bh - r.h * 0.08), cx = Math.round(bx + bw / 2);
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(bx + 4, by + bh - 1, bw, 5);
+    if (big) { const dr = Math.round(bw * 0.3); g.fillStyle = '#7fd6ee'; g.beginPath(); g.arc(cx, by + 2, dr, Math.PI, 0); g.fill(); g.fillStyle = 'rgba(255,255,255,.6)'; g.beginPath(); g.arc(cx - dr * 0.3, by - dr * 0.25, dr * 0.3, Math.PI, 0); g.fill(); g.strokeStyle = '#3a4254'; g.lineWidth = 1; g.beginPath(); g.arc(cx, by + 2, dr, Math.PI, 0); g.stroke(); g.beginPath(); g.moveTo(cx + 0.5, by - dr + 2); g.lineTo(cx + 0.5, by + 2); g.stroke(); }
+    else { g.fillStyle = '#8d96a6'; g.beginPath(); g.moveTo(bx + 3, by + 1); g.lineTo(bx + Math.round(bw * 0.3), by - Math.round(r.h * 0.16)); g.lineTo(bx + bw - 3, by - Math.round(r.h * 0.1)); g.lineTo(bx + bw - 3, by + 1); g.closePath(); g.fill(); g.fillStyle = '#3f8fd8'; for (let xx = bx + Math.round(bw * 0.34); xx < bx + bw - 8; xx += 7) g.fillRect(xx, by - Math.round(r.h * 0.1) + 1, 5, Math.round(r.h * 0.08)); } // solar panels
+    g.fillStyle = '#cfd5de'; g.fillRect(bx, by, bw, bh);
+    g.fillStyle = '#e8ecf2'; g.fillRect(bx, by, bw, 2);
+    g.fillStyle = '#aab2bf'; for (let xx = bx + 9; xx < bx + bw - 2; xx += 10) g.fillRect(xx, by + 2, 1, bh - 2);
+    g.fillStyle = st.roof; g.fillRect(bx, by + 4, bw, 2); g.fillRect(bx, by + bh - 3, bw, 2);
+    g.fillStyle = '#1d2230'; g.fillRect(bx + 4, by + 9, bw - 8, 5); g.fillStyle = '#7fe6ff'; for (let xx = bx + 5; xx < bx + bw - 6; xx += 6) if (rnd() < 0.8) g.fillRect(xx, by + 10, 4, 3);
+    const dw = big ? 12 : 9, dh = Math.max(6, Math.min(11, bh - 16));
+    g.fillStyle = st.roof; g.fillRect(cx - dw / 2 - 1, by + bh - dh - 1, dw + 2, dh + 1); g.fillStyle = '#2a3040'; g.fillRect(cx - dw / 2, by + bh - dh, dw, dh); g.fillStyle = '#49e0ff'; g.fillRect(cx, by + bh - dh, 1, dh);
+    g.fillStyle = '#6f7780'; g.fillRect(bx + bw - 6, by - Math.round(r.h * 0.2), 1, Math.round(r.h * 0.2)); g.fillStyle = '#ff5a5a'; g.fillRect(bx + bw - 7, by - Math.round(r.h * 0.2) - 2, 3, 2);
+    if (st.kind === 'tavern' || st.kind === 'shop') { g.fillStyle = '#1d2230'; g.fillRect(bx + 3, by + bh - dh - 1, 14, 6); g.fillStyle = st.kind === 'tavern' ? '#ff6ad5' : '#ffe36e'; g.fillRect(bx + 5, by + bh - dh + 1, 10, 2); }
+    g.strokeStyle = 'rgba(20,24,34,.85)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    return { x: cx, y: by + bh };
+  }
+  // The small things scattered on open ground, for the presets that have a "deco" of their own.
+  function mapDeco(g, x, y, k, rnd, th) {
+    const px = (c, a, b, w, h) => { g.fillStyle = c; g.fillRect(a, b, w || 1, h || 1); };
+    const barrel = () => { px('rgba(0,0,0,.2)', x - 3, y + 3, 8, 2); px('#7a4a22', x - 3, y - 4, 6, 8); px('#a9713c', x - 2, y - 4, 2, 8); px('#3c3c44', x - 3, y - 2, 6, 1); px('#3c3c44', x - 3, y + 1, 6, 1); };
+    const crate = () => { px('rgba(0,0,0,.2)', x - 3, y + 3, 9, 2); px('#a9713c', x - 4, y - 4, 8, 8); px('#7a4a22', x - 4, y - 4, 8, 1); px('#7a4a22', x - 4, y + 3, 8, 1); px('#7a4a22', x - 4, y - 4, 1, 8); px('#7a4a22', x + 3, y - 4, 1, 8); px('#7a4a22', x - 1, y - 3, 1, 6); };
+    const rock = (c) => { g.fillStyle = c || '#8a8a8a'; g.beginPath(); g.ellipse(x, y, 4, 3, 0, 0, 7); g.fill(); px('rgba(255,255,255,.3)', x - 2, y - 2, 3, 1); };
+    switch (th.deco) {
+      case 'castle':
+        if (k < 0.28) barrel(); else if (k < 0.52) crate();
+        else if (k < 0.74) { px('#6f7780', x, y - 13, 1, 14); px(['#b0403a', '#3f5fb0', '#c9a53a'][Math.floor(rnd() * 3)], x + 1, y - 13, 6, 8); px('rgba(255,255,255,.35)', x + 1, y - 13, 6, 1); px('#6f7780', x - 1, y, 3, 1); } // banner
+        else if (k < 0.88) mapDrawBush(g, x, y); else { px('#8d9299', x - 4, y - 2, 9, 4); px('#b9bcc2', x - 4, y - 2, 9, 1); px('#3f8fd8', x - 3, y - 1, 7, 2); } // trough
+        return;
+      case 'snow':
+        if (k < 0.35) { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(x, y, 7, 3, 0, 0, 7); g.fill(); px('#c9d6df', x - 5, y + 2, 10, 1); }
+        else if (k < 0.5) { px('rgba(0,0,0,.15)', x - 3, y + 4, 8, 2); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); g.beginPath(); g.arc(x, y - 6, 3, 0, 7); g.fill(); px('#22222a', x - 1, y - 7); px('#22222a', x + 1, y - 7); px('#e07b28', x, y - 6, 2, 1); px('#b0403a', x - 3, y - 4, 6, 1); } // snowman
+        else if (k < 0.75) mapDrawTree(g, x, y, 0.6, 'snowpine');
+        else { for (let i = 0; i < 4; i++) px('#c3d2de', x + i * 4, y + (i % 2) * 2, 2, 1); } // footprints
+        return;
+      case 'desert':
+        if (k < 0.3) mapDrawTree(g, x, y, 0.8, 'cactus');
+        else if (k < 0.52) rock('#b89a6a');
+        else if (k < 0.72) { px('rgba(0,0,0,.18)', x - 3, y + 3, 8, 2); px('#b5612a', x - 3, y - 3, 6, 7); px('#d98a4a', x - 2, y - 3, 2, 7); px('#8a4420', x - 2, y - 5, 4, 2); } // clay jar
+        else if (k < 0.88) { px('#8f7a4a', x - 3, y, 7, 1); px('#8f7a4a', x - 1, y - 3, 1, 4); px('#8f7a4a', x + 2, y - 2, 1, 3); px('#8f7a4a', x - 3, y - 2, 1, 2); } // dry bush
+        else { g.strokeStyle = '#c9a868'; g.lineWidth = 1; g.beginPath(); g.arc(x, y + 6, 9, 3.6, 5.8); g.stroke(); } // dune
+        return;
+      case 'harbor':
+        if (k < 0.3) crate(); else if (k < 0.55) barrel();
+        else if (k < 0.72) { g.strokeStyle = '#c9a86a'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 3, 0, 7); g.stroke(); px('#c9a86a', x + 3, y + 1, 3, 1); } // coiled rope
+        else if (k < 0.86) { px('#6b4a22', x - 5, y - 7, 1, 9); px('#6b4a22', x + 5, y - 7, 1, 9); px('#6b4a22', x - 5, y - 7, 11, 1); for (let i = -3; i <= 3; i += 3) px('#9fb6c4', x + i, y - 6, 2, 4); } // fish rack
+        else { px('#3c3c44', x, y - 6, 1, 8); px('#3c3c44', x - 2, y - 4, 5, 1); g.strokeStyle = '#3c3c44'; g.lineWidth = 1; g.beginPath(); g.arc(x + 0.5, y, 3.5, 0.2, 2.94); g.stroke(); } // anchor
+        return;
+      case 'camp':
+        if (k < 0.22) { px('#5a3418', x - 4, y + 1, 8, 2); px('#5a3418', x - 1, y - 1, 2, 5); px('#f08a2e', x - 2, y - 4, 4, 4); px('#ffd24a', x - 1, y - 3, 2, 3); for (const [dx, dy] of [[-5, 0], [4, 0], [-3, 4], [3, 4]]) px('#8a8a8a', x + dx, y + dy, 2, 2); } // camp fire
+        else if (k < 0.45) { px('rgba(0,0,0,.2)', x - 5, y + 3, 11, 2); px('#8a5a2e', x - 5, y - 1, 10, 4); px('#6b4423', x - 5, y + 1, 10, 1); px('#c99a5a', x - 5, y - 1, 2, 4); px('#8a5a2e', x - 3, y - 4, 8, 3); px('#c99a5a', x - 3, y - 4, 2, 3); } // log pile
+        else if (k < 0.65) { px('#6b4423', x - 2, y - 2, 5, 4); px('#c99a5a', x - 2, y - 3, 5, 2); px('#a9713c', x - 1, y - 3, 2, 1); } // stump
+        else if (k < 0.82) { px('#f4f1ea', x, y - 1, 1, 3); px('#d0352b', x - 2, y - 3, 5, 2); px('#ffffff', x - 1, y - 3); px('#ffffff', x + 1, y - 2); } // mushroom
+        else mapDrawBush(g, x, y);
+        return;
+      case 'ruins':
+        if (k < 0.3) { px('#a9a79c', x - 3, y - 1, 4, 3); px('#bdbbb0', x, y - 3, 4, 3); px('#8f8d82', x + 2, y, 3, 2); px('#5f9a44', x - 1, y - 2, 2, 1); } // rubble
+        else if (k < 0.52) { const hgt = 6 + Math.floor(rnd() * 8); px('rgba(0,0,0,.18)', x - 3, y + 1, 8, 2); px('#bdbbb0', x - 2, y - hgt, 5, hgt + 1); px('#93917f', x + 2, y - hgt, 1, hgt + 1); px('#d6d4c8', x - 3, y - hgt - 1, 6, 1); px('#a9a79c', x - 3, y, 7, 2); } // broken column
+        else if (k < 0.7) { px('#a9a79c', x - 5, y - 2, 10, 5); px('#8f8d82', x - 2, y - 2, 1, 5); px('#8f8d82', x - 5, y, 10, 1); px('#5f9a44', x + 2, y - 2, 3, 1); } // cracked slab
+        else if (k < 0.85) mapDrawTree(g, x, y, 0.7, 'dead'); else mapDrawBush(g, x, y);
+        return;
+      case 'farm':
+        if (k < 0.38) { px('#7a5230', x - 8, y - 5, 16, 10); for (let j = 0; j < 3; j++) { px('#5f3f24', x - 8, y - 3 + j * 4, 16, 1); for (let i = 0; i < 5; i++) px((i + j) % 3 ? '#5ab446' : '#e8c040', x - 7 + i * 3, y - 5 + j * 4, 2, 2); } } // a crop patch
+        else if (k < 0.58) { px('rgba(0,0,0,.18)', x - 4, y + 3, 10, 2); px('#e0b84a', x - 5, y - 3, 10, 7); px('#c99a2e', x - 5, y - 1, 10, 1); px('#c99a2e', x - 5, y + 2, 10, 1); px('#f2d478', x - 4, y - 3, 3, 1); } // hay bale
+        else if (k < 0.7) { px('#6b4423', x, y - 9, 1, 11); px('#6b4423', x - 4, y - 6, 9, 1); px('#c9a53a', x - 2, y - 11, 5, 3); px('#b0744a', x - 1, y - 8, 3, 4); px('#3f5fb0', x - 3, y - 6, 2, 2); px('#3f5fb0', x + 2, y - 6, 2, 2); } // scarecrow
+        else if (k < 0.82) { g.fillStyle = '#e07b28'; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); px('#3d8f33', x, y - 4, 1, 2); } // pumpkin
+        else { const c = ['#f2f2f2', '#ffd24a', '#e87aa8'][Math.floor(rnd() * 3)]; px('#3d8f33', x, y, 1, 2); px(c, x - 1, y - 1, 3, 1); px(c, x, y - 2, 1, 3); }
+        return;
+      case 'scifi':
+        if (k < 0.3) { px('#5a6478', x, y - 11, 1, 12); px('#5a6478', x - 1, y, 3, 1); px('#49e0ff', x - 1, y - 13, 3, 2); px('rgba(73,224,255,.25)', x - 3, y - 15, 7, 6); } // light post
+        else if (k < 0.5) { px('#6f7780', x, y - 12, 1, 13); px('#aab2bf', x - 3, y - 12, 7, 1); px('#aab2bf', x - 2, y - 9, 5, 1); px('#ff5a5a', x, y - 14, 1, 2); px('#5a6478', x - 2, y, 5, 2); } // antenna
+        else if (k < 0.72) { px('rgba(0,0,0,.3)', x - 3, y + 3, 9, 2); px('#5a6478', x - 4, y - 4, 8, 8); px('#7c879c', x - 4, y - 4, 8, 1); px('#7dffb0', x - 2, y - 1, 4, 2); } // cargo box
+        else if (k < 0.88) { px('#2a3040', x - 4, y - 2, 9, 5); px('#49e0ff', x - 3, y - 1, 7, 1); px('#49e0ff', x - 3, y + 1, 7, 1); } // floor vent
+        else mapDrawTree(g, x, y, 0.75, 'street');
+        return;
+      default:
+    }
+  }
+  function mapDrawPlace(g, r, st, rnd, th) {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const cx = x + Math.round(w / 2);
+    const tree = () => th.trees[Math.floor(rnd() * th.trees.length)];
+    if (th.isles) { // every place of an island region lies on its own island
+      const iy = y + Math.round(h * 0.56);
+      g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.ellipse(cx, iy + 2, w * 0.56, h * 0.44, 0, 0, 7); g.fill();
+      g.fillStyle = '#ecd9a0'; g.beginPath(); g.ellipse(cx, iy, w * 0.54, h * 0.42, 0, 0, 7); g.fill();
+      g.fillStyle = '#6ab44c'; g.beginPath(); g.ellipse(cx, iy - 1, w * 0.45, h * 0.33, 0, 0, 7); g.fill();
+      g.fillStyle = '#5aa63c'; for (let i = 0; i < 10; i++) g.fillRect(cx - Math.round(w * 0.35) + Math.floor(rnd() * w * 0.7), iy - Math.round(h * 0.2) + Math.floor(rnd() * h * 0.4), 2, 1);
+    }
+    if (th.build === 'inside') return mapDrawRoom(g, r, st, rnd, th);
+    if (th.build === 'region' && st.kind !== 'camp' && st.kind !== 'tower') return mapDrawRegionPlace(g, r, st, rnd, th);
+    switch (st.kind) {
+      case 'market': {
+        if (mapUrban(th)) { g.fillStyle = '#cfc6b4'; g.fillRect(x + 2, y + 6, w - 4, h - 12); } else mapSand(g, x + 2, y + 6, w - 4, h - 12, rnd);
+        const tx = x + Math.round(w * 0.28), ty = y + Math.round(h * 0.5), tr = Math.round(Math.min(w, h) * 0.2);
+        g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(tx + 2, ty + tr * 0.7, tr, tr * 0.4, 0, 0, 7); g.fill();
+        g.fillStyle = '#f1ece0'; g.beginPath(); g.moveTo(tx - tr, ty + tr * 0.6); g.lineTo(tx, ty - tr); g.lineTo(tx + tr, ty + tr * 0.6); g.closePath(); g.fill();
+        g.fillStyle = st.roof; g.beginPath(); g.moveTo(tx - tr * 0.45, ty - tr * 0.3); g.lineTo(tx, ty - tr); g.lineTo(tx + tr * 0.45, ty - tr * 0.3); g.closePath(); g.fill();
+        g.fillStyle = '#4a2f1a'; g.fillRect(tx - 3, ty + Math.round(tr * 0.6) - 8, 6, 8);
+        const goods = ['#d0463c', '#e8922e', '#3f7fc8', '#6ab04c'];
+        for (let k = 0; k < 4; k++) { const sx = x + Math.round(w * 0.56) + (k % 2) * 13, sy = y + Math.round(h * 0.36) + Math.floor(k / 2) * 13;
+          g.fillStyle = '#8a5a2e'; g.fillRect(sx, sy, 12, 11); g.fillStyle = '#c99a5a'; g.fillRect(sx + 1, sy + 1, 10, 4); g.fillStyle = goods[k]; g.fillRect(sx + 2, sy + 2, 8, 2); }
+        g.fillStyle = '#7a4a22'; g.beginPath(); g.arc(x + 9, y + h - 12, 4, 0, 7); g.fill(); g.beginPath(); g.arc(x + w - 9, y + h - 12, 4, 0, 7); g.fill();
+        return { x: cx, y: y + h - 5 };
+      }
+      case 'yard': {
+        if (mapUrban(th)) { // a sports court
+          g.fillStyle = '#2f7a55'; g.fillRect(x + 4, y + 8, w - 8, h - 16); g.strokeStyle = '#f4f4f4'; g.lineWidth = 1;
+          g.strokeRect(x + 6.5, y + 10.5, w - 13, h - 21); g.beginPath(); g.moveTo(cx + 0.5, y + 10); g.lineTo(cx + 0.5, y + h - 10); g.stroke(); g.beginPath(); g.arc(cx, y + h / 2, 6, 0, 7); g.stroke();
+          g.fillStyle = '#e07a2e'; g.beginPath(); g.arc(cx + 9, y + h / 2 + 5, 2, 0, 7); g.fill();
+          return { x: cx, y: y + h - 6 };
+        }
+        if (th.build === 'hut') { // beach volleyball
+          g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(x + 6.5, y + 12.5, w - 13, h - 25);
+          g.fillStyle = '#6b4a22'; g.fillRect(cx - 1, y + 8, 2, h - 16); g.fillStyle = 'rgba(255,255,255,.75)'; for (let j = y + 12; j < y + h - 12; j += 3) g.fillRect(cx - 2, j, 4, 1);
+          g.fillStyle = '#fff'; g.beginPath(); g.arc(cx + 10, y + h / 2, 3, 0, 7); g.fill(); g.strokeStyle = '#e0564a'; g.beginPath(); g.arc(cx + 10, y + h / 2, 3, 0, 3); g.stroke();
+          return null;
+        }
+        mapSand(g, x + 4, y + 8, w - 8, h - 16, rnd);
+        mapFence(g, x + 4, y + 8, w - 8, h - 16, cx);
+        for (const dx of [0.33, 0.67]) { const px = x + Math.round(w * dx), py = y + Math.round(h * 0.45);
+          g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(px - 3, py + 7, 7, 2); g.fillStyle = '#8d9299'; g.fillRect(px - 1, py - 4, 2, 11); g.fillRect(px - 5, py - 1, 10, 2);
+          g.fillStyle = '#c8c8d0'; g.beginPath(); g.arc(px, py - 6, 3, 0, 7); g.fill(); }
+        g.fillStyle = '#7a4a22'; g.fillRect(x + Math.round(w * 0.2), y + Math.round(h * 0.7), 10, 4);
+        return { x: cx, y: y + h - 5 };
+      }
+      case 'plaza': {
+        const wy = y + Math.round(h * 0.55);
+        if (th.build === 'hut') { // a deck with a bonfire
+          mapRoad(g, { x: x + 3, y: y + 3, w: w - 6, h: h - 6 }, rnd, 'boardwalk');
+          g.fillStyle = '#6a6a70'; g.beginPath(); g.arc(cx, wy, 8, 0, 7); g.fill(); g.fillStyle = '#3a2a1a'; g.beginPath(); g.arc(cx, wy, 6, 0, 7); g.fill();
+          g.fillStyle = '#f08a2e'; g.beginPath(); g.moveTo(cx - 4, wy + 3); g.lineTo(cx, wy - 8); g.lineTo(cx + 4, wy + 3); g.closePath(); g.fill(); g.fillStyle = '#ffd24a'; g.fillRect(cx - 1, wy - 3, 2, 5);
+          return null;
+        }
+        if (th.build === 'japanese') { g.fillStyle = '#d3ccba'; g.fillRect(x + 2, y + 2, w - 4, h - 4); for (let i = 0; i < (w * h) / 14; i++) { g.fillStyle = rnd() < 0.5 ? '#bfb8a4' : '#e3dccb'; g.fillRect(x + 2 + Math.floor(rnd() * (w - 5)), y + 2 + Math.floor(rnd() * (h - 5)), 1, 1); } }
+        else if (th.road === 'snow' || th.road === 'sand' || th.road === 'dirt') { mapRoad(g, { x: x + 2, y: y + 2, w: w - 4, h: h - 4 }, rnd, th.road); }
+        else if (!mapUrban(th)) { mapCobble(g, x + 2, y + 2, w - 4, h - 4, rnd, true); }
+        else { g.fillStyle = th.build === 'store' ? '#e9dfcb' : '#c3c7cd'; g.fillRect(x + 2, y + 2, w - 4, h - 4); }
+        g.fillStyle = 'rgba(255,255,255,.18)'; for (let i = x + 2; i < x + w - 2; i += 8) g.fillRect(i, y + 2, 1, h - 4); for (let j = y + 2; j < y + h - 2; j += 8) g.fillRect(x + 2, j, w - 4, 1);
+        g.strokeStyle = 'rgba(60,60,60,.55)'; g.lineWidth = 1; g.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(cx + 1, wy + 2, 9, 6, 0, 0, 7); g.fill();
+        if (mapUrban(th)) { // a fountain
+          g.fillStyle = '#d9dce2'; g.beginPath(); g.arc(cx, wy, 10, 0, 7); g.fill(); g.fillStyle = '#4aa3e0'; g.beginPath(); g.arc(cx, wy, 8, 0, 7); g.fill();
+          g.fillStyle = '#bfe6ff'; g.beginPath(); g.arc(cx, wy, 3, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillRect(cx - 0.5, wy - 6, 1, 5);
+        } else { g.fillStyle = '#7a5a3a'; g.beginPath(); g.arc(cx, wy, 7, 0, 7); g.fill(); g.fillStyle = '#2a4a6a'; g.beginPath(); g.arc(cx, wy, 4, 0, 7); g.fill(); }
+        for (const [lx, ly] of [[x + 7, y + 9], [x + w - 8, y + 9], [x + 7, y + h - 8], [x + w - 8, y + h - 8]]) {
+          if (th.build === 'japanese') { g.fillStyle = '#8f8a80'; g.fillRect(lx - 1, ly - 5, 2, 6); g.fillRect(lx - 3, ly - 8, 6, 3); g.fillRect(lx - 2, ly, 4, 2); g.fillStyle = '#ffe9a0'; g.fillRect(lx - 1, ly - 7, 2, 1); }
+          else { g.fillStyle = '#2f3a4a'; g.fillRect(lx - 1, ly - 9, 2, 10); g.fillRect(lx - 3, ly, 6, 2); g.fillStyle = '#ffe9a0'; g.fillRect(lx - 2, ly - 12, 4, 4); } }
+        return null; // roads run up to its edge anyway
+      }
+      case 'forest': {
+        const n = Math.max(5, Math.round((w * h) / 520));
+        const pts = [];
+        for (let k = 0; k < n; k++) pts.push([x + 8 + rnd() * (w - 16), y + 18 + rnd() * (h - 22)]);
+        if (mapUrban(th)) { g.fillStyle = '#6ab44c'; g.fillRect(x + 3, y + 3, w - 6, h - 6); g.strokeStyle = '#4f9a3a'; g.strokeRect(x + 3.5, y + 3.5, w - 7, h - 7); } // a park lawn
+        pts.sort((a, b) => a[1] - b[1]).forEach(([px, py]) => mapDrawTree(g, Math.round(px), Math.round(py), 0.9 + rnd() * 0.5, mapUrban(th) ? 'oak' : tree()));
+        return null;
+      }
+      case 'water': {
+        g.fillStyle = mapUrban(th) ? '#d9dce2' : '#e8d690'; g.beginPath(); g.ellipse(cx, y + h / 2, w / 2 - 2, h / 2 - 6, 0, 0, 7); g.fill();
+        g.fillStyle = th.snowy ? '#a9d6ec' : '#3f8fd8'; g.beginPath(); g.ellipse(cx, y + h / 2, w / 2 - 5, h / 2 - 9, 0, 0, 7); g.fill();
+        g.fillStyle = th.snowy ? '#c9e8f6' : '#5aa8ea'; g.beginPath(); g.ellipse(cx - 3, y + h / 2 - 3, w / 2 - 13, h / 2 - 16, 0, 0, 7); g.fill();
+        g.fillStyle = 'rgba(255,255,255,.55)'; for (let k = 0; k < 6; k++) g.fillRect(x + 14 + Math.floor(rnd() * (w - 30)), y + 16 + Math.floor(rnd() * (h - 32)), 5, 1);
+        if (th.build === 'japanese') for (const [dx, dy, c] of [[-6, -2, '#f08a2e'], [7, 3, '#f4f4f4'], [0, 6, '#e0564a']]) { g.fillStyle = c; g.fillRect(cx + dx, y + Math.round(h / 2) + dy, 4, 2); g.fillRect(cx + dx + 4, y + Math.round(h / 2) + dy, 1, 1); } // koi
+        return null;
+      }
+      case 'farm': {
+        g.fillStyle = '#7a5230'; g.fillRect(x + 4, y + 8, w - 8, h - 16);
+        for (let j = y + 10; j < y + h - 10; j += 6) { g.fillStyle = '#5f3f24'; g.fillRect(x + 4, j + 3, w - 8, 1); for (let i = x + 7; i < x + w - 7; i += 6) { g.fillStyle = (i + j) % 4 ? '#5ab446' : '#e8c040'; g.fillRect(i, j, 2, 2); } }
+        mapFence(g, x + 4, y + 8, w - 8, h - 16, cx);
+        return { x: cx, y: y + h - 5 };
+      }
+      case 'cave': {
+        g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.ellipse(cx + 2, y + h * 0.8, w * 0.42, h * 0.12, 0, 0, 7); g.fill();
+        g.fillStyle = '#7f8086'; g.beginPath(); g.moveTo(x + 4, y + h * 0.82); g.lineTo(x + w * 0.2, y + h * 0.38); g.lineTo(x + w * 0.42, y + h * 0.18); g.lineTo(x + w * 0.66, y + h * 0.3); g.lineTo(x + w - 4, y + h * 0.82); g.closePath(); g.fill();
+        g.fillStyle = '#a3a4aa'; g.beginPath(); g.moveTo(x + w * 0.24, y + h * 0.42); g.lineTo(x + w * 0.42, y + h * 0.2); g.lineTo(x + w * 0.5, y + h * 0.42); g.closePath(); g.fill();
+        g.fillStyle = '#15151a'; g.beginPath(); g.ellipse(cx, y + h * 0.8, w * 0.15, h * 0.26, 0, Math.PI, 0); g.fill();
+        return { x: cx, y: Math.round(y + h * 0.84) };
+      }
+      case 'camp': {
+        for (const [dx, col] of [[0.3, st.roof], [0.7, '#d9d2bd']]) { const px = x + Math.round(w * dx), py = y + Math.round(h * 0.55), s = Math.round(Math.min(w, h) * 0.17);
+          g.fillStyle = 'rgba(0,0,0,.2)'; g.beginPath(); g.ellipse(px + 2, py + s * 0.7, s, s * 0.35, 0, 0, 7); g.fill();
+          g.fillStyle = col; g.beginPath(); g.moveTo(px - s, py + s * 0.6); g.lineTo(px, py - s); g.lineTo(px + s, py + s * 0.6); g.closePath(); g.fill();
+          g.fillStyle = '#2a1c10'; g.beginPath(); g.moveTo(px - 3, py + s * 0.6); g.lineTo(px, py - s * 0.1); g.lineTo(px + 3, py + s * 0.6); g.closePath(); g.fill(); }
+        g.fillStyle = '#5a3418'; g.fillRect(cx - 4, y + Math.round(h * 0.8), 8, 2); g.fillStyle = '#f08a2e'; g.fillRect(cx - 2, y + Math.round(h * 0.8) - 4, 4, 4); g.fillStyle = '#ffd24a'; g.fillRect(cx - 1, y + Math.round(h * 0.8) - 3, 2, 2);
+        return { x: cx, y: y + h - 4 };
+      }
+      case 'tower': {
+        const tw = Math.round(Math.min(w * 0.44, 40)), bx = cx - Math.round(tw / 2), top = y + Math.round(h * 0.1), bot = y + Math.round(h * 0.9);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, bot - 1, tw, 4);
+        if (mapUrban(th)) { // a glass high-rise
+          g.fillStyle = '#dfe3e8'; g.fillRect(bx, top, tw, bot - top); g.fillStyle = st.roof; g.fillRect(bx, top, tw, 3);
+          for (let j = top + 6; j < bot - 12; j += 7) for (let i = bx + 3; i + 5 <= bx + tw - 2; i += 8) { g.fillStyle = rnd() < 0.2 ? '#ffe9a0' : '#6aa7d6'; g.fillRect(i, j, 5, 4); }
+          g.fillStyle = '#2f3a4a'; g.fillRect(cx - 4, bot - 9, 8, 9); g.fillStyle = '#9da1a8'; g.fillRect(cx - 1, top - 8, 1, 8);
+        } else if (th.build === 'hut') { // a lighthouse
+          for (let j = top + 10, k = 0; j < bot; j += 8, k++) { g.fillStyle = k % 2 ? '#e0564a' : '#f4f4f4'; g.fillRect(bx + 4, j, tw - 8, Math.min(8, bot - j)); }
+          g.fillStyle = '#2f3a4a'; g.fillRect(bx + 2, top + 6, tw - 4, 4); g.fillStyle = '#ffe9a0'; g.fillRect(bx + 6, top, tw - 12, 6); g.fillStyle = '#e0564a'; g.fillRect(bx + 4, top - 3, tw - 8, 3);
+          g.fillStyle = '#3a2a1a'; g.fillRect(cx - 3, bot - 8, 6, 8);
+        } else if (th.build === 'japanese') { // a pagoda
+          const tiers = 3, th2 = (bot - top) / tiers;
+          for (let k = tiers - 1; k >= 0; k--) { const ty = top + k * th2, wv = Math.round(tw * (0.6 + k * 0.2));
+            g.fillStyle = '#f1ebdd'; g.fillRect(cx - Math.round(wv / 2) + 3, ty + th2 * 0.45, wv - 6, th2 * 0.55 + 1); g.fillStyle = '#b83a2e'; g.fillRect(cx - Math.round(wv / 2) + 3, ty + th2 * 0.45, 2, th2 * 0.55); g.fillRect(cx + Math.round(wv / 2) - 5, ty + th2 * 0.45, 2, th2 * 0.55);
+            g.fillStyle = st.roof; g.beginPath(); g.moveTo(cx - wv / 2 - 4, ty + th2 * 0.5); g.quadraticCurveTo(cx - wv * 0.3, ty + th2 * 0.3, cx - wv * 0.18, ty + 2); g.lineTo(cx + wv * 0.18, ty + 2); g.quadraticCurveTo(cx + wv * 0.3, ty + th2 * 0.3, cx + wv / 2 + 4, ty + th2 * 0.5); g.closePath(); g.fill(); }
+          g.fillStyle = '#c9a53a'; g.fillRect(cx - 0.5, top - 6, 1, 8); g.fillStyle = '#3f2c1e'; g.fillRect(cx - 3, bot - 7, 6, 7);
+        } else {
+          g.fillStyle = '#b9bcc2'; g.fillRect(bx, top + 12, tw, bot - top - 12);
+          g.fillStyle = '#9a9da4'; for (let yy = top + 15; yy < bot; yy += 4) g.fillRect(bx, yy, tw, 1);
+          g.fillStyle = st.roof; g.beginPath(); g.moveTo(bx - 3, top + 14); g.lineTo(cx, top - 4); g.lineTo(bx + tw + 3, top + 14); g.closePath(); g.fill();
+          g.fillStyle = '#f3d98a'; g.fillRect(cx - 2, top + 22, 4, 6); g.fillStyle = '#5a3418'; g.fillRect(cx - 3, bot - 10, 6, 10);
+          g.strokeStyle = 'rgba(30,20,10,.7)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, top + 12.5, tw - 1, bot - top - 13);
+        }
+        return { x: cx, y: bot };
+      }
+      default:
+        if (th.build === 'stone') return mapDrawStone(g, r, st, rnd);
+        if (th.build === 'adobe') return mapDrawAdobe(g, r, st, rnd);
+        if (th.build === 'tent') return mapDrawTent(g, r, st, rnd);
+        if (th.build === 'ruin') return mapDrawRuin(g, r, st, rnd);
+        if (th.build === 'barn') return mapDrawBarn(g, r, st, rnd);
+        if (th.build === 'scifi') return mapDrawScifi(g, r, st, rnd);
+        if (th.snowy) { const door = mapDrawBuilding(g, r, st, rnd); mapSnowCap(g, r, st); return door; }
+        return th.build === 'modern' ? mapDrawModern(g, r, st, rnd) : th.build === 'store' ? (st.kind === 'house' ? mapDrawModern(g, r, st, rnd) : mapDrawStore(g, r, st, rnd))
+          : th.build === 'hut' ? mapDrawHut(g, r, st, rnd) : th.build === 'japanese' ? mapDrawJapanese(g, r, st, rnd) : mapDrawBuilding(g, r, st, rnd);
+    }
+  }
+  // The whole place. tiles: [{…, px, py, ps}] with the squares already in drawing pixels.
+  function mapPaintTown(cv, W, H, tiles, seed, themeKey) {
+    const th = mapThemeOf(themeKey);
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    const rnd = S.seeded(seed || 'map');
+    g.fillStyle = th.ground[0]; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < (W * H) / 26; i++) { g.fillStyle = rnd() < 0.5 ? th.ground[1] : th.ground[2]; g.fillRect(Math.floor(rnd() * W), Math.floor(rnd() * H), 2, 1); }
+    if (mapUrban(th)) { g.fillStyle = 'rgba(0,0,0,.07)'; for (let i = 0; i < W; i += 16) g.fillRect(i, 0, 1, H); for (let j = 0; j < H; j += 16) g.fillRect(0, j, W, 1); } // paving slabs
+    if (th.floor === 'planks') { g.fillStyle = 'rgba(60,35,10,.22)'; for (let j = 5; j < H; j += 6) g.fillRect(0, j, W, 1); for (let j = 0, k = 0; j < H; j += 6, k++) for (let i = (k % 3) * 11; i < W; i += 34) g.fillRect(i, j, 1, 6); }
+    if (th.floor === 'stone') { g.fillStyle = 'rgba(0,0,0,.16)'; for (let j = 11; j < H; j += 12) g.fillRect(0, j, W, 1); for (let j = 0, k = 0; j < H; j += 12, k++) for (let i = k % 2 ? 9 : 0; i < W; i += 18) g.fillRect(i, j, 1, 12); }
+    if (th.floor === 'tile') { g.fillStyle = 'rgba(0,0,0,.07)'; for (let i = 0; i < W; i += 10) g.fillRect(i, 0, 1, H); for (let j = 0; j < H; j += 10) g.fillRect(0, j, W, 1); }
+    if (th.floor === 'rock') { for (let i = 0; i < (W * H) / 240; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,.16)' : 'rgba(255,255,255,.07)'; g.beginPath(); g.ellipse(Math.floor(rnd() * W), Math.floor(rnd() * H), 4 + rnd() * 9, 2 + rnd() * 5, 0, 0, 7); g.fill(); }
+      g.strokeStyle = 'rgba(0,0,0,.3)'; g.lineWidth = 1; for (let i = 0; i < 14; i++) { const cx0 = Math.floor(rnd() * W), cy0 = Math.floor(rnd() * H); g.beginPath(); g.moveTo(cx0, cy0); g.lineTo(cx0 + 6 + rnd() * 10, cy0 + 3 - rnd() * 8); g.lineTo(cx0 + 12 + rnd() * 12, cy0 + 6 - rnd() * 6); g.stroke(); } }
+    if (th.floor === 'metal') { g.fillStyle = 'rgba(0,0,0,.22)'; for (let i = 0; i < W; i += 20) g.fillRect(i, 0, 1, H); for (let j = 0; j < H; j += 20) g.fillRect(0, j, W, 1);
+      g.fillStyle = 'rgba(255,255,255,.12)'; for (let i = 3; i < W; i += 20) for (let j = 3; j < H; j += 20) g.fillRect(i, j, 1, 1);
+      g.fillStyle = 'rgba(73,224,255,.18)'; for (let j = 40; j < H; j += 80) g.fillRect(0, j, W, 1); }
+    if (th.build === 'scifi') { g.fillStyle = 'rgba(73,224,255,.10)'; for (let i = 0; i < W; i += 32) g.fillRect(i, 0, 1, H); for (let j = 0; j < H; j += 32) g.fillRect(0, j, W, 1); }
+    if (th.floor === 'tatami') { g.fillStyle = '#5f6b3a'; for (let j = 0, k = 0; j < H; j += 14, k++) { g.fillRect(0, j, W, 1); for (let i = k % 2 ? 14 : 0; i < W; i += 28) g.fillRect(i, j, 1, 14); } }
+    const seaY = th.sea ? H - Math.round(H * 0.15) : H;
+    if (th.sea) {
+      g.fillStyle = '#d9c68a'; g.fillRect(0, seaY - 5, W, 5); // wet sand
+      g.fillStyle = '#35b2c9'; g.fillRect(0, seaY, W, H - seaY); g.fillStyle = '#2493b8'; g.fillRect(0, seaY + Math.round((H - seaY) * 0.5), W, H);
+      g.fillStyle = '#f4fbff'; for (let i = 0; i < W; i += 3) g.fillRect(i, seaY - 1 + Math.round(Math.sin(i / 9) * 1.6), 3, 2);
+      g.fillStyle = 'rgba(255,255,255,.55)'; for (let k = 0; k < 26; k++) g.fillRect(Math.floor(rnd() * W), seaY + 5 + Math.floor(rnd() * (H - seaY - 6)), 6, 1);
+    }
+    const squares = tiles.map((t) => ({ t, st: mapStyleOf(t, th), r: { x: t.px, y: t.py, w: t.ps, h: t.ps } }));
+    // roads: from every door to a main street that leaves the place at the bottom
+    const plaza = squares.find((s) => ['plaza', 'entry', 'r_castle', 'r_town'].includes(s.st.kind));
+    const noDoor = th.build === 'inside' ? [plaza && plaza.st.kind === 'entry' ? 'entry' : ''] : ['forest', 'water', 'plaza'].concat(plaza ? [plaza.st.kind] : []);
+    const doors = squares.filter((s) => !noDoor.includes(s.st.kind) && !(s.st.kind === 'yard' && th.build === 'hut')).map((s) => ({ s, x: Math.round(s.r.x + s.r.w / 2), y: Math.round(s.r.y + s.r.h) }));
+    const hubX = plaza ? Math.round(plaza.r.x + plaza.r.w / 2) : doors.length ? Math.round(doors.reduce((a, d) => a + d.x, 0) / doors.length) : Math.round(W / 2);
+    const hubY = plaza ? Math.round(plaza.r.y + plaza.r.h - (plaza.st.kind === 'plaza' ? 4 : 0)) : doors.length ? Math.min(...doors.map((d) => d.y)) : Math.round(H / 2);
+    const RW = th.rw;
+    const roads = [];
+    const seg = (x1, y1, x2, y2) => roads.push({ x: Math.min(x1, x2) - RW / 2, y: Math.min(y1, y2) - RW / 2, w: Math.abs(x2 - x1) + RW, h: Math.abs(y2 - y1) + RW });
+    if (squares.length) {
+      seg(hubX, hubY, hubX, th.sea ? seaY + Math.round((H - seaY) * 0.55) : H + RW); // on a beach the main walk ends as a pier
+      for (const d of doors) {
+        const lane = Math.min(seaY - 12, Math.round((d.y + 12) / 26) * 26 + 6); // neighbours share a street
+        seg(d.x, d.y - 2, d.x, lane);
+        seg(d.x, lane, hubX, lane);
+      }
+    }
+    if (th.port) {
+      const ship = (sx, sy, big) => { const L = big ? 34 : 16;
+        g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(sx - 2, sy + 5, L + 4, 1);
+        g.fillStyle = '#6b4423'; g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx + L, sy); g.lineTo(sx + L - 4, sy + 5); g.lineTo(sx + 4, sy + 5); g.closePath(); g.fill();
+        g.fillStyle = '#a9713c'; g.fillRect(sx + 1, sy, L - 2, 1);
+        if (big) { g.fillStyle = '#4a3422'; g.fillRect(sx + 11, sy - 16, 1, 16); g.fillRect(sx + 23, sy - 13, 1, 13); g.fillStyle = '#f4f1ea'; g.fillRect(sx + 5, sy - 14, 13, 9); g.fillRect(sx + 19, sy - 11, 10, 7); g.fillStyle = '#d9d2bd'; g.fillRect(sx + 5, sy - 10, 13, 1); g.fillStyle = '#b0403a'; g.fillRect(sx + 12, sy - 18, 5, 2); }
+        else { g.fillStyle = '#c99a5a'; g.fillRect(sx + 5, sy + 1, 6, 2); } };
+      for (const fx of [0.2, 0.8]) { const pxr = Math.round(W * fx); if (Math.abs(pxr - hubX) < 34) continue;
+        const pier = { x: pxr - 5, y: seaY - 6, w: 10, h: Math.round((H - seaY) * 0.62) + 6 }; g.fillStyle = '#8a6a3c'; g.fillRect(pier.x - 1, pier.y, pier.w + 2, pier.h + 1); mapRoad(g, pier, rnd, 'boardwalk');
+        g.fillStyle = '#5a3a1e'; for (let j = pier.y + 6; j < pier.y + pier.h; j += 9) { g.fillRect(pier.x - 2, j, 2, 3); g.fillRect(pier.x + pier.w, j, 2, 3); }
+        ship(fx < 0.5 ? pxr + 12 : pxr - 46, seaY + Math.round((H - seaY) * 0.3), true); }
+      for (const fx of [0.38, 0.62, 0.94]) { const bxr = Math.round(W * fx); if (Math.abs(bxr - hubX) > 22) ship(bxr, seaY + Math.round((H - seaY) * (0.55 + rnd() * 0.25)), false); }
+    }
+    g.fillStyle = MAP_ROAD_EDGE[th.road] || '#6f7a5c'; for (const r of roads) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+    for (const r of roads) mapRoad(g, r, rnd, th.road);
+    const onRoad = (x, y, pad) => roads.some((r) => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad + 8);
+    const busy = (x, y, pad) => y > seaY - 10 || squares.some((s) => x > s.r.x - pad && x < s.r.x + s.r.w + pad && y > s.r.y - pad && y < s.r.y + s.r.h + pad + 6) || onRoad(x, y, pad);
+    if (th.road === 'asphalt') { // a few parked cars
+      for (const r of roads.filter((q) => q.w > 60).slice(0, 5)) { const cxr = Math.round(r.x + 14 + rnd() * (r.w - 34)), cyr = Math.round(r.y + 2);
+        g.fillStyle = ['#d0463c', '#3f7fc8', '#f0b23e', '#f4f4f4', '#3a3f4a'][Math.floor(rnd() * 5)]; g.fillRect(cxr, cyr, 12, 6); g.fillStyle = '#bfe0f2'; g.fillRect(cxr + 3, cyr + 1, 6, 4); g.fillStyle = '#1d2230'; g.fillRect(cxr + 1, cyr + 6, 3, 1); g.fillRect(cxr + 8, cyr + 6, 3, 1); }
+    }
+    // small things where nothing else is
+    for (let i = 0; i < 30; i++) {
+      const x = 14 + Math.floor(rnd() * (W - 28)), y = 22 + Math.floor(rnd() * (H - 34));
+      if (busy(x, y, 8)) continue;
+      const k = rnd();
+      if (th.build === 'inside') continue; // floors stay clear
+      if (th.deco) { mapDeco(g, x, y, k, rnd, th); continue; }
+      if (th.isles) {
+        if (k < 0.55) { g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(x, y, 6, 1); g.fillRect(x + 4, y + 3, 5, 1); }
+        else if (k < 0.75) { g.fillStyle = '#ecd9a0'; g.beginPath(); g.ellipse(x, y, 8, 4, 0, 0, 7); g.fill(); g.fillStyle = '#6ab44c'; g.beginPath(); g.ellipse(x, y - 1, 5, 2, 0, 0, 7); g.fill(); mapDrawTree(g, x, y, 0.45, 'palm'); }
+        else { g.fillStyle = '#6f7780'; g.beginPath(); g.moveTo(x - 4, y + 2); g.lineTo(x - 1, y - 5); g.lineTo(x + 2, y - 1); g.lineTo(x + 5, y + 2); g.closePath(); g.fill(); g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(x - 5, y + 2, 11, 1); }
+        continue;
+      }
+      if (th.lava) {
+        if (k < 0.28) { g.fillStyle = 'rgba(255,120,40,.3)'; g.beginPath(); g.ellipse(x, y, 11, 6, 0, 0, 7); g.fill(); g.fillStyle = '#e0541e'; g.beginPath(); g.ellipse(x, y, 8, 4, 0, 0, 7); g.fill(); g.fillStyle = '#ffb43a'; g.beginPath(); g.ellipse(x - 1, y, 4, 2, 0, 0, 7); g.fill(); }
+        else if (k < 0.55) mapDrawTree(g, x, y, 0.6, 'dead');
+        else if (k < 0.82) { g.fillStyle = '#2a2430'; g.beginPath(); g.moveTo(x - 4, y + 2); g.lineTo(x - 1, y - 9); g.lineTo(x + 1, y - 3); g.lineTo(x + 3, y - 7); g.lineTo(x + 5, y + 2); g.closePath(); g.fill(); g.fillStyle = '#4f4658'; g.fillRect(x - 1, y - 8, 1, 6); }
+        else { g.fillStyle = '#d9d2c4'; g.fillRect(x - 2, y - 2, 4, 3); g.fillRect(x - 1, y + 1, 2, 1); g.fillStyle = '#2a2430'; g.fillRect(x - 1, y - 1, 1, 1); g.fillRect(x + 1, y - 1, 1, 1); }
+        continue;
+      }
+      if (th.build === 'region') {
+        if (th.snow) { if (k < 0.5) mapDrawTree(g, x, y, 0.55, 'pine'); else { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(x, y, 7, 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#c9d6df'; g.fillRect(x - 5, y + 2, 10, 1); } }
+        else if (th.trees[0] === 'palm') { if (k < 0.2) mapDrawTree(g, x, y, 0.6, 'palm'); else if (k < 0.6) { g.strokeStyle = '#c9a868'; g.lineWidth = 1; g.beginPath(); g.arc(x, y + 6, 9, 3.6, 5.8); g.stroke(); } else { g.fillStyle = '#4f9a3a'; g.fillRect(x, y - 6, 2, 7); g.fillRect(x - 3, y - 3, 2, 3); g.fillRect(x - 3, y - 1, 3, 1); g.fillRect(x + 3, y - 5, 2, 3); g.fillRect(x + 2, y - 3, 3, 1); } }
+        else if (k < 0.5) mapDrawTree(g, x, y, 0.5 + rnd() * 0.2, th.trees[Math.floor(rnd() * th.trees.length)]);
+        else if (k < 0.8) { g.fillStyle = th.ground[2]; g.beginPath(); g.ellipse(x, y, 8, 4, 0, Math.PI, 0); g.fill(); g.fillStyle = th.ground[1]; g.beginPath(); g.ellipse(x - 1, y, 5, 2.5, 0, Math.PI, 0); g.fill(); }
+        else { g.fillStyle = '#8a8a8a'; g.beginPath(); g.ellipse(x, y, 3, 2, 0, 0, 7); g.fill(); }
+        continue;
+      }
+      if (th.build === 'cottage') {
+        if (k < 0.4) mapDrawBush(g, x, y);
+        else { const c = ['#f2f2f2', '#ffd24a', '#e87aa8', '#7ab0ff'][Math.floor(rnd() * 4)]; g.fillStyle = '#3d8f33'; g.fillRect(x, y, 1, 2); g.fillStyle = c; g.fillRect(x - 1, y - 1, 3, 1); g.fillRect(x, y - 2, 1, 3); }
+      } else if (th.build === 'modern') {
+        if (k < 0.35) mapDrawTree(g, x, y, 0.8, 'street');
+        else if (k < 0.7) { g.fillStyle = '#2f3a4a'; g.fillRect(x, y - 10, 1, 11); g.fillRect(x - 1, y, 3, 1); g.fillStyle = '#ffe9a0'; g.fillRect(x - 1, y - 12, 3, 2); } // street lamp
+        else { g.fillStyle = '#7a5232'; g.fillRect(x - 5, y, 10, 2); g.fillStyle = '#3a3f4a'; g.fillRect(x - 4, y + 2, 1, 2); g.fillRect(x + 3, y + 2, 1, 2); } // bench
+      } else if (th.build === 'store') {
+        if (k < 0.35) mapDrawTree(g, x, y, 0.8, 'planter');
+        else if (k < 0.65) { g.fillStyle = '#7a5232'; g.fillRect(x - 5, y, 10, 2); g.fillStyle = '#3a3f4a'; g.fillRect(x - 4, y + 2, 1, 2); g.fillRect(x + 3, y + 2, 1, 2); }
+        else { g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(x, y + 2, 6, 2, 0, 0, 7); g.fill(); g.fillStyle = '#f4f4f4'; g.beginPath(); g.arc(x, y - 3, 5, 0, 7); g.fill(); g.fillStyle = '#3a3f4a'; g.fillRect(x, y - 3, 1, 6); } // cafe table
+      } else if (th.build === 'hut') {
+        if (k < 0.4) { const c = ['#e0564a', '#3f9fd8', '#f0b23e', '#7ac06a'][Math.floor(rnd() * 4)]; g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(x + 2, y + 3, 8, 3, 0, 0, 7); g.fill();
+          g.fillStyle = c; g.beginPath(); g.arc(x, y - 2, 7, 0, 7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(x, y - 2); g.arc(x, y - 2, 7, 0, 0.8); g.closePath(); g.fill(); g.beginPath(); g.moveTo(x, y - 2); g.arc(x, y - 2, 7, 2.1, 2.9); g.closePath(); g.fill(); g.beginPath(); g.moveTo(x, y - 2); g.arc(x, y - 2, 7, 4.2, 5); g.closePath(); g.fill(); } // parasol
+        else if (k < 0.65) { g.fillStyle = ['#e0564a', '#3f9fd8', '#f4f4f4'][Math.floor(rnd() * 3)]; g.fillRect(x - 3, y - 5, 6, 10); g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(x - 3, y - 2, 6, 1); g.fillRect(x - 3, y + 2, 6, 1); } // towel
+        else { g.fillStyle = k < 0.85 ? '#f6b6a0' : '#fff'; g.fillRect(x, y, 2, 2); g.fillRect(x - 1, y + 1, 4, 1); } // shell
+      } else {
+        if (k < 0.3) { g.fillStyle = '#8f8a80'; g.fillRect(x - 1, y - 5, 2, 6); g.fillRect(x - 3, y - 8, 6, 3); g.fillRect(x - 2, y, 4, 2); g.fillStyle = '#ffe9a0'; g.fillRect(x - 1, y - 7, 2, 1); } // stone lantern
+        else if (k < 0.55) { for (const dx of [-3, 0, 3]) { g.fillStyle = '#4f9a3a'; g.fillRect(x + dx, y - 12 - (dx ? 0 : 3), 1, 13 + (dx ? 0 : 3)); g.fillStyle = '#7ac06a'; g.fillRect(x + dx - 1, y - 9, 3, 1); g.fillRect(x + dx - 1, y - 5, 3, 1); } } // bamboo
+        else if (k < 0.8) { g.fillStyle = '#8a8a8a'; g.beginPath(); g.ellipse(x, y, 4, 3, 0, 0, 7); g.fill(); g.fillStyle = '#a8a8a8'; g.fillRect(x - 2, y - 2, 3, 1); } // rock
+        else { g.fillStyle = '#ffd3e2'; g.fillRect(x, y, 1, 1); g.fillRect(x + 3, y + 2, 1, 1); g.fillRect(x - 2, y + 3, 1, 1); } // fallen petals
+      }
+    }
+    // the places, back to front
+    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => mapDrawPlace(g, s.r, s.st, S.seeded(s.t.id || s.t.n), th));
+    for (const s of squares) if (th.level === 'town' && !['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'cave', 'camp'].includes(s.st.kind) && rnd() < 0.7) {
+      const side = rnd() < 0.5 ? s.r.x - 7 : s.r.x + s.r.w + 7, ty = s.r.y + s.r.h - 6;
+      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) mapDrawTree(g, Math.round(side), Math.round(ty), 0.85, th.trees[Math.floor(rnd() * th.trees.length)]);
+    }
+    // the edge of the map
+    const edge = [];
+    if (th.edge === 'none') { /* open country */ }
+    else if (th.edge === 'walls') { // the outer walls of the building, with windows and the front door
+      const T = 7;
+      g.fillStyle = th.wallc; g.fillRect(0, 0, W, T); g.fillRect(0, H - T, W, T); g.fillRect(0, 0, T, H); g.fillRect(W - T, 0, T, H);
+      g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(0, 0, W, 1); g.fillRect(0, 0, 1, H);
+      if (th.dark) { g.fillStyle = '#f08a2e'; for (let i = 50; i < W - 40; i += 90) { g.fillRect(i, T, 2, 3); g.fillRect(i - 1, T + 3, 4, 1); } } // torches instead of windows
+      else { g.fillStyle = th.floor === 'metal' ? '#49e0ff' : '#9fd0ee'; for (let i = 40; i < W - 50; i += 70) { g.fillRect(i, 2, 22, 3); if (Math.abs(i + 11 - hubX) > 40) g.fillRect(i, H - 5, 22, 3); }
+        for (let j = 50; j < H - 50; j += 70) { g.fillRect(2, j, 3, 22); g.fillRect(W - 5, j, 3, 22); } }
+      g.fillStyle = th.dark ? '#0f0d10' : th.floor === 'metal' ? '#2a3040' : '#a8443c'; g.fillRect(hubX - 9, H - T, 18, T); g.fillStyle = '#e8c860'; g.fillRect(hubX - 9, H - T, 1, T); g.fillRect(hubX + 8, H - T, 1, T); // front door
+    }
+    else if (th.edge === 'rampart') { // the town wall: battlements, corner towers and the gate where the main street leaves
+      const T = 9, gx = squares.length ? hubX : Math.round(W / 2);
+      const wallSeg = (x0, y0, w0, h0) => { g.fillStyle = '#2f333c'; g.fillRect(x0 - 1, y0 - 1, w0 + 2, h0 + 2); g.fillStyle = '#aeb1b8'; g.fillRect(x0, y0, w0, h0);
+        g.fillStyle = '#8f939b'; if (w0 >= h0) { for (let i = x0 + 4; i < x0 + w0; i += 8) g.fillRect(i, y0, 1, h0); g.fillRect(x0, y0 + Math.floor(h0 / 2), w0, 1); g.fillStyle = '#cfd2d8'; for (let i = x0; i < x0 + w0 - 2; i += 6) g.fillRect(i, y0, 3, 2); }
+        else { for (let j = y0 + 4; j < y0 + h0; j += 8) g.fillRect(x0, j, w0, 1); g.fillRect(x0 + Math.floor(w0 / 2), y0, 1, h0); g.fillStyle = '#cfd2d8'; for (let j = y0; j < y0 + h0 - 2; j += 6) g.fillRect(x0, j, 2, 3); } };
+      wallSeg(0, 0, W, T); wallSeg(0, 0, T, H); wallSeg(W - T, 0, T, H); wallSeg(0, H - T, gx - 12, T); wallSeg(gx + 12, H - T, W - gx - 12, T);
+      const tower = (tx, ty, rr) => { g.fillStyle = '#2f333c'; g.beginPath(); g.arc(tx, ty, rr + 1, 0, 7); g.fill(); g.fillStyle = '#b9bcc2'; g.beginPath(); g.arc(tx, ty, rr, 0, 7); g.fill(); g.fillStyle = '#8f939b'; g.beginPath(); g.arc(tx, ty, rr - 3, 0, 7); g.fill(); g.fillStyle = '#cfd2d8'; for (let a = 0; a < 6.2; a += 0.8) g.fillRect(Math.round(tx + Math.cos(a) * (rr - 1)) - 1, Math.round(ty + Math.sin(a) * (rr - 1)) - 1, 2, 2); };
+      for (const [tx, ty] of [[8, 8], [W - 8, 8], [8, H - 8], [W - 8, H - 8]]) tower(tx, ty, 9);
+      for (const [tx, ty] of [[Math.round(W / 2), 6], [6, Math.round(H / 2)], [W - 6, Math.round(H / 2)]]) tower(tx, ty, 6);
+      for (const sgn of [-1, 1]) { g.fillStyle = '#2f333c'; g.fillRect(gx + sgn * 16 - 6, H - T - 6, 12, T + 6); g.fillStyle = '#b9bcc2'; g.fillRect(gx + sgn * 16 - 5, H - T - 5, 10, T + 5); g.fillStyle = '#cfd2d8'; for (let i = -5; i < 4; i += 4) g.fillRect(gx + sgn * 16 + i, H - T - 7, 2, 2); g.fillStyle = '#b0403a'; g.fillRect(gx + sgn * 16 - 1, H - T - 13, 1, 7); g.fillRect(gx + sgn * 16, H - T - 13, 5, 3); }
+    }
+    else if (th.edge === 'fence') { // a wooden fence around the land, open at the road
+      const gx = squares.length ? hubX : Math.round(W / 2);
+      g.fillStyle = '#8a5a2e'; for (let i = 6; i <= W - 6; i += 6) { g.fillRect(i, 5, 2, 6); if (Math.abs(i - gx) > 12) g.fillRect(i, H - 9, 2, 6); } for (let j = 8; j <= H - 8; j += 6) { g.fillRect(5, j, 2, 5); g.fillRect(W - 7, j, 2, 5); }
+      g.fillStyle = '#a9713c'; g.fillRect(6, 7, W - 12, 1); g.fillRect(6, H - 7, gx - 18, 1); g.fillRect(gx + 12, H - 7, W - gx - 18, 1); g.fillRect(5, 8, 1, H - 16); g.fillRect(W - 6, 8, 1, H - 16);
+      for (let x = 30; x < W - 20; x += 70 + Math.floor(rnd() * 40)) edge.push([x, 22 + rnd() * 3]);
+    }
+    else if (th.edge === 'sparse') { // open land: a tree here and there along the edge
+      for (let x = 14; x < W; x += 34 + Math.floor(rnd() * 26)) { edge.push([x, 17 + rnd() * 5]); if (rnd() < 0.5 && (Math.abs(x - hubX) > 22 || !squares.length)) edge.push([x + 9, H - 3 - rnd() * 3]); }
+      for (let y = 44; y < H - 14; y += 36 + Math.floor(rnd() * 26)) { edge.push([9 + rnd() * 4, y]); edge.push([W - 9 - rnd() * 4, y + 8]); }
+    }
+    else if (th.edge === 'ring') { // a ring of trees, open where the main street leaves
+      for (let x = 8; x < W; x += 15) { edge.push([x + rnd() * 3, 16 + rnd() * 2]); if (Math.abs(x - hubX) > 16 || !squares.length) edge.push([x + rnd() * 3, H - 2 - rnd() * 2]); }
+      for (let y = 30; y < H - 8; y += 15) { edge.push([8 + rnd() * 2, y + rnd() * 3]); edge.push([W - 8 - rnd() * 2, y + rnd() * 3]); }
+      if (th.dense) { // deep forest: a second row behind the first
+        for (let x = 15; x < W; x += 15) { edge.push([x + rnd() * 3, 30 + rnd() * 3]); if (Math.abs(x - hubX) > 26 || !squares.length) edge.push([x + rnd() * 3, H - 15 - rnd() * 2]); }
+        for (let y = 38; y < H - 20; y += 15) { edge.push([21 + rnd() * 3, y + rnd() * 3]); edge.push([W - 21 - rnd() * 3, y + rnd() * 3]); }
+      }
+    } else if (th.sea) { // palms along the land side
+      for (let x = 10; x < W; x += 26) edge.push([x + rnd() * 8, 17 + rnd() * 3]);
+      for (let y = 40; y < seaY - 20; y += 30) { edge.push([9 + rnd() * 3, y + rnd() * 6]); edge.push([W - 9 - rnd() * 3, y + rnd() * 6]); }
+    } else { // a street around the block
+      const ring = [{ x: 0, y: 0, w: W, h: 9 }, { x: 0, y: H - 9, w: W, h: 9 }, { x: 0, y: 0, w: 9, h: H }, { x: W - 9, y: 0, w: 9, h: H }];
+      g.fillStyle = MAP_ROAD_EDGE[th.road]; for (const r of ring) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+      for (const r of ring) mapRoad(g, r, rnd, th.road);
+    }
+    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => mapDrawTree(g, Math.round(x), Math.round(y), 1, th.trees[Math.floor(rnd() * th.trees.length)]));
+  }
+  // Without the AI: the places are picked out of the description by their words ("a market to the west").
+  function mapPlacesFromWords(text, level) {
+    const TABLE = mapKindTable(level);
+    const out = [];
+    const used = new Set();
+    for (const raw of String(text || '').split(/[,.;\n]|\band\b|\bwith\b/i)) {
+      const part = raw.trim();
+      if (!part) continue;
+      const hit = TABLE.map(([k, re]) => ({ k, m: re.exec(part) })).filter((x) => x.m).sort((a, b) => a.m.index - b.m.index)[0];
+      if (!hit) continue;
+      const before = part.slice(0, hit.m.index).replace(/\b(a|an|the|there|is|are|has|have|its|some|one|two|small|big|large|little|town|village|city|of|in|at|on|to|near|by|beside|next)\b/gi, ' ')
+        .replace(/\b(north|south|east|west|cent(er|re)|middle|left|right|top|bottom)(ern)?\b/gi, ' ').trim().split(/\s+/).filter(Boolean).slice(-2).join(' ');
+      let name = (before + ' ' + hit.m[0]).trim().replace(/\s+/g, ' ');
+      name = name.charAt(0).toUpperCase() + name.slice(1);
+      if (used.has(name.toLowerCase())) continue;
+      used.add(name.toLowerCase());
+      const w = /\bwest|left\b/i.test(part), e = /\beast|right\b/i.test(part), n = /\bnorth|top\b/i.test(part), s = /\bsouth|bottom\b/i.test(part), c = /cent(er|re)|middle/i.test(part);
+      out.push([name, hit.k, w ? 1 : e ? 5 : c ? 3 : 0, n ? 1 : s ? 4 : c ? 2 : 0, /\b(big|large|huge|great|grand)\b/i.test(part) ? 'L' : /\b(small|tiny|little)\b/i.test(part) ? 'S' : 'M', part.slice(0, 80)]);
+    }
+    return out.slice(0, 12);
+  }
+
+  // ---------------------------------------------------------------
+  // 📜 Quests: when the story gives you enemies to defeat ("defeat the thugs around here"), the NovelAI script reads it
+  // into a quest and the enemies come onto the map. Beating them in fights counts the quest down. Kept per story.
+  //   quest = { id, title, enemy, count, left, str, giver, at, done }
+  // ---------------------------------------------------------------
+  const QUEST = { max: 3, bonus: (q) => 20 * q.count, wait: 45000 };
+  S.QUEST = QUEST;
+  const QUEST_WORDS = /\b(defeat|beat up|fight off|fight them|drive (?:them |it )?(?:off|out|away)|get rid of|deal with|take care of|take (?:them |him |her )?(?:down|out)|kill|slay|hunt(?: down)?|clear out|wipe out|chase (?:off|away)|bounty|ambush(?:ed)?|attack(?:s|ed|ing)?|surround(?:s|ed)?|block(?:s|ed)? (?:the|your|her|his) (?:way|path|road))\b/i;
+  // …and words that sound like an errand: someone to go and talk to, something to bring to someone (needs script 3.30+)
+  const ERRAND_WORDS = /\b((?:talk|speak) (?:to|with)|go (?:and )?(?:see|find|talk|ask)|deliver|(?:bring|take|carry|give|hand) (?:it|this|that|the|these|those|him|her|them)\b[^.!?]{0,60}\bto\b|look(?:ing)? for\b|report (?:back )?to|(?:letter|package|parcel|message|note) for\b|needs? to (?:see|meet|find|talk)|wants? to (?:see|meet|talk)|(?:is|are) (?:looking|waiting|asking) for you|should (?:see|meet|find|visit))/i;
+  const ERRAND = { talk: { money: 15, exp: 10 }, deliver: { money: 30, exp: 20 } };
+  S.ERRAND = ERRAND;
+  const questIsErrand = (q) => q.kind === 'talk' || q.kind === 'deliver';
+  S.questIsErrand = questIsErrand;
+  const questProper = (q) => /^\p{Lu}/u.test(q.who || '') && !/^(The|A|An)\s/.test(q.who || ''); // "Tom", not "the blacksmith"
+  // 🗺 Stats, inventory and quests belong to the map (its top map), not only to the story key: the map is found even when
+  // the story key is not (the script panel closed, the story text off the page), and a saved game carries them with it.
+  const ownCache = { at: 0, root: '', story: '' };
+  function gameRoot() {
+    if (Date.now() - ownCache.at < 1500) return ownCache.root;
+    let root = '', story = '';
+    try {
+      const st = mapStore();
+      let r = mapRec(st);
+      for (let n = 0; r && r.parent && n < 20; n++) { const up = st.list.find((x) => x.id === r.parent); if (!up) break; r = up; }
+      if (r) { root = r.id; story = r.story || ''; }
+    } catch (e) { root = ''; }
+    ownCache.at = Date.now(); ownCache.root = root; ownCache.story = story;
+    return root;
+  }
+  // the story this map belongs to: the open story's key, or else the one written on the map
+  const ownStory = () => (gameRoot() ? ownCache.story : '') || S.storyKey() || '';
+  function ownSlot(kind) {
+    const root = gameRoot();
+    const k = S.storyKey() || ownCache.story || '';
+    if (!root) return kind + ':' + (k || 'none');
+    const slot = kind + ':map:' + root;
+    if (S.GM_getValue(slot, undefined) === undefined) { // first time: what this story had so far moves along with its map
+      for (const from of [ownCache.story, k, 'none']) { // the map's own story first: the open story's key can be a passing one
+        const old = from ? S.GM_getValue(kind + ':' + from, undefined) : undefined;
+        if (old !== undefined && old !== null) { S.GM_setValue(slot, old); break; }
+      }
+    }
+    return slot;
+  }
+  const ownDrop = () => { ownCache.at = 0; };
+  // written to the map's slot, and a copy under the story, so a new top map in this story starts from where you are
+  const ownSet = (kind, v) => { S.GM_setValue(ownSlot(kind), v); const k = ownStory(); if (k && gameRoot()) S.GM_setValue(kind + ':' + k, v); };
+  S.ownSet = ownSet;
+  const questSlot = () => ownSlot('quests');
+  const getQuests = () => { const v = S.GM_getValue(questSlot(), null); return Array.isArray(v) ? v : []; };
+  S.getQuests = getQuests;
+  const questWatch = new Set();
+  const questBeaten = new Set();
+  S.questBeaten = questBeaten; // the map people who were beaten: they are the ones to leave
+  const setQuests = (list) => { ownSet('quests', list.slice(-12)); for (const fn of [...questWatch]) { try { fn(); } catch (e) { questWatch.delete(fn); } } };
+  S.setQuests = setQuests;
+  const questsOpen = () => getQuests().filter((q) => !q.done && q.left > 0);
+  S.questsOpen = questsOpen;
+  const questPlural = (q) => (q.count > 1 ? (/(s|x|ch|sh)$/.test(q.enemy) ? q.enemy + (/(ves|ies|men)$/.test(q.enemy) || /s$/.test(q.enemy) ? '' : 'es') : q.enemy + 's') : q.enemy);
+  S.questPlural = questPlural;
+  function questTell(msg) { tellViewer(msg); if (S.mapUi && S.mapUi.say) S.mapUi.say(msg); }
+  function questAdd(a) {
+    if (a.kind === 'talk' || a.kind === 'deliver') { // 💬 📦 go to someone
+      const who = String(a.who || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (!who) return null;
+      const all = getQuests();
+      if (all.some((q) => !q.done && questIsErrand(q) && String(q.who).toLowerCase() === who.toLowerCase())) return null;
+      if (all.filter((q) => !q.done).length >= QUEST.max) return null;
+      const item = a.kind === 'deliver' ? String(a.item || '').trim().slice(0, 40) : '';
+      const q = { id: 'q' + Date.now().toString(36), kind: a.kind, who, item, title: String(a.title || (a.kind === 'deliver' ? 'Bring ' + (item || 'it') + ' to ' + who : 'Talk to ' + who)).slice(0, 50),
+        count: 1, left: 1, str: 0, giver: String(a.giver || '').slice(0, 40), at: Date.now(), done: 0 };
+      all.push(q);
+      setQuests(all);
+      questTell('📜 New quest: ' + q.title + ' – ' + who + ' is marked ❗ on the map. ' + (a.kind === 'deliver' ? 'Bring it' : 'Talk') + ' to them for +' + ERRAND[a.kind].money + ' 💰 and +' + ERRAND[a.kind].exp + ' exp.');
+      return q;
+    }
+    const enemy = String(a.enemy || '').toLowerCase().replace(/[^a-z' -]/g, '').trim().slice(0, 30);
+    if (!enemy) return null;
+    const list = getQuests();
+    if (list.some((q) => !q.done && q.enemy === enemy)) return null; // that one is running already
+    if (list.filter((q) => !q.done).length >= QUEST.max) return null;
+    const count = Math.max(1, Math.min(5, Math.round(a.count) || 3));
+    const q = { id: 'q' + Date.now().toString(36), title: String(a.title || 'Defeat the ' + enemy).slice(0, 50), enemy, count, left: count,
+      str: Math.max(1, Math.min(5, Math.round(a.str) || 2)), giver: String(a.giver || '').slice(0, 40), at: Date.now(), done: 0 };
+    list.push(q);
+    setQuests(list);
+    questTell('📜 New quest: ' + q.title + ' – ' + q.count + ' ' + questPlural(q) + ' (💪 ' + q.str + ' each) are on the map. Beat them all for +' + QUEST.bonus(q) + ' 💰.');
+    return q;
+  }
+  function questHit(id) { // one of its enemies was beaten
+    const list = getQuests();
+    const q = list.find((x) => x.id === id);
+    if (!q || q.done) return null;
+    q.left = Math.max(0, q.left - 1);
+    if (!q.left) q.done = Date.now();
+    setQuests(list);
+    return { quest: q, done: !!q.done };
+  }
+  function questDrop(id) { setQuests(getQuests().filter((q) => q.id !== id)); }
+  // The errand quest a person is the goal of (by the mark the map gave them, or by their name).
+  function questFor(p) {
+    const n = String((p && p.n) || '').trim().toLowerCase();
+    return questsOpen().find((q) => questIsErrand(q) && ((p && p.goal === q.id) || (questProper(q) && n && n === String(q.who).trim().toLowerCase()))) || null;
+  }
+  function questDeliver(id) { // you reached the person: the quest is done, with its reward
+    const list = getQuests();
+    const q = list.find((x) => x.id === id);
+    if (!q || q.done || !questIsErrand(q)) return null;
+    q.left = 0; q.done = Date.now();
+    const r = ERRAND[q.kind];
+    const v = rpgGet();
+    const up = rpgAddExp(v, r.exp);
+    rpgSet({ ...v, money: v.money + r.money, lvl: up.lvl, exp: up.exp });
+    setQuests(list);
+    return { quest: q, money: r.money, exp: r.exp, lvlUp: up.lvl > v.lvl ? up.lvl : 0, learned: up.learned };
+  }
+  // Asks the script whether a piece of the story holds a quest. force: asked by hand (no keyword needed).
+  let questAskedAt = 0, questAsking = false;
+  const questSeen = new Set();
+  function questScan(text, force) {
+    const t = String(text || '').trim();
+    if (questAsking || t.length < 30) return false;
+    if (!S.scriptAtLeast(3, 29)) { if (force) questTell('📜 Quests need Story Illustrator 3.29 or newer – import the newest script.'); return false; }
+    const key = S.squash(t).slice(-200);
+    if (!force) {
+      if (!(QUEST_WORDS.test(t) || (S.scriptAtLeast(3, 30) && ERRAND_WORDS.test(t))) || questSeen.has(key) || Date.now() - questAskedAt < QUEST.wait) return false;
+      if (getQuests().filter((q) => !q.done).length >= QUEST.max) return false;
+    }
+    questSeen.add(key);
+    questAskedAt = Date.now();
+    questAsking = true;
+    const id = 'q' + Date.now().toString(36);
+    // (a moment later, so the script is done planning the picture of this text)
+    setTimeout(() => {
+      if (!S.sendCastRequest({ quest: { id, text: t.slice(-1200) } })) { questAsking = false; if (force) questTell('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 80) return;
+        clearInterval(timer);
+        questAsking = false;
+        if (ans && ans.quest) { if (!questAdd(ans) && force) questTell('📜 That quest is already running, or three quests are open already.'); }
+        else if (force) questTell(ans && ans.err ? '📜 No quest read: ' + ans.err + '.' : ans ? '📜 The AI found no task in the latest text.' : '📜 The NovelAI script did not answer.');
+      }, 500);
+    }, force ? 50 : 6000);
+    return true;
+  }
+  const questLatestText = () => { const sc = S.getScenes(); return sc.length ? String(sc[sc.length - 1].t || '') : String(S.storyText() || '').slice(-1200); };
+  S.questLatestText = questLatestText;
+  function questAddByHand(win) {
+    const t = (win || window).prompt('Who must be defeated, and how many? For example: 3 thugs', '3 ');
+    const m = /^\s*(\d+)?\s*(.+?)\s*$/.exec(t || '');
+    if (!m || m[2].length < 2) return;
+    const count = Math.max(1, Math.min(5, parseInt(m[1] || '3', 10)));
+    let enemy = m[2].toLowerCase().replace(/^(the|some|a|an)\s+/, '');
+    if (count > 1 && /[^s]s$/.test(enemy) && !/(ss|us)$/.test(enemy)) enemy = enemy.replace(/ies$/, 'y').replace(/ves$/, 'f').replace(/(ch|sh|x)es$/, '$1').replace(/s$/, '');
+    if (!questAdd({ enemy, count, title: 'Defeat the ' + m[2].toLowerCase().replace(/^(the|some|a|an)\s+/, '') })) questTell('📜 That quest is already running, or three quests are open already.');
+  }
+
+  // ---------------------------------------------------------------
+  // ⚔️ Fights, on the map and in the scene view: melee, ranged and magic skills in a triangle. Kept per story:
+  //   💪 Strength – your life points and damage in a fight (HP is full again in every fight)
+  //   💰 Money    – won in fights, spent on training (+1 Strength)
+  //   your skill's type – melee, ranged or magic
+  // ---------------------------------------------------------------
+  // The numbers of a fight. Strength is the one thing you train: it gives life points and damage.
+  //   you:      100 HP at Strength 3 (±8 per point), damage 14 + 2 × Strength
+  //   opponent: 76 + 8 × strength HP, damage 15 + 2 × strength
+  //   a party member: 60 HP, damage 12
+  // Every hit varies by ±40 %. Types: a strong type deals double, a weak one half, the same type normal.
+  // Balanced by simulation (even types): an opponent of your own strength is beaten about 6 times in 10, one point
+  // stronger about 1 in 4, one point weaker about 9 in 10. A weak type against an equal opponent is as good as lost.
+  const RPG = { str: 3, money: 20, train: (s) => 20 * s, reward: (foe) => 10 * foe, party: 0, swing: 0.4, retype: 20,
+    hp: (s) => Math.max(60, 100 + 8 * (s - 3)), dmg: (s) => 14 + 2 * s, foeHp: (s) => 76 + 8 * s, foeDmg: (s) => 15 + 2 * s, allyHp: 60, allyDmg: 12,
+    gang: [1, 0.8, 0.7], gangPay: [1, 1.5, 2],
+    atkCd: 1500, defCd: 1100, shield: 400, fire: 1700, flyMin: 450, flyMax: 1500,
+    fierce: 0.22, fiercePow: 1.6,
+    // 🎲 Dice (the default; ⏱ timed fights can be switched back on in 📊 Stats): one roll of d20 + your bonus against a
+    // target. A fight's target is 3 + 3 × the opponent's strength (+2 for every extra enemy), an attempt's 6 + 3 × its
+    // difficulty. A 1 always fails, a 20 always works. Your bonus: the stat + weapon tier + 1 per two levels, ±3 for a strong
+    // or weak type, −2 for each wound on that stat, −2 when badly hurt (❤️ at 30 % or less).
+    dice: { fight: (s) => 3 + 3 * s, task: (d) => 6 + 3 * d, crowd: 2, edge: 3, wound: 2, hurt: 2, low: 0.3 },
+    // ❤️ HP stays between fights: a clear win (by 5 or more) costs 0.4 × the enemies' damage, a close one 1 ×, a loss 2 ×.
+    // 🛏 An inn bed (10 💰) gives it all back and heals every wound; resting a while gives half of what is missing.
+    inn: 10, rob: 0.25, potion: 40 };
+  S.RPG = RPG; // ⏱ in ms: cooldown of Attack and of Defend, how long the guard stays up, how often an enemy shoots, how long a shot flies (each shot at a random speed between the two). 💥 fierce: the chance that a shot cannot be blocked, and how much harder it hits – luck, so a fight can be lost // 👥 2 or 3 enemies at once: each has that share of their HP and damage, and the win pays that much more
+  // ⚔️ Melee beats 🏹 Ranged, 🏹 Ranged beats ✨ Magic, ✨ Magic beats ⚔️ Melee.
+  const TYPES = [['melee', '⚔️', 'Melee'], ['ranged', '🏹', 'Ranged'], ['magic', '✨', 'Magic'],
+    ['strength', '💪', 'Strength'], ['intelligence', '🧠', 'Intelligence'], ['charisma', '💬', 'Charisma'], ['dexterity', '🤸', 'Dexterity']];
+  S.TYPES = TYPES; // 3–6: the stat of an attempt (no strong or weak)
+  const typeMult = (a, b) => (a > 2 || b > 2 || a === b ? 1 : (a + 1) % 3 === b ? 2 : 0.5);
+  S.typeMult = typeMult; // attacker a against defender b
+  // 📊 Four stats. Each grows by being used (its own experience) or by training for money.
+  //   💪 Strength: your HP and melee damage · feats of force      🧠 Intelligence: magic damage · puzzles and knowledge
+  //   💬 Charisma: persuading, charming, bargaining               🤸 Dexterity: ranged damage · sneaking, stealing, climbing
+  // 🎯 An attempt ("persuade Tom to let you in") is played as the same timing game as a fight, with the stat that fits.
+  const STATS = [
+    { k: 'str', icon: '💪', n: 'Strength', verb: 'Push', does: 'your HP and melee damage; forcing, lifting, breaking' },
+    { k: 'int', icon: '🧠', n: 'Intelligence', verb: 'Think', does: 'magic damage; solving, studying, noticing' },
+    { k: 'cha', icon: '💬', n: 'Charisma', verb: 'Talk', does: 'persuading, charming, bargaining, bluffing' },
+    { k: 'dex', icon: '🤸', n: 'Dexterity', verb: 'Move', does: 'ranged damage; sneaking, stealing, climbing, dodging' },
+  ];
+  S.STATS = STATS;
+  const STAT = { need: (v) => 30 * v, exp: (d) => 15 * d, ofType: ['str', 'dex', 'int'] };
+  S.STAT = STAT; // exp for one more point; exp for a win; the stat behind melee / ranged / magic
+  const STAT_WORDS = [
+    /\b(push|pull|lift|carry|break|smash|force|pry|wrestl|overpower|shove|drag|kick (?:down|in|open)|hold (?:back|down)|bend|tear|arm.?wrestl|intimidat|threaten)/i,
+    /\b(solve|decipher|decode|read|study|research|investigat|examin|inspect|analy[sz]e|figure out|work out|recall|remember|identif|recogni[sz]e|translate|repair|fix|craft|brew|hack|deduce|notice|search|find (?:out|a clue)|puzzle|riddle)/i,
+    /\b(persuad|convinc|charm|flirt|seduc|bargain|haggl|negotiat|bluff|lie to|deceiv|trick|calm|comfort|reassur|beg|plead|ask|talk (?:\w+ )?into|sweet.?talk|flatter|impress|befriend|inspire|rally|bribe|distract)/i,
+    /\b(sneak|steal|pickpocket|pick (?:the|a|his|her|their)? ?(?:lock|pocket)|lockpick|climb|dodge|jump|leap|hide|slip|balance|catch|grab|snatch|tiptoe|creep|vault|swing|juggle|disarm|untie|escape|squeeze|run|chase|outrun)/i,
+  ];
+  const statGuess = (text) => { for (const i of [2, 3, 1, 0]) if (STAT_WORDS[i].test(String(text || ''))) return i; return -1; };
+  S.statGuess = statGuess;
+  function statAdd(v, k, gain) { // v with `gain` experience added to stat k: { v, up } – up = the new value when it rose
+    let val = v[k], exp = ((v.sx && v.sx[k]) || 0) + gain;
+    while (exp >= STAT.need(val)) { exp -= STAT.need(val); val++; }
+    return { v: { ...v, [k]: val, sx: { ...(v.sx || {}), [k]: exp } }, up: val > v[k] ? val : 0 };
+  }
+  const typeWord = (m) => (m > 1 ? 'strong ×2' : m < 1 ? 'weak ×½' : 'even');
+  S.typeWord = typeWord;
+  const TYPE_WORDS = [
+    /\b(knight|warrior|sword|blade|guard|soldier|smith|fighter|thug|bandit|brute|axe|spear|barbarian|monk|brawler|pirate|samurai|wolf|wolves|bear|boar|orc|goblin|ogre|troll|zombie|skeleton|rat)/i,
+    /\b(archer|bow|hunter|ranger|gun|rifle|pistol|sniper|crossbow|sling|thrower|scout|marksman|ninja|shinobi|kunai|shuriken|dart|spider|harpy|bat)/i,
+    /\b(mage|wizard|witch|sorcer|warlock|priest|cleric|healer|shaman|druid|staff|wand|spell|magic|alchem|necromanc|scholar|sage|medic|ghost|spirit|demon|slime|fairy|elemental)/i,
+  ];
+  // The damage type of someone's skill: from what is known about them (job, Lorebook look), else settled by their name.
+  function fighterType(name, text) {
+    const t = String(text || '') + ' ' + String(name || '');
+    for (let i = 2; i >= 0; i--) if (TYPE_WORDS[i].test(t)) return i;
+    let h = 0;
+    for (const ch of String(name || 'x').toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return h % 3;
+  }
+  const castLook = (name) => { const cd = S.readCastData() || (S.lb && S.lb.castData) || null; const c = cd && (cd.c || []).find((x) => String(x.n || '').trim().toLowerCase() === String(name || '').trim().toLowerCase()); return c ? String(c.l || '') + ' ' + String(c.o || '') : ''; };
+  const beastClass = (q) => CLASSES.find((c) => c.id === ((S.BEAST_BY || {})[q.beast] || {}).cls) || { icon: '🐾', n: 'Creature' }; // (creatures: ⚔️ Battle add-on)
+  const foeType = (q) => (q.beast && S.BEAST_BY && S.BEAST_BY[q.beast] ? S.BEAST_BY[q.beast].type : fighterType(q.n, (q.job || '') + ' ' + (q.lore ? mapHintFor(q.n).a : '') + ' ' + castLook(q.n)));
+  S.foeType = foeType;
+  // 🛡 Your party: the characters who are in the scene with you (the story's cast, as the script reads it). Each fights
+  // with a skill of their own type.
+  function partyNow(foe) {
+    if (!RPG.party) return []; // you fight alone: the scene's cast is not a party (the AI sometimes lists an enemy there)
+    const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+    if (!cd) return [];
+    const hero = String(cd.hero || '').trim().toLowerCase();
+    const out = [];
+    for (const c of cd.c || []) {
+      const n = String((c && c.n) || '').trim();
+      const key = n.toLowerCase();
+      if (!n || key === hero || key === String(foe.n).trim().toLowerCase() || out.some((a) => a.n.toLowerCase() === key)) continue;
+      out.push({ n, hp: RPG.allyHp, max: RPG.allyHp, dmg: RPG.allyDmg, type: fighterType(n, String(c.l || '') + ' ' + String(c.o || '') + ' ' + mapHintFor(n).a) });
+      if (out.length >= RPG.party) break;
+    }
+    return out;
+  }
+  const rpgSlot = () => ownSlot('rpg');
+  const heroTypeGuess = () => { const cd = S.readCastData() || (S.lb && S.lb.castData) || null; const n = (cd && cd.hero) || ''; return fighterType(n || 'you', castLook(n) + ' ' + mapHintFor(n).a); };
+  const rpgGet = () => { const v = S.GM_getValue(rpgSlot(), null) || {}; const o = { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
+    type: v.type === 0 || v.type === 1 || v.type === 2 ? v.type : heroTypeGuess(),
+    w: Math.max(0, Math.min(5, v.w | 0)), a: Math.max(0, Math.min(5, v.a | 0)), // 🎒 weapon and armor tier
+    lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0), // ⭐ level and experience
+    int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; // 📊 the other stats, and each stat's experience
+    o.cls = v.cls || ''; o.wk = v.wk || ''; o.ak = v.ak || ''; o.wn = v.wn || ''; o.an = v.an || '';
+    { const cl = classOf(o); if (cl) { if (!cl.w.includes(o.wk)) { o.wk = cl.w[0]; o.wn = ''; } if (!cl.a.includes(o.ak)) { o.ak = cl.a[cl.a.length - 1]; o.an = ''; } o.type = WEAPONS[o.wk].t; } else { o.cls = ''; } }
+    o.cond = Array.isArray(v.cond) ? v.cond.filter((c) => c && STATS.some((x) => x.k === c.k)).slice(0, 6) : []; // 🩹 wounds: −2 on that stat's rolls until you rest
+    const max = heroHp(o);
+    o.hp = typeof v.hp === 'number' ? Math.max(1, Math.min(max, Math.round(v.hp))) : max; // ❤️ stays between fights
+    return o; };
+  S.rpgGet = rpgGet;
+  const rpgWatch = new Set(); // whoever shows the numbers
+  const rpgSet = (v) => { ownSet('rpg', v); for (const fn of [...rpgWatch]) { try { fn(); } catch (e) { rpgWatch.delete(fn); } } };
+  S.rpgSet = rpgSet;
+  const foeStr = (q) => { if ((q.foe || q.gang || q.beast) && q.s) return q.s; const f = rpgGet().foes[String(q.n).toLowerCase()]; return f || (q.lore ? 2 : 1) + (parseInt(S.hashStr(String(q.n)), 36) || String(q.n).length) % 3; };
+  S.foeStr = foeStr;
+  const foeLine = (q) => { const s = foeStr(q), t = foeType(q), m = typeMult(rpgGet().type, t); return { s, t, m, short: '💪 ' + s + ' · ' + TYPES[t][1], long: RPG.foeHp(s) + ' HP, ' + TYPES[t][2] + ' ' + TYPES[t][1] + ' – your ' + TYPES[rpgGet().type][2] + ' is ' + typeWord(m) + ' against it' }; };
+  S.foeLine = foeLine;
+  // 🎒 Gear: a weapon (more damage) and an armor (more HP), five tiers each, bought one tier after the other.
+  // The weapon follows your skill: the same tier is a sword for Melee, a bow for Ranged, a staff for Magic.
+  const GEAR = {
+    weapon: { icon: '🗡', plus: [0, 3, 6, 10, 14, 19], price: [0, 40, 90, 160, 250, 360], unit: 'damage',
+      names: [['Fists', 'Wooden club', 'Iron sword', 'Steel sword', 'Knight\'s blade', 'Dragon blade'],
+        ['Thrown stones', 'Sling', 'Short bow', 'Longbow', 'Crossbow', 'Elven bow'],
+        ['Sparks', 'Apprentice wand', 'Oak staff', 'Crystal staff', 'Arcane staff', 'Archmage staff']] },
+    armor: { icon: '🛡', plus: [0, 12, 26, 42, 60, 80], price: [0, 30, 70, 130, 210, 310], unit: 'HP',
+      names: ['Plain clothes', 'Padded cloth', 'Leather armor', 'Chain mail', 'Plate armor', 'Dragon scale'] },
+  };
+  S.GEAR = GEAR;
+  // 🎭 Classes (RPG Maker style). A class decides which weapons and armor you can use and gives +2 on every roll of its
+  // skill stat. The weapon decides the attack: its type (melee / ranged / magic) and the stat it rolls (a dagger rolls
+  // Dexterity, an axe Strength, a staff Intelligence, a lute Charisma). Tiers (★ 1–5) and prices stay as in GEAR – a
+  // class only gives them names. Armor weight: robe 0.6 × the armor's HP, light 0.8 ×, medium 1 ×, heavy 1.3 × but −2 on
+  // Dexterity rolls. Without a class everything works as before (the skill's type and the old gear names).
+  const WEAPONS = {
+    sword: { n: 'Sword', t: 0, k: 'str', names: ['Bare hands', 'Rusty sword', 'Iron sword', 'Steel sword', 'Knight\'s blade', 'Dragon blade'] },
+    axe: { n: 'Axe', t: 0, k: 'str', names: ['Bare hands', 'Hatchet', 'Iron axe', 'Steel battleaxe', 'Runed axe', 'Dragon cleaver'] },
+    spear: { n: 'Spear', t: 0, k: 'str', names: ['Bare hands', 'Wooden spear', 'Iron spear', 'Steel halberd', 'Runed lance', 'Dragon lance'] },
+    mace: { n: 'Mace', t: 0, k: 'str', names: ['Bare hands', 'Wooden club', 'Iron mace', 'Steel flail', 'Blessed mace', 'Holy hammer'] },
+    dagger: { n: 'Dagger', t: 0, k: 'dex', names: ['Bare hands', 'Rusty knife', 'Iron dagger', 'Steel stiletto', 'Shadow dagger', 'Assassin\'s fang'] },
+    rapier: { n: 'Rapier', t: 0, k: 'dex', names: ['Bare hands', 'Practice foil', 'Iron rapier', 'Steel rapier', 'Duelist\'s rapier', 'Starlight rapier'] },
+    fists: { n: 'Fist weapon', t: 0, k: 'str', names: ['Bare hands', 'Hand wraps', 'Iron knuckles', 'Steel claws', 'Tiger claws', 'Dragon fists'] },
+    bow: { n: 'Bow', t: 1, k: 'dex', names: ['Thrown stones', 'Sling', 'Short bow', 'Longbow', 'Elven bow', 'Wind bow'] },
+    crossbow: { n: 'Crossbow', t: 1, k: 'dex', names: ['Thrown stones', 'Hand crossbow', 'Light crossbow', 'Heavy crossbow', 'Repeating crossbow', 'Siege crossbow'] },
+    staff: { n: 'Staff', t: 2, k: 'int', names: ['Sparks', 'Walking staff', 'Oak staff', 'Crystal staff', 'Arcane staff', 'Archmage staff'] },
+    wand: { n: 'Wand', t: 2, k: 'int', names: ['Sparks', 'Apprentice wand', 'Ash wand', 'Crystal wand', 'Runed wand', 'Wand of stars'] },
+    instrument: { n: 'Instrument', t: 2, k: 'cha', names: ['Humming', 'Old lute', 'Fine lute', 'Silver harp', 'Enchanted lyre', 'Harp of ages'] },
+  };
+  S.WEAPONS = WEAPONS;
+  const ARMORS = {
+    robe: { n: 'Robe', hp: 0.6, names: ['Plain clothes', 'Linen robe', 'Wool robe', 'Silk robe', 'Runed robe', 'Archmage robe'] },
+    light: { n: 'Light armor', hp: 0.8, names: ['Plain clothes', 'Padded vest', 'Leather armor', 'Studded leather', 'Shadow leather', 'Night silk armor'] },
+    medium: { n: 'Medium armor', hp: 1, names: ['Plain clothes', 'Hide armor', 'Chain shirt', 'Scale mail', 'Enchanted mail', 'Dragon scale'] },
+    heavy: { n: 'Heavy armor', hp: 1.3, dex: -2, names: ['Plain clothes', 'Ring mail', 'Chain mail', 'Plate armor', 'Enchanted plate', 'Dragon plate'] },
+  };
+  S.ARMORS = ARMORS;
+  const CLASSES = [
+    { id: 'warrior', n: 'Warrior', icon: '⚔️', w: ['sword', 'axe', 'spear', 'mace'], a: ['light', 'medium', 'heavy'], skill: 'str', about: 'front-line fighter; any blade, axe, spear or mace, any armor' },
+    { id: 'paladin', n: 'Paladin', icon: '🛡️', w: ['sword', 'mace'], a: ['medium', 'heavy'], skill: 'cha', about: 'holy knight; sword or mace, heavy armor, a commanding presence' },
+    { id: 'assassin', n: 'Assassin', icon: '🗡️', w: ['dagger'], a: ['light'], skill: 'dex', about: 'silent killer from the shadows; daggers and light armor only' },
+    { id: 'ranger', n: 'Ranger', icon: '🏹', w: ['bow', 'crossbow', 'dagger'], a: ['light', 'medium'], skill: 'dex', about: 'hunter and scout; bows, crossbows and a knife' },
+    { id: 'mage', n: 'Mage', icon: '🔮', w: ['staff', 'wand'], a: ['robe'], skill: 'int', about: 'spellcaster and scholar; staffs and wands, robes only' },
+    { id: 'cleric', n: 'Cleric', icon: '🕯️', w: ['mace', 'staff'], a: ['robe', 'light', 'medium'], skill: 'int', about: 'priest and healer; mace or staff, up to medium armor' },
+    { id: 'monk', n: 'Monk', icon: '👊', w: ['fists', 'spear'], a: ['robe', 'light'], skill: 'str', about: 'martial artist; fists or a spear, robes or light armor' },
+    { id: 'bard', n: 'Bard', icon: '🎻', w: ['instrument', 'rapier', 'dagger'], a: ['light'], skill: 'cha', about: 'performer and charmer; songs as magic, rapier or dagger, light armor' },
+  ];
+  S.CLASSES = CLASSES;
+  const CLASS_SKILL = 2;
+  S.CLASS_SKILL = CLASS_SKILL; // +2 on every roll of the class's skill stat
+  const classOf = (v) => (v && v.cls ? CLASSES.find((c) => c.id === v.cls) || null : null);
+  S.classOf = classOf;
+  // the stat behind your attack: the weapon's (with a class), else the skill's
+  const heroStat = (v) => (classOf(v) ? WEAPONS[v.wk].k : STAT.ofType[v.type]);
+  S.heroStat = heroStat;
+  // a gear name: with a class by weapon kind / armor weight (or the name of the thing you equipped from your bag)
+  const gearName = (kind, tier, vt) => {
+    const v = vt && typeof vt === 'object' ? vt : null;
+    if (v && classOf(v)) {
+      if (kind === 'weapon') return v.wn && tier === v.w ? v.wn : WEAPONS[v.wk].names[tier];
+      return v.an && tier === v.a ? v.an : ARMORS[v.ak].names[tier];
+    }
+    const type = v ? v.type : vt;
+    return kind === 'weapon' ? GEAR.weapon.names[type][tier] : GEAR.armor.names[tier];
+  };
+  S.gearName = gearName;
+  // things found in the story that can be worn or wielded: their kind and a tier from the words
+  const GEAR_WORDS = [[/cross\s*bow/i, 'crossbow'], [/\bbow\b|longbow|shortbow/i, 'bow'], [/dagger|knife|stiletto|dirk|kunai|tanto/i, 'dagger'], [/rapier|\bfoil\b|epee|épée/i, 'rapier'],
+    [/sword|blade|sabre|saber|katana|scimitar|cutlass/i, 'sword'], [/\baxe|hatchet|cleaver/i, 'axe'], [/spear|lance|halberd|pike|trident|glaive/i, 'spear'], [/mace|hammer|club|flail|morning\s*star/i, 'mace'],
+    [/knuckle|claws?\b|cestus/i, 'fists'], [/staff|stave/i, 'staff'], [/wand/i, 'wand'], [/lute|harp|lyre|flute|violin|fiddle|mandolin|ocarina/i, 'instrument']];
+  const ARMOR_WORDS = [[/robe|vestment/i, 'robe'], [/plate|cuirass|breastplate|full armou?r/i, 'heavy'], [/chain|scale|mail|hide armou?r|brigandine/i, 'medium'], [/leather (armou?r|jerkin|vest|tunic|coat|cuirass|bracers)|padded (armou?r|vest|jacket)|jerkin|gambeson|light armou?r/i, 'light']];
+  const gearTier = (t) => (/legendary|dragon|ancient|divine|god/i.test(t) ? 5 : /enchant|rune|magic|shadow|elven|silver|mithril|blessed|holy/i.test(t) ? 4 : /steel|fine|master|sharp/i.test(t) ? 3 : /iron|bronze|sturdy/i.test(t) ? 2 : 1);
+  const gearFromItem = (it) => {
+    const t = it.n + ' ' + (it.d || '');
+    const wk = (GEAR_WORDS.find(([re]) => re.test(it.n)) || [])[1];
+    if (wk) return { kind: 'weapon', wk, tier: gearTier(t) };
+    const ak = /book|tome|bag|pouch|map|scroll|letter|boots?|gloves?|hat|cap|strap|belt/i.test(it.n) ? '' : (ARMOR_WORDS.find(([re]) => re.test(it.n)) || [])[1];
+    if (ak) return { kind: 'armor', ak, tier: gearTier(t) };
+    return null;
+  };
+  // equip a thing from the bag: it becomes your weapon or armor (its tier from its words, at least the one you had)
+  function gearEquip(it, say) {
+    const g = gearFromItem(it);
+    const v = rpgGet();
+    const cl = classOf(v);
+    if (!g) return false;
+    if (cl && g.kind === 'weapon' && !cl.w.includes(g.wk)) { say('🎭 A ' + cl.n + ' cannot use a ' + WEAPONS[g.wk].n.toLowerCase() + ' – only ' + cl.w.map((w) => WEAPONS[w].n.toLowerCase()).join(', ') + '.'); return false; }
+    if (cl && g.kind === 'armor' && !cl.a.includes(g.ak)) { say('🎭 A ' + cl.n + ' cannot wear ' + ARMORS[g.ak].n.toLowerCase() + ' – only ' + cl.a.map((a) => ARMORS[a].n.toLowerCase()).join(', ') + '.'); return false; }
+    const name = it.n.charAt(0).toUpperCase() + it.n.slice(1);
+    if (g.kind === 'weapon') {
+      const tier = Math.max(v.w, g.tier);
+      rpgSet({ ...v, w: tier, wk: g.wk, wn: name, ...(cl ? {} : { type: WEAPONS[g.wk].t }) });
+      say('🗡 You equip the ' + it.n + ' (' + WEAPONS[g.wk].n.toLowerCase() + ', ★' + tier + ': +' + GEAR.weapon.plus[tier] + ' damage, rolls ' + statOf(WEAPONS[g.wk].k).n + ').');
+    } else {
+      const tier = Math.max(v.a, g.tier);
+      rpgSet({ ...v, a: tier, ak: g.ak, an: name });
+      say('🛡 You put on the ' + it.n + ' (' + ARMORS[g.ak].n.toLowerCase() + ', ★' + tier + ').');
+    }
+    invLose(it.n);
+    return true;
+  }
+  // set a class: weapon and armor keep their tier and become this class's kinds
+  function classSet(id, wk, say) {
+    const cl = CLASSES.find((c) => c.id === id);
+    const v = rpgGet();
+    if (!cl) { rpgSet({ ...v, cls: '', wn: '', an: '' }); if (say) say('🎭 No class: your skill is ' + TYPES[v.type][2] + ' again.'); return; }
+    const w = cl.w.includes(wk) ? wk : cl.w.includes(v.wk) ? v.wk : cl.w[0];
+    const a = cl.a.includes(v.ak) ? v.ak : cl.a[cl.a.length - 1];
+    const keepW = cl.w.includes(v.wk) && w === v.wk, keepA = cl.a.includes(v.ak);
+    rpgSet({ ...v, cls: cl.id, wk: w, ak: a, type: WEAPONS[w].t, wn: keepW ? v.wn : '', an: keepA ? v.an : '' });
+    const n = rpgGet();
+    if (say) say(cl.icon + ' ' + cl.n + ': ' + gearName('weapon', n.w, n) + ' and ' + gearName('armor', n.a, n) + '. +' + CLASS_SKILL + ' on every ' + statOf(cl.skill).n + ' roll.');
+  }
+  // ⭐ Levels: winning a fight gives experience (15 × the opponent's strength); a level needs 40 × the level you have.
+  // Each level: +4 HP, +1 damage, +4 mana, and a new spell at levels 2, 3 and 4.
+  // up to level 100: a level needs 30 + 12 × the level you have; a win gives 10 + 5 × the enemy's level. An enemy's level
+  // follows yours by its strength (💪 1: 3 below you, 2: yours, 3: 3 above, 4: 6 above…) and so do its HP and damage
+  // (× 1 + (level − 1) / 15, a little faster than you, as your gear and stats grow too) – about three fights a level.
+  const LEVEL = { exp: (lv) => 10 + 5 * lv, need: (lvl) => 30 + 12 * lvl, max: 100, hp: 4, dmg: 1, mana: 4 };
+  S.LEVEL = LEVEL;
+  const foeLevel = (lvl, s) => Math.max(1, Math.min(LEVEL.max, lvl + 3 * (s - 2)));
+  S.foeLevel = foeLevel;
+  const foeScale = (lv) => 1 + (lv - 1) / 15;
+  S.foeScale = foeScale;
+  // 🔮 Spells cost mana (full again in every fight) and hit with a type of their own – whatever your skill is. The opponent
+  // still hits back against your skill's type. Heal gives HP back instead of attacking.
+  const SPELLS = [
+    { id: 'fire', n: 'Fireball', icon: '🔥', type: 2, cost: 12, pow: 1.3, lvl: 1, key: 'q' },
+    { id: 'blade', n: 'Spirit blade', icon: '🗡', type: 0, cost: 12, pow: 1.3, lvl: 2, key: 'w' },
+    { id: 'arrow', n: 'Arcane arrow', icon: '🎯', type: 1, cost: 12, pow: 1.3, lvl: 3, key: 'e' },
+    { id: 'heal', n: 'Heal', icon: '💚', heal: 35, cost: 15, lvl: 4, key: 'r' },
+  ];
+  const heroHp = (v) => RPG.hp(v.str) + Math.round(GEAR.armor.plus[v.a] * (classOf(v) ? ARMORS[v.ak].hp : 1)) + LEVEL.hp * (v.lvl - 1);
+  S.heroHp = heroHp;
+  const heroDmg = (v, type) => RPG.dmg(v[type === undefined ? heroStat(v) : STAT.ofType[type]]) + GEAR.weapon.plus[v.w] + LEVEL.dmg * (v.lvl - 1);
+  S.heroDmg = heroDmg; // melee ← Strength, ranged ← Dexterity, magic ← Intelligence
+  const heroMana = (v) => 30 + LEVEL.mana * (v.lvl - 1);
+  S.heroMana = heroMana;
+  const spellsOf = (v) => SPELLS.filter((sp) => v.lvl >= sp.lvl);
+  S.spellsOf = spellsOf;
+  // 🎲 Dice, ❤️ lasting HP and 🩹 wounds (see RPG.dice)
+  const diceOn = () => S.fightMode?.() !== 'timed';
+  S.diceOn = diceOn; // 🎯 attempts are dice rolls unless the timed game is chosen
+  const WOUND_NAMES = { str: 'Bruised ribs', int: 'Dazed', cha: 'Shaken', dex: 'Twisted ankle' };
+  const statOf = (k) => STATS.find((x) => x.k === k);
+  S.statOf = statOf;
+  const woundsOn = (v, k) => v.cond.filter((c) => c.k === k).length;
+  const hurtBad = (v) => v.hp <= heroHp(v) * RPG.dice.low;
+  const woundLine = (v) => v.cond.map((c) => '🩹 ' + c.n + ' (−' + RPG.dice.wound + ' ' + statOf(c.k).icon + ')').join(', ');
+  const hpLine = (v) => '❤️ ' + v.hp + '/' + heroHp(v) + (hurtBad(v) ? ' (badly hurt: −' + RPG.dice.hurt + ' on rolls)' : '') + (v.cond.length ? '  ' + woundLine(v) : '');
+  S.hpLine = hpLine;
+  function diceBonus(v, k, extra) { // { total, text } – what is added to the d20
+    const st = statOf(k);
+    const parts = [[st.icon + ' ' + st.n, v[k]]];
+    const lv = Math.floor((v.lvl - 1) / 2);
+    if (lv) parts.push(['⭐ level', lv]);
+    for (const e of extra || []) if (e[1]) parts.push(e);
+    const cl = classOf(v);
+    if (cl && cl.skill === k) parts.push([cl.icon + ' ' + cl.n, CLASS_SKILL]);
+    if (cl && k === 'dex' && ARMORS[v.ak].dex) parts.push(['🛡 heavy armor', ARMORS[v.ak].dex]);
+    const w = woundsOn(v, k);
+    if (w) parts.push(['🩹 wound' + (w > 1 ? 's' : ''), -RPG.dice.wound * w]);
+    if (hurtBad(v)) parts.push(['❤️ badly hurt', -RPG.dice.hurt]);
+    const total = parts.reduce((a, x) => a + x[1], 0);
+    return { total, text: parts.map((x, i) => x[0] + ' ' + (i && x[1] > 0 ? '+' : '') + String(x[1]).replace('-', '−')).join(', ') };
+  }
+  const diceChance = (b, dc) => Math.max(1, Math.min(19, 21 - (dc - b))) / 20;
+  S.diceChance = diceChance; // a 1 always fails, a 20 always works
+  // 🛏 Rest: 'inn' (RPG.inn money: all HP back, every wound healed) or 'short' (free: half of the missing HP). Told by the AI.
+  function rpgRest(kind, say) {
+    const v = rpgGet();
+    const max = heroHp(v);
+    if (kind === 'inn' && v.money < RPG.inn) { say('🛏 A bed at an inn costs ' + RPG.inn + ' 💰 – you have ' + v.money + '.'); return false; }
+    if (v.hp >= max && (kind !== 'inn' || !v.cond.length)) { say('❤️ You are already fit' + (v.cond.length ? ' – only a night at an inn heals ' + woundLine(v) : '') + '.'); return false; }
+    const hp = kind === 'inn' ? max : Math.min(max, v.hp + Math.ceil((max - v.hp) / 2));
+    rpgSet({ ...v, hp, cond: kind === 'inn' ? [] : v.cond, money: v.money - (kind === 'inn' ? RPG.inn : 0) });
+    const story = S.vnInputMode() === 'storyteller';
+    const ctl = S.findTurnControls(S.liveViewer());
+    const what = kind === 'inn' ? 'take a room at an inn and sleep the night through' : 'stop and rest a while to recover';
+    sendLively(story ? 'You ' + what + '.' : what, story && ctl.buttons.write ? 'write' : 'do', { event: what, about: kind === 'inn' ? 'paying ' + RPG.inn + ' gold for the bed; waking up rested and healed' : 'catching breath, tending small hurts' });
+    say(kind === 'inn' ? '🛏 A night at the inn (−' + RPG.inn + ' 💰): ❤️ ' + hp + '/' + max + ', all wounds healed.' : '🏕 You rest a while: ❤️ ' + v.hp + ' → ' + hp + '/' + max + '.');
+    return true;
+  }
+  const HEAL_WORDS = /\b(potion|elixir|tonic|draught|salve|bandage|balm|remedy|medicine|herb|ointment|poultice)/i;
+  S.HEAL_WORDS = HEAL_WORDS;
+  function rpgAddExp(v, gain) { // the level and experience after gaining some, and the spells learned on the way
+    let lvl = v.lvl, exp = v.exp + gain;
+    const learned = [];
+    while (lvl < LEVEL.max && exp >= LEVEL.need(lvl)) { exp -= LEVEL.need(lvl); lvl++; for (const sp of (S.skillList ? S.skillList(v) : [])) if (sp.lvl === lvl) learned.push(sp.icon + ' ' + sp.n); }
+    if (lvl >= LEVEL.max) exp = 0;
+    return { lvl, exp, learned };
+  }
+  const levelLine = (v) => '⭐ Lv ' + v.lvl + (v.lvl >= LEVEL.max ? ' (the highest)' : ' (' + v.exp + '/' + LEVEL.need(v.lvl) + ' exp)');
+  S.levelLine = levelLine;
+  function rpgBuy(kind, say) { // the next tier of the weapon or the armor
+    const now = rpgGet();
+    const key = kind === 'weapon' ? 'w' : 'a';
+    const tier = now[key] + 1;
+    if (tier > 5) { say('That is the best ' + kind + ' there is.'); return false; }
+    const cost = GEAR[kind].price[tier];
+    if (now.money < cost) { say('💰 ' + gearName(kind, tier, now) + ' costs ' + cost + ' – you have ' + now.money + '.'); return false; }
+    rpgSet({ ...now, [key]: tier, money: now.money - cost, ...(kind === 'weapon' ? { wn: '' } : { an: '' }) });
+    say(GEAR[kind].icon + ' You bought ' + gearName(kind, tier, now) + ' (tier ' + tier + '): +' + GEAR[kind].plus[tier] + ' ' + GEAR[kind].unit + ' in fights.');
+    return true;
+  }
+  const classLabel = (v) => { const cl = classOf(v); return cl ? cl.icon + ' ' + cl.n : '🎭 Class'; };
+  S.classLabel = classLabel;
+  const classTip = (v) => { const cl = classOf(v); return cl ? cl.n + ' with ' + gearName('weapon', v.w, v) + ' (' + TYPES[v.type][2] + ', rolls ' + statOf(heroStat(v)).n + ') and ' + gearName('armor', v.a, v) + ' – click to see or change the class' : 'Pick a class (Warrior, Assassin, Mage…) – or let the AI pick one from the story. Now: ' + TYPES[v.type][2] + ' without a class'; };
+  S.classTip = classTip;
+  // The gear card: what you carry and what the next tier costs. host = { d, parent, say }
+  S.gearBox = null;
+  // The stats card: the four stats, their experience, and training. host = { d, parent, say }
+  // 👜 Inventory: what the protagonist carries, kept per story. Things come in by themselves from the story (the AI
+  // reads each new piece of text for things picked up, received or lost) and from shops, paid with gold. Using one
+  // lets the AI write the next lines of the story with it, from where the story stands.
+  const invSlot = () => ownSlot('inv');
+  const invGet = () => { const l = S.GM_getValue(invSlot(), []); return Array.isArray(l) ? l : []; };
+  S.invGet = invGet;
+  const invSet = (l) => ownSet('inv', l.slice(-40));
+  const INV_ICONS = [[/book|tome|journal|diary|grimoire/i, '📖'], [/scroll|letter|note|map|parchment/i, '📜'], [/key/i, '🗝️'], [/potion|elixir|vial|flask|tonic|draught/i, '🧪'],
+    [/sword|dagger|knife|blade|axe/i, '🗡️'], [/armou?r\b|chain ?mail|plate armou?r|robe|jerkin|gambeson|cuirass/i, '🛡️'], [/ring|necklace|amulet|pendant|jewel|gem/i, '💍'], [/coin|purse|gold/i, '💰'], [/bread|apple|food|meat|cheese|ration/i, '🍞'],
+    [/herb|flower|leaf|root/i, '🌿'], [/rope/i, '🪢'], [/lantern|torch|candle|lamp/i, '🏮'], [/bottle|wine|ale|sake/i, '🍶']];
+  const invIcon = (it) => it.icon || (INV_ICONS.find(([re]) => re.test(it.n + ' ' + (it.d || ''))) || [0, '📦'])[1];
+  S.invIcon = invIcon;
+  // the same thing under a shorter or longer name ("old book" = "Old leather book"): every word of one is in the other
+  const invWords = (t) => String(t).toLowerCase().match(/\p{L}+/gu)?.filter((w) => !/^(the|a|an|her|his|your|my|their|of)$/.test(w)) || [];
+  const invSame = (a, b) => { const x = invWords(a), y = invWords(b); if (!x.length || !y.length) return false; const [s1, s2] = x.length <= y.length ? [x, y] : [y, x]; return s1.every((w) => s2.includes(w)); };
+  function invAdd(it, from) {
+    const l = invGet();
+    if (!it || !it.n || l.some((x) => invSame(x.n, it.n))) return false;
+    l.push({ id: 'i' + Date.now().toString(36) + l.length, n: String(it.n).slice(0, 40), icon: it.icon || '', d: String(it.d || '').slice(0, 80), from: from || '', at: Date.now() });
+    invSet(l);
+    return true;
+  }
+  function invLose(name) {
+    const l = invGet();
+    const k = l.findIndex((x) => invSame(x.n, name));
+    if (k < 0) return null;
+    const [gone] = l.splice(k, 1);
+    invSet(l);
+    return gone;
+  }
+  const ITEM_WORDS = /\b(pick(s|ed)? up|picks?|took|takes?|grab(s|bed)?|pocket(s|ed)?|finds?|found|receive[sd]?|hand(s|ed)? (her|him|you|them|over)|gives? (her|him|you|them)|gave (her|him|you|them)|bought|buys?|purchase[sd]?|steals?|stole|loot(s|ed)?|tuck(s|ed)?|stash(es|ed)?|lose[s]?|lost|drop(s|ped)?|sold|sells?|gave away|used up|slip(s|ped)? (it|the))\b/i;
+  let invAsking = false, invAskedAt = 0;
+  const invSeen = new Set();
+  function invScan(text, force) {
+    const t = String(text || '').trim();
+    if (invAsking || t.length < 20) return false;
+    if (!S.scriptAtLeast(3, 44)) { if (force) questTell('👜 The inventory needs Story Illustrator 3.44 or newer – import the newest script.'); return false; }
+    const key = S.squash(t).slice(-200);
+    if (!force && (!ITEM_WORDS.test(t) || invSeen.has(key) || Date.now() - invAskedAt < 15000)) return false;
+    invSeen.add(key);
+    invAskedAt = Date.now();
+    invAsking = true;
+    const id = 'v' + Date.now().toString(36);
+    setTimeout(() => {
+      if (!S.sendCastRequest({ items: { id, text: t.slice(-1400), have: invGet().map((x) => x.n) } })) { invAsking = false; return; }
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 80) return;
+        clearInterval(timer);
+        invAsking = false;
+        const got = [], gone = [];
+        if (ans && Array.isArray(ans.add)) for (const it of ans.add) if (invAdd(it, 'from the story')) got.push(it.n);
+        if (ans && Array.isArray(ans.lose)) for (const nm of ans.lose) { const x = invLose(nm); if (x) gone.push(x.n); }
+        if (got.length || gone.length) questTell('👜 ' + [got.length ? 'Into your bag: ' + got.join(', ') : '', gone.length ? 'No longer carried: ' + gone.join(', ') : ''].filter(Boolean).join('. ') + '.');
+        else if (force) questTell(ans && ans.err ? '👜 Could not look: ' + ans.err + '.' : '👜 Nothing picked up or lost in the latest text.');
+        if (S.gearBox && S.gearBox.kind === 'inv' && S.gearBox.paint) S.gearBox.paint();
+      }, 500);
+    }, force ? 50 : 3000);
+    return true;
+  }
+  // ✨ Using a thing: the AI writes it into the story from where the story stands (with "how", when you say).
+  function invUse(it, how, host) {
+    const story = S.vnInputMode() === 'storyteller';
+    const ctl = S.findTurnControls(S.liveViewer());
+    const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+    const what = 'use the ' + it.n + (how ? ' – ' + how : '');
+    const plain = story ? 'You ' + what + '.' : what;
+    let healed = '';
+    if (HEAL_WORDS.test(it.n + ' ' + (it.d || ''))) { // 🧪 something that heals is used up: ❤️ back, and one wound gone
+      const v = rpgGet();
+      const hp = Math.min(heroHp(v), v.hp + RPG.potion);
+      const gone = v.cond[0];
+      rpgSet({ ...v, hp, cond: v.cond.slice(1) });
+      invLose(it.n);
+      healed = ' ❤️ ' + v.hp + ' → ' + hp + (gone ? ', 🩹 ' + gone.n + ' healed' : '') + '.';
+    }
+    if (!sendLively(plain, kind, { event: what, about: it.n + (it.d ? ': ' + it.d : '') })) { host.say('Can\'t find the ✍️ Your turn box – keep the script\'s 🎨 Illustration panel open.'); return; }
+    const msg = invIcon(it) + ' Using the ' + it.n + '…' + healed;
+    if (host.after) host.after(msg); else host.say(msg);
+  }
+  // The inventory card. host = { d, parent, say, after? }
+  function openInvCard(host) {
+    const d = host.d;
+    if (S.gearBox) { const same = S.gearBox.parent === host.parent && S.gearBox.kind === 'inv'; S.gearBox.el.remove(); S.gearBox = null; if (same) return; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear nai-il-inv';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const close = () => { box.remove(); S.gearBox = null; };
+    const paint = () => {
+      box.textContent = '';
+      const l = invGet();
+      const h = d.createElement('b');
+      h.textContent = '👜 Inventory  ·  💰 ' + rpgGet().money;
+      const st = d.createElement('div');
+      st.className = 'log';
+      st.textContent = l.length ? 'What you carry. ✨ Use one and the story goes on with it.' : 'Nothing yet. Things picked up in the story land here by themselves – or buy something at a 🛒 Shop.';
+      box.append(h, st);
+      for (const it of l.slice().reverse()) {
+        const r = d.createElement('div');
+        r.className = 'gear inv-item';
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = invIcon(it) + ' ' + it.n;
+        const ds = d.createElement('small');
+        ds.textContent = [it.d, it.from].filter(Boolean).join(' · ');
+        a.append(nm, ds);
+        const use = fightBtn(d, '✨ Use', 'The AI writes how you use it, from where the story stands', () => {
+          if (r.nextSibling && r.nextSibling.classList && r.nextSibling.classList.contains('inv-how')) { r.nextSibling.remove(); return; }
+          const row = d.createElement('div');
+          row.className = 'row inv-how';
+          const inp = d.createElement('input');
+          inp.type = 'text';
+          inp.maxLength = 120;
+          inp.placeholder = 'How? (optional) e.g. read it to find the spell';
+          const go = () => { close(); invUse(it, inp.value.trim(), host); };
+          inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+          const b = fightBtn(d, '✨ Use it', '', go);
+          b.className = 'rps';
+          row.append(inp, b);
+          r.after(row);
+          setTimeout(() => inp.focus(), 0);
+        });
+        use.className = 'rps';
+        const drop = fightBtn(d, '🗑', 'Take it out of the inventory (the story is not told)', () => { invLose(it.n); paint(); });
+        const btns = d.createElement('div');
+        btns.className = 'inv-btns';
+        btns.append(use);
+        const g = gearFromItem(it);
+        if (g) { // 🗡 / 🛡 something to wield or wear
+          const cl = classOf(rpgGet());
+          const fits = !cl || (g.kind === 'weapon' ? cl.w.includes(g.wk) : cl.a.includes(g.ak));
+          const eq = fightBtn(d, g.kind === 'weapon' ? '🗡 Equip' : '🛡 Wear', (g.kind === 'weapon' ? WEAPONS[g.wk].n + ', rolls ' + statOf(WEAPONS[g.wk].k).n : ARMORS[g.ak].n) + ', ★' + g.tier + (fits ? ' – it becomes your ' + g.kind : ' – a ' + cl.n + ' cannot use it'), () => { if (gearEquip(it, host.say)) paint(); });
+          eq.disabled = !fits;
+          btns.appendChild(eq);
+        }
+        btns.appendChild(drop);
+        r.append(a, btns);
+        box.appendChild(r);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      foot.append(fightBtn(d, '🛒 Shop', 'Someone nearby sells a few things that fit where the story is – the AI picks them and their prices', () => { close(); openShopCard(host, []); }),
+        fightBtn(d, '🔍 Look in the story', 'Ask the AI whether the latest text gave you something or took something away', () => { if (!invScan(S.storyText().slice(-1400), true)) host.say('👜 Already looking…'); else host.say('👜 Reading the latest text for things picked up or lost…'); }),
+        fightBtn(d, 'Close', '', close));
+      box.appendChild(foot);
+    };
+    paint();
+    host.parent.appendChild(box);
+    S.gearBox = { el: box, parent: host.parent, kind: 'inv', paint };
+  }
+  // 🛒 A shop where the story is: the AI picks the seller and four wares with prices; buying is told in the story.
+  function openShopCard(host, avoid) {
+    const d = host.d;
+    if (!S.scriptAtLeast(3, 44)) { host.say('🛒 Shops need Story Illustrator 3.44 or newer – import the newest script.'); return; }
+    if (S.gearBox) { S.gearBox.el.remove(); S.gearBox = null; }
+    const id = 'h' + Date.now().toString(36);
+    if (!S.sendCastRequest({ shop: { id, money: rpgGet().money, have: invGet().map((x) => x.n), avoid } })) { host.say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+    host.say('🛒 Looking for someone who sells things here…');
+    let n = 0;
+    const timer = setInterval(() => {
+      n++;
+      const ans = S.readMapAnswer(id);
+      if (!ans && n < 60) return;
+      clearInterval(timer);
+      if (!ans || ans.err || !Array.isArray(ans.items) || !ans.items.length) { host.say('🛒 No shop this time' + (ans && ans.err ? ': ' + ans.err : ' – the script did not answer') + '.'); return; }
+      const box = d.createElement('div');
+      box.className = 'nai-il-map-fight nai-il-gear nai-il-inv';
+      for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+      const close = () => { box.remove(); S.gearBox = null; };
+      const bought = [];
+      const paint = () => {
+        box.textContent = '';
+        const v = rpgGet();
+        const h = d.createElement('b');
+        h.textContent = '🛒 ' + ans.shop + '  ·  💰 ' + v.money;
+        const st = d.createElement('div');
+        st.className = 'log';
+        st.textContent = bought.length ? 'Bought: ' + bought.join(', ') + '. The story tells it.' : 'Buy what you like – it goes into your 👜 inventory, and the story tells it.';
+        box.append(h, st);
+        for (const it of ans.items) {
+          const r = d.createElement('div');
+          r.className = 'gear inv-item';
+          const a = d.createElement('div');
+          const nm = d.createElement('strong');
+          nm.textContent = invIcon(it) + ' ' + it.n;
+          const ds = d.createElement('small');
+          ds.textContent = it.d || '';
+          a.append(nm, ds);
+          const have = bought.includes(it.n) || invGet().some((x) => invSame(x.n, it.n));
+          const b = fightBtn(d, have ? '✓ Yours' : 'Buy · ' + it.price + ' 💰', have ? 'Already in your inventory' : v.money < it.price ? 'You have ' + v.money + ' gold' : 'Buy it for ' + it.price + ' gold', () => {
+            const now = rpgGet();
+            if (now.money < it.price) { host.say('💰 Not enough gold: ' + it.n + ' costs ' + it.price + ', you have ' + now.money + '.'); return; }
+            rpgSet({ ...now, money: now.money - it.price });
+            invAdd(it, 'bought from ' + ans.shop);
+            bought.push(it.n);
+            const story = S.vnInputMode() === 'storyteller';
+            const ctl = S.findTurnControls(S.liveViewer());
+            const what = 'buy the ' + it.n + ' from ' + ans.shop + ' for ' + it.price + ' gold';
+            sendLively(story ? 'You ' + what + '.' : what, story && ctl && ctl.buttons.write ? 'write' : 'do', { event: what, about: it.n + (it.d ? ': ' + it.d : '') });
+            paint();
+          });
+          b.disabled = have || v.money < it.price;
+          if (!b.disabled) b.className = 'rps';
+          r.append(a, b);
+          box.appendChild(r);
+        }
+        const foot = d.createElement('div');
+        foot.className = 'row';
+        foot.append(fightBtn(d, '🔄 Other wares', 'Ask for other things (one more short AI call)', () => { close(); openShopCard(host, avoid.concat(ans.items.map((x) => x.n))); }),
+          fightBtn(d, '👜 Inventory', '', () => { close(); openInvCard(host); }),
+          fightBtn(d, 'Close', '', () => { close(); if (bought.length && host.after) host.after('🛒 Bought: ' + bought.join(', ') + '.'); }));
+        box.appendChild(foot);
+      };
+      paint();
+      host.parent.appendChild(box);
+      S.gearBox = { el: box, parent: host.parent, kind: 'shop', paint };
+      host.say('🛒 ' + ans.shop + ' has ' + ans.items.length + ' things for sale.');
+    }, 500);
+  }
+  // 💾 Save game / 📂 Load game: this story's maps (with their people and chests), stats, inventory and quests are
+  // kept in this browser only. Saved INTO the story (through the NovelAI script), they travel with the story to other
+  // devices. Sent and read back in pieces, because the script's request box and answers hold only so much.
+  const GAME_PIECE = 3500;
+  const gameAtSlot = () => 'gameAt:' + (S.storyKey() || 'none');
+  function gameBundle() {
+    const st = mapStore();
+    const k = S.storyKey() || '';
+    ownDrop();
+    const ids = mapMine(st).map((r) => r.id);
+    if (!ids.length && gameRoot()) ids.push(gameRoot()); // the story key is a passing one: the map on screen
+    for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && ids.includes(r.parent) && !ids.includes(r.id)) { ids.push(r.id); grew = true; } }
+    // every top map's own stats, bag and quests; the open one also at the top (read by 4.86)
+    const own = {};
+    for (const r of st.list) if (ids.includes(r.id) && !r.parent) {
+      const g = (kind) => S.GM_getValue(kind + ':map:' + r.id, null);
+      if (g('rpg') || g('inv') || g('quests') || g('biz')) own[r.id] = { rpg: g('rpg'), inv: g('inv') || [], quests: g('quests') || [], biz: g('biz') };
+    }
+    return { v: 2, at: Date.now(), cur: st.link[k] || '', maps: st.list.filter((r) => ids.includes(r.id)), own, rpg: S.GM_getValue(rpgSlot(), null), inv: invGet(), quests: getQuests(), biz: S.GM_getValue(ownSlot('biz'), null) };
+  }
+  function gameApply(b) {
+    const st = mapStore();
+    const k = S.storyKey() || '';
+    const mine = mapMine(st).map((r) => r.id);
+    for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && mine.includes(r.parent) && !mine.includes(r.id)) { mine.push(r.id); grew = true; } }
+    st.list = st.list.filter((r) => !mine.includes(r.id)).concat((b.maps || []).filter((r) => r && r.id).map((r) => ({ ...r, story: k })));
+    if (b.cur && st.list.some((r) => r.id === b.cur)) { st.link[k] = b.cur; st.last = b.cur; }
+    S.GM_setValue('maps', st);
+    ownDrop();
+    for (const id of Object.keys(b.own || {})) { const o = b.own[id] || {}; S.GM_setValue('rpg:map:' + id, o.rpg || null); S.GM_setValue('inv:map:' + id, Array.isArray(o.inv) ? o.inv : []); S.GM_setValue('quests:map:' + id, Array.isArray(o.quests) ? o.quests : []); S.GM_setValue('biz:map:' + id, o.biz || null); }
+    if (b.rpg) rpgSet(b.rpg);
+    invSet(Array.isArray(b.inv) ? b.inv : []);
+    setQuests(Array.isArray(b.quests) ? b.quests : []);
+    if ('biz' in b) S.bizSet?.(b.biz || null);
+    S.GM_setValue(gameAtSlot(), b.at || Date.now());
+  }
+  const gameWhen = (at) => { try { return new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); } catch (_) { return String(at); } };
+  // done(err) – err is '' when saved
+  function gameSaveNow(say, done) {
+    if (!S.scriptAtLeast(3, 45)) { say('💾 Saving into the story needs Story Illustrator 3.45 or newer – import the newest script.'); return; }
+    const b = gameBundle();
+    const json = JSON.stringify(b);
+    const id = 'g' + Date.now().toString(36);
+    const n = Math.max(1, Math.ceil(json.length / GAME_PIECE));
+    for (let k = 0; k < n; k++) if (!S.sendCastRequest({ gamesave: { id, part: k, of: n, data: json.slice(k * GAME_PIECE, (k + 1) * GAME_PIECE) } })) { say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+    say('💾 Saving the game into the story (' + Math.round(json.length / 1024) + ' KB' + (n > 1 ? ', ' + n + ' pieces' : '') + ')…');
+    let t = 0;
+    const timer = setInterval(() => {
+      t++;
+      const ans = S.readMapAnswer(id);
+      if (!ans && t < 20 + n * 2) return;
+      clearInterval(timer);
+      if (ans && ans.ok) { S.GM_setValue(gameAtSlot(), b.at); say('💾 Saved into the story: ' + mapMine(mapStore()).length + ' map(s), level ' + ((b.rpg && b.rpg.lvl) || 1) + ' with 💰 ' + ((b.rpg && b.rpg.money) || 0) + ', ' + b.inv.length + ' thing(s) in the bag and ' + b.quests.filter((q) => !q.done).length + ' open quest(s). Open this story on another device and press 📂 Load.'); if (done) done(''); }
+      else { const err = ans && ans.err ? ans.err : 'the NovelAI script did not answer'; say('💾 Not saved: ' + err + '.'); if (done) done(err); }
+    }, 1000);
+  }
+  // Reads the save of this story; got(bundle or null, err)
+  function gameRead(got) {
+    if (!S.scriptAtLeast(3, 45)) { got(null, 'it needs Story Illustrator 3.45 or newer'); return; }
+    const base = 'l' + Date.now().toString(36);
+    const pieces = [];
+    const ask = (part) => {
+      const id = base + 'p' + part;
+      if (!S.sendCastRequest({ gameload: { id, part } })) { got(null, 'the NovelAI script is not reachable'); return; }
+      let t = 0;
+      const timer = setInterval(() => {
+        t++;
+        const ans = S.readMapAnswer(id);
+        if (!ans && t < 30) return;
+        clearInterval(timer);
+        if (!ans) { got(null, 'the NovelAI script did not answer'); return; }
+        if (ans.none) { got(null, ''); return; }
+        pieces[part] = String(ans.data || '');
+        if (part + 1 < ans.of) { ask(part + 1); return; }
+        try { const b = JSON.parse(pieces.join('')); b.at = b.at || ans.at; got(b, ''); } catch (_) { got(null, 'the save could not be read'); }
+      }, 250);
+    };
+    ask(0);
+  }
+  // The card that asks before a save replaces what this browser has. host = { d, parent, say, done? }
+  function gameOffer(host, b, why) {
+    const d = host.d;
+    if (S.gearBox) { S.gearBox.el.remove(); S.gearBox = null; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const h = d.createElement('b');
+    h.textContent = '📂 Saved game in this story';
+    const roots = (b.maps || []).filter((r) => !r.parent);
+    const st = d.createElement('div');
+    st.className = 'log';
+    st.textContent = (why ? why + ' ' : '') + 'Saved ' + gameWhen(b.at) + ': ' + roots.length + ' map(s)' + (roots.length ? ' (' + roots.map((r) => r.name).slice(0, 4).join(', ') + ')' : '') +
+      ', level ' + ((b.rpg && b.rpg.lvl) || 1) + ', 💰 ' + ((b.rpg && b.rpg.money) || 0) + ', ' + (b.inv || []).length + ' thing(s) in the bag. Loading it replaces the maps, stats, inventory and quests of this story in this browser.';
+    const row = d.createElement('div');
+    row.className = 'row';
+    const close = () => { box.remove(); S.gearBox = null; };
+    const bLoad = fightBtn(d, '📂 Load it', '', () => { close(); gameApply(b); host.say('📂 Loaded the game saved ' + gameWhen(b.at) + '.'); if (host.done) host.done(); });
+    bLoad.className = 'rps';
+    row.append(bLoad, fightBtn(d, 'Not now', '', close));
+    box.append(h, st, row);
+    host.parent.appendChild(box);
+    S.gearBox = { el: box, parent: host.parent, kind: 'game' };
+  }
+  function gameLoadNow(host) {
+    host.say('📂 Reading the saved game from the story…');
+    gameRead((b, err) => {
+      if (!b) { host.say(err ? '📂 Could not load: ' + err + '.' : '📂 This story has no saved game yet – press 💾 Save on the device where you played.'); return; }
+      gameOffer(host, b, '');
+    });
+  }
+  // Opening the map: is there a save in the story that is newer than what this browser last saved or loaded?
+  const gameChecked = new Set();
+  function gameCheck(host) {
+    const k = S.storyKey() || '';
+    if (!k || gameChecked.has(k) || !S.scriptAtLeast(3, 45)) return;
+    gameChecked.add(k);
+    gameRead((b) => {
+      if (!b || !(b.at > (S.GM_getValue(gameAtSlot(), 0) || 0) + 1000)) return;
+      if ((S.storyKey() || '') !== k) return;
+      gameOffer(host, b, 'This story has a newer saved game – probably from another device.');
+    });
+  }
+  function rpgTrain(say, k) { // spend money on +1 of a stat
+    const st = STATS.find((x) => x.k === (k || 'str'));
+    const now = rpgGet();
+    const c = RPG.train(now[st.k]);
+    if (now.money < c) { say('💰 Training ' + st.n + ' costs ' + c + ' – you have ' + now.money + '. Win fights to earn more.'); return false; }
+    rpgSet({ ...now, [st.k]: now[st.k] + 1, money: now.money - c });
+    say(st.icon + ' You trained: ' + st.n + ' ' + (now[st.k] + 1) + '. The next training costs ' + RPG.train(now[st.k] + 1) + '.');
+    return true;
+  }  function openStatsCard(host) {
+    const d = host.d;
+    if (S.gearBox) { const same = S.gearBox.parent === host.parent && S.gearBox.kind === 'stats'; S.gearBox.el.remove(); S.gearBox = null; if (same) return; }
+    const box = d.createElement('div');
+    box.className = 'nai-il-map-fight nai-il-gear nai-il-statcard';
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+    const paint = () => {
+      box.textContent = '';
+      const v = rpgGet();
+      const h = d.createElement('b');
+      h.textContent = '📊 Stats';
+      const st = d.createElement('div');
+      st.className = 'log';
+      st.textContent = 'A stat grows when you use it – fights and 🎯 attempts give it experience – or by training.  💰 ' + v.money;
+      box.append(h, st);
+      { // ❤️ health, wounds and rest
+        const r = d.createElement('div');
+        r.className = 'gear';
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = '❤️ ' + v.hp + ' / ' + heroHp(v) + ' HP' + (hurtBad(v) ? ' – badly hurt (−' + RPG.dice.hurt + ' on every roll)' : '');
+        const fx = d.createElement('small');
+        fx.textContent = v.cond.length ? woundLine(v) + ' – a night at an inn heals wounds.' : 'No wounds. HP stays down after a fight until you rest or drink something that heals.';
+        a.append(nm, fx);
+        const bInn = fightBtn(d, '🛏 Inn · ' + RPG.inn + ' 💰', 'A night at an inn: all HP back and every wound healed. The story tells it', () => { if (rpgRest('inn', host.say)) paint(); });
+        const bRest = fightBtn(d, '🏕 Rest a while', 'Free: half of the missing HP back (wounds stay). The story tells it', () => { if (rpgRest('short', host.say)) paint(); });
+        bInn.disabled = v.money < RPG.inn || (v.hp >= heroHp(v) && !v.cond.length);
+        bRest.disabled = v.hp >= heroHp(v);
+        const col = d.createElement('div');
+        col.style.cssText = 'display:flex;flex-direction:column;gap:4px';
+        col.append(bInn, bRest);
+        r.append(a, col);
+        box.appendChild(r);
+      }
+      for (const s of STATS) {
+        const val = v[s.k], exp = (v.sx && v.sx[s.k]) || 0, cost = RPG.train(val);
+        const r = d.createElement('div');
+        r.className = 'gear';
+        const a = d.createElement('div');
+        const nm = d.createElement('strong');
+        nm.textContent = s.icon + ' ' + s.n + ' ' + val;
+        const xp = d.createElement('span');
+        xp.className = 'pips';
+        xp.textContent = exp + '/' + STAT.need(val) + ' exp';
+        const fx = d.createElement('small');
+        fx.textContent = s.does;
+        a.append(nm, xp, fx);
+        const b = fightBtn(d, 'Train +1 · ' + cost + ' 💰', s.n + ' ' + val + ' → ' + (val + 1) + (v.money < cost ? ' – you have ' + v.money + ' money' : ''), () => { rpgTrain(host.say, s.k); paint(); });
+        b.disabled = v.money < cost;
+        if (v.money >= cost) b.className = 'rps';
+        r.append(a, b);
+        box.appendChild(r);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      const modes = Object.keys(S.FIGHT_MODES || {}); // (from the ⚔️ Battle add-on)
+      const bMode = !modes.length ? null : fightBtn(d, 'Fights: ' + S.FIGHT_MODES[S.fightMode?.()], '⚔️ Turn-based: attack, skills, guard, items, turn by turn · 🎲 One dice roll with the odds shown · ⏱ Timed: the Attack / Defend game. Click for the next', () => { S.GM_setValue('fightMode', modes[(modes.indexOf(S.fightMode?.()) + 1) % modes.length]); paint(); });
+      foot.append(...(bMode ? [bMode] : []), fightBtn(d, 'Close', '', () => { box.remove(); S.gearBox = null; }));
+      box.appendChild(foot);
+    };
+    paint();
+    host.parent.appendChild(box);
+    S.gearBox = { el: box, parent: host.parent, kind: 'stats' };
+  }
+  // 🎯 Try something that is not a fight: "persuade Tom to let you into the prison". The stat comes from your words (or
+  // the one you chose); the one you try it on – if any – is found by name. Played as the timing game; no money at stake.
+  const tryClean = (text) => { const cd = S.readCastData() || (S.lb && S.lb.castData) || {}; const hero = String(cd.hero || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return String(text || '').replace(/\s+/g, ' ').trim().replace(new RegExp('^(?:(?:i|you|she|he|they' + (hero ? '|' + hero : '') + ')\\s+)?(?:(?:tr(?:y|ies|ied)|attempt(?:s|ed)?|want(?:s|ed)?)\\s+to\\s+)?', 'i'), '').replace(/[.!]+$/, '').slice(0, 120); };
+  S.tryClean = tryClean;
+  function tryTarget(text, people) { // someone named in the text: from the scene's cast, or from the map
+    const t = ' ' + String(text || '').toLowerCase() + ' ';
+    const cd = S.readCastData() || (S.lb && S.lb.castData) || {};
+    const hero = String(cd.hero || '').trim().toLowerCase();
+    const list = [...(cd.c || []).map((c) => ({ n: String((c && c.n) || '').trim(), lore: !!(c && c.lb) })), ...(people || [])];
+    return list.find((p) => p.n && p.n.toLowerCase() !== hero && new RegExp('[^\\p{L}]' + p.n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^\\p{L}]', 'u').test(t)) || null;
+  }
+  function startTry(text, stat, host, person, people, diff, extra) {
+    const act = tryClean(text);
+    if (act.length < 3) return false;
+    const who = person || tryTarget(act, people);
+    const q = who ? { ...who, chal: 1 } : { n: 'The challenge', thing: 1, chal: 1 };
+    const d = diff || (who ? foeStr(q) : 1 + (parseInt(S.hashStr(act), 36) || act.length) % 3); // 🎲 an idea from the AI brings its own difficulty
+    S.startFight?.(q, host, [], { stat, act, d, extra: extra || [] });
+    return true;
+  }
+  // 🎲 Ideas: the AI reads the scene and offers three things to try, each with its stat and difficulty; picking one
+  // starts the attempt. host = { d, parent, say, done, closed } as for a fight.
+  let ideasBox = null;
+  function openIdeas(host, people) {
+    if (ideasBox) { ideasBox.remove(); ideasBox = null; }
+    if (!S.scriptAtLeast(3, 35)) { host.say('🎲 Ideas need Story Illustrator 3.35 or newer – import the latest script.'); return; }
+    const id = 'o' + Date.now().toString(36);
+    if (!S.sendCastRequest({ options: { id } })) { host.say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open.'); return; }
+    host.say('🎲 Reading the scene for things you could try…');
+    let n = 0;
+    const timer = setInterval(() => {
+      n++;
+      const ans = S.readMapAnswer(id);
+      if (!ans && n < 60) return;
+      clearInterval(timer);
+      if (!ans || !ans.ok || !Array.isArray(ans.opts) || !ans.opts.length) { host.say('🎲 No ideas this time' + (ans && ans.err ? ': ' + ans.err : ' – the script did not answer') + '.'); return; }
+      const d = host.d;
+      const box = d.createElement('div');
+      box.className = 'nai-il-map-fight nai-il-ideas';
+      for (const ev of ['click', 'pointerdown', 'pointerup']) box.addEventListener(ev, (e) => e.stopPropagation());
+      const h = d.createElement('b');
+      h.textContent = '🎲 What could you try?';
+      const st = d.createElement('div');
+      st.className = 'log';
+      const v = rpgGet();
+      st.textContent = 'Read from where the story stands. Pick one to play it out – win or lose, the story tells what comes of it.';
+      box.append(h, st);
+      for (const o of ans.opts.slice(0, 3)) {
+        const i = STATS.findIndex((x) => x.n.toLowerCase() === String(o.stat).toLowerCase());
+        if (i < 0 || !o.act) continue;
+        const diff = Math.max(1, Math.min(3, o.d | 0 || 2));
+        const b = fightBtn(d, STATS[i].icon + ' ' + String(o.act).charAt(0).toUpperCase() + String(o.act).slice(1) + '  ·  ' + ['easy', 'medium', 'hard'][diff - 1],
+          STATS[i].n + ' ' + v[STATS[i].k] + ' against difficulty ' + diff + '. Winning gives +' + STAT.exp(diff) + ' ' + STATS[i].n + ' experience; a failure costs something – the story decides what',
+          () => { box.remove(); ideasBox = null; startTry(o.act, i, host, null, people, diff); });
+        b.className = 'idea';
+        box.appendChild(b);
+      }
+      const foot = d.createElement('div');
+      foot.className = 'row';
+      foot.append(fightBtn(d, '🎲 Other ideas', 'Ask again: three new ideas (one more short AI call)', () => { box.remove(); ideasBox = null; openIdeas(host, people); }),
+        fightBtn(d, 'Close', '', () => { box.remove(); ideasBox = null; }));
+      box.appendChild(foot);
+      box._parent = host.parent;
+      host.parent.appendChild(box);
+      ideasBox = box;
+      host.say('🎲 Three ideas from the scene.');
+    }, 500);
+  }
+  const askStat = (win, act) => { // no telling word in the text: which stat is it?
+    const a = (win || window).prompt('Which stat does "' + act + '" take?\n1 Strength   2 Intelligence   3 Charisma   4 Dexterity', '3');
+    const i = parseInt(a, 10);
+    return i >= 1 && i <= 4 ? i - 1 : -1;
+  };
+  const fightBtn = (d, text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip || ''; b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(e); }); return b; };
+  S.fightBtn = fightBtn;
+  // 🎲 The roll
+  function diceRoll() {
+    const f = S.fight;
+    if (!f || f.over || !f.dice) return;
+    const r = 1 + Math.floor(Math.random() * 20);
+    const b = f.dice.bonus.total, dc = f.dice.dc, total = r + b;
+    const won = r === 20 || (r !== 1 && total >= dc);
+    const margin = total - dc;
+    f.dice.roll = r;
+    f.log = '🎲 ' + r + (b >= 0 ? ' + ' + b : ' − ' + -b) + ' = ' + total + ' against ' + dc + (r === 20 ? ' – a natural 20!' : r === 1 ? ' – a natural 1!' : '');
+    const me = f.side[0];
+    if (f.mode) me.hp = Math.round(me.max * (won ? (margin >= 5 ? 1 : margin >= 2 ? 0.5 : 0.2) : 1));
+    else { // ❤️ what the fight costs, kept after it
+      const base = f.foes.reduce((a, e) => a + e.dmg, 0);
+      const loss = Math.round(base * (won ? (r === 20 ? 0 : margin >= 5 ? 0.4 : 1) : 2));
+      const v = rpgGet();
+      const hp = Math.max(1, v.hp - loss);
+      rpgSet({ ...v, hp });
+      f.hpLoss = v.hp - hp; me.hp = hp;
+    }
+    for (const e of f.foes) e.hp = won ? 0 : Math.round(e.max * Math.max(0.1, Math.min(0.9, -margin / 12)));
+    S.fightEnd?.(won);
+  }
+  // 💀 What a loss costs: the AI picks the one that fits the story (script 3.46+); else a wound. Each: { text, pay(name) → message }
+  function setbackOptions(f) {
+    const v = rpgGet();
+    const k = f.mode ? STATS[f.mode.stat].k : heroStat(v);
+    const st = statOf(k);
+    const out = [];
+    const amt = Math.max(2, Math.round(v.money * RPG.rob));
+    const money = (why) => ({ text: why + ': loses ' + amt + ' gold', pay: () => { const w = rpgGet(); rpgSet({ ...w, money: Math.max(0, w.money - amt) }); return '💰 −' + amt; } });
+    if (!f.mode) {
+      if (v.money >= 4) out.push(money('robbed, or made to pay'));
+      const l = invGet();
+      if (l.length) { const it = l[Math.floor(Math.random() * l.length)]; out.push({ text: 'loses the ' + it.n + ' (taken, dropped or broken)', pay: () => (invLose(it.n) ? invIcon(it) + ' the ' + it.n + ' is gone' : '') }); }
+    }
+    out.push({ wound: 1, text: 'hurt: an injury that weakens ' + (k === 'cha' ? 'nerve and composure' : st.n.toLowerCase()) + ' until rested',
+      pay: (name) => {
+        const w = rpgGet();
+        const n = String(name || '').replace(/[^\p{L}' -]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 28) || WOUND_NAMES[k];
+        const nm = n.charAt(0).toUpperCase() + n.slice(1);
+        if (woundsOn(w, k) < 2) rpgSet({ ...w, cond: w.cond.concat([{ k, n: nm }]) });
+        return '🩹 ' + nm + ' (−' + RPG.dice.wound + ' ' + st.icon + ' until you rest)';
+      } });
+    if (f.mode && v.money >= 4) out.push(money('it costs money (a fine, a bribe, damage to pay for)'));
+    out.push({ text: f.mode ? 'it makes things worse: someone is alerted or angered, or a way is closed' : 'captured, chased off or humiliated – things get worse', pay: () => '📖 things got worse' });
+    return out;
+  }
+  function payCost(f, pick, name) { // once per lost roll
+    if (!(f.dice || f.turn) || f.won || f.paid || f.fled) return '';
+    f.paid = true;
+    const opts = f.costs || setbackOptions(f);
+    const o = opts[(pick | 0) - 1] || opts.find((x) => x.wound);
+    const m = o.pay(name);
+    return m ? ' 💀 ' + m + '.' : '';
+  }
+
+  S.mapUi = null;
+  // 🖥 One screen: the map opens inside the illustrator instead of in a window of its own. After you act on the map the
+  // illustrator (picture + story text) is shown, and its 🗺 Map button (or the M key) brings the map back.
+  const mapOneScreen = () => S.GM_getValue('mapOne', false) === true;
+  S.mapOneScreen = mapOneScreen;
+  let mapHello = ''; // a line for the map to say when it opens next
+  function tellViewer(msg) {
+    if (!msg || !S.lb) return;
+    if (S.lb.mini) S.miniSay(msg, 3500);
+    else { const mg = S.lb.tools.querySelector('.nai-il-tool-msg'); if (mg) mg.textContent = msg; }
+  }
+  function showIllustrator(msg) {
+    if (!S.lb) { const v = S.liveViewer(); S.openLightbox(null, v ? v.dataset.current : null, null, v); } // the picture bar, when it is on, counts as the illustrator
+    tellViewer(msg);
+  }
+  // 📖 NovelAI's own Lorebook window, opened from the map: the renderer presses NovelAI's "Lorebook" button on the page and
+  // steps aside (the map and the viewer lie over the page); a "Back to the map" button brings them back.
+  function naiLorebookButton() {
+    const mine = (el) => !!el.closest('[class*="nai-il-"]');
+    const seen = (el) => !!(el.offsetParent || el.getClientRects().length);
+    let best = null, bestSize = Infinity;
+    for (const el of document.querySelectorAll('button, [role="button"], a, div, span')) {
+      if (mine(el) || !seen(el)) continue;
+      const label = String(el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+      const text = String(el.textContent || '').trim();
+      if (!/^lorebook$/i.test(text) && !/^(open )?lorebook$/i.test(label)) continue;
+      const size = el.querySelectorAll('*').length; // the innermost match is the button itself
+      if (size < bestSize) { best = el; bestSize = size; }
+    }
+    return best ? best.closest('button, [role="button"], a') || best : null;
+  }
+  let loreBack = null;
+  function openNaiLorebook() {
+    const b = naiLorebookButton();
+    if (!b) return false;
+    const hadMap = !!S.mapUi && !S.mapUi.win;
+    const inPage = !!S.lb && !S.lb.win && !S.lb.mini;
+    if (hadMap) closeMap();
+    if (inPage) S.lb.el.style.display = 'none';
+    b.click();
+    if (loreBack) loreBack.remove();
+    if (hadMap || inPage) {
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'nai-il-savebar nai-il-loreback';
+      back.textContent = hadMap ? '🗺 Back to the map' : '🖼 Back to the picture';
+      back.title = 'Close the Lorebook first if you like – this brings the ' + (hadMap ? 'map' : 'viewer') + ' back';
+      back.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        back.remove(); loreBack = null;
+        if (S.lb && inPage) S.lb.el.style.display = '';
+        if (hadMap && !S.mapUi) openMap();
+      });
+      document.body.appendChild(back);
+      loreBack = back;
+    }
+    return true;
+  }
+  function closeMap() {
+    if (!S.mapUi) return;
+    const ui = S.mapUi;
+    S.mapUi = null;
+    clearInterval(ui.watch);
+    try { ui.el.remove(); ui.doc.removeEventListener('keydown', ui.onKey, true); if (ui.stop) ui.stop(); } catch (e) { /* its window is gone */ }
+    if (ui.win) { try { if (!ui.win.closed) ui.win.close(); } catch (e) { /* already gone */ } }
+    updateMapButton();
+  }
+  // 🗺 A round button at the bottom right of the page opens the map. Drag it if it is in the way; its place is remembered.
+  let mapBtn = null;
+  function updateMapButton() {
+    const story = !!document.querySelector('.ProseMirror');
+    if (!story) { if (mapBtn) { mapBtn.remove(); mapBtn = null; } return; }
+    if (!mapBtn || !mapBtn.isConnected) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'nai-il-mapbtn';
+      b.textContent = '🗺';
+      b.title = 'Map of the story – click a place to go there (drag this button to move it)';
+      const place = () => {
+        const p = Object.assign({ r: 14, b: 130 }, S.GM_getValue('mapBtnPos', {}) || {});
+        b.style.right = Math.max(4, Math.min(window.innerWidth - 50, p.r)) + 'px';
+        b.style.bottom = Math.max(4, Math.min(window.innerHeight - 50, p.b)) + 'px';
+      };
+      place();
+      window.addEventListener('resize', place);
+      let from = null;
+      let moved = false;
+      for (const ev of ['keydown', 'keyup', 'keypress']) b.addEventListener(ev, (e) => e.stopPropagation());
+      b.addEventListener('pointerdown', (e) => {
+        if (e.button) return;
+        const r = b.getBoundingClientRect();
+        from = { x: e.clientX, y: e.clientY, r: window.innerWidth - r.right, b: window.innerHeight - r.bottom };
+        moved = false;
+        try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+      });
+      b.addEventListener('pointermove', (e) => {
+        if (!from) return;
+        const dx = e.clientX - from.x, dy = e.clientY - from.y;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 7) return;
+        moved = true;
+        b.style.right = Math.max(4, Math.min(window.innerWidth - 50, from.r - dx)) + 'px';
+        b.style.bottom = Math.max(4, Math.min(window.innerHeight - 50, from.b - dy)) + 'px';
+      });
+      const end = () => {
+        if (!from) return;
+        from = null;
+        if (moved) S.GM_setValue('mapBtnPos', { r: parseFloat(b.style.right) || 14, b: parseFloat(b.style.bottom) || 130 });
+      };
+      b.addEventListener('pointerup', end);
+      b.addEventListener('pointercancel', end);
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (moved) { moved = false; return; } openMap(); });
+      document.body.appendChild(b);
+      mapBtn = b;
+    }
+    mapBtn.classList.toggle('on', !!S.mapUi);
+  }
+  setInterval(updateMapButton, 2000);
+  // 📖 New chapter (Story Illustrator 3.50+): the script asks, through its panel, for the game to be saved into the story
+  // before it packs the chapter up ("chs"); in the new chapter ("chap") the saved game is taken over by itself – as a copy
+  // with maps of its own, so playing on in the new chapter never changes the old one.
+  const chapter = { saving: '', loading: '' };
+  function chapterSay(msg) { tellViewer(msg); if (S.mapUi && S.mapUi.say) S.mapUi.say(msg); }
+  function chapterCopy(b0) {
+    let b = b0;
+    const fresh = {};
+    (b.maps || []).forEach((r, i) => { if (r && r.id) fresh[r.id] = 'm' + Date.now().toString(36) + 'c' + i; });
+    const maps = (b.maps || []).filter((r) => r && r.id).map((r) => {
+      const c = JSON.parse(JSON.stringify(r));
+      c.id = fresh[r.id];
+      c.parent = r.parent && fresh[r.parent] ? fresh[r.parent] : '';
+      for (const t of c.tiles || []) { if (t.sub && fresh[t.sub]) t.sub = fresh[t.sub]; else delete t.sub; }
+      return c;
+    });
+    const own = {};
+    const bizAt = (z) => (z && z.at && fresh[z.at.map] ? { ...z, at: { ...z.at, map: fresh[z.at.map] }, seen: [] } : z ? { ...z, seen: [] } : z);
+    for (const id of Object.keys(b.own || {})) if (fresh[id]) own[fresh[id]] = { ...b.own[id], biz: bizAt(b.own[id] && b.own[id].biz) };
+    if (b.biz) b = { ...b, biz: bizAt(b.biz) };
+    return { ...b, maps, own, cur: fresh[b.cur] || (maps.find((r) => !r.parent) || {}).id || '', at: Date.now() };
+  }
+  function chapterWatch() {
+    const cd = S.readCastData();
+    if (!cd) return;
+    // ① the old chapter: save now
+    if (cd.chs && cd.chs !== chapter.saving && S.GM_getValue('chSaved', '') !== cd.chs) {
+      chapter.saving = cd.chs;
+      const n = cd.chs;
+      gameSaveNow(chapterSay, (err) => { S.GM_setValue('chSaved', n); S.sendCastRequest({ chaptersaved: { n, err: err || '' } }); });
+    }
+    // ② the new chapter: take the game over, once, while this story has no maps of its own
+    const k = S.storyKey() || '';
+    if (cd.chap && k && S.storyKeySolid && chapter.loading !== k && !S.GM_getValue('chapLoaded:' + k, false)) {
+      if (mapMine(mapStore()).length) { S.GM_setValue('chapLoaded:' + k, true); return; }
+      chapter.loading = k;
+      gameRead((b, err) => {
+        if (err) { chapter.loading = ''; return; } // the script is not reachable yet: try again later
+        if ((S.storyKey() || '') !== k) { chapter.loading = ''; return; }
+        S.GM_setValue('chapLoaded:' + k, true);
+        if (!b) return;
+        gameApply(chapterCopy(b));
+        const roots = (b.maps || []).filter((r) => !r.parent).length;
+        chapterSay('📖 Chapter ' + (cd.chap.n || '') + ': ' + roots + ' map(s), level ' + ((b.rpg && b.rpg.lvl) || 1) + ', 💰 ' + ((b.rpg && b.rpg.money) || 0) + ', ' +
+          (b.inv || []).length + ' thing(s) in the bag and the open quests carried over from the last chapter.');
+      });
+    }
+  }
+  setInterval(() => { try { chapterWatch(); } catch (e) { /* next time */ } }, 3000);
+  window.addEventListener('beforeunload', () => { if (S.mapUi && S.mapUi.win) { try { S.mapUi.win.close(); } catch (e) { /* ignore */ } } });
+  // ✍️ A turn told by the AI: with script 3.34+ the script reads the end of the story and writes what you do ("go to the
+  // Casino") as one or two sentences of story that grow out of what was just happening, then continues. If the script is
+  // older, or the AI gives nothing usable, the plain turn is sent as before. ev = { event, about }. True when it was handed over.
+  function sendLively(plain, kind, ev) {
+    if (!ev || !ev.event || !S.scriptAtLeast(3, 34) || !S.findTurnControls(S.liveViewer())) return S.sendTurn(S.liveViewer(), plain, kind);
+    const hint = S.takeHint(); // 💡 the hint rides along
+    const id = 't' + Date.now().toString(36);
+    const back = () => { if (hint) S.GM_setValue('sceneHint', hint); S.sendTurn(S.liveViewer(), plain, kind); };
+    if (!S.sendCastRequest({ fightline: { id, event: String(ev.event).slice(0, 160), about: String(ev.about || '').slice(0, 200), hint } })) { if (hint) S.GM_setValue('sceneHint', hint); return S.sendTurn(S.liveViewer(), plain, kind); }
+    let n = 0;
+    const timer = setInterval(() => {
+      n++;
+      const ans = S.readMapAnswer(id);
+      if (!ans && n < 60) return;
+      clearInterval(timer);
+      if (!(ans && ans.ok)) back();
+    }, 500);
+    return true;
+  }
+  // Sends the move to the story; returns a message for the user.
+  function travelTo(tile) {
+    const story = S.vnInputMode() === 'storyteller';
+    const meta = mapMeta();
+    const verb = MAP_LEVELS[meta.level].verb;
+    const own = mapSay(tile.n, tile.msg); // your own words for this place are sent as they are
+    const text = own || (story ? 'You ' + verb + tile.n + '.' : verb + tile.n);
+    const ctl = S.findTurnControls(S.liveViewer());
+    const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+    if (!(own ? S.sendTurn(S.liveViewer(), text, kind) : sendLively(text, kind, { event: verb + tile.n + (meta.level === 'inside' && meta.name ? ' (a part of ' + meta.name + ')' : ''), about: tile.d || '' }))) return 'Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.';
+    const m = getMap();
+    m.here = tile.id;
+    setMap(m);
+    if (tile.sub && mapStore().list.some((x) => x.id === tile.sub)) mapZoomIn(tile.id); // you are inside it now
+    return '';
+  }
+  function openMap() {
+    if (S.mapUi) {
+      if (S.mapUi.win && !S.mapUi.win.closed) { try { S.mapUi.win.focus(); } catch (e) { /* ignore */ } return; }
+      closeMap();
+      return;
+    }
+    // On a computer the map gets its own window, to keep beside the story. Phones, the visual-novel window and
+    // 🖥 One screen show it in place.
+    let win = null;
+    const inVnWindow = !!(S.lb && S.lb.win && !S.lb.win.closed);
+    const flips = mapOneScreen(); // one screen: after you act, the illustrator takes the map's place
+    if (!inVnWindow && !flips && window.innerWidth >= 760) {
+      try { win = window.open('', 'nai-il-map', 'popup=yes,width=1360,height=820'); } catch (e) { win = null; }
+      if (win) {
+        const wd = win.document;
+        wd.open();
+        wd.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Map – NovelAI · renderer ' + S.RENDERER_VERSION + '</title></head><body style="margin:0;background:#0b0d14;overflow:hidden"></body></html>');
+        wd.close();
+        const st = wd.createElement('style');
+        st.textContent = S.css.textContent;
+        wd.head.appendChild(st);
+        S.ensureCss(st);
+      }
+    }
+    const d = win ? win.document : inVnWindow ? S.lb.win.document : document;
+    const el = d.createElement('div');
+    el.className = 'nai-il-map' + (win ? ' nai-il-map-win' : '') + (flips ? ' nai-il-map-one' : '');
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'keypress']) el.addEventListener(ev, (e) => e.stopPropagation());
+    const head = d.createElement('div');
+    head.className = 'nai-il-map-head';
+    const title = d.createElement('b'); // where you are: 🌍 Region › 🏘 Town › 🏠 House
+    title.style.cssText = 'display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center';
+    const fName = d.createElement('input');
+    fName.type = 'text';
+    fName.placeholder = 'New place, e.g. Selka\'s house';
+    fName.style.flex = '1 1 110px';
+    const fDesc = d.createElement('input');
+    fDesc.type = 'text';
+    fDesc.placeholder = 'Short description (optional) → makes or updates its 📚 Lorebook entry';
+    fDesc.title = 'With a description, the place is also sent to the Lorebook: the Lorebook Builder writes the entry from it, or updates the entry the place already has';
+    fDesc.style.flex = '2 1 150px';
+    const mk = (text, tip, fn) => { const b = d.createElement('button'); b.type = 'button'; b.textContent = text; b.title = tip; b.addEventListener('click', fn); return b; };
+    const hint = d.createElement('div');
+    hint.className = 'nai-il-map-hint';
+    const board = d.createElement('div');
+    board.className = 'nai-il-map-board';
+    const cv = d.createElement('canvas');
+    cv.className = 'nai-il-map-cv';
+    // second row: the whole town from one description, and how the map is drawn
+    const head2 = d.createElement('div');
+    head2.className = 'nai-il-map-head';
+    const fTown = d.createElement('input');
+    fTown.type = 'text';
+    fTown.placeholder = 'Describe the whole town, e.g. a small town with a plaza in the middle, a market to the west, a training yard in the south…';
+    fTown.title = 'The AI makes the places from this description and puts them where it says. It is also what NovelAI paints for the picture look';
+    fTown.style.flex = '3 1 260px';
+    fTown.value = mapMeta().desc;
+    const look = d.createElement('select');
+    look.title = 'How the map is drawn';
+    look.style.cssText = 'font:13px sans-serif;padding:7px 6px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0e111b;color:#fff;max-width:190px';
+    const preset = d.createElement('select');
+    preset.title = 'Preset: the ground, the roads, the plants and how the buildings look';
+    preset.style.cssText = look.style.cssText;
+    const usePreset = () => {
+      const meta = mapMeta();
+      const th = mapThemeOf(meta.theme);
+      preset.textContent = '';
+      { const o = d.createElement('option'); o.value = 'auto'; o.textContent = meta.auto ? '✨ AI picks: ' + th.name.replace(/^\S+\s/, '') : '✨ Let the AI pick'; preset.appendChild(o); }
+      for (const k of Object.keys(MAP_THEMES)) if (MAP_THEMES[k].level === meta.level) { const o = d.createElement('option'); o.value = k; o.textContent = MAP_THEMES[k].name; preset.appendChild(o); }
+      preset.value = meta.auto ? 'auto' : meta.theme;
+      preset.title = meta.auto ? 'The AI reads your description and picks the ground, roads, plants and buildings that fit it (press ✨ Build). Choose a look here to fix it yourself'
+        : 'You fixed this look. Choose "✨ Let the AI pick" to have the AI choose it from your description';
+      fTown.placeholder = 'Describe the whole ' + (meta.level === 'region' ? 'region' : meta.level === 'inside' ? 'building' : 'place') + ', e.g. ' + th.eg + '…';
+      fName.placeholder = meta.level === 'region' ? 'New place, e.g. Riverwood' : meta.level === 'inside' ? 'New room, e.g. Kitchen' : 'New place, e.g. Selka\'s house';
+      bTown.textContent = meta.level === 'region' ? '✨ Build region' : meta.level === 'inside' ? '✨ Build rooms' : '✨ Build town';
+      fDesc.placeholder = meta.level === 'inside' ? 'Short description (optional) – how the room looks' : 'Short description (optional) → makes or updates its 📚 Lorebook entry';
+    };
+    preset.addEventListener('change', () => {
+      const m0 = mapMeta();
+      if (preset.value === 'auto') { // ✨ the AI decides: a quick guess from the words now, the AI's own choice with the next ✨ Build
+        const guess = mapThemeGuess(fTown.value || m0.desc, m0.level);
+        setMapMeta(guess ? { themeAuto: true, theme: guess } : { themeAuto: true });
+        draw();
+        if (fTown.value.trim()) buildTown();
+        else say('✨ The AI will pick the look. Describe the place in the box (e.g. "a hidden ninja village in the mountains") and press ✨ Build.');
+        return;
+      }
+      setMapMeta({ theme: preset.value, themeAuto: false, look: m0.look === 'squares' ? 'tiles' : m0.look });
+      say(mapThemeOf(preset.value).name + ': same places, new look. ' + (getMap().tiles.length ? '' : 'Describe the place in the box and press ✨ Build town.'));
+      draw();
+    });
+    const editor = d.createElement('div');
+    editor.className = 'nai-il-map-edit';
+    editor.style.display = 'none';
+    let editing = false;
+    let selected = '';
+    const HINT_GO = 'Click a place or a person – or walk with the arrow keys and press E next to them · the 🌀 portal at the bottom leads out to the map around this one · drag things to move them' +
+      (flips ? ' · 🖥 after you act, the picture and the story are shown – 🗺 Map there (or the M key) brings you back' : '');
+    const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
+    const say = (t) => { hint.textContent = t; hint.classList.toggle('warn', /^(⚠️|Can't|The NovelAI script|Your NovelAI script)/.test(String(t))); };
+    // 📍 Tells the NovelAI script which place of the map you are at now: it remembers each place's background and reuses it
+    // (fewer AI tokens). Older scripts do not know this request, so it is only sent to 3.24 and newer.
+    const tellPlace = (name, desc) => {
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+      const v = cd && cd.sv ? String(cd.sv).split('.').map(Number) : [0, 0];
+      if (!(v[0] > 3 || (v[0] === 3 && v[1] >= 24)) || !name || /^(map \d+|town|region)$/i.test(String(name).trim())) return;
+      view0.setTimeout(() => { if ((!S.mapUi || S.mapUi.el === el) && !busyAsking) S.sendCastRequest({ place: { name: String(name).slice(0, 70), d: String(desc || '').slice(0, 160) } }); }, 900); // after the turn itself went out (the map may have closed by then)
+    };
+    // After a turn was handed to NovelAI: if the story has not moved a few seconds later, say so instead of leaving you guessing.
+    let reactCheck = 0;
+    const expectReaction = () => {
+      const before = S.storyText();
+      const mine = ++reactCheck;
+      view0.setTimeout(() => {
+        const gone = !S.mapUi; // 🖥 one screen: the illustrator is shown now
+        if (mine !== reactCheck || (gone ? !flips : S.mapUi.el !== el)) return;
+        S.storyDirty = true;
+        if (S.storyText() !== before || S.liveText) return;
+        const warn = '⚠️ NovelAI did not react to that. Look at the NovelAI tab: the story must be open there, the script\'s 🎨 Illustration panel loaded, and no other generation running.';
+        if (gone) tellViewer(warn); else say(warn);
+      }, 9000);
+    };
+    // What follows a turn sent from the map: the map stays (own window, or the story beside it), or it makes way –
+    // for the illustrator in 🖥 one screen, for the page otherwise.
+    const afterAct = (msg) => {
+      const open = !!S.mapUi && S.mapUi.el === el;
+      if (open && !flips && (S.mapUi.win || storyOn)) { say(msg); draw(); return; }
+      if (open) closeMap();
+      if (flips) showIllustrator(msg); else tellViewer(msg);
+    };
+    const save = (m) => { setMap(m); draw(); };
+    const view0 = win || (inVnWindow ? S.lb.win : window);
+
+    // 🎨 the town picture under the places
+    let paintQueued = false;
+    let shown = [];
+    const paint = () => {
+      paintQueued = false;
+      const meta = mapMeta();
+      board.classList.toggle('look-tiles', meta.look === 'tiles');
+      board.classList.toggle('look-picture', meta.look === 'picture');
+      if (meta.look !== 'picture') board.style.backgroundImage = '';
+      if (meta.look !== 'tiles') return;
+      const bw = board.clientWidth, bh = board.clientHeight;
+      if (!bw || !bh) return;
+      const W = MAP_LW, H = Math.max(120, Math.round((MAP_LW * bh) / bw));
+      mapPaintTown(cv, W, H, shown.map((t) => { const side = MAP_SIZES[t.s] || MAP_SIZES.m; return Object.assign({}, t, { px: (t.x / 100) * W, py: (t.y / 100) * H, ps: (side / 100) * W }); }), meta.id, meta.theme);
+    };
+    const queuePaint = () => { if (!paintQueued) { paintQueued = true; view0.requestAnimationFrame(paint); } };
+    try { new view0.ResizeObserver(queuePaint).observe(board); } catch (e) { view0.addEventListener('resize', queuePaint); }
+    const showPicture = async () => {
+      const meta = mapMeta();
+      if (meta.look !== 'picture' || !meta.bg) return;
+      const url = await S.urlFor(meta.bg);
+      if (url && S.mapUi && mapMeta().bg === meta.bg) board.style.backgroundImage = 'url("' + url + '")';
+    };
+    const fillLook = () => {
+      const meta = mapMeta();
+      look.textContent = '';
+      const opt = (v, t) => { const o = d.createElement('option'); o.value = v; o.textContent = t; look.appendChild(o); };
+      opt('tiles', '🏘 Look: drawn town');
+      opt('squares', '⬜ Look: plain squares');
+      if (meta.bg) opt('picture', '🖼 Look: painted picture');
+      opt('+paint', meta.bg ? '🖌 Paint a new picture (NovelAI)…' : '🖌 Paint a picture with NovelAI…');
+      look.value = meta.look === 'picture' && !meta.bg ? 'tiles' : meta.look;
+    };
+    // 🖌 NovelAI paints one top-view picture of the town; the places lie over it
+    let painting = false;
+    const paintPicture = async () => {
+      if (painting) return;
+      let desc = fTown.value.trim();
+      if (!desc) desc = String(view0.prompt('Describe the town for the picture:', getMap().tiles.map((t) => t.n).join(', ')) || '').trim();
+      if (!desc) { say('Type a description of the town first.'); return; }
+      fTown.value = desc;
+      setMapMeta({ desc });
+      painting = true;
+      say('🖌 NovelAI is painting the map… (about half a minute)');
+      try {
+        const buf = await S.callImageApi({
+          p: 'top-down view, from above, bird\'s-eye view, rpg game map, 16-bit pixel art, tileset, town map, ' + mapThemeOf(mapMeta().theme).paint + ', ' + desc +
+            ', scenery, no humans',
+          n: 'people, person, 1girl, 1boy, text, watermark, signature, isometric, perspective, horizon, sky, side view, blurry, lowres, worst quality, jpeg artifacts',
+          w: 1216, h: 832, st: 28, sc: 6,
+        });
+        const blob = await S.firstFileFromZip(buf);
+        const id = 'mapbg-' + mapMeta().id + '-' + Date.now().toString(36);
+        await S.dbPut(id, blob);
+        const old = mapMeta().bg;
+        setMapMeta({ bg: id, look: 'picture' });
+        if (old) S.dbDel(old).catch(() => {});
+        say('🖌 Painted. The places lie on top – drag them onto their buildings. The look menu switches back to the drawn town.');
+      } catch (e) {
+        say('🖌 The picture could not be made: ' + (e && e.message ? e.message : e));
+      }
+      painting = false;
+      if (S.mapUi) draw();
+    };
+    look.addEventListener('change', () => {
+      const v = look.value;
+      if (v === '+paint') { fillLook(); paintPicture(); return; }
+      setMapMeta({ look: v });
+      say(v === 'tiles' ? 'Drawn town: each place is drawn from its name, kind and description; roads lead to every door.' : v === 'squares' ? 'Plain squares.' : 'Painted picture: drag the places onto their buildings.');
+      draw();
+    });
+
+    // ✨ the whole town from one description
+    const sideOf = (sz) => MAP_SIZES[sz === 'S' || sz === 's' ? 's' : sz === 'L' || sz === 'l' ? 'l' : 'm'];
+    const applyPlaces = (list) => {
+      const m = getMap();
+      const ratio = (board.clientWidth || 4) / (board.clientHeight || 3);
+      const taken = m.tiles.map((t) => ({ x: t.x, y: t.y, w: MAP_SIZES[t.s] || MAP_SIZES.m, h: (MAP_SIZES[t.s] || MAP_SIZES.m) * ratio }));
+      const free = (x, y, w, h) => !taken.some((o) => x < o.x + o.w + 2 && x + w + 2 > o.x && y < o.y + o.h + 3 && y + h + 3 > o.y);
+      let added = 0;
+      let auto = 0;
+      for (const p of list) {
+        const name = String(p[0] || '').trim();
+        if (!name || m.tiles.some((t) => t.n.toLowerCase() === name.toLowerCase())) continue;
+        const kind = mapKindNames(mapMeta().level)[String(p[1] || '').toLowerCase()] ? String(p[1]).toLowerCase() : '';
+        const size = String(p[4] || 'M').toUpperCase().charAt(0);
+        const w = sideOf(size), h = w * ratio;
+        const low = mapThemeOf(mapMeta().theme).sea ? 16 : 0; // on a beach the bottom strip is water
+        const spot = (col, row) => ({ x: Math.max(4, Math.min(96 - w, 6 + ((col - 1) / 4) * (88 - w))), y: Math.max(6, Math.min(92 - low - h, 8 + ((row - 1) / 3) * (82 - low - h))) });
+        const col = Number(p[2]) || 0, row = Number(p[3]) || 0;
+        let at = null;
+        // the wanted spot first, then the free spot nearest to it (half steps count too)
+        const order = [];
+        for (let r = 1; r <= 4; r += 0.5) for (let c = 1; c <= 5; c += 0.5) order.push([c, r]);
+        const wantC = col || 3, wantR = row || 2.5;
+        const far = ([c, r]) => (col ? Math.abs(c - wantC) : Math.abs(c - wantC) * 0.2) + (row ? Math.abs(r - wantR) * 1.2 : Math.abs(r - wantR) * 0.2);
+        order.sort((a, b) => far(a) - far(b));
+        for (const [c, r] of order) { const s2 = spot(c, r); if (free(s2.x, s2.y, w, h)) { at = s2; break; } }
+        if (!at) at = spot(1 + (auto % 5), 1 + (Math.floor(auto / 5) % 4));
+        auto++;
+        const k = m.tiles.length;
+        const tile = { id: 't' + Date.now().toString(36) + k, n: name, ic: mapIconFor(name), c: MAP_COLORS[k % MAP_COLORS.length], s: size === 'S' ? 's' : size === 'L' ? 'l' : 'm', msg: '',
+          d: String(p[5] || '').trim(), x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 };
+        if (kind) tile.k = kind;
+        m.tiles.push(tile);
+        taken.push({ x: tile.x, y: tile.y, w, h });
+        added++;
+      }
+      if (added) save(m);
+      return added;
+    };
+    let building = null;
+    let busyAsking = false;
+    const buildTown = () => {
+      const desc = fTown.value.trim();
+      if (!desc) { fTown.focus(); say('Describe the place first, e.g. "' + mapThemeOf(mapMeta().theme).eg + '".'); return; }
+      if (building) return;
+      setMapMeta({ desc });
+      const byWords = (why) => {
+        const n = applyPlaces(mapPlacesFromWords(desc, mapMeta().level));
+        say(n ? '✨ ' + why + ' Made ' + n + ' place' + (n === 1 ? '' : 's') + ' from the words of your description. Drag them to adjust.'
+          : why + ' I found no place words (house, market, tavern, forest…) in the description.');
+      };
+      const id = 'g' + Date.now().toString(36);
+      const meta = mapMeta();
+      const setting = mapThemeOf(meta.theme).name.replace(/^\S+\s/, '');
+      const looks = meta.auto ? mapLookChoices(meta.level) : []; // ✨ the AI also picks the look
+      const lead = (meta.auto ? '' : 'Setting: ' + setting + '. ') + (meta.level === 'inside' ? 'This is the inside of ' + meta.name + '. ' : '');
+      const pickLook = (aiLook) => { // returns the name of the look now used, when it changed
+        const now = mapMeta();
+        if (!now.auto) return '';
+        const key = aiLook && MAP_THEMES[aiLook] && MAP_THEMES[aiLook].level === now.level ? aiLook : mapThemeGuess(desc, now.level);
+        if (!key || key === now.theme) { if (key) setMapMeta({ themeAuto: true, theme: key }); return ''; }
+        setMapMeta({ themeAuto: true, theme: key, look: now.look === 'squares' ? 'tiles' : now.look });
+        return MAP_THEMES[key].name;
+      };
+      const names = mapKindNames(meta.level);
+      const what = meta.level === 'region' ? 'region: its towns, villages and landmarks' : meta.level === 'inside' ? 'building: its rooms' : 'place: its buildings and spots';
+      const kinds = Object.keys(names).map((k) => k + ' = ' + names[k]);
+      if (!S.sendCastRequest({ mapgen: { id, desc: lead + desc, have: getMap().tiles.map((t) => t.n), what, kinds, looks } })) { const picked = pickLook(''); if (picked) draw(); byWords('The NovelAI script is not reachable, so the AI was not used.'); return; }
+      say('✨ The AI is laying out the town…');
+      let n = 0;
+      building = setInterval(() => {
+        n++;
+        if (!S.mapUi) { clearInterval(building); building = null; return; }
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 60) { if (n === 12) say('✨ The AI is laying out the town… (if nothing comes, update the NovelAI script to 3.15.0)'); return; }
+        clearInterval(building);
+        building = null;
+        const picked = pickLook(ans && ans.look ? String(ans.look) : '');
+        const lookNote = picked ? '🎨 Look chosen from your description: ' + picked + '. ' : '';
+        if (ans && Array.isArray(ans.places) && ans.places.length) {
+          const made = applyPlaces(ans.places);
+          if (picked && !made) draw();
+          say(lookNote + (made ? '✨ The AI placed ' + made + ' place' + (made === 1 ? '' : 's') + '. Drag them to adjust; ✏️ Edit changes a single one.' : 'Every place of that description is already on the map.'));
+        } else if (ans && ans.look && !ans.err) { draw(); say(lookNote + 'Every place of that description is already on the map.'); }
+        else { byWords(ans && ans.err ? 'The AI could not do it (' + ans.err + ').' : 'The AI did not answer.'); if (picked) { draw(); say(lookNote + hint.textContent); } }
+      }, 1000);
+    };
+    // ✨ The first map of a story: nothing is typed – the AI reads the Lorebook and the story and lays the map out.
+    const startMap = () => {
+      if (building) return;
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+      const v = cd && cd.sv ? String(cd.sv).split('.').map(Number) : null;
+      if (v && !(v[0] > 3 || (v[0] === 3 && v[1] >= 25))) { say('Your NovelAI script is version ' + cd.sv + ' – import Story Illustrator 3.25.0 so the AI can build the map from the Lorebook.'); return; }
+      const id = 's' + Date.now().toString(36);
+      const kinds = (level) => { const names = mapKindNames(level); return Object.keys(names).map((k) => k + ' = ' + names[k]); };
+      if (!S.sendCastRequest({ mapstart: { id, looksPlace: mapLookChoices('town'), looksRegion: mapLookChoices('region'), kindsPlace: kinds('town'), kindsRegion: kinds('region') } })) {
+        say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open on the NovelAI page.'); return;
+      }
+      say('✨ The AI is reading the Lorebook and the story to build the map…');
+      let n = 0;
+      building = setInterval(() => {
+        n++;
+        if (!S.mapUi) { clearInterval(building); building = null; return; }
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 75) { if (n === 15) say('✨ The AI is reading the Lorebook and the story… (if nothing comes, import Story Illustrator 3.25.0)'); return; }
+        clearInterval(building);
+        building = null;
+        if (!ans || ans.err || !Array.isArray(ans.places) || !ans.places.length) { say('⚠️ The map could not be built' + (ans && ans.err ? ' (' + ans.err + ')' : ': the NovelAI script did not answer') + '. Describe the place in the box and press ✨ Build instead.'); return; }
+        const level = ans.level === 'region' ? 'region' : 'town';
+        const theme = ans.look && MAP_THEMES[ans.look] && MAP_THEMES[ans.look].level === level ? ans.look
+          : mapThemeGuess(String(ans.about || '') + ' ' + String(ans.name || ''), level) || MAP_LEVEL_THEME[level];
+        setMapMeta({ level, theme, themeAuto: true, name: String(ans.name || '').trim() || mapMeta().name || 'Map', desc: String(ans.about || '').trim(), look: 'tiles' });
+        fTown.value = String(ans.about || '').trim();
+        const made = applyPlaces(ans.places);
+        const m = getMap();
+        const lower = (x) => String(x || '').trim().toLowerCase();
+        const known = new Set((Array.isArray(ans.known) ? ans.known : []).map(lower));
+        for (const t of m.tiles) if (known.has(lower(t.n))) t.lore = 1; // these have a Lorebook entry already
+        const first = m.tiles.find((t) => lower(t.n) === lower(ans.start)) || null;
+        if (first) m.here = first.id;
+        setMap(m);
+        if (first) { movePlayerTo(first); tellPlace(first.n, first.d); }
+        selected = ''; editor.style.display = 'none';
+        draw();
+        say('✨ Built from your Lorebook and the story: ' + (level === 'region' ? 'the region' : 'the place') + ' "' + mapMeta().name + '" as ' + mapThemeOf(theme).name + ', ' + made + ' place' + (made === 1 ? '' : 's') +
+          (first ? '. The story is at ' + first.n : '') + '. Drag places to adjust; ✏️ Edit changes one.');
+      }, 1000);
+    };
+    fTown.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); buildTown(); } });
+    const bTown = mk('✨ Build town', 'The AI reads the description and makes the places, each at the spot the description gives it', buildTown);
+    head2.append(preset, fTown, bTown, look);
+    // 🔍 Places the story talks about that are not on the map yet: the AI reads the story, you tick the ones to add.
+    let findBox = null;
+    const findPlaces = () => {
+      if (findBox) { findBox.remove(); findBox = null; }
+      if (!S.scriptAtLeast(3, 43)) { say('🔍 Finding places needs Story Illustrator 3.43 or newer – import the latest script.'); return; }
+      const meta = mapMeta();
+      const st = mapStore();
+      const have = [...new Set(mapMine(st).flatMap((r) => [r.name, ...(r.tiles || []).map((t) => t.n)]).filter(Boolean))];
+      const names = mapKindNames(meta.level);
+      const what = meta.level === 'region' ? 'region: its towns, villages and landmarks' : meta.level === 'inside' ? 'building: its rooms' : 'place: its buildings and spots';
+      const id = 'f' + Date.now().toString(36);
+      if (!S.sendCastRequest({ mapfind: { id, what, name: meta.name, desc: meta.desc, have, kinds: Object.keys(names).map((k) => k + ' = ' + names[k]) } })) { say('Can\'t reach the NovelAI script – keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
+      bFind.disabled = true;
+      say('🔍 Reading the story for places that are not on the map yet…');
+      const mapId = meta.id;
+      let n = 0;
+      const t = setInterval(() => {
+        n++;
+        if (!S.mapUi) { clearInterval(t); return; }
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 75) return;
+        clearInterval(t);
+        bFind.disabled = false;
+        if (!ans || ans.err) { say('🔍 Could not look' + (ans && ans.err ? ': ' + ans.err : ': the NovelAI script did not answer') + '.'); return; }
+        const list = (Array.isArray(ans.places) ? ans.places : []).filter((p) => p && p[0] && !getMap().tiles.some((x) => x.n.toLowerCase() === String(p[0]).toLowerCase()));
+        if (!list.length) { say('🔍 No new places in the story for this map – everything it talks about is already here.'); return; }
+        if (mapNow() !== mapId) { const s2 = mapStore(); useMap(s2, mapId); draw(); }
+        const box = d.createElement('div');
+        box.className = 'nai-il-map-fight nai-il-find';
+        for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup']) box.addEventListener(ev, (e) => e.stopPropagation());
+        const h = d.createElement('b');
+        h.textContent = '🔍 New places in the story';
+        const note = d.createElement('div');
+        note.className = 'log';
+        note.textContent = 'Not on ' + (meta.name ? '"' + meta.name + '"' : 'this map') + ' yet. Tick the ones to add – they land on free spots, drag them where they belong.';
+        box.append(h, note);
+        const ticks = list.map((p) => {
+          // our own tick, not a checkbox: NovelAI's page styles its checkboxes, which stretched them across the card
+          const r = d.createElement('div');
+          r.className = 'find-row on';
+          r.setAttribute('role', 'checkbox');
+          const c = { checked: true };
+          const mark = d.createElement('span');
+          mark.className = 'tick';
+          mark.textContent = '✓';
+          r.addEventListener('click', () => { c.checked = !c.checked; r.classList.toggle('on', c.checked); r.setAttribute('aria-checked', String(c.checked)); });
+          r.setAttribute('aria-checked', 'true');
+          const tx = d.createElement('span');
+          tx.className = 'what';
+          const nm = d.createElement('strong');
+          nm.textContent = mapIconFor(String(p[0]) + ' ' + String(p[1] || '')) + ' ' + p[0];
+          const ds = d.createElement('small');
+          ds.textContent = [p[5], p[6] ? '📖 ' + p[6] : ''].filter(Boolean).join(' · ');
+          tx.append(nm, ds);
+          r.append(mark, tx);
+          box.appendChild(r);
+          return { c, p };
+        });
+        const row = d.createElement('div');
+        row.className = 'row';
+        const close = () => { box.remove(); findBox = null; };
+        row.append(mk('＋ Add the ticked ones', 'Put them on this map', () => {
+          const pick = ticks.filter((x) => x.c.checked).map((x) => x.p.slice(0, 6));
+          close();
+          if (!pick.length) { say('Nothing ticked – nothing added.'); return; }
+          const made = applyPlaces(pick);
+          say('🔍 Added ' + made + ' place' + (made === 1 ? '' : 's') + ' from the story: ' + pick.map((x) => x[0]).join(', ') + '. Drag them where they belong; ✏️ Edit changes one.');
+        }), mk('Close', '', close));
+        row.firstChild.classList.add('ok');
+        box.appendChild(row);
+        box._parent = board;
+        board.appendChild(box);
+        findBox = box;
+        say('🔍 Found ' + list.length + ' place' + (list.length === 1 ? '' : 's') + ' in the story that ' + (list.length === 1 ? 'is' : 'are') + ' not on the map.');
+      }, 1000);
+    };
+    const bFind = mk('🔍 Find in story', 'The AI reads the story and lists the places it talks about that are not on this map yet – you choose which to add', findPlaces);
+    head2.insertBefore(bFind, look);
+
+    const addPlace = () => {
+      const name = fName.value.trim();
+      if (!name) { fName.focus(); say('Type the name of the place first.'); return; }
+      const m = getMap();
+      if (m.tiles.some((t) => t.n.toLowerCase() === name.toLowerCase())) { say('"' + name + '" is already on the map.'); return; }
+      const desc = fDesc.value.trim();
+      applyPlaces([[name, '', 0, 0, 'M', desc]]); // lands on the free spot nearest the middle
+      fName.value = '';
+      fDesc.value = '';
+      say('Added "' + name + '". Drag it where it belongs.' + (desc ? ' ' + sendLore(name, desc) : ''));
+    };
+    // 📚 hands the place to the NovelAI scripts, which make the Lorebook entry
+    // Sets a note on one place of one map (the map shown may have changed in between).
+    const noteTile = (mapId, tileId, change) => {
+      const st = mapStore();
+      const rec = st.list.find((x) => x.id === mapId);
+      const tt = rec && (rec.tiles || []).find((x) => x.id === tileId);
+      if (tt) { Object.assign(tt, change); S.GM_setValue('maps', st); }
+    };
+    const sendLore = (name, desc) => {
+      if (mapMeta().level === 'inside') return ''; // rooms get no Lorebook entry – the description only shapes the drawing
+      if (!S.sendCastRequest({ lore: { type: 'location', name, desc, update: true } })) return '📚 Not sent to the Lorebook: ' + S.CAST_MISSING;
+      const meta = mapMeta();
+      const tt = getMap().tiles.find((x) => x.n.toLowerCase() === name.toLowerCase());
+      if (tt) noteTile(meta.id, tt.id, { lore: 1 });
+      return '📚 Sent to the Lorebook – the entry is being written, or updated if the place already has one (see the script\'s status line).';
+    };
+    // 📚 Does this place have a Lorebook entry? Asks the NovelAI script; null = it did not say (older script).
+    const loreKnown = (name) => new Promise((resolve) => {
+      const id = 'c' + Date.now().toString(36);
+      if (!S.sendCastRequest({ lorecheck: { id, name } })) { resolve(true); return; } // script not reachable: nothing to ask
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 12) return;
+        clearInterval(timer);
+        resolve(ans ? !!ans.has : null);
+      }, 250);
+    });
+    const LORE_WAIT = { first: 4000, every: 3000, tries: 20 }; // ms – about a minute at most before going anyway
+    // The box that asks for a few words about a place that has no Lorebook entry yet.
+    let askInp = null; // the text box of a Lorebook question, while one is on screen
+    const asking = () => !!askInp && askInp.isConnected && editor.style.display !== 'none';
+    const askLore = (mapId, t, done) => {
+      selected = '';
+      editor.textContent = '';
+      editor.style.display = 'flex';
+      const text = d.createElement('label');
+      text.style.cssText = 'flex:1 1 100%;text-align:center;opacity:1;font-size:13px';
+      text.textContent = '📚 "' + t.n + '" has no Lorebook entry yet. Describe it in a few words – the Lorebook Builder writes the entry from your idea, and you go there as soon as it is written:';
+      const inp = d.createElement('input');
+      inp.type = 'text';
+      inp.placeholder = 'e.g. small wooden cottage at the edge of town, always smells of fish';
+      inp.value = t.d || '';
+      inp.style.flex = '3 1 260px';
+      askInp = inp;
+      const finish = (msg, made) => { askInp = null; editor.style.display = 'none'; editor.textContent = ''; if (msg) say(msg); if (done) done(!!made); };
+      const create = () => {
+        const desc = inp.value.trim();
+        if (!desc) { inp.focus(); say('Type a few words first – or press Skip.'); return; }
+        if (!S.sendCastRequest({ lore: { type: 'location', name: t.n, desc, update: true } })) { say('📚 Not sent to the Lorebook: ' + S.CAST_MISSING); return; }
+        noteTile(mapId, t.id, { d: desc, lore: 1 });
+        finish('📚 Sent – the Lorebook Builder is writing the entry for "' + t.n + '".', true);
+        if (S.mapUi) draw();
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(''); } });
+      const bGo = mk('📚 Create entry', 'The Lorebook Builder writes the entry from these words', create);
+      bGo.classList.add('on');
+      const bSkip = mk('Skip', 'Go without an entry – it asks again the next time you go there', () => finish(''));
+      const bNever = mk('Not for this place', 'Never ask again for this place', () => { noteTile(mapId, t.id, { lore: 'no' }); finish('"' + t.n + '" will not be asked about again.'); });
+      editor.append(text, inp, bGo, bSkip, bNever);
+      setTimeout(() => inp.focus(), 50);
+    };
+    for (const f of [fName, fDesc]) f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addPlace(); } });
+    const bAdd = mk('＋ Add', 'Add this place to the map', addPlace);
+    const bHere = mk('📍 Add where I am', 'Add the current location of the scene', () => {
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+      const loc = String((cd && cd.loc) || '').split(',')[0].trim();
+      if (!loc) { say('The script has not found a location yet – type the name instead.'); return; }
+      fName.value = loc.charAt(0).toUpperCase() + loc.slice(1);
+      addPlace();
+    });
+    const bEdit = mk('✏️ Edit', 'Change names, icons, colors, sizes, what a click sends – or delete places', () => {
+      editing = !editing;
+      if (editing && deleting) { deleting = false; bDelete.classList.remove('on'); board.classList.remove('deleting'); }
+      selected = '';
+      bEdit.classList.toggle('on', editing);
+      editor.style.display = 'none';
+      say(editing ? HINT_EDIT : HINT_GO);
+      draw();
+    });
+    // 🗑 Delete buildings: a mode – each click on a place asks, then removes it with the maps inside it
+    let deleting = false;
+    const removeTile = (id) => { // → the removed place, or null
+      const st = mapStore();
+      const rec = mapRec(st);
+      const t = rec && (rec.tiles || []).find((x) => x.id === id);
+      if (!t) return null;
+      const gone = t.sub ? [t.sub] : [];
+      for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && gone.includes(r.parent) && !gone.includes(r.id)) { gone.push(r.id); grew = true; } }
+      rec.tiles = rec.tiles.filter((x) => x.id !== id);
+      if (rec.here === id) rec.here = '';
+      st.list = st.list.filter((x) => !gone.includes(x.id));
+      for (const k of Object.keys(st.link)) if (gone.includes(st.link[k])) st.link[k] = rec.id;
+      S.GM_setValue('maps', st);
+      return t;
+    };
+    const askRemove = (t) => {
+      const bz = S.bizGet?.();
+      const mine = bz && bz.at && bz.at.tile === t.id;
+      const inside = t.sub && mapStore().list.some((r) => r.id === t.sub);
+      if (!view0.confirm('Delete "' + t.n + '" from the map' + (inside ? ', with the map inside it' : '') + '?' + (mine ? '\n\nIt is your ' + S.bizKind?.(bz).n.toLowerCase() + ' – the business stays open and gets a new building when you open its card. To close it, use 🗑 Close it down there.' : '') + '\n\nThis cannot be undone.')) return false;
+      removeTile(t.id);
+      if (mine) { bz.at = null; ownSet('biz', bz); }
+      say('🗑 Removed "' + t.n + '" from the map.' + (deleting ? ' Click another place to delete it, or 🗑 Delete again to stop.' : ''));
+      draw();
+      return true;
+    };
+    const bDelete = mk('🗑 Delete', 'Delete buildings: click this, then click a place on the map to remove it (it asks first)', () => {
+      deleting = !deleting;
+      if (deleting && editing) { editing = false; bEdit.classList.remove('on'); }
+      selected = ''; editor.style.display = 'none';
+      bDelete.classList.toggle('on', deleting);
+      board.classList.toggle('deleting', deleting);
+      say(deleting ? '🗑 Click a place to delete it – it asks first. Press 🗑 Delete again to stop.' : HINT_GO);
+      draw();
+    });
+    const bClose = mk('✕', 'Close the map', () => closeMap());
+    const bOut = mk('🔎 Zoom out', 'Go to the wider map this one lies in – the place for a building, the region for a place. It is made the first time', () => {
+      const problem = mapZoomOut();
+      selected = ''; editor.style.display = 'none';
+      say(problem || 'Zoomed out. This map is now one place here – add the others around it. 🔍 on a place opens its own map.');
+      draw();
+    });
+    const fillCrumbs = () => {
+      title.textContent = '';
+      const path = mapPath();
+      if (!path.length) { title.textContent = '🗺 Map'; return; }
+      path.forEach((p, k) => {
+        if (k) { const sep = d.createElement('span'); sep.textContent = '›'; sep.style.opacity = '.6'; title.appendChild(sep); }
+        const last = k === path.length - 1;
+        const b = d.createElement(last ? 'span' : 'button');
+        b.textContent = MAP_LEVELS[p.level].icon + ' ' + p.name;
+        if (!last) { b.type = 'button'; b.title = 'Back to ' + p.name; b.style.cssText = 'padding:4px 8px;font-size:12px'; b.addEventListener('click', () => { const st = mapStore(); useMap(st, p.id); selected = ''; editor.style.display = 'none'; say(HINT_GO); draw(); }); }
+        title.appendChild(b);
+      });
+      bOut.style.display = MAP_WIDER[mapMeta().level] || mapMeta().parent ? '' : 'none';
+    };
+    // which map: pick another, start a new one, rename or delete
+    const pick = d.createElement('select');
+    pick.title = 'Which map this story uses';
+    pick.style.cssText = 'font:13px sans-serif;padding:7px 6px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0e111b;color:#fff;max-width:170px';
+    const view = win || (inVnWindow ? S.lb.win : window);
+    const fillPick = () => {
+      const st = mapStore();
+      const cur = mapRec(st);
+      pick.textContent = '';
+      const opt = (v, t) => { const o = d.createElement('option'); o.value = v; o.textContent = t; pick.appendChild(o); return o; };
+      const mine = mapMine(st);
+      if (!mine.length) opt('', 'Map 1 (new)');
+      // maps inside other maps are listed under them
+      const walk = (parent, depth) => {
+        for (const r of mine) {
+          const p = r.parent && mine.some((x) => x.id === r.parent) ? r.parent : '';
+          if (p !== parent || depth > 5) continue;
+          opt(r.id, '\u00a0\u00a0'.repeat(depth) + (depth ? '└ ' : '') + MAP_LEVELS[MAP_LEVELS[r.level] ? r.level : 'town'].icon + ' ' + r.name + ' (' + (r.tiles || []).length + ')');
+          walk(r.id, depth + 1);
+        }
+      };
+      walk('', 0);
+      opt('+new', '＋ New empty map');
+      for (const r of mapOthers(st).slice(-8)) opt('copy:' + r.id, '📥 Copy "' + r.name + '" (' + (r.tiles || []).length + ') from another story');
+      if (cur) { opt('+rename', '✏️ Rename this map…'); opt('+delete', '🗑 Delete this map…'); }
+      pick.value = cur ? cur.id : '';
+    };
+    pick.addEventListener('change', () => {
+      const st = mapStore();
+      const cur = mapRec(st);
+      const v = pick.value;
+      if (v === '+new') {
+        const rec = { id: 'm' + Date.now().toString(36), name: 'Map ' + (mapMine(st).length + 1), tiles: [], here: '', story: S.storyKey() || '' };
+        st.list.push(rec);
+        useMap(st, rec.id);
+        say('New empty map "' + rec.name + '" for this story. The other maps are kept in the list.');
+      } else if (v.indexOf('copy:') === 0) {
+        const top = mapCopyTree(st, v.slice(5));
+        if (top) { useMap(st, top.id); say('📥 "' + top.name + '" was copied into this story. Changes here do not touch the other story\'s map.'); }
+      } else if (v === '+rename' && cur) {
+        const name = String(view.prompt('Name of this map:', cur.name) || '').trim();
+        if (name) { cur.name = name; S.GM_setValue('maps', st); }
+      } else if (v === '+delete' && cur) {
+        const gone = [cur.id]; // with every map inside it
+        for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && gone.includes(r.parent) && !gone.includes(r.id)) { gone.push(r.id); grew = true; } }
+        if (view.confirm('Delete the map "' + cur.name + '" with its ' + (cur.tiles || []).length + ' places' + (gone.length > 1 ? ' and the ' + (gone.length - 1) + ' map' + (gone.length > 2 ? 's' : '') + ' inside it' : '') + '? This cannot be undone.')) {
+          const up = cur.parent && st.list.find((x) => x.id === cur.parent);
+          if (up) for (const t of up.tiles || []) if (t.sub === cur.id) delete t.sub;
+          st.list = st.list.filter((x) => !gone.includes(x.id));
+          for (const k of Object.keys(st.link)) if (gone.includes(st.link[k])) delete st.link[k];
+          st.last = up ? up.id : st.list.length ? st.list[st.list.length - 1].id : '';
+          S.GM_setValue('maps', st);
+          say('Deleted "' + cur.name + '".');
+        }
+      } else if (v && st.list.some((x) => x.id === v)) {
+        useMap(st, v);
+        say('This story now uses "' + st.list.find((x) => x.id === v).name + '".');
+      }
+      selected = '';
+      editor.style.display = 'none';
+      draw();
+    });
+    const bPeople = mk('👥 People', 'Puts a few random people on this map, each with a name nobody else has. Click one to talk – it is sent as your turn', () => addPeople());
+    const bBeasts = mk('🐾 Creatures', 'Puts a few creatures of the wild on this map – what lives in a forest, a cave, a swamp…, each with the class that fits it (a bear is a Warrior, a wolf an Assassin)', () => addBeasts());
+    const bCast = mk('📚 Cast', 'Puts the characters of your Lorebook on this map: pick who stands here, then click one to talk', () => pickCast());
+    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bBeasts, bCast, bEdit, bDelete, bClose);
+
+    const openEditor = (id) => {
+      const m = getMap();
+      const t = m.tiles.find((x) => x.id === id);
+      if (!t) { editor.style.display = 'none'; return; }
+      selected = id;
+      editor.textContent = '';
+      editor.style.display = 'flex';
+      const lab = (text) => { const l = d.createElement('label'); l.textContent = text; return l; };
+      const inp = (value, ph, flex) => { const i = d.createElement('input'); i.type = 'text'; i.value = value; i.placeholder = ph; i.style.flex = flex; return i; };
+      const iName = inp(t.n, 'Name', '1 1 130px');
+      const iIcon = inp(t.ic || '', '🏠', '0 0 48px');
+      iIcon.maxLength = 4;
+      const iMsg = inp(t.msg || '', 'What a click sends – empty = "go to ' + t.n + '"  ({name} = the name)', '2 1 220px');
+      const iDesc = inp(t.d || '', 'Short description – e.g. small stone house with a blue roof (drawn that way, and used for the Lorebook)', '2 1 220px');
+      const iKind = d.createElement('select');
+      iKind.title = 'What is drawn for this place in the "drawn town" look';
+      iKind.style.cssText = 'font:13px sans-serif;padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:#0e111b;color:#fff';
+      const lvl = mapMeta().level;
+      const kn = mapKindNames(lvl);
+      { const o = d.createElement('option'); o.value = ''; o.textContent = 'Automatic (' + kn[mapKindOf({ n: t.n }, lvl)] + ')'; iKind.appendChild(o); }
+      for (const k of Object.keys(kn)) { const o = d.createElement('option'); o.value = k; o.textContent = kn[k]; iKind.appendChild(o); }
+      iKind.value = kn[t.k] ? t.k : '';
+      const sw = d.createElement('span');
+      sw.style.cssText = 'display:inline-flex;gap:4px;align-items:center';
+      let color = t.c;
+      for (const c of MAP_COLORS) {
+        const b = mk('', 'Color', () => { color = c; [...sw.children].forEach((x) => x.classList.toggle('on', x === b)); });
+        b.className = 'nai-il-map-sw' + (c === color ? ' on' : '');
+        b.style.background = c;
+        sw.appendChild(b);
+      }
+      let size = t.s || 'm';
+      const sizes = d.createElement('span');
+      sizes.style.cssText = 'display:inline-flex;gap:4px';
+      for (const k of ['s', 'm', 'l']) {
+        const b = mk(k.toUpperCase(), 'Size', () => { size = k; [...sizes.children].forEach((x) => x.classList.toggle('on', x === b)); });
+        if (k === size) b.classList.add('on');
+        sizes.appendChild(b);
+      }
+      const apply = () => {
+        const mm = getMap();
+        const tt = mm.tiles.find((x) => x.id === id);
+        if (!tt) return;
+        const name = iName.value.trim();
+        if (!name) { say('The place needs a name.'); return; }
+        Object.assign(tt, { n: name, ic: iIcon.value.trim() || mapIconFor(name), msg: iMsg.value.trim(), d: iDesc.value.trim(), c: color, s: size, k: iKind.value });
+        selected = '';
+        editor.style.display = 'none';
+        save(mm);
+        say('Saved "' + name + '".');
+      };
+      for (const i of [iName, iIcon, iMsg, iDesc]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+      let sure = false;
+      const bDel = mk('🗑 Delete', 'Remove this place from the map', () => {
+        if (!sure) { sure = true; bDel.textContent = 'Delete – sure?'; return; }
+        const bz = S.bizGet?.();
+        removeTile(id);
+        if (bz && bz.at && bz.at.tile === id) { bz.at = null; ownSet('biz', bz); }
+        selected = '';
+        editor.style.display = 'none';
+        draw();
+        say('Removed "' + t.n + '" from the map.');
+      });
+      const bSave = mk('💾 Save', 'Save the changes', apply);
+      bSave.classList.add('on');
+      const bLore = mk('📚 Update Lorebook', 'Send this place and its description to the Lorebook: a new entry is made, or the existing entry of this place is updated with the description', () => {
+        const name = iName.value.trim();
+        if (!name) { say('The place needs a name.'); return; }
+        const desc = iDesc.value.trim();
+        const mm = getMap();
+        const tt = mm.tiles.find((x) => x.id === id);
+        if (tt && tt.d !== desc) { tt.d = desc; setMap(mm); } // keep what was typed
+        say(sendLore(name, desc));
+      });
+      editor.append(lab('Name'), iName, lab('Drawn as'), iKind, lab('Icon'), iIcon, sw, sizes, lab('About'), iDesc, lab('Sends'), iMsg);
+      if (lvl !== 'inside') editor.append(bLore); // rooms have no Lorebook entry
+      editor.append(bSave, bDel);
+      draw();
+    };
+
+    // Going to a place: by a click on it, or by walking the dot next to it and pressing E.
+    const visit = (t) => {
+      movePlayerTo(t);
+    const meta0 = mapMeta();
+    const travel = () => {
+      const problem = travelTo(t);
+      if (problem) { say(problem); return; }
+      expectReaction();
+      tellPlace((meta0.level === 'inside' && meta0.name ? meta0.name + ' – ' : '') + t.n, t.d);
+      afterAct('🚶 Going to ' + t.n + '…'); // its own window – or the map with the story beside it – stays open
+    };
+    const go = (ask) => {
+      if (!ask) { travel(); return; }
+      // 📚 a place without a Lorebook entry: ask for a few words first, and go there only once the entry is written,
+      // so the story already knows the place when Selka arrives (Skip goes at once, without an entry)
+      draw();
+      askLore(meta0.id, t, (made) => {
+        if (!S.mapUi || S.mapUi.el !== el) return;
+        if (!made) { travel(); return; }
+        say('📚 Writing the Lorebook entry for "' + t.n + '" – you go there as soon as it is ready…');
+        let n = 0;
+        const wait = () => {
+          if (!S.mapUi || S.mapUi.el !== el) return;
+          loreKnown(t.n).then((has) => {
+            n++;
+            if (has === true || has === null) { travel(); return; } // written (or an older script that cannot tell)
+            if (n >= LORE_WAIT.tries) { say('📚 The entry for "' + t.n + '" is taking long – going there now.'); travel(); return; }
+            (el.ownerDocument.defaultView || window).setTimeout(wait, LORE_WAIT.every);
+          });
+        };
+        (el.ownerDocument.defaultView || window).setTimeout(wait, LORE_WAIT.first);
+      });
+    };
+    // rooms never get a Lorebook entry; places already sent or switched off are not asked about
+    if (meta0.level === 'inside' || t.lore || busyAsking) { go(false); return; }
+    busyAsking = true;
+    say('📚 Looking up "' + t.n + '" in the Lorebook…');
+    loreKnown(t.n).then((has) => {
+      busyAsking = false;
+      if (!S.mapUi) return;
+      if (has === true) noteTile(meta0.id, t.id, { lore: 1 });
+      go(has !== true);
+    });
+    };
+
+    // 👥 People: random passers-by on the map. Click one (or walk up and press E) to talk; drag to move.
+    let nearNpc = null;
+    let card = null;
+    const closeCard = () => { if (card) { card.remove(); card = null; } };
+    const savePeople = (list) => setMapMeta({ people: list });
+    const placeFor = (q) => { // the place this person stands next to, for the first mention in the story
+      let best = null, bestD = 26;
+      for (const t of getMap().tiles) { const at = doorOf(t); const dist = Math.hypot(at.x - q.x, (at.y - q.y) / 1.2); if (dist < bestD) { bestD = dist; best = t; } }
+      if (!best) return '';
+      const lv = mapMeta().level;
+      const the = lv === 'region' || /'s\b|^the /i.test(best.n) ? '' : 'the ';
+      return (lv === 'inside' ? ' in ' : lv === 'region' ? ' on the road near ' : ' near ') + the + best.n;
+    };
+    const personSend = (q, what) => {
+      const story = S.vnInputMode() === 'storyteller';
+      const an = /^[aeiou]/i.test(q.job) ? 'an ' : 'a ';
+      const who = q.met ? q.n : q.lore ? q.n + placeFor(q) : q.n + ', ' + an + q.job + placeFor(q) + ',';
+      const pron = q.g === 'f' ? 'her' : q.g === 'm' ? 'him' : 'them';
+      let text = what === 'look' ? 'take a good look at ' + who.replace(/,$/, '') : q.met ? 'talk to ' + q.n : 'walk up to ' + who + ' and talk to ' + pron;
+      const errand = what === 'talk' ? questFor(q) : null; // 💬 📦 this is who a quest sent you to
+      if (errand && errand.kind === 'deliver') text = 'walk up to ' + q.n + ' and give ' + pron + ' ' + (errand.item || 'what you were asked to bring');
+      else if (errand) text = 'walk up to ' + q.n + ' and talk to ' + pron + ', as you were asked to';
+      if (story) text = 'You ' + text + '.';
+      const ctl = S.findTurnControls(S.liveViewer());
+      const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+      closeCard();
+      if (!S.sendTurn(S.liveViewer(), text, kind)) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
+      expectReaction();
+      const list = mapPeople();
+      const mine = list.find((x) => x.id === q.id);
+      if (mine) { mine.met = 1; savePeople(list); }
+      { const at = wander.get(q.id) || q; pos.x = Math.max(1.5, Math.min(98.5, at.x + 2.6)); pos.y = at.y; pos.map = mapMeta().id; walkTo = null; savePlayer(); }
+      const got = errand ? questDeliver(errand.id) : null;
+      afterAct(got ? '📜 Quest done: ' + got.quest.title + '! +' + got.money + ' 💰, +' + got.exp + ' exp' + (got.lvlUp ? ' – ⬆ Level ' + got.lvlUp + '!' + (got.learned.length ? ' New spell: ' + got.learned.join(', ') + '.' : '') : '.')
+        : (what === 'look' ? '👀 Looking at ' : '💬 Talking to ') + q.n + '…');
+    };
+    const openCard = (q, dot) => {
+      closeCard();
+      card = d.createElement('div');
+      card.className = 'nai-il-map-card';
+      const at = wander.get(q.id) || q;
+      card.style.left = Math.max(2, Math.min(60, at.x - 14)) + '%';
+      if (at.y > 55) card.style.bottom = (100 - at.y + 4) + '%'; else card.style.top = (at.y + 5) + '%';
+      for (const ev of ['click', 'pointerdown', 'pointerup']) card.addEventListener(ev, (e) => e.stopPropagation());
+      const nm = d.createElement('div');
+      const face = d.createElement('div');
+      face.className = 'face';
+      face.appendChild(spriteCanvas());
+      if (q.beast) { face.firstChild.style.display = 'none'; face.appendChild(Object.assign(d.createElement('span'), { className: 'emo', textContent: ((S.BEAST_BY || {})[q.beast] || {}).icon || '🐾' })); } else mapSpriteDraw(face.firstChild, lookOf(q), 'down', 0);
+      card.appendChild(face);
+      nm.innerHTML = '<b></b> <span></span>';
+      nm.firstChild.textContent = q.n;
+      nm.lastChild.textContent = '· ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).icon + ' ' + beastClass(q).n + ' – a creature of the wild' : questFor(q) ? '❗ ' + questFor(q).title : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
+      const row = d.createElement('div');
+      row.className = 'row';
+      row.append(
+        questFor(q) ? mk(questFor(q).kind === 'deliver' ? '📦 Hand over ' + (questFor(q).item || 'the delivery') : '💬 Talk (quest)', 'Finishes the quest "' + questFor(q).title + '": +' + ERRAND[questFor(q).kind].money + ' money, +' + ERRAND[questFor(q).kind].exp + ' exp', () => personSend(q, 'talk'))
+          : mk('💬 Talk', 'Sends "talk to ' + q.n + '" as your turn', () => personSend(q, 'talk')),
+        mk('👀 Look', 'Sends "take a good look at ' + q.n + '" as your turn', () => personSend(q, 'look')),
+        q.foe ? '' : mk('🎯 Try…', 'Try something with ' + q.n + ' that is not a fight – persuade (💬 Charisma), steal from (🤸 Dexterity), outwit (🧠 Intelligence), overpower (💪 Strength). Played as the timing game; winning gives that stat experience', () => tryHere(q)),
+        q.temp ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
+        ...(q.temp ? [] : gangOf(q).slice(0, RPG.gang.length - 1).map((x, k) => mk('👥 Fight ' + (k + 2) + ' at once', 'Take on ' + q.n + ' and ' + (k + 1) + ' more ' + (k ? questPlural({ count: 2, enemy: q.job }) : q.job) + ' together. In a group each has ' + Math.round(RPG.gang[k + 1] * 100) + '% of their HP and damage, they all hit every round – and the win pays ×' + RPG.gangPay[k + 1], () => startFightHere(q, k + 2)))),
+        q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
+        q.lore ? '' : mk('🎲 Other', q.beast ? 'Another creature of this place instead' : 'Another random person here: new name and occupation', () => {
+          const list = mapPeople();
+          const mine = list.find((x) => x.id === q.id);
+          if (mine && q.beast) {
+            const nb = S.newBeast?.(S.mapBiomes?.(mapRec(mapStore())), mapNamesTaken());
+            if (!nb) { say('No other creature fits here.'); return; }
+            Object.assign(mine, { n: nb.n, beast: nb.beast, job: nb.job, s: nb.s, met: 0 });
+            savePeople(list);
+            closeCard(); draw();
+            say('🎲 Now it is ' + S.beastLabel?.(mine).split(' ')[0] + ' ' + mine.n + '.');
+            return;
+          }
+          const meta = mapMeta();
+          const fresh = mapNewPerson(meta.theme, meta.level, mapNamesTaken());
+          if (!mine || !fresh) { say('No free names left.'); return; }
+          Object.assign(mine, { n: fresh.n, g: fresh.g, job: fresh.job, c: fresh.c, met: 0 });
+          savePeople(list);
+          closeCard(); draw();
+          say('🎲 Now it is ' + mine.n + ', ' + mine.job + '.');
+        }),
+        q.temp ? '' : mk('🗑', 'Remove ' + q.n + ' from the map', () => { savePeople(mapPeople().filter((x) => x.id !== q.id)); closeCard(); draw(); say(q.n + ' left the map.'); }),
+        q.temp ? '' : mk('🧹 All', 'Remove everyone from this map', () => { savePeople([]); closeCard(); draw(); say('Everyone left this map. 👥 People brings new ones.'); }));
+      card.append(nm, row);
+      board.appendChild(card);
+    };
+    // ⚔️ Fights on the map (the fight itself is shared with the scene view): the numbers, and a fight against a person.
+    // 📜 Quests on the map: the list under the numbers, and the enemies as people of this map.
+    const questBox = d.createElement('div');
+    questBox.className = 'nai-il-map-quests';
+    for (const ev of ['click', 'pointerdown', 'pointerup']) questBox.addEventListener(ev, (e) => e.stopPropagation());
+    const showQuests = () => {
+      questBox.textContent = '';
+      for (const q of questsOpen()) {
+        const r = d.createElement('div');
+        const a = d.createElement('span');
+        if (questIsErrand(q)) {
+          a.textContent = (q.kind === 'deliver' ? '📦 ' : '💬 ') + q.title;
+          a.title = (q.giver ? 'From ' + q.giver + '. ' : '') + q.who + ' is marked ❗ on the map – walk up and ' + (q.kind === 'deliver' ? 'hand over ' + (q.item || 'the delivery') : 'talk') + '. Reward: +' + ERRAND[q.kind].money + ' money, +' + ERRAND[q.kind].exp + ' exp';
+        } else {
+          a.textContent = '📜 ' + q.title + ' · ' + (q.count - q.left) + '/' + q.count;
+          a.title = (q.giver ? 'From ' + q.giver + '. ' : '') + q.left + ' ' + (q.left > 1 ? questPlural(q) : q.enemy) + ' (💪 ' + q.str + ') left on the map – click one and fight. All beaten: +' + QUEST.bonus(q) + ' money';
+        }
+        r.append(a, mk('✖', 'Give this quest up – what it put on the map leaves', (e) => { e.stopPropagation(); questDrop(q.id); }));
+        questBox.appendChild(r);
+      }
+      const row = d.createElement('div');
+      row.append(mk('📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat. It also happens by itself when the text sounds like it', (e) => { e.stopPropagation(); say('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
+        mk('＋', 'Add a quest by hand, e.g. "3 thugs"', (e) => { e.stopPropagation(); questAddByHand(view0); }));
+      questBox.appendChild(row);
+    };
+    // the enemies of the open quests stand on whichever map you are on: as many as are left
+    const syncFoes = () => {
+      const open = questsOpen().filter((q) => !questIsErrand(q));
+      const errands = questsOpen().filter(questIsErrand);
+      const every = getQuests();
+      const list = mapPeople();
+      const keep = [], n = {};
+      let changed = false;
+      for (const p of list) {
+        if (p.goal) { // 💬 📦 someone a quest sent you to: stays as a neighbour once it is done, leaves when it was given up
+          const q = every.find((x) => x.id === p.goal);
+          if (!q) { changed = true; continue; }
+          if (q.done) { delete p.goal; changed = true; }
+          keep.push(p); continue;
+        }
+        if (!p.foe) { keep.push(p); continue; }
+        if (questBeaten.has(p.id)) { changed = true; continue; }
+        const q = open.find((x) => x.id === p.foe);
+        if (q && (n[q.id] || 0) < q.left) { n[q.id] = (n[q.id] || 0) + 1; keep.push(p); } else changed = true;
+      }
+      if (open.length) {
+        const meta = mapMeta();
+        const taken = mapNamesTaken();
+        const tiles = getMap().tiles;
+        const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+          && !keep.some((o) => Math.hypot(o.x - x, o.y - y) < 8) && Math.hypot(pos.x - x, pos.y - y) > 7;
+        for (const q of open) {
+          for (let k = n[q.id] || 0; k < q.left; k++) {
+            const p = mapNewPerson(meta.theme, meta.level, taken);
+            if (!p) break;
+            p.job = q.enemy; p.foe = q.id; p.s = q.str; p.c = '#a8443c';
+            let ok = false; // around you: near first, anywhere free after a few tries
+            for (let tries = 0; tries < 80 && !ok; tries++) {
+              const near = tries < 40;
+              p.x = Math.round(Math.max(6, Math.min(94, near ? pos.x + (Math.random() * 2 - 1) * 28 : 6 + Math.random() * 88)) * 10) / 10;
+              p.y = Math.round(Math.max(10, Math.min(92, near ? pos.y + (Math.random() * 2 - 1) * 24 : 10 + Math.random() * 82)) * 10) / 10;
+              ok = free(p.x, p.y);
+            }
+            keep.push(p); changed = true;
+          }
+        }
+      }
+      if (errands.length) { // the person each errand leads to stands on this map (unless they already do, or are with you)
+        const meta = mapMeta();
+        const taken = mapNamesTaken();
+        const tiles = getMap().tiles;
+        const cd = S.readCastData() || (S.lb && S.lb.castData) || {};
+        const withYou = new Set((cd.c || []).map((c) => String(c.n || '').trim().toLowerCase()));
+        const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+          && !keep.some((o) => Math.hypot(o.x - x, o.y - y) < 8) && Math.hypot(pos.x - x, pos.y - y) > 16;
+        for (const q of errands) {
+          const name = String(q.who).trim().toLowerCase();
+          if (keep.some((p) => p.goal === q.id || (questProper(q) && String(p.n).trim().toLowerCase() === name))) continue;
+          if (questProper(q) && withYou.has(name)) continue;
+          const p = mapNewPerson(meta.theme, meta.level, taken);
+          if (!p) continue;
+          if (questProper(q)) { p.n = q.who; p.g = ''; } else p.job = String(q.who).replace(/^(the|a|an)\s+/i, '');
+          p.goal = q.id; p.c = '#d9a441';
+          let ok = false;
+          for (let tries = 0; tries < 80 && !ok; tries++) {
+            p.x = Math.round((8 + Math.random() * 84) * 10) / 10; p.y = Math.round((12 + Math.random() * 78) * 10) / 10;
+            ok = free(p.x, p.y);
+          }
+          keep.push(p); changed = true;
+        }
+      }
+      if (changed) savePeople(keep);
+      return changed;
+    };
+    // 🎁 Now and then a chest lies somewhere on the map: walk to it and press E (or click it) for a little money.
+    const CHEST = { every: 6 * 60000, near: 9, min: 10, step: 5, steps: 5 };
+    const chestEl = d.createElement('button');
+    chestEl.type = 'button';
+    chestEl.className = 'nai-il-map-chest';
+    chestEl.title = 'A chest! Walk to it and press E, or click it when you stand next to it';
+    { const c = d.createElement('canvas'); c.width = 16; c.height = 13; const g = c.getContext('2d'); const px = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+      px('#3b2414', 1, 2, 14, 11); px('#8a5a2c', 2, 3, 12, 9); px('#a8713a', 2, 3, 12, 3); px('#3b2414', 1, 6, 14, 1); px('#e6c04a', 1, 2, 14, 1); px('#e6c04a', 3, 3, 1, 9); px('#e6c04a', 12, 3, 1, 9); px('#ffe36e', 7, 6, 2, 3); px('#3b2414', 7, 7, 2, 1);
+      chestEl.appendChild(c); }
+    for (const ev of ['pointerdown', 'pointerup']) chestEl.addEventListener(ev, (e) => e.stopPropagation());
+    const chestHere = () => { const c = (mapRec(mapStore()) || {}).chest; return c && typeof c.x === 'number' ? c : null; };
+    const chestNear = () => { const c = chestHere(); return !!c && Math.hypot(pos.x - c.x, (pos.y - c.y) / 1.2) <= CHEST.near; };
+    const spawnChest = () => {
+      const rec = mapRec(mapStore()) || {};
+      const tiles = getMap().tiles;
+      if (rec.chest || !tiles.length || mapMeta().level === 'inside') return false;
+      if (rec.chestAt && (Date.now() - rec.chestAt < CHEST.every || Math.random() < 0.4)) return false; // the first one always comes
+      const people = mapPeople();
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !people.some((o) => Math.hypot(o.x - x, o.y - y) < 7) && Math.hypot(pos.x - x, pos.y - y) > 22;
+      for (let tries = 0; tries < 80; tries++) {
+        const x = Math.round((8 + Math.random() * 84) * 10) / 10, y = Math.round((14 + Math.random() * 70) * 10) / 10;
+        if (free(x, y)) { setMapMeta({ chest: { x, y } }); return true; }
+      }
+      return false;
+    };
+    const openChest = () => {
+      const c = chestHere();
+      if (!c) return;
+      const coins = CHEST.min + CHEST.step * Math.floor(Math.random() * CHEST.steps);
+      setMapMeta({ chest: null, chestAt: Date.now() });
+      const v = rpgGet();
+      rpgSet({ ...v, money: v.money + coins });
+      const pop = d.createElement('div');
+      pop.className = 'nai-il-map-coins';
+      pop.textContent = '+' + coins + ' 💰';
+      pop.style.left = c.x + '%'; pop.style.top = c.y + '%';
+      chestEl.remove();
+      board.appendChild(pop);
+      view0.setTimeout(() => pop.remove(), 1600);
+      say('🎁 You open the chest: ' + coins + ' money! Chests turn up on the map now and then.');
+    };
+    chestEl.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (chestNear()) openChest(); else say('🎁 Something glints over there… Walk to it with the arrow keys and press E.'); });
+    const showChest = () => { const c = chestHere(); if (!c) { chestEl.remove(); return; } chestEl.style.left = c.x + '%'; chestEl.style.top = c.y + '%'; board.appendChild(chestEl); };
+    const onQuest = () => { if (!questBox.isConnected) { questWatch.delete(onQuest); return; } showQuests(); syncFoes(); draw(); };
+    questWatch.add(onQuest);
+    const onBizMap = () => { if (!questBox.isConnected) { S.bizWatch && S.bizWatch.delete(onBizMap); return; } draw(); }; // 🥋 its place on the map
+    if (S.bizWatch) S.bizWatch.add(onBizMap);
+    const stats = d.createElement('div');
+    stats.className = 'nai-il-map-stats';
+    for (const ev of ['click', 'pointerdown', 'pointerup']) stats.addEventListener(ev, (e) => e.stopPropagation());
+    const showStats = () => {
+      const v = rpgGet();
+      stats.textContent = '';
+      const a = d.createElement('span');
+      a.textContent = '⭐ ' + v.lvl + '  ·  ❤️ ' + v.hp + (v.cond.length ? ' 🩹' + (v.cond.length > 1 ? v.cond.length : '') : '') + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + '  ·  💰 ' + v.money;
+      a.title = levelLine(v) + ' – winning fights gives experience. Strength ' + v.str + ', your level and your gear: ' + heroHp(v) + ' HP, about ' + heroDmg(v) + ' damage and ' + heroMana(v) + ' mana in a fight. Spells: ' + spellsOf(v).map((sp) => sp.icon + ' ' + sp.n).join(', ') + '. Money is won in fights and found in chests.';
+      const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v) + ') and armor (' + gearName('armor', v.a, v) + ') – buy better ones', (e) => { e.stopPropagation(); S.openGearCard?.({ d, parent: board, say }); });
+      const ty = mk(classLabel(v), classTip(v), (e) => { e.stopPropagation(); S.openClassCard?.({ d, parent: board, say }); });
+      const b = mk('📊 Stats', STATS.map((x) => x.icon + ' ' + x.n + ' ' + v[x.k] + ' (' + ((v.sx && v.sx[x.k]) || 0) + '/' + STAT.need(v[x.k]) + ' exp)').join(' · ') + ' – click for what each does, and to train', (e) => { e.stopPropagation(); openStatsCard({ d, parent: board, say }); });
+      const tryB = mk('🎯 Try', 'Try something that is not a fight – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); tryHere(null); });
+      const ideaB = mk('🎲 Ideas', 'The AI reads where the story stands and offers three things you could try, each with its stat and difficulty (one short AI call)', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
+      const invB = mk('👜 Inventory', 'What you carry (' + invGet().length + ') – things picked up in the story and bought at shops; ✨ use one and the story goes on with it', (e) => { e.stopPropagation(); openInvCard({ d, parent: board, say, after: (msg) => { expectReaction(); afterAct(msg); } }); });
+      const bz = S.bizGet?.();
+      const bizB = mk(bz ? S.bizKind?.(bz).icon + ' ' + (bz.name.length > 16 ? bz.name.slice(0, 15) + '…' : bz.name) : '🏯 Business', bz ? (bz.members || []).length + ' ' + S.bizKind?.(bz).whos + ', ' + (S.bizDaily?.(bz).net >= 0 ? '+' : '−') + Math.abs(S.bizDaily?.(bz).net) + ' 💰 a day – recruit, set the fees, grow the place' : 'Own a business – a dojo, a shop, a tavern…: members pay every day the story lets pass', (e) => { e.stopPropagation(); S.openBizCard?.({ d, parent: board, say, tryHost, people: () => mapPeople().map((x) => ({ ...x })), enter: (id) => { useMap(mapStore(), id); selected = ''; editor.style.display = 'none'; draw(); } }); });
+      // 🎒 gear and the class need the ⚔️ Battle add-on, 🏯 the business its own add-on
+      const btns0 = [S.openClassCard ? ty : null, b, S.openGearCard ? gearB : null, invB, S.openBizCard ? bizB : null, tryB, ideaB].filter(Boolean);
+      stats.append(a, ...btns0);
+      // 📱 too narrow for the whole bar (a phone): the buttons go into a ☰ list under it
+      const fold = () => {
+        if (!stats.isConnected || board.clientWidth < 80 || stats.scrollWidth <= board.clientWidth - 10) return;
+        const btns = btns0;
+        const list = d.createElement('div');
+        list.className = 'nai-il-map-statmenu';
+        list.append(...btns);
+        const more = mk('☰', 'Skill, 📊 Stats, 🎒 Gear, 👜 Inventory, 🏯 Business, 🎯 Try and 🎲 Ideas', (e) => { e.stopPropagation(); stats.classList.toggle('open'); });
+        more.className = 'more';
+        list.addEventListener('click', () => stats.classList.remove('open'));
+        stats.append(more, list);
+      };
+      stats.classList.remove('open');
+      if (stats.isConnected) fold(); else (d.defaultView || window).setTimeout(fold, 0);
+    };
+    const loreBtn = mk('📖 Lorebook', 'Open NovelAI\'s own Lorebook window, to read and edit the entries by hand', (e) => {
+      e.stopPropagation();
+      const inWindow = !!(S.mapUi && S.mapUi.win);
+      if (!openNaiLorebook()) { say('Can\'t find NovelAI\'s Lorebook button on the page – open the story\'s right-hand panel in the NovelAI tab (where the Lorebook button is) and press this again.'); return; }
+      if (inWindow) { say('📖 The Lorebook is open in the NovelAI tab – switch to that tab.'); try { window.focus(); } catch (err) { /* the browser decides */ } }
+    });
+    loreBtn.className = 'nai-il-map-lore';
+    for (const ev of ['pointerdown', 'pointerup']) loreBtn.addEventListener(ev, (e) => e.stopPropagation());
+    const onRpg = () => { if (stats.isConnected) showStats(); else rpgWatch.delete(onRpg); };
+    { let wasW = 0; try { new (d.defaultView || window).ResizeObserver(() => { const w = board.clientWidth; if (Math.abs(w - wasW) > 20 && stats.isConnected) { wasW = w; showStats(); } }).observe(board); } catch (e) { /* no observer: the bar is laid out when the map is drawn */ } }
+    rpgWatch.add(onRpg);
+    if (S.bizWatch) S.bizWatch.add(onRpg);
+    // 👥 the other enemies of the same quest on this map, the nearest first
+    const gangOf = (q) => (q.foe || q.beast ? mapPeople().filter((x) => (q.foe ? x.foe === q.foe : x.beast && x.beast === q.beast) && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
+    // 🎯 an attempt on the map: on someone (from their card) or on nothing in particular (the 🎯 Try button)
+    const tryHost = (q) => ({ d, parent: board, say, closed: () => draw(), done: (f, msg) => {
+      expectReaction();
+      if (q) { const list = mapPeople(); const mine = list.find((x) => x.id === q.id); if (mine && !mine.met) { mine.met = 1; savePeople(list); } }
+      afterAct(msg);
+    } });
+    const tryHere = (q) => {
+      const win = d.defaultView || window;
+      const t = win.prompt(q ? 'What do you try with ' + q.n + '?\ne.g. persuade ' + q.n + ' to let you in · steal ' + q.n + '\'s key · arm-wrestle ' + q.n : 'What do you try?\ne.g. sneak past the guard · pick the lock · solve the riddle on the door', q ? 'persuade ' + q.n + ' to ' : '');
+      const act = tryClean(t);
+      if (act.length < 3) return;
+      let stat = statGuess(act);
+      if (stat < 0) stat = askStat(win, act);
+      if (stat < 0) return;
+      closeCard();
+      startTry(act, stat, tryHost(q), q || null, mapPeople().map((x) => ({ ...x })));
+    };
+    const startFightHere = (q, n) => {
+      closeCard();
+      S.startFight?.(q, { d, parent: board, say, closed: () => draw(), done: (f, msg) => {
+        expectReaction();
+        const list = mapPeople();
+        const mine = list.find((x) => x.id === q.id);
+        if (mine && !mine.met) { mine.met = 1; savePeople(list); }
+        afterAct(msg);
+      } }, n > 1 ? gangOf(q).slice(0, n - 1) : []);
+    };
+    const pinPerson = (q, at) => { const list = mapPeople().slice(); list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: q.n, g: q.g || '', job: '', lore: 1, met: 1, c: q.c, x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 }); savePeople(list); };
+    // Puts a few new random people on this map and returns who they are (nothing is redrawn here).
+    const makePeople = () => {
+      const meta = mapMeta();
+      const list = mapPeople().slice();
+      const want = Math.min(MAP_PEOPLE_MAX - list.filter((q) => !q.lore).length, meta.level === 'inside' ? 2 : meta.level === 'region' ? 3 : 4);
+      const taken = mapNamesTaken();
+      const tiles = getMap().tiles;
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !list.some((q) => Math.hypot(q.x - x, q.y - y) < 9) && Math.hypot(pos.x - x, pos.y - y) > 6;
+      const added = [];
+      for (let k = 0; k < want; k++) {
+        const q = mapNewPerson(meta.theme, meta.level, taken);
+        if (!q) break;
+        let ok = false;
+        for (let tries = 0; tries < 60 && !ok; tries++) { q.x = Math.round((6 + Math.random() * 88) * 10) / 10; q.y = Math.round((10 + Math.random() * 82) * 10) / 10; ok = free(q.x, q.y); }
+        list.push(q); added.push(q.n + ' (' + q.job + ')');
+      }
+      if (added.length) savePeople(list);
+      return added;
+    };
+    const addPeople = () => {
+      const n = mapPeople().filter((q) => !q.lore).length;
+      if (n >= MAP_PEOPLE_MAX) { say('This map already has ' + n + ' people. Click one and use 🗑 or 🧹 All to make room.'); return; }
+      const added = makePeople();
+      if (!added.length) { say('No free names left.'); return; }
+      draw();
+      say('👥 New here: ' + added.join(', ') + '. Click one – or walk up and press E – to talk.');
+    };
+    // 👥 Every map with places gets its people by itself, once (taking them off afterwards stays that way).
+    // 🐾 a few creatures of the wild on this map (they fit its kind of place); returns who came
+    const makeBeasts = (want) => {
+      const rec = mapRec(mapStore());
+      if (!S.mapBiomes) return null; // 🐾 creatures come with the ⚔️ Battle add-on
+      const biomes = S.mapBiomes(rec);
+      if (!biomes.length) return null;
+      const list = mapPeople().slice();
+      const n0 = list.filter((q) => q.beast).length;
+      want = Math.min(S.BEAST_MAX - n0, want || 3);
+      const taken = mapNamesTaken();
+      const tiles = getMap().tiles;
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !list.some((q) => Math.hypot(q.x - x, q.y - y) < 8) && Math.hypot(pos.x - x, pos.y - y) > 12;
+      const added = [];
+      let packOf = null;
+      for (let k = 0; k < want; k++) {
+        // wolves, goblins and the like come in packs: the second one is often of the same kind
+        const q = packOf && Math.random() < 0.5 ? (() => { const t = mapNamesTaken(); const free2 = S.BEAST_NAMES.filter((x) => !t.has(x.toLowerCase())); if (!free2.length) return null; const nm = free2[Math.floor(Math.random() * free2.length)]; return { id: 'b' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36) + k, n: nm + ' the ' + packOf.k, beast: packOf.k, job: packOf.k, s: packOf.s, c: '#6b6f7a' }; })() : S.newBeast?.(biomes, taken);
+        if (!q) break;
+        taken.add(q.n.split(' ')[0].toLowerCase());
+        packOf = S.BEAST_BY[q.beast];
+        let ok = false;
+        for (let tries = 0; tries < 60 && !ok; tries++) { q.x = Math.round((6 + Math.random() * 88) * 10) / 10; q.y = Math.round((10 + Math.random() * 82) * 10) / 10; ok = free(q.x, q.y); }
+        list.push(q); added.push(S.beastLabel?.(q).split(' ')[0] + ' ' + q.n);
+      }
+      if (added.length) { savePeople(list); setMapMeta({ beastAt: Date.now() }); }
+      return added;
+    };
+    // the first visit to a wild place, and later visits when few are left (after 10 minutes)
+    const autoBeasts = () => {
+      const rec = mapRec(mapStore());
+      if (!rec || !(rec.tiles || []).length || !S.mapBiomes?.(rec).length) return;
+      const have = (rec.people || []).filter((q) => q.beast).length;
+      if (!rec.beastAt) makeBeasts(3);
+      else if (have < 2 && Date.now() - rec.beastAt > 10 * 60 * 1000) makeBeasts(2);
+    };
+    const addBeasts = () => {
+      const rec = mapRec(mapStore());
+      if (!S.mapBiomes) { say('🐾 Creatures come with the ⚔️ NovelAI Battle add-on script – install it in Violentmonkey.'); return; }
+      if (!S.mapBiomes(rec).length) { say('🐾 Creatures live in the wild: forests, caves, swamps, mountains, plains, beaches, deserts, snow, ruins and dark lands. Name or describe this map like one (e.g. "Whisperwood Forest").'); return; }
+      if (mapPeople().filter((q) => q.beast).length >= S.BEAST_MAX) { say('🐾 This map already has ' + S.BEAST_MAX + ' creatures. Click one and use 🗑 to make room.'); return; }
+      const added = makeBeasts(2);
+      draw();
+      say(added && added.length ? '🐾 In the ' + S.mapBiomes?.(rec).join(' and ') + ': ' + added.join(', ') + '. Click one to fight, look or try something.' : 'No free names left.');
+    };
+    const autoPeople = () => {
+      const st = mapStore();
+      const rec = mapRec(st);
+      if (!rec || rec.auto || !(rec.tiles || []).length) return;
+      rec.auto = 1;
+      S.GM_setValue('maps', st);
+      if ((rec.people || []).some((q) => !q.lore)) return;
+      if (rec.level === 'inside' && /house|home|cottage|hut|cabin|apartment|bedroom|\broom\b|flat\b/i.test(rec.name || '')) return; // nobody strange in a private home
+      makePeople();
+    };
+    // 📚 The Lorebook's characters come onto the map by themselves the first time (each one once, on the map that is open).
+    const rememberLore = (ans) => {
+      const before = JSON.stringify(mapLooksKnown());
+      const looks = {};
+      for (const x of ans.people) if (x && x.n) looks[x.n.trim().toLowerCase()] = { a: String(x.a || ''), g: x.g || '' };
+      loreMemSet(ans.people.map((x) => x.n), looks);
+      return JSON.stringify(looks) !== before;
+    };
+    const scriptTooOld = () => { // '' when fine, else the version found
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+      const v = cd && cd.sv ? String(cd.sv) : '';
+      if (!v) return '';
+      const [a, b] = v.split('.').map(Number);
+      return a < 3 || (a === 3 && b < 19) ? v : '';
+    };
+    let castAsked = 0;
+    let oldTold = false;
+    const autoCast = () => {
+      if (!S.mapUi || S.mapUi.el !== el || busyAsking || editing || Date.now() - castAsked < 90000) return;
+      if (!getMap().tiles.length) return; // nothing to stand next to yet: asked as soon as the map has places
+      castAsked = Date.now();
+      const old = scriptTooOld();
+      if (old && oldTold) return;
+      if (old) { oldTold = true; say('Your NovelAI script is version ' + old + ' – import Story Illustrator 3.20.0 to get your Lorebook characters on the map.'); return; }
+      askLorePeople().then((ans) => {
+        if (!ans || !S.mapUi || S.mapUi.el !== el) return;
+        const changed = rememberLore(ans);
+        const st = mapStore();
+        const rec = mapRec(st);
+        const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+        const hero = String((cd && cd.hero) || '').trim().toLowerCase();
+        const sk0 = S.storyKey() || '';
+        const done = new Set((((st.castAutoBy || {})[sk0]) || []).map((n) => String(n).toLowerCase()));
+        for (const r of mapMine(st)) for (const q of r.people || []) if (q.lore) done.add(String(q.n).trim().toLowerCase());
+        const added = [];
+        if (rec && (rec.tiles || []).length) {
+          const list = (rec.people || []).slice();
+          for (const x of ans.people) {
+            const key = String((x && x.n) || '').trim().toLowerCase();
+            if (!key || key === hero || done.has(key)) continue;
+            if (added.length >= 10) break;
+            const home = rec.tiles.find((t) => String(t.n).toLowerCase().includes(key)); // "Bram's forge" → Bram stands at its door
+            const at = home ? { x: Math.max(3, Math.min(97, doorOf(home).x + 4)), y: Math.max(4, Math.min(96, doorOf(home).y + 1)) } : spotFor(list);
+            list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: x.n, g: x.g || '', job: '', lore: 1, c: MAP_COLORS[list.length % MAP_COLORS.length], x: at.x, y: at.y });
+            added.push(x.n);
+            done.add(key);
+          }
+          if (added.length) { rec.people = list; st.castAutoBy = st.castAutoBy || {}; st.castAutoBy[sk0] = [...done]; S.GM_setValue('maps', st); }
+        }
+        if (added.length || changed) draw();
+        if (added.length) say('📚 From your Lorebook: ' + added.join(', ') + (added.length === 1 ? ' is' : ' are') + ' on this map now. Drag them where they belong – 📚 Cast picks who is on which map.');
+      });
+    };
+    // 📚 The Lorebook's characters: pick who stands on this map.
+    const spotFor = (list) => {
+      const tiles = getMap().tiles;
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !list.some((q) => Math.hypot(q.x - x, q.y - y) < 9) && Math.hypot(pos.x - x, pos.y - y) > 6;
+      let x = 50, y = 50;
+      for (let tries = 0; tries < 60; tries++) { x = Math.round((6 + Math.random() * 88) * 10) / 10; y = Math.round((10 + Math.random() * 82) * 10) / 10; if (free(x, y)) break; }
+      return { x, y };
+    };
+    const askLorePeople = () => new Promise((resolve) => {
+      const id = 'p' + Date.now().toString(36);
+      if (!S.sendCastRequest({ lorepeople: { id } })) { resolve(null); return; }
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        const ans = S.readMapAnswer(id);
+        if (!ans && n < 16) return;
+        clearInterval(timer);
+        resolve(ans && Array.isArray(ans.people) ? ans : null);
+      }, 250);
+    });
+    const pickCast = () => {
+      closeCard();
+      say('📚 Reading the characters of the Lorebook…');
+      askLorePeople().then((ans) => {
+        if (!S.mapUi || S.mapUi.el !== el) return;
+        if (!ans) { say('The NovelAI script did not answer – import Story Illustrator 3.20.0 and keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
+        rememberLore(ans);
+        draw(); // everyone already on the map (and you) now looks like their entry says
+        const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+        const hero = String((cd && cd.hero) || '').trim().toLowerCase();
+        const all = ans.people.filter((x) => x && x.n && x.n.trim().toLowerCase() !== hero); // the protagonist is the blue dot
+        if (!all.length) { say('The Lorebook has no character entries' + (hero ? ' besides ' + cd.hero : '') + ' yet.'); return; }
+        selected = '';
+        editor.textContent = '';
+        editor.style.display = 'flex';
+        const text = d.createElement('label');
+        text.style.cssText = 'flex:1 1 100%;text-align:center;opacity:1;font-size:13px';
+        text.textContent = '📚 Who of the Lorebook is on this map? Click a name to put it on the map or take it off.' + (ans.more ? ' (' + ans.more + ' more did not fit in the list.)' : '');
+        editor.appendChild(text);
+        const same = (q, x) => q.lore && q.n.trim().toLowerCase() === x.n.trim().toLowerCase();
+        const chips = [];
+        const paintChips = () => { const list = mapPeople(); for (const c of chips) c.b.classList.toggle('on', list.some((q) => same(q, c.x))); };
+        const put = (x, list) => { const at = spotFor(list); list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: x.n, g: x.g || '', job: '', lore: 1, c: MAP_COLORS[list.length % MAP_COLORS.length], x: at.x, y: at.y }); };
+        for (const x of all) {
+          const b = mk(x.n, 'Put ' + x.n + ' on this map, or take ' + (x.g === 'f' ? 'her' : x.g === 'm' ? 'him' : 'them') + ' off', () => {
+            let list = mapPeople().slice();
+            if (list.some((q) => same(q, x))) list = list.filter((q) => !same(q, x)); else put(x, list);
+            savePeople(list); draw(); editor.style.display = 'flex'; paintChips();
+          });
+          chips.push({ b, x });
+          editor.appendChild(b);
+        }
+        editor.append(
+          mk('＋ Everyone', 'Put all of them on this map', () => { const list = mapPeople().slice(); for (const x of all) if (!list.some((q) => same(q, x))) put(x, list); savePeople(list); draw(); editor.style.display = 'flex'; paintChips(); }),
+          mk('✓ Done', 'Close this list', () => { editor.style.display = 'none'; say(HINT_GO); }));
+        paintChips();
+        say('📚 ' + all.length + ' character' + (all.length === 1 ? '' : 's') + ' in the Lorebook. Drag them where they belong; click one on the map to talk.');
+      });
+    };
+    // ✨ The living map: the hour and the weather of the story show on the map, people stroll about and greet you.
+    let alive = S.GM_getValue('mapAlive', true) !== false;
+    let mood = mapMoodFromStory();
+    const wander = new Map(); // where each person stands right now (they stroll around their spot)
+    const sky = d.createElement('canvas');
+    sky.className = 'nai-il-map-sky';
+    sky.width = 240; sky.height = 200;
+    const sctx = sky.getContext('2d');
+    const badge = d.createElement('button');
+    badge.type = 'button';
+    badge.className = 'nai-il-map-mood';
+    for (const ev of ['pointerdown', 'pointerup']) badge.addEventListener(ev, (e) => e.stopPropagation());
+    const drops = [];
+    let skyTimer = null;
+    let flash = 0;
+    const falling = () => alive && mapMeta().level !== 'inside' && /^(rain|storm|snow)$/.test(mood.sky);
+    const paintSky = () => {
+      sctx.globalCompositeOperation = 'source-over';
+      sctx.clearRect(0, 0, 240, 200);
+      if (!alive) return;
+      const inside = mapMeta().level === 'inside';
+      const fill = (c) => { if (c) { sctx.fillStyle = c; sctx.fillRect(0, 0, 240, 200); } };
+      fill({ night: 'rgba(8,12,48,.64)', dusk: 'rgba(120,50,20,.30)', dawn: 'rgba(255,150,120,.16)', day: '' }[mood.time]);
+      if (!inside) fill({ rain: 'rgba(40,50,70,.26)', storm: 'rgba(25,30,50,.40)', fog: 'rgba(214,219,228,.42)', snow: 'rgba(220,230,245,.16)', clear: '' }[mood.sky]);
+      if (mood.time === 'night' || mood.time === 'dusk') { // 🏮 lantern light at every door and around you
+        sctx.globalCompositeOperation = 'destination-out';
+        const light = (x, y, r, a) => { const g = sctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, 'rgba(0,0,0,' + a + ')'); g.addColorStop(1, 'rgba(0,0,0,0)'); sctx.fillStyle = g; sctx.beginPath(); sctx.arc(x, y, r, 0, 7); sctx.fill(); };
+        for (const t of shown || []) { const at = doorOf(t); light(at.x * 2.4, at.y * 2 - 4, 24, 0.7); }
+        light(pos.x * 2.4, pos.y * 2, 30, 0.85);
+        sctx.globalCompositeOperation = 'source-over';
+      }
+      if (falling()) {
+        const snow = mood.sky === 'snow';
+        const want = snow ? 60 : mood.sky === 'storm' ? 110 : 80;
+        while (drops.length < want) drops.push({ x: Math.random() * 260 - 10, y: Math.random() * 200, v: snow ? 0.5 + Math.random() * 0.8 : 5 + Math.random() * 3, w: Math.random() * 6 });
+        drops.length = want;
+        sctx.strokeStyle = 'rgba(200,218,255,.6)'; sctx.fillStyle = 'rgba(255,255,255,.85)'; sctx.lineWidth = 1;
+        sctx.beginPath();
+        for (const p of drops) {
+          if (snow) { p.y += p.v; p.w += 0.05; p.x += Math.sin(p.w) * 0.35; sctx.fillRect(p.x, p.y, 1.6, 1.6); }
+          else { p.y += p.v; p.x -= p.v * 0.22; sctx.moveTo(p.x, p.y); sctx.lineTo(p.x + 1.2, p.y - 5); }
+          if (p.y > 204 || p.x < -12) { p.y = -6; p.x = Math.random() * 270 - 10; }
+        }
+        if (!snow) sctx.stroke();
+        if (mood.sky === 'storm') { if (flash > 0) { flash--; sctx.fillStyle = 'rgba(255,255,255,' + (0.12 * flash) + ')'; sctx.fillRect(0, 0, 240, 200); } else if (Math.random() < 0.006) flash = 3; }
+      }
+    };
+    const showMood = () => {
+      const inside = mapMeta().level === 'inside';
+      badge.textContent = alive ? [MAP_MOOD_LABEL[mood.time], inside ? '' : MAP_MOOD_LABEL[mood.sky]].filter(Boolean).join(' · ') : '✨ off';
+      badge.title = alive ? 'The hour and the weather are read from the latest text of the story. Click to switch the living map off (no light, weather, strolling or greetings)' : 'Click to switch the living map on: the hour and weather of the story, people strolling and greeting you';
+      if (falling() && !skyTimer) skyTimer = view0.setInterval(paintSky, 50);
+      if (!falling() && skyTimer) { view0.clearInterval(skyTimer); skyTimer = null; drops.length = 0; }
+      paintSky();
+    };
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      alive = !alive;
+      S.GM_setValue('mapAlive', alive);
+      if (!alive) { wander.clear(); draw(); } else showMood();
+      say(alive ? '✨ The living map is on: ' + (badge.textContent || 'day') + ' – read from the story.' : 'The living map is off.');
+    });
+    const moodTick = () => { const now = mapMoodFromStory(); if (now.time !== mood.time || now.sky !== mood.sky) { mood = now; showMood(); } };
+    // people stroll a few steps around their spot (not while you stand next to them, drag them or have their card open)
+    const stroll = () => {
+      if (!alive || !S.mapUi || S.mapUi.el !== el) return;
+      const tiles = getMap().tiles;
+      for (const q of peopleNow) {
+        if (card && card.dataset.id === q.id) continue;
+        const b = [...board.querySelectorAll('.nai-il-map-npc')].find((x) => x.dataset.id === q.id);
+        if (!b || b.classList.contains('drag')) continue;
+        let x, y;
+        if (q.temp) { // with you: comes along when you walk away
+          const cur = wander.get(q.id) || q;
+          x = Math.max(3, Math.min(97, pos.x + q.ox)); y = Math.max(4, Math.min(96, pos.y + q.oy));
+          if (Math.hypot(cur.x - x, cur.y - y) < 2.5) continue;
+        } else {
+          if (Math.random() > 0.3 || (nearNpc && nearNpc.id === q.id)) continue;
+          x = Math.max(3, Math.min(97, q.x + (Math.random() * 2 - 1) * 4.5)); y = Math.max(4, Math.min(96, q.y + (Math.random() * 2 - 1) * 4.5));
+        }
+        if (!q.temp && tiles.some((t) => { const r = rectOf(t); return x > r.x - 1 && x < r.x + r.w + 1 && y > r.y - 1 && y < r.y + r.h + 2; })) continue;
+        const from = wander.get(q.id) || q;
+        b._dir = facing(x - from.x, y - from.y);
+        b._walkUntil = Date.now() + 1500;
+        wander.set(q.id, { x, y });
+        b.classList.add('stroll');
+        b.style.left = x + '%';
+        b.style.top = y + '%';
+      }
+      findNear();
+    };
+    const strollTimer = view0.setInterval(stroll, 1700);
+    let bubble = null;
+    const greet = (q) => {
+      if (!alive || editing) return;
+      if (bubble) bubble.remove();
+      const pickOf = (a) => a[Math.floor(Math.random() * a.length)];
+      const special = mapMeta().level !== 'inside' && MAP_HELLO[mood.sky] ? MAP_HELLO[mood.sky] : MAP_HELLO[mood.time];
+      const line = special && Math.random() < 0.5 ? pickOf(special) : pickOf(q.met ? MAP_HELLO.met : q.lore ? MAP_HELLO.lore : MAP_HELLO.fresh);
+      const at = wander.get(q.id) || q;
+      const mine = bubble = d.createElement('div');
+      mine.className = 'nai-il-map-say';
+      mine.textContent = line;
+      mine.style.left = Math.max(8, Math.min(92, at.x)) + '%';
+      mine.style.top = at.y + '%';
+      board.appendChild(mine);
+      view0.setTimeout(() => { mine.remove(); if (bubble === mine) bubble = null; }, 2600);
+    };
+    // 🧍 sprites
+    const spriteCanvas = () => { const c = d.createElement('canvas'); c.width = 16; c.height = 20; return c; };
+    const lookOf = (q) => { const hint = q.lore ? mapHintFor(q.n) : { a: '', g: '' }; return mapSpriteLook(q.n, q.g || hint.g, q.lore ? '' : q.job, hint.a, q.c, false); };
+    const heroLook = () => {
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+      const name = (cd && cd.hero) || '';
+      const hint = mapHintFor(name);
+      const look = mapSpriteLook(name || 'you', hint.g, '', hint.a, '#f1ead8', true);
+      look.pants = '#2f4a8a';
+      return look;
+    };
+    const facing = (dx, dy) => (Math.abs(dx) > Math.abs(dy) * 1.2 ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down');
+    const spriteTick = () => {
+      if (!S.mapUi || S.mapUi.el !== el) return;
+      const now = Date.now(), ph = 1 + (Math.floor(now / 170) % 2);
+      for (const b of board.querySelectorAll('.nai-il-map-npc')) {
+        const going = b._walkUntil > now;
+        let dir = going ? b._dir : 'down';
+        if (!going && nearNpc && nearNpc.id === b.dataset.id) dir = facing(pos.x - parseFloat(b.style.left), pos.y - parseFloat(b.style.top)); // turns to you
+        const key = dir + (going ? ph : 0);
+        if (b._drawn !== key && b._look && b.firstChild) { b._drawn = key; mapSpriteDraw(b.firstChild, b._look, dir, going ? ph : 0); }
+      }
+      if (portal && portal.firstChild) { const pp = Math.floor(now / 420) % 2; if (portal._ph !== pp) { portal._ph = pp; portalPaint(portal.firstChild, pp); } }
+      const going = now - (player._walkAt || 0) < 150;
+      const key = (player._dir || 'down') + (going ? ph : 0);
+      if (player._drawn !== key && player._look) { player._drawn = key; mapSpriteDraw(player.firstChild, player._look, player._dir || 'down', going ? ph : 0); }
+    };
+    const spriteTimer = view0.setInterval(spriteTick, 85);
+    // 🌀 The way out: every place and every building has a portal that leads to the map around it.
+    let portal = null;
+    let nearPortal = false;
+    const portalAt = () => ({ x: 50, y: mapThemeOf(mapMeta().theme).sea ? 76 : 94.5 });
+    const portalPaint = (cv, ph) => {
+      const g = cv.getContext('2d');
+      g.clearRect(0, 0, 16, 16);
+      const px = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w || 1, h || 1); };
+      px('#1c1a22', 2, 1, 12, 15); px('#1c1a22', 3, 0, 10, 1);
+      px('#8d9299', 3, 1, 10, 14); px('#b9bcc2', 4, 1, 8, 1); px('#6f7780', 3, 14, 10, 1);
+      px('#1b1440', 5, 3, 6, 12);
+      const swirl = ph ? ['#7fd0ff', '#b79ae8', '#5c7cff'] : ['#b79ae8', '#5c7cff', '#7fd0ff'];
+      px(swirl[0], 5, 3, 6, 4); px(swirl[1], 5, 7, 6, 4); px(swirl[2], 5, 11, 6, 4);
+      px('#ffffff', ph ? 6 : 9, ph ? 5 : 8); px('#ffffff', ph ? 9 : 6, ph ? 12 : 13);
+    };
+    const leaveText = () => {
+      const meta = mapMeta();
+      const named = !!meta.parent && meta.name;
+      return meta.level === 'inside' ? (named ? 'Leave ' + meta.name : 'Go outside') : (named ? 'Leave ' + meta.name : 'Leave this place');
+    };
+    const leave = () => {
+      if (editing) return;
+      const meta = mapMeta();
+      const named = !!meta.parent && meta.name;
+      const the = named && !/'s\b|^the /i.test(meta.name) && meta.level === 'inside' ? 'the ' : '';
+      let text = meta.level === 'inside' ? (named ? 'leave ' + the + meta.name + ' and step outside' : 'step outside') : (named ? 'leave ' + meta.name + ' and head out into the lands around it' : 'leave this place and head out into the lands around it');
+      const story = S.vnInputMode() === 'storyteller';
+      if (story) text = 'You ' + text + '.';
+      const ctl = S.findTurnControls(S.liveViewer());
+      const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+      closeCard();
+      if (!sendLively(text, kind, { event: text.replace(/^You /, '').replace(/\.$/, '') })) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
+      expectReaction();
+      const problem = mapZoomOut(); // the map around it (made the first time)
+      if (problem) { say(problem); return; }
+      const m = getMap();
+      const door = m.tiles.find((t) => t.sub === meta.id);
+      if (door) { m.here = ''; setMap(m); movePlayerTo(door); } // you stand in front of where you came out
+      { const out = mapMeta(); tellPlace(out.name, out.desc); } // outside again: the place around it
+      selected = ''; editor.style.display = 'none';
+      draw();
+      say('🌀 ' + (named ? 'You leave ' + meta.name + '.' : 'You step outside.') + ' The story continues…');
+      if (flips) afterAct('🌀 ' + (named ? 'You leave ' + meta.name + '.' : 'You step outside.'));
+    };
+    const drawPortal = () => {
+      portal = null;
+      nearPortal = false;
+      if (!MAP_WIDER[mapMeta().level]) return; // a region is the outermost map
+      const at = portalAt();
+      const b = d.createElement('div');
+      b.className = 'nai-il-map-portal';
+      b.style.left = at.x + '%';
+      b.style.top = at.y + '%';
+      b.dataset.name = '🌀 ' + leaveText();
+      b.title = 'The way out: ' + leaveText() + ' – it is sent as your turn and the map around this one opens.\nClick it, or walk up and press E';
+      const cv2 = d.createElement('canvas');
+      cv2.width = 16; cv2.height = 16;
+      b.appendChild(cv2);
+      portalPaint(cv2, 0);
+      for (const ev of ['pointerdown', 'pointerup']) b.addEventListener(ev, (e) => e.stopPropagation());
+      b.addEventListener('click', (e) => { e.stopPropagation(); leave(); });
+      board.appendChild(b);
+      portal = b;
+    };
+    // Who the story says is with you right now also stands on the map, next to you – on whatever map you are.
+    let peopleNow = [];
+    const presentNames = () => { const cd = S.readCastData() || (S.lb && S.lb.castData) || null; return cd ? (cd.c || []).map((c) => String((c && c.n) || '').trim()).filter(Boolean).join('|') + '~' + (cd.hero || '') : ''; };
+    let presentSig = presentNames();
+    const presentPeople = (residents) => {
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+      if (!cd) return [];
+      const hero = String(cd.hero || '').trim().toLowerCase();
+      const out = [];
+      for (const c of cd.c || []) {
+        const n = String((c && c.n) || '').trim();
+        const key = n.toLowerCase();
+        if (!n || key === hero || residents.some((q) => String(q.n).trim().toLowerCase() === key) || out.some((q) => q.n.toLowerCase() === key)) continue;
+        const k = out.length, row = Math.floor(k / 2);
+        const ox = (k % 2 ? 1 : -1) * (4.5 + row * 3.5), oy = 1.5 - row * 3.5;
+        out.push({ id: 'here:' + key, n, g: mapHintFor(n).g || mapLookFromText(c.l).g, job: '', lore: 1, temp: 1, met: 1, ox, oy, c: MAP_COLORS[(k + 2) % MAP_COLORS.length],
+          x: Math.max(3, Math.min(97, pos.x + ox)), y: Math.max(4, Math.min(96, pos.y + oy)) });
+        if (out.length >= 6) break;
+      }
+      return out;
+    };
+    const drawPeople = () => {
+      nearNpc = null;
+      closeCard();
+      const residents = mapPeople();
+      peopleNow = residents.concat(presentPeople(residents));
+      presentSig = presentNames();
+      for (const q of peopleNow) {
+        const b = d.createElement('div');
+        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '') + (q.foe ? ' foe' : '') + (q.beast ? ' beast' : '') + (questFor(q) ? ' goal' : '');
+        b.dataset.id = q.id;
+        b.dataset.name = q.n;
+        b.style.left = q.x + '%';
+        b.style.top = q.y + '%';
+        b.appendChild(spriteCanvas());
+        if (q.beast) b.appendChild(Object.assign(d.createElement('span'), { className: 'emo', textContent: ((S.BEAST_BY || {})[q.beast] || {}).icon || '🐾' }));
+        b._look = lookOf(q);
+        b._walkUntil = 0;
+        b._dir = 'down';
+        b.title = q.n + ' – ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).n + ' (💪 ' + q.s + ')' : q.foe ? '⚔ ' + q.job + ' (quest enemy, 💪 ' + (q.s || 1) + ')' : q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to ' + (q.foe ? 'fight, talk or look' : 'talk or look') + ' · drag to ' + (q.temp ? 'leave them here' : 'move');
+        let start = null;
+        b.addEventListener('click', (e) => e.stopPropagation());
+        b.addEventListener('pointerdown', (e) => {
+          if (e.button) return;
+          e.preventDefault(); e.stopPropagation();
+          const r = board.getBoundingClientRect();
+          const at0 = wander.get(q.id) || q; // where they stand right now
+          start = { px: e.clientX, py: e.clientY, x: at0.x, y: at0.y, w: r.width, h: r.height, moved: false };
+          try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+        });
+        b.addEventListener('pointermove', (e) => {
+          if (!start) return;
+          const dx = e.clientX - start.px, dy = e.clientY - start.py;
+          if (!start.moved && Math.abs(dx) + Math.abs(dy) < 7) return;
+          start.moved = true;
+          closeCard();
+          b.classList.add('drag');
+          q.x = Math.max(2, Math.min(98, start.x + (dx / start.w) * 100));
+          q.y = Math.max(3, Math.min(97, start.y + (dy / start.h) * 100));
+          b.style.left = q.x + '%';
+          b.style.top = q.y + '%';
+        });
+        const end = (e) => {
+          if (!start) return;
+          const moved = start.moved;
+          start = null;
+          e.stopPropagation();
+          b.classList.remove('drag');
+          if (moved && q.temp) { pinPerson(q, q); draw(); say('📌 ' + q.n + ' stays on this map now.'); return; } // dropped somewhere: lives here
+          if (moved) {
+            wander.delete(q.id);
+            const list = mapPeople();
+            const mine = list.find((x) => x.id === q.id);
+            if (mine) { mine.x = Math.round(q.x * 10) / 10; mine.y = Math.round(q.y * 10) / 10; savePeople(list); }
+            findNear();
+            return;
+          }
+          if (e.type === 'pointercancel') return;
+          if (card && card.dataset.id === q.id) { closeCard(); return; }
+          openCard(q, b);
+          card.dataset.id = q.id;
+        };
+        b.addEventListener('pointerup', end);
+        b.addEventListener('pointercancel', end);
+        board.appendChild(b);
+      }
+    };
+
+    function draw() {
+      const m = getMap();
+      fillPick();
+      fillLook();
+      fillCrumbs();
+      usePreset();
+      if (S.mapUi && S.mapUi.shownMap !== mapMeta().id) { S.mapUi.shownMap = mapMeta().id; fTown.value = mapMeta().desc; } // another map: its own description
+      board.textContent = '';
+      board.appendChild(cv);
+      shown = m.tiles;
+      nearTile = null;
+      enter.style.display = 'none';
+      paint();
+      showPicture();
+      if (!m.tiles.length) {
+        const e = d.createElement('div');
+        e.className = 'nai-il-map-empty';
+        const st0 = mapStore(), meta0 = mapMeta();
+        if (!meta0.parent && meta0.level !== 'inside') { // a story's first map
+          const txt = d.createElement('div');
+          txt.textContent = 'This story has no map yet.';
+          const row = d.createElement('div');
+          row.className = 'row';
+          const bAi = mk('✨ Let the AI build it from the Lorebook and the story', 'The AI reads the places and the world of your Lorebook and the story text, decides whether this is a region or one place, picks the look and lays out the places', () => startMap());
+          bAi.classList.add('on');
+          row.appendChild(bAi);
+          for (const r of mapOthers(st0).slice(-4)) row.appendChild(mk('📥 Copy "' + r.name + '" (' + (r.tiles || []).length + ' places) from another story', 'Puts a copy of that map into this story; the other story keeps its own', () => {
+            const st1 = mapStore();
+            const top = mapCopyTree(st1, r.id);
+            if (top) { st1.list = st1.list.filter((x) => !(mapMine(st1).includes(x) && x.id !== top.id && !x.parent && !(x.tiles || []).length && !st1.list.some((y) => y.parent === x.id))); useMap(st1, top.id); }
+            draw();
+            say('📥 "' + r.name + '" was copied into this story.');
+          }));
+          const more = d.createElement('div');
+          more.style.cssText = 'margin-top:12px;font-size:12px;opacity:.85';
+          more.textContent = 'Or describe the place in the second box and press ✨ Build – or add places one by one with ＋ Add.';
+          e.append(txt, row, more);
+          board.appendChild(e);
+        } else {
+        e.textContent = 'No places yet. Describe the whole town in the second box and press ✨ Build town – or add places one by one: type a name (Selka\'s house, Blacksmith, Tavern…), optionally a short description, and press ＋ Add. Drag a place to move it; a click on it sends "go to …" to your story.';
+        board.appendChild(e);
+        }
+      }
+      for (const t of m.tiles) {
+        const side = MAP_SIZES[t.s] || MAP_SIZES.m;
+        const b = d.createElement('div');
+        b.className = 'nai-il-map-tile' + (m.here === t.id ? ' here' : '');
+        b.dataset.id = t.id;
+        b.style.setProperty('--c', t.c || MAP_COLORS[0]);
+        b.style.width = side + '%';
+        b.style.left = t.x + '%';
+        b.style.top = t.y + '%';
+        if (editing && selected === t.id) b.style.outline = '3px dashed #fff';
+        b.title = (editing ? 'Click to edit · drag to move' : 'Click to go to ' + t.n + ' · drag to move') + (t.d ? '\n' + t.d : '');
+        const ic = d.createElement('span'); ic.className = 'ic'; ic.textContent = t.ic || '📍';
+        const nm = d.createElement('span'); nm.className = 'nm'; nm.textContent = t.n;
+        b.append(ic, nm);
+        if (m.here === t.id) { const p = d.createElement('span'); p.className = 'pin'; p.textContent = '📍'; p.title = 'You are here'; b.appendChild(p); }
+        { const bz = S.bizGet?.(); if (bz && bz.at && bz.at.tile === t.id && bz.at.map === mapMeta().id) { const p = d.createElement('span'); p.className = 'biz'; p.textContent = S.bizKind?.(bz).icon; p.title = bz.name + ' – your ' + S.bizKind?.(bz).n.toLowerCase(); b.appendChild(p); } }
+        if (MAP_DEEPER[mapMeta().level]) { // 🔍 the map inside this place
+          const z = d.createElement('span');
+          z.className = 'zoom' + (t.sub ? ' has' : '');
+          z.textContent = '🔍';
+          z.title = t.sub ? 'Open the map inside ' + t.n : 'Make a map of the inside of ' + t.n;
+          for (const ev of ['pointerdown', 'pointerup', 'pointermove']) z.addEventListener(ev, (e) => e.stopPropagation());
+          z.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const fresh = !t.sub;
+            const problem = mapZoomIn(t.id);
+            selected = ''; editor.style.display = 'none';
+            const lv = mapMeta().level;
+            say(problem || (fresh ? 'A new map for the inside of ' + t.n + '. Add ' + (lv === 'inside' ? 'its rooms' : 'its places') + ' – or describe it and press ✨. 🔎 Zoom out goes back.' : 'Inside ' + t.n + '. 🔎 Zoom out goes back.'));
+            draw();
+          });
+          b.appendChild(z);
+        }
+        // drag to move, click to go (or to edit)
+        let start = null;
+        b.addEventListener('pointerdown', (e) => {
+          if (e.button) return;
+          e.preventDefault();
+          const r = board.getBoundingClientRect();
+          start = { px: e.clientX, py: e.clientY, x: t.x, y: t.y, w: r.width, h: r.height, moved: false, bw: b.offsetWidth, bh: b.offsetHeight };
+          try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+        });
+        b.addEventListener('pointermove', (e) => {
+          if (!start) return;
+          const dx = e.clientX - start.px, dy = e.clientY - start.py;
+          if (!start.moved && Math.abs(dx) + Math.abs(dy) < 7) return;
+          start.moved = true;
+          b.classList.add('drag');
+          t.x = Math.max(0, Math.min(100 - (start.bw / start.w) * 100, start.x + (dx / start.w) * 100));
+          t.y = Math.max(0, Math.min(100 - (start.bh / start.h) * 100, start.y + (dy / start.h) * 100));
+          b.style.left = t.x + '%';
+          b.style.top = t.y + '%';
+          queuePaint(); // the building and its road follow
+        });
+        const end = (e) => {
+          if (!start) return;
+          const moved = start.moved;
+          start = null;
+          b.classList.remove('drag');
+          if (moved) {
+            const mm = getMap();
+            const tt = mm.tiles.find((x) => x.id === t.id);
+            if (tt) { tt.x = Math.round(t.x * 10) / 10; tt.y = Math.round(t.y * 10) / 10; setMap(mm); }
+            queuePaint();
+            return;
+          }
+          if (e.type === 'pointercancel') return;
+          if (deleting) { askRemove(t); return; }
+          if (editing) { openEditor(t.id); return; }
+          visit(t);
+        };
+        b.addEventListener('pointerup', end);
+        b.addEventListener('pointercancel', end);
+        board.appendChild(b);
+      }
+      wander.clear();
+      placePlayer(); // where you stand decides where the people with you stand
+      if (!editing) { autoPeople(); autoBeasts(); }
+      drawPeople();
+      drawPortal();
+      board.append(sky, player, enter, badge, stats, questBox, loreBtn);
+      showQuests();
+      showChest();
+      if (S.fight && S.fight.host.parent === board) board.appendChild(S.fight.el); // a fight in progress stays on the redrawn board
+      if (S.gearBox && S.gearBox.parent === board) board.appendChild(S.gearBox.el); // and so does the open gear card
+      if (ideasBox && ideasBox._parent === board) board.appendChild(ideasBox); // …and the 🎲 ideas
+      if (wb && !wb.el.isConnected) board.appendChild(wb.el); // …and the 🌍 world builder
+      if (findBox && !findBox.isConnected) board.appendChild(findBox); // …and the 🔍 places found in the story
+      showStats();
+      placePlayer();
+      showMood();
+      findNear();
+    }
+    // 🔵 The player: a dot for the protagonist. Arrow keys (or W A S D) walk it, a click on open ground sends it there;
+    // next to a place, E goes to that place – the same as clicking the place.
+    const player = d.createElement('div');
+    player.className = 'nai-il-map-player';
+    player.appendChild(spriteCanvas());
+    const enter = d.createElement('button');
+    enter.type = 'button';
+    enter.className = 'nai-il-map-enter';
+    enter.style.display = 'none';
+    const pos = { x: 50, y: 86, map: '' };
+    let nearTile = null;
+    let walkTo = null;
+    const held = new Set();
+    let walking = null;
+    const rectOf = (t) => { const w = MAP_SIZES[t.s] || MAP_SIZES.m; return { x: t.x, y: t.y, w, h: w * 1.2 }; };
+    const doorOf = (t) => { const r = rectOf(t); return { x: Math.max(2, Math.min(98, r.x + r.w / 2)), y: Math.max(3, Math.min(97, r.y + r.h + 2.5)) }; };
+    const placePlayer = () => {
+      const meta = mapMeta();
+      if (pos.map !== meta.id) { // another map: stand where this map remembers, or at the place you are in, or at the entrance
+        const rec = mapRec(mapStore());
+        const m = getMap();
+        const here = m.tiles.find((t) => t.id === m.here);
+        const at = rec && typeof rec.px === 'number' ? { x: rec.px, y: rec.py } : here ? doorOf(here) : { x: 50, y: mapThemeOf(meta.theme).sea ? 68 : 85 };
+        pos.x = at.x; pos.y = at.y; pos.map = meta.id; walkTo = null;
+      }
+      player.style.left = pos.x + '%';
+      player.style.top = pos.y + '%';
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
+      player.title = ((cd && cd.hero) || 'You') + ' – arrow keys walk, E goes to the place next to you';
+      player.dataset.name = (cd && cd.hero) || '';
+      player._look = heroLook();
+      player._drawn = '';
+      spriteTick();
+    };
+    const findNear = () => {
+      let best = null, bestD = 4.2; // how close counts as "next to it"
+      for (const t of shown) {
+        const r = rectOf(t);
+        const dx = Math.max(r.x - pos.x, 0, pos.x - (r.x + r.w)), dy = Math.max(r.y - pos.y, 0, pos.y - (r.y + r.h)) / 1.2;
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestD) { bestD = dist; best = t; }
+      }
+      // a person right next to you comes before the place
+      let who = null, whoD = 4.6;
+      for (const q of peopleNow) { if (q.temp) continue; /* someone walking with you is always close: click them instead */ const at = wander.get(q.id) || q; const dist = Math.hypot(at.x - pos.x, (at.y - pos.y) / 1.2); if (dist < whoD) { whoD = dist; who = q; } }
+      if (who) best = null;
+      const pa = portal ? portalAt() : null;
+      const atPortal = !!pa && !who && Math.hypot(pa.x - pos.x, (pa.y - 2 - pos.y) / 1.2) < 4.2;
+      if (atPortal) best = null;
+      if ((best && best.id) !== (nearTile && nearTile.id) || (who && who.id) !== (nearNpc && nearNpc.id) || atPortal !== nearPortal) {
+        nearPortal = atPortal;
+        if (portal) portal.classList.toggle('near', atPortal);
+        if (who && (!nearNpc || nearNpc.id !== who.id)) greet(who);
+        nearTile = best;
+        nearNpc = who;
+        for (const el2 of board.querySelectorAll('.nai-il-map-tile')) el2.classList.toggle('near', !!best && el2.dataset.id === best.id);
+        for (const el2 of board.querySelectorAll('.nai-il-map-npc')) el2.classList.toggle('near', !!who && el2.dataset.id === who.id);
+        if (who && !editing) { enter.textContent = 'E · Talk to ' + who.n; enter.style.display = ''; }
+        else if (atPortal && !editing) { enter.textContent = 'E · ' + leaveText(); enter.style.display = ''; }
+        else if (best && !editing) { enter.textContent = 'E · ' + (mapMeta().level === 'region' ? 'Travel to ' : 'Go to ') + best.n; enter.style.display = ''; } else enter.style.display = 'none';
+      }
+      placeEnter();
+    };
+    // the "E · …" prompt floats above your head (below it near the top edge), so it never hides a place or the portal
+    const placeEnter = () => { enter.style.left = Math.max(9, Math.min(91, pos.x)) + '%'; enter.style.top = (pos.y < 16 ? pos.y + 9 : pos.y - 7) + '%'; };
+    const savePlayer = () => { if (pos.map === mapMeta().id) { const st = mapStore(); const rec = mapRec(st); const x = Math.round(pos.x * 10) / 10, y = Math.round(pos.y * 10) / 10; if (rec && (rec.px !== x || rec.py !== y)) { rec.px = x; rec.py = y; S.GM_setValue('maps', st); } } };
+    const movePlayerTo = (t) => { const at = doorOf(t); pos.x = at.x; pos.y = at.y; pos.map = mapMeta().id; walkTo = null; placePlayer(); savePlayer(); };
+    const step = () => {
+      const sp = 0.72; // % of the width per tick
+      let dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
+      if (dx || dy) walkTo = null;
+      else if (walkTo) { const tx = walkTo.x - pos.x, ty = (walkTo.y - pos.y) / 1.2, dist = Math.hypot(tx, ty); if (dist < sp) { pos.x = walkTo.x; pos.y = walkTo.y; walkTo = null; } else { dx = tx / dist; dy = ty / dist; } }
+      if (!dx && !dy) { view0.clearInterval(walking); walking = null; savePlayer(); return; } // (the timer lives in the map's own window)
+      const len = Math.hypot(dx, dy) || 1;
+      pos.x = Math.max(1.5, Math.min(98.5, pos.x + (dx / len) * sp));
+      pos.y = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
+      player._dir = facing(dx, dy);
+      player._walkAt = Date.now();
+      player.style.left = pos.x + '%';
+      player.style.top = pos.y + '%';
+      if (alive && !skyTimer && (mood.time === 'night' || mood.time === 'dusk')) paintSky(); // your lantern comes along
+      findNear();
+    };
+    const startWalking = () => { if (!walking) walking = view0.setInterval(step, 30); };
+    const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', a: 'left', d: 'right', w: 'up', s: 'down' };
+    const typing = (e) => { const t = e.target; return !!(t && t.closest && el.contains(t) && t.closest('input, textarea, select, [contenteditable="true"]')); };
+    const onWalkKey = (e) => {
+      if (!S.mapUi || S.mapUi.el !== el || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+      if (S.fight && S.fight.host.d === d && board.contains(S.fight.el)) { // ⚔️ a fight takes the keys: 1 2 3 choose, Enter continues
+        e.preventDefault(); e.stopPropagation();
+        if (e.type === 'keydown' && !e.repeat) S.fightKey?.(e);
+        return;
+      }
+      const dir = KEYS[e.key] || KEYS[String(e.key).toLowerCase()];
+      if (dir) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.type === 'keydown') { held.add(dir); startWalking(); } else held.delete(dir);
+        return;
+      }
+      if (String(e.key).toLowerCase() === 'e') {
+        e.preventDefault(); e.stopPropagation();
+        if (e.type === 'keydown' && !e.repeat && !editing) { if (chestNear()) openChest(); else if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); }
+      }
+      if (flips && String(e.key).toLowerCase() === 'm') { // 🖥 one screen: M flips between the map and the scene
+        e.preventDefault(); e.stopPropagation();
+        if (e.type === 'keydown' && !e.repeat) afterAct('');
+      }
+    };
+    d.addEventListener('keydown', onWalkKey, true);
+    d.addEventListener('keyup', onWalkKey, true);
+    view0.addEventListener('blur', () => held.clear());
+    enter.addEventListener('click', (e) => { e.stopPropagation(); if (editing) return; if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); });
+    for (const ev of ['pointerdown', 'pointerup']) enter.addEventListener(ev, (e) => e.stopPropagation());
+    board.addEventListener('click', (e) => { // a click on open ground: walk there
+      if (e.target !== board && e.target !== cv) return;
+      if (card) { closeCard(); return; }
+      const r = board.getBoundingClientRect();
+      walkTo = { x: Math.max(1.5, Math.min(98.5, ((e.clientX - r.left) / r.width) * 100)), y: Math.max(2, Math.min(98, ((e.clientY - r.top) / r.height) * 100)) };
+      startWalking();
+    });
+    // the board keeps one shape (6 wide, 5 high) on every screen, so places stay where they were put
+    const stage = d.createElement('div');
+    stage.className = 'nai-il-map-stage';
+    stage.appendChild(board);
+    const fit = () => {
+      const aw = stage.clientWidth, ah = stage.clientHeight;
+      if (!aw || !ah) return;
+      const w = Math.floor(Math.min(aw, ah * 1.2, 1200));
+      board.style.width = w + 'px';
+      board.style.height = Math.floor(w / 1.2) + 'px';
+      queuePaint();
+    };
+    try { new view0.ResizeObserver(fit).observe(stage); } catch (e) { view0.addEventListener('resize', fit); }
+    // 📖 Story: the picture, the story text and your turn right beside the map – no need to go back to the NovelAI page.
+    let storyOn = S.GM_getValue('mapStory', null);
+    if (storyOn === null) storyOn = !!win || view0.innerWidth >= 760;
+    const main = d.createElement('div');
+    main.className = 'nai-il-map-main';
+    const side = d.createElement('div');
+    side.className = 'nai-il-map-story';
+    for (const ev of ['keydown', 'keyup', 'keypress']) side.addEventListener(ev, (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+    const picBox = d.createElement('div');
+    picBox.className = 'pic';
+    const picImg = d.createElement('img');
+    picImg.alt = '';
+    picImg.title = 'Click to make the picture larger or smaller';
+    picImg.style.display = 'none';
+    picImg.addEventListener('click', () => picBox.classList.toggle('big'));
+    const picChip = d.createElement('div');
+    picChip.className = 'chip';
+    picBox.append(picImg, picChip);
+    const logBox = d.createElement('div');
+    logBox.className = 'log';
+    const turnBox = d.createElement('textarea');
+    turnBox.placeholder = 'What do you do? Enter sends · Shift+Enter makes a new line';
+    const turnRow = d.createElement('div');
+    turnRow.className = 'row';
+    const quickRow = d.createElement('div');
+    quickRow.className = 'row';
+    const storyMode = () => S.vnInputMode() === 'storyteller';
+    const sendStory = (text, kind) => {
+      const ctl = S.findTurnControls(S.liveViewer());
+      if (!ctl) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open on the NovelAI page.'); return false; }
+      if (!ctl.buttons[kind]) kind = ctl.buttons.do ? 'do' : ctl.buttons.write ? 'write' : kind;
+      if (!S.sendTurn(S.liveViewer(), text, kind)) { say(text.trim() ? 'The NovelAI script has no "' + kind + '" button – update it.' : 'Can\'t find NovelAI\'s Send button.'); return false; }
+      say(text.trim() ? '✍️ Sent – the story continues…' : '▶ Continuing the story…');
+      expectReaction();
+      return true;
+    };
+    const sendBox = (kind) => { const t = turnBox.value.trim(); if (!t) { turnBox.focus(); return; } if (sendStory(t, kind)) turnBox.value = ''; };
+    const kindBtns = {};
+    for (const [kind, label, tip] of [['do', 'Do', 'Something you do: "open the door"'], ['say', 'Say', 'Something you say: "Hello, who are you?"'], ['story', 'Story', 'Something that happens in the story'], ['write', 'Write', 'Write what happens next']]) {
+      kindBtns[kind] = mk(label, tip, () => sendBox(kind));
+      turnRow.appendChild(kindBtns[kind]);
+    }
+    kindBtns.do.classList.add('primary'); kindBtns.write.classList.add('primary');
+    turnRow.append(
+      mk('▶ Continue', 'Let the story go on without a turn of yours', () => sendStory('', 'do')),
+      mk('🔄 Picture', 'Draw the picture of this scene again', () => {
+        const b = S.scriptButton(S.configRoot(S.liveViewer()), S.SCRIPT_BUTTONS.generate);
+        if (b) { b.click(); say('🔄 Drawing it again…'); } else say('Can\'t find the 🎨 Illustration controls on the NovelAI page – open that panel once.');
+      }));
+    for (const [label, doText, tellText] of [['👀 Look around', 'look around', 'You look around.'], ['👂 Listen', 'stop and listen', 'You stop and listen.'], ['⏳ Wait', 'wait a moment', 'You wait a moment.']])
+      quickRow.appendChild(mk(label, 'Sends "' + doText + '" as your turn', () => sendStory(storyMode() ? tellText : doText, storyMode() ? 'write' : 'do')));
+    turnBox.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBox(storyMode() ? 'write' : 'do'); }
+    });
+    side.append(picBox, logBox, quickRow, turnBox, turnRow);
+    let shownPic = '', shownLog = '', shownBlocks = -1;
+    const storyRefresh = () => {
+      if (!storyOn || flips || !S.mapUi || S.mapUi.el !== el) return;
+      const story = storyMode();
+      kindBtns.do.style.display = kindBtns.say.style.display = kindBtns.story.style.display = story ? 'none' : '';
+      kindBtns.write.style.display = story ? '' : 'none';
+      turnBox.placeholder = (story ? 'What happens next?' : 'What do you do?') + ' Enter sends · Shift+Enter makes a new line';
+      // the picture: the newest one that is finished
+      const h = S.getHistory();
+      const newest = S.latestEntry(h);
+      let have = null;
+      const sk1 = S.storySure();
+      for (let i = h.length - 1; i >= 0 && !have; i--) if (!S.jobs.get(h[i].id) && !(h[i].data && h[i].data.redraw) && !(sk1 && h[i].k && h[i].k !== sk1)) have = h[i]; // this story's pictures only
+      const drawing = [...S.jobs.values()].some((j) => j && j.state === 'loading');
+      picChip.textContent = drawing ? '🎨 Drawing the new picture…' : have && newest && have.id === newest.id && S.vnPictureOlder(newest) ? '🖼 picture of the scene before' : '';
+      const pid = have ? have.id : '';
+      if (pid !== shownPic) {
+        shownPic = pid;
+        if (!pid) picImg.style.display = 'none';
+        else S.urlFor(pid).then((url) => { if (shownPic !== pid || !url) return; picImg.src = url; picImg.style.display = ''; });
+      }
+      // the text: the last scenes, the newest one bright, and what is being written right now
+      let scenes = S.getScenes().slice(-8).map((x) => String(x.t || ''));
+      const live = S.liveText;
+      if (live && scenes.length && S.squash(live).startsWith(S.squash(scenes[scenes.length - 1]).slice(0, 40))) scenes = scenes.slice(0, -1); // the same scene, still growing
+      if (!scenes.length && !live && newest) { const t = S.vnTextFor(newest); if (t) scenes = [t]; }
+      const sig = scenes.length + '|' + scenes.map((t) => t.length + t.slice(-12)).join('|') + '~' + live.length + live.slice(-12);
+      if (sig === shownLog) return;
+      shownLog = sig;
+      const atEnd = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 30;
+      logBox.textContent = '';
+      scenes.forEach((t, i) => { const b = d.createElement('div'); b.className = i < scenes.length - 1 || live ? 'old' : 'now'; b.textContent = t; logBox.appendChild(b); });
+      if (live) { const b = d.createElement('div'); b.className = 'live'; b.textContent = live + ' ▌'; logBox.appendChild(b); }
+      if (!logBox.firstChild) { const b = d.createElement('div'); b.className = 'none'; b.textContent = 'The story appears here as it is written. Click a place or a person on the map, or type what you do in the box below.'; logBox.appendChild(b); }
+      const blocks = scenes.length + (live ? 1 : 0);
+      if (blocks !== shownBlocks) { shownBlocks = blocks; const last = logBox.lastChild; logBox.scrollTop = last ? Math.max(0, last.offsetTop - logBox.offsetTop - 6) : 0; } // a new scene: show where it begins
+      else if (atEnd) logBox.scrollTop = logBox.scrollHeight; // reading along at the end: stay there
+    };
+    const storyTimer = view0.setInterval(storyRefresh, 350);
+    const showStory = () => { side.style.display = storyOn && !flips ? '' : 'none'; bStory.classList.toggle('on', storyOn); bStory.style.display = flips ? 'none' : ''; shownLog = ''; storyRefresh(); };
+    const bStory = mk('📖 Story', 'Shows the picture, the story text and your turn beside the map, so you can play from here', () => {
+      storyOn = !storyOn;
+      S.GM_setValue('mapStory', storyOn);
+      showStory();
+      say(storyOn ? '📖 The story is beside the map: read, type your turn, click places and people – all from here.' : 'The story panel is hidden. The map closes again after a click, as before.');
+    });
+    head.insertBefore(bStory, bClose);
+    // 🖥 One screen: the map and the illustrator take turns on the same screen
+    const bOne = mk('🖥 One screen', flips
+      ? 'On: the map and the illustrator share one screen. After you act, the picture and the story are shown; 🗺 Map there (or the M key) brings you back. Click to give the map its own window again'
+      : 'For one screen: the map opens inside the illustrator instead of in its own window. After you act, the picture and the story are shown; the 🗺 Map button there (or the M key) brings you back to the map', () => {
+      const on = !flips;
+      S.GM_setValue('mapOne', on);
+      if (on) S.GM_setValue('vnText', true); // the illustrator is where the story is read now
+      mapHello = on ? '🖥 One screen is on: act on the map and the picture and the story are shown. 🗺 Map there (or the M key) brings you back.'
+        : 'One screen is off: the map stays open' + (window.innerWidth >= 760 ? ' in its own window' : '') + ', with the 📖 Story beside it.';
+      closeMap();
+      openMap();
+    });
+    bOne.classList.toggle('on', flips);
+    head.insertBefore(bOne, bClose);
+    const bMood = mk(S.moodLabel(), 'How the story is written from now on – one plain sentence in the Author\'s Note (tense, cosy, comic…)', () => S.openMoodMenu(bMood, (m) => { say(m); view0.setTimeout(() => { if (bMood.isConnected) bMood.textContent = S.moodLabel(); }, 2500); }));
+    head.insertBefore(bMood, bClose);
+    // 🌍 World builder: a conversation that builds a whole map tree, one level at a time – the world (the outermost
+    // map), its cities, then what is inside each city. Each step appears on the map as it is made, and can be kept or
+    // asked again. A new world is a new map of this story; the maps it had stay in the map list.
+    let wb = null;
+    const closeWorldBuilder = () => { if (wb) { wb.el.remove(); wb = null; bWorld.classList.remove('on'); } };
+    const dropTree = (st, id) => { // a map and everything inside it
+      const ids = [id];
+      for (let grew = true; grew;) { grew = false; for (const r of st.list) if (r.parent && ids.includes(r.parent) && !ids.includes(r.id)) { ids.push(r.id); grew = true; } }
+      st.list = st.list.filter((r) => !ids.includes(r.id));
+    };
+    const clearTiles = (mapId) => { // empties a map, and drops the maps inside its places
+      const st = mapStore();
+      const rec = st.list.find((x) => x.id === mapId);
+      if (!rec) return;
+      for (const t of rec.tiles || []) if (t.sub) dropTree(st, t.sub);
+      rec.tiles = []; rec.here = '';
+      useMap(st, mapId);
+    };
+    const showMapId = (mapId) => { const st = mapStore(); useMap(st, mapId); selected = ''; editor.style.display = 'none'; try { fillPick(); } catch (_) { /* no list */ } draw(); };
+    const openWorldBuilder = () => {
+      if (wb) { closeWorldBuilder(); return; }
+      if (!S.scriptAtLeast(3, 42)) { say('🌍 The world builder needs Story Illustrator 3.42 or newer – import the latest script.'); return; }
+      const box = d.createElement('div');
+      box.className = 'nai-il-map-fight nai-il-wb';
+      for (const ev of ['click', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'wheel']) box.addEventListener(ev, (e) => e.stopPropagation());
+      const h = d.createElement('b');
+      h.textContent = '🌍 World builder';
+      const log = d.createElement('div');
+      log.className = 'wb-log';
+      const inp = d.createElement('input');
+      inp.type = 'text';
+      inp.maxLength = 300;
+      const row = d.createElement('div');
+      row.className = 'row wb-acts';
+      box.append(h, log, inp, row);
+      board.appendChild(box);
+      bWorld.classList.add('on');
+      const W = wb = { el: box, world: null, rootId: '', cities: [], ci: 0, enter: null };
+      const bubble = (cls, text) => { const p = d.createElement('div'); p.className = cls; p.textContent = text; log.appendChild(p); log.scrollTop = log.scrollHeight; return p; };
+      const bot = (text) => bubble('wb-bot', text);
+      const me = (text) => bubble('wb-me', text);
+      const acts = (list, ph, enter) => {
+        row.textContent = '';
+        for (const [label, tip, fn, cls] of list) { const b = mk(label, tip, fn); if (cls) b.classList.add(cls); row.appendChild(b); }
+        inp.style.display = ph ? '' : 'none';
+        inp.placeholder = ph || '';
+        inp.value = '';
+        W.enter = enter || null;
+        if (ph) setTimeout(() => { try { inp.focus(); } catch (_) { /* gone */ } }, 0);
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && W.enter && !e.repeat) { e.preventDefault(); const go = W.enter; W.enter = null; go(); } });
+      const ask = (kind, body, wait, done) => { // a question to the NovelAI script, and its answer (one at a time)
+        if (W.waiting) return false;
+        const id = 'w' + Date.now().toString(36);
+        if (!S.sendCastRequest({ [kind]: { ...body, id } })) { bot('⚠️ I can\'t reach the NovelAI script – keep its 🎨 Illustration panel open on the NovelAI page.'); return false; }
+        W.waiting = true;
+        acts([], '');
+        const waitP = bubble('wb-bot wb-wait', wait);
+        let n = 0;
+        const t = setInterval(() => {
+          n++;
+          if (wb !== W) { clearInterval(t); return; }
+          const ans = S.readMapAnswer(id);
+          if (!ans && n < 75) return;
+          clearInterval(t);
+          W.waiting = false;
+          waitP.remove();
+          done(ans);
+        }, 1000);
+        return true;
+      };
+      const failed = (ans, again) => { bot('⚠️ That didn\'t work' + (ans && ans.err ? ': ' + ans.err : ' – the NovelAI script did not answer') + '.'); acts([['🔄 Try again', '', again, 'ok'], ['Close', '', closeWorldBuilder]], ''); };
+      const listOf = (tiles) => tiles.map((t, i) => (i + 1) + '. ' + t.n + (t.d ? ' – ' + t.d : '')).join('\n');
+
+      // 1 – the world
+      const stepWorld = (again) => {
+        bot(again ? 'Tell me the new idea – or let me read your story.'
+          : 'Hi! Let\'s build your world together, one level at a time: first the world itself, then its cities, then what is inside each city. You\'ll see everything appear on the map as we go.\n\nWhat is your world like? Type an idea – e.g. "a cold northern land of fjords and witches" – or let me read your Lorebook and story.');
+        const go = () => makeWorld(inp.value.trim(), '');
+        acts([['✨ Make it', 'The AI builds the world from your idea', go, 'ok'], ['📖 From my story', 'The AI reads your Lorebook and the story', () => makeWorld('', '')], ['Close', '', closeWorldBuilder]],
+          'Your idea for the world…', go);
+      };
+      const makeWorld = (idea, avoid) => {
+        me(idea || '📖 Read my story and Lorebook');
+        ask('worldgen', { idea, avoid, looks: mapLookChoices('region') }, avoid ? '🌍 Imagining a different world…' : '🌍 Imagining your world…', (ans) => {
+          if (!ans || ans.err || !ans.name) { failed(ans, () => makeWorld(idea, avoid)); return; }
+          const st = mapStore();
+          const theme = ans.look && MAP_THEMES[ans.look] && MAP_THEMES[ans.look].level === 'region' ? ans.look : mapThemeGuess(ans.name + ' ' + ans.about, 'region') || MAP_LEVEL_THEME.region;
+          let rec = W.rootId ? st.list.find((x) => x.id === W.rootId) : null;
+          if (!rec) { rec = { id: 'm' + Date.now().toString(36) + 'w', story: S.storyKey() || '', tiles: [], here: '', level: 'region', look: 'tiles' }; st.list.push(rec); W.rootId = rec.id; }
+          Object.assign(rec, { name: ans.name, desc: ans.about, theme, themeAuto: true });
+          S.GM_setValue('maps', st);
+          W.world = { name: ans.name, about: ans.about, idea };
+          showMapId(rec.id);
+          bot('🌍 ' + ans.name + '\n' + ans.about);
+          acts([['👍 Keep it', 'Go on to the cities', stepCities, 'ok'],
+            ['🔄 Another world', 'Same idea, a different world', () => makeWorld(idea, [avoid, ans.name].filter(Boolean).join(', '))],
+            ['✏️ New idea', '', () => stepWorld(true)]], '');
+        });
+      };
+      // 2 – the cities
+      const stepCities = () => {
+        bot('How many cities should ' + W.world.name + ' have? You can add wishes first – e.g. "a port in the south and a fortress in the mountains".');
+        const go = (n) => () => makeCities(n, inp.value.trim(), []);
+        acts([1, 2, 3, 4, 5, 6].map((n) => [String(n), n + (n === 1 ? ' city' : ' cities'), go(n)]), 'Wishes for the cities (optional)…', go(3));
+      };
+      const makeCities = (n, wish, avoid) => {
+        me(n + (n === 1 ? ' city' : ' cities') + (wish ? ' – ' + wish : ''));
+        clearTiles(W.rootId);
+        showMapId(W.rootId);
+        const names = mapKindNames('region');
+        const kinds = ['r_village', 'r_town', 'r_castle', 'camp'].filter((k) => names[k]).map((k) => k + ' = ' + names[k]);
+        ask('mapgen', { desc: W.world.name + ': ' + W.world.about + (wish ? ' Wishes: ' + wish : ''), have: [], what: 'region: its towns, villages and landmarks', kinds, looks: [], count: n,
+          only: 'all of them settlements – cities, towns, villages, ports or castles, no forests or lakes', avoid }, '🏘 Founding ' + n + (n === 1 ? ' city…' : ' cities…'), (ans) => {
+          if (!ans || ans.err || !Array.isArray(ans.places) || !ans.places.length) { failed(ans, () => makeCities(n, wish, avoid)); return; }
+          showMapId(W.rootId);
+          applyPlaces(ans.places);
+          const tiles = getMap().tiles;
+          W.cities = tiles.map((t) => t.id);
+          bot('The ' + (tiles.length === 1 ? 'city' : 'cities') + ' of ' + W.world.name + ':\n' + listOf(tiles));
+          acts([['👍 Keep ' + (tiles.length === 1 ? 'it' : 'them'), 'Go inside each city, one by one', () => { W.ci = 0; stepInside(); }, 'ok'],
+            ['🔄 Other cities', 'The same number, new ideas', () => makeCities(n, wish, avoid.concat(tiles.map((t) => t.n)))],
+            ['🔢 Change the number', '', stepCities]], '');
+        });
+      };
+      // 3 – inside each city
+      const cityTile = () => { const st = mapStore(); const root = st.list.find((x) => x.id === W.rootId); return root && (root.tiles || []).find((t) => t.id === W.cities[W.ci]); };
+      const stepInside = () => {
+        const t = cityTile();
+        if (!t) { if (W.ci < W.cities.length) { W.ci++; stepInside(); } else finish(); return; }
+        showMapId(W.rootId);
+        bot('City ' + (W.ci + 1) + ' of ' + W.cities.length + ': let\'s go inside ' + t.n + (t.d ? ' (' + t.d + ')' : '') + '. How many places should it have? Wishes are welcome – e.g. "a shady tavern and a temple".');
+        const go = (n) => () => makeInside(n, inp.value.trim(), []);
+        acts([...[3, 4, 5, 6, 8].map((n) => [String(n), n + ' places', go(n)]), ['⏭ Skip', 'Leave this city empty for now', () => { me('⏭ Skip ' + t.n); W.ci++; stepInside(); }]],
+          'Wishes for ' + t.n + ' (optional)…', go(5));
+      };
+      const makeInside = (n, wish, avoid) => {
+        const t = cityTile();
+        if (!t) { finish(); return; }
+        me(n + ' places' + (wish ? ' – ' + wish : ''));
+        showMapId(W.rootId);
+        const problem = mapZoomIn(t.id); // the city's own map, made the first time
+        if (problem) { bot('⚠️ ' + problem); W.ci++; stepInside(); return; }
+        const cityId = mapNow();
+        clearTiles(cityId);
+        setMapMeta({ desc: t.d || '', name: t.n });
+        showMapId(cityId);
+        const names = mapKindNames('town');
+        ask('mapgen', { desc: t.n + ', a city of ' + W.world.name + '. ' + (t.d ? t.d + '. ' : '') + 'The land: ' + W.world.about + (wish ? ' Wishes: ' + wish : ''), have: [],
+          what: 'place: its buildings and spots', kinds: Object.keys(names).map((k) => k + ' = ' + names[k]), looks: mapLookChoices('town'), count: n, avoid },
+        '🏠 Building ' + t.n + '…', (ans) => {
+          if (!ans || ans.err || !Array.isArray(ans.places) || !ans.places.length) { failed(ans, () => makeInside(n, wish, avoid)); return; }
+          showMapId(cityId);
+          if (ans.look && MAP_THEMES[ans.look] && MAP_THEMES[ans.look].level === 'town') setMapMeta({ theme: ans.look, themeAuto: true });
+          applyPlaces(ans.places);
+          const tiles = getMap().tiles;
+          bot('Inside ' + t.n + ':\n' + listOf(tiles));
+          const last = W.ci >= W.cities.length - 1;
+          acts([[last ? '👍 Keep, finish' : '👍 Keep, next city', '', () => { W.ci++; stepInside(); }, 'ok'],
+            ['🔄 Other places', 'The same number, new ideas', () => makeInside(n, wish, avoid.concat(tiles.map((x) => x.n)))],
+            ['🏁 Stop here', 'Keep what is built and finish', finish]], '');
+        });
+      };
+      const finish = () => {
+        const st = mapStore();
+        const root = st.list.find((x) => x.id === W.rootId);
+        const cities = root ? (root.tiles || []) : [];
+        let places = 0;
+        for (const c of cities) { const sub = c.sub && st.list.find((x) => x.id === c.sub); if (sub) places += (sub.tiles || []).length; }
+        if (root) showMapId(root.id);
+        bot('🎉 ' + (W.world ? W.world.name : 'Your world') + ' is ready: ' + cities.length + (cities.length === 1 ? ' city' : ' cities') + ' and ' + places + ' places inside them.\n\n' +
+          'Click a city and 🔍 to go in, 🔎 Zoom out to come back up. Your earlier maps are still in the map list. Places get their Lorebook entries the usual way, when you go there.');
+        acts([['Close', '', closeWorldBuilder, 'ok']], '');
+      };
+      stepWorld(false);
+    };
+    const bWorld = mk('🌍 World builder', 'Build a whole world step by step with the AI: the world, then its cities, then what is inside each city. It talks you through it and shows each step on the map', openWorldBuilder);
+    head.insertBefore(bWorld, bClose);
+    const gameHost = () => ({ d, parent: board, say, done: () => { selected = ''; editor.style.display = 'none'; try { fillPick(); } catch (_) { /* no list */ } draw(); } });
+    const bSaveGame = mk('💾 Save', 'Save this story\'s maps, stats, inventory and quests INTO the story, so you can go on with them on another device (📂 Load there)', () => gameSaveNow(say));
+    const bLoadGame = mk('📂 Load', 'Load the game saved in this story – from another device, or an earlier save', () => gameLoadNow(gameHost()));
+    head.insertBefore(bSaveGame, bClose);
+    head.insertBefore(bLoadGame, bClose);
+    setTimeout(() => { if (S.mapUi) gameCheck(gameHost()); }, 2500); // a newer save from another device? offer it
+    if (flips) head.insertBefore(mk('🎬 Scene', 'Show the picture and the story (key M) – the map is one click away there', () => afterAct('')), bClose);
+    // 📍 The map follows the story: when the scene moves to a place that is on this map, you are put there.
+    let lastLoc = null;
+    const followStory = () => {
+      const cd = S.readCastData();
+      const loc = cd ? String(cd.loc || '').trim().toLowerCase() : '';
+      if (!loc || loc === lastLoc) return;
+      const first = lastLoc === null;
+      lastLoc = loc;
+      if (first || editing) return;
+      const norm = (x) => String(x).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(the|a|an|of|at|in|inside|outside)\b/g, ' ').replace(/\s+/g, ' ').trim();
+      const L = norm(loc);
+      const m = getMap();
+      const hit = m.tiles.find((t) => { const n = norm(t.n); return n.length >= 4 && L.length >= 4 && (L.includes(n) || n.includes(L)); });
+      if (!hit || hit.id === m.here) return;
+      m.here = hit.id;
+      setMap(m);
+      movePlayerTo(hit);
+      draw();
+      say('📍 The story moved to ' + hit.n + '.');
+    };
+    main.append(stage, side);
+    // the line of advice and the 💡 hint box share one row, so the board keeps its height
+    const mapHint = S.hintBox(d);
+    mapHint.classList.add('nai-il-map-hintin');
+    const hintRow = d.createElement('div');
+    hintRow.className = 'nai-il-map-hintrow';
+    hintRow.append(hint, mapHint);
+    el.append(head, head2, hintRow, main, editor);
+    // ☰ Menu: everything but where you are, 🔎 Zoom out, 🎬 Scene and ✕ goes into a drop-down over the map, so the map keeps the room
+    {
+      const keep = new Set([title, bOut, bClose]);
+      for (const c of [...head.children]) if (/🎬 Scene/.test(c.textContent || '') && c.tagName === 'BUTTON') keep.add(c);
+      const wrap = d.createElement('div');
+      wrap.className = 'nai-il-map-menuwrap';
+      const menu = d.createElement('div');
+      menu.className = 'nai-il-map-menu';
+      const rowA = d.createElement('div');
+      rowA.className = 'nai-il-map-head';
+      const moved = [...head.children].filter((c) => !keep.has(c));
+      menu.append(rowA);
+      wrap.appendChild(menu);
+      const bMenu = mk('☰ Menu', 'All the map\'s tools: add places, people, World builder, 💾 Save / 📂 Load, the town builder and the look. Choose "📌 Keep open" in it to show them all the time', () => setOpen(!wrap.classList.contains('open')));
+      bMenu.className = 'nai-il-map-menubtn';
+      const bPin = mk('📌 Keep open', 'Show the tools all the time above the map, as before, instead of in the ☰ drop-down', () => { const v = !S.GM_getValue('mapMenuPinned', false); S.GM_setValue('mapMenuPinned', v); pinned(v); });
+      bPin.className = 'pin';
+      moved.push(bPin);
+      const setOpen = (on) => { wrap.classList.toggle('open', on); bMenu.classList.toggle('on', on); };
+      // pinned: the tools go back where they were, so they take no more room than before; else into the drop-down
+      const pinned = (v) => {
+        if (v) { for (const c of moved) head.insertBefore(c, bMenu); wrap.after(head2); }
+        else { for (const c of moved) rowA.appendChild(c); menu.appendChild(head2); }
+        wrap.classList.toggle('pinned', v); bPin.textContent = v ? '📌' : '📌 Keep open'; bPin.title = v ? 'Put the tools back into the ☰ drop-down' : 'Show the tools all the time above the map, as before, instead of in the ☰ drop-down'; bPin.classList.toggle('on', v); bMenu.style.display = v ? 'none' : ''; setOpen(v); };
+      head.insertBefore(bMenu, bClose);
+      head.after(wrap);
+      // a button in the drop-down does its thing and closes it (not the ones that only change what you are typing)
+      menu.addEventListener('click', (e) => {
+        const btn = e.target.closest && e.target.closest('button');
+        if (!btn || btn === bPin || wrap.classList.contains('pinned')) return;
+        setTimeout(() => setOpen(false), 0);
+      });
+      board.addEventListener('pointerdown', () => { if (!wrap.classList.contains('pinned')) setOpen(false); });
+      pinned(!!S.GM_getValue('mapMenuPinned', false));
+    }
+    d.body.appendChild(el);
+    const onKey = (e) => { if (e.key === 'Escape' && S.mapUi && !S.mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
+    d.addEventListener('keydown', onKey, true);
+    S.mapUi = { el, doc: d, onKey, win, say, watch: null, slot: mapNow(), shownMap: mapMeta().id,
+      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); view0.clearInterval(storyTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
+    // the window was closed by hand, or another story was opened
+    S.mapUi.watch = setInterval(() => {
+      if (!S.mapUi) return;
+      if (S.mapUi.win && S.mapUi.win.closed) { closeMap(); return; }
+      moodTick();
+      followStory();
+      if (!editing && !card && !board.querySelector('.drag') && presentNames() !== presentSig) draw(); // someone joined or left the scene
+      autoCast();
+      const slot = mapNow();
+      if (slot !== S.mapUi.slot) { S.mapUi.slot = slot; selected = ''; if (!asking()) editor.style.display = 'none'; draw(); } // (going into a place opens its own map: a Lorebook question about it stays)
+    }, 1200);
+    say(mapHello || HINT_GO);
+    mapHello = '';
+    showStory();
+    fit();
+    draw();
+    view0.setTimeout(autoCast, 700);
+    view0.setTimeout(() => { if (S.mapUi && S.mapUi.el === el && spawnChest()) draw(); }, 900); // 🎁
+    view0.setTimeout(() => { if (S.mapUi && S.mapUi.el === el && syncFoes()) draw(); }, 400); // 📜 the enemies of open quests are here too
+    updateMapButton();
+    if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
+  }
+  S.parts.map = '1.0.0';
+  }
+})();
