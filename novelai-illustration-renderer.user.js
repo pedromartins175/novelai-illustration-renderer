@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.7.1
+// @version      5.8.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -700,6 +700,9 @@
     .nai-il-turn button.primary{background:rgba(245,243,194,.9);color:#1a1a2e;border-color:transparent}
     .nai-il-turn .nai-il-turn-err{font:.85em sans-serif;color:#ffb0b0}
     .nai-il-turn .nai-il-turn-aim{align-items:center;font:.85em sans-serif}
+    .nai-il-turn .nai-il-turn-voice button.on{background:#c0392b;border-color:#ff7b6b;animation:nai-il-rec 1.2s ease-in-out infinite}
+    @keyframes nai-il-rec{50%{opacity:.6}}
+    .nai-il-turn .nai-il-turn-voice button:disabled{opacity:.45;cursor:default}
     .nai-il-turn .nai-il-turn-aim button{padding:.25em .7em;font-weight:500;opacity:.8}
     .nai-il-turn .nai-il-turn-aim button:disabled{opacity:.25;cursor:default}
     .nai-il-turn .nai-il-turn-aim > span{min-width:5.6em}
@@ -1959,9 +1962,106 @@
     moodBtn.title = 'How the story is written from now on – one plain sentence in the Author\'s Note (tense, cosy, comic…)';
     moodBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMoodMenu(moodBtn, (m) => { err.textContent = m; setTimeout(() => { if (moodBtn.isConnected) moodBtn.textContent = moodLabel(); }, 2500); }); });
     row.appendChild(moodBtn);
-    form.append(row, err);
+    form.append(voiceRow(ta, turn.mode, (m) => { err.textContent = m; }), row, err);
     box.appendChild(form);
     setTimeout(() => ta.focus(), 0);
+  }
+
+  // ---- 🎤 Speak in your language → the AI of the NovelAI script writes it in English ----
+  // The browser's own speech recognition (Chrome, Edge, Android Chrome; asks once for the microphone) turns what you say into
+  // text while you speak; when you stop, the NovelAI script translates it into English for the story (a few AI tokens).
+  // You read it in the box and send it with Do / Say / Write as usual. 🌐 translates text you typed in your language.
+  const VOICE_LANGS = [['pt-BR', '🇧🇷 PT'], ['pt-PT', '🇵🇹 PT'], ['es-ES', '🇪🇸 ES'], ['en-US', '🇺🇸 EN']];
+  const voiceLang = () => { const l = GM_getValue('voiceLang', 'pt-BR'); return VOICE_LANGS.some(([k]) => k === l) ? l : 'pt-BR'; };
+  function translateTurn(text, mode, done) {
+    const id = 'tr' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+    if (!scriptAtLeast(3, 64)) { done(null, 'update the NovelAI script (3.64 or newer) to translate'); return; }
+    if (!sendCastRequest({ translate: { id, text: String(text).slice(0, 2000), mode, lang: voiceLang() } })) { done(null, 'keep the script\'s 🎨 Illustration panel open'); return; }
+    let n = 0;
+    const wait = () => {
+      const ans = readMapAnswer(id);
+      if (ans && typeof ans.t === 'string' && ans.t.trim()) { done(ans.t.trim(), ''); return; }
+      if ((ans && ans.err) || ++n > 60) { done(null, (ans && ans.err) || 'the AI did not answer'); return; }
+      setTimeout(wait, 700);
+    };
+    setTimeout(wait, 1200);
+  }
+  function voiceRow(ta, mode, say) {
+    const d = ta.ownerDocument;
+    const win = d.defaultView || window;
+    const r = d.createElement('div');
+    r.className = 'nai-il-turn-row nai-il-turn-voice';
+    const mic = d.createElement('button');
+    mic.type = 'button';
+    const lang = d.createElement('button');
+    lang.type = 'button';
+    const tr = d.createElement('button');
+    tr.type = 'button';
+    tr.textContent = '🌐 To English';
+    tr.title = 'Translate what is in the box into English (the AI of the NovelAI script)';
+    const showLang = () => { lang.textContent = (VOICE_LANGS.find(([k]) => k === voiceLang()) || VOICE_LANGS[0])[1]; lang.title = 'The language you speak – click to change' + (voiceLang() === 'en-US' ? ' (English: no translation)' : ''); };
+    let rec = null, base = '', heard = '', busy = false;
+    const idle = () => { mic.textContent = '🎤 Speak'; mic.classList.remove('on'); mic.title = 'Speak in your language – it is written in English for the story'; };
+    idle();
+    showLang();
+    const translate = (text) => {
+      if (!text.trim() || busy) return;
+      if (voiceLang() === 'en-US' && text === heard) { say(''); return; }
+      busy = true;
+      tr.disabled = true; mic.disabled = true;
+      say('🌐 Writing it in English…');
+      translateTurn(text, mode, (t, e) => {
+        busy = false; tr.disabled = false; mic.disabled = false;
+        if (!t) { say('🌐 Not translated: ' + e + '. Your words stay in the box.'); return; }
+        setNativeValue(ta, t);
+        say('🌐 In English – check it, then send.');
+        ta.focus();
+      });
+    };
+    mic.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (!Rec) { say('🎤 This browser has no speech recognition – use Chrome or Edge (or your keyboard\'s microphone).'); return; }
+      if (rec) { rec.stop(); return; }
+      rec = new Rec();
+      rec.lang = voiceLang();
+      rec.continuous = true;
+      rec.interimResults = true;
+      base = ta.value.trim() ? ta.value.trim() + ' ' : '';
+      heard = '';
+      rec.onresult = (ev) => {
+        let fin = '', mid = '';
+        for (let k = 0; k < ev.results.length; k++) { const t = ev.results[k][0].transcript; if (ev.results[k].isFinal) fin += t; else mid += t; }
+        heard = (fin + mid).replace(/\s+/g, ' ').trim();
+        ta.value = base + heard;
+      };
+      rec.onerror = (ev) => {
+        const why = ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? 'the microphone is blocked – allow it for novelai.net in the browser (🔒 next to the address)'
+          : ev.error === 'no-speech' ? 'nothing was heard' : ev.error === 'network' ? 'speech recognition needs the internet' : String(ev.error || 'error');
+        say('🎤 ' + why);
+      };
+      rec.onend = () => {
+        rec = null;
+        idle();
+        const all = (base + heard).trim();
+        if (heard && voiceLang() !== 'en-US') translate(all);
+        else if (heard) say('');
+      };
+      try { rec.start(); } catch (err) { rec = null; say('🎤 Could not start: ' + (err && err.message ? err.message : err)); return; }
+      mic.textContent = '⏹ Stop';
+      mic.classList.add('on');
+      mic.title = 'Stop listening – then it is written in English';
+      say('🎤 Listening… speak, then press ⏹ Stop.');
+    });
+    lang.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const i = VOICE_LANGS.findIndex(([k]) => k === voiceLang());
+      GM_setValue('voiceLang', VOICE_LANGS[(i + 1) % VOICE_LANGS.length][0]);
+      showLang();
+    });
+    tr.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); translate(ta.value.trim()); });
+    r.append(mic, lang, tr);
+    return r;
   }
 
   // Same text + same options = keep the running text box instead of restarting it.

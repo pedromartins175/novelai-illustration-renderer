@@ -1088,6 +1088,7 @@ async function applyCastEdit() {
       if (left.length !== qu.length) { await api.v1.storyStorage.set('il-bizQ', left); await pushCastData(); }
       return;
     }
+    if (req.translate) { await translateTurn(req.translate); return; }
     if (req.bizidea) { await bizIdea(req.bizidea); return; }
     if (req.bizfind) { await bizFind(req.bizfind); return; }
     if (req.bizfac) { await bizFac(req.bizfac); return; }
@@ -2412,7 +2413,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.63.0';
+const SCRIPT_VERSION = '3.64.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -5810,6 +5811,43 @@ async function bizEvent(raw: any) {
 }
 
 // ✨ Does the protagonist already have a business in the story? raw = { id, kinds: [...] } → { ok, name, kind, who, whos, kindName, members: [{n, d}], why }
+// 🎤 🌐 What you said or typed in your language (the viewer's Your turn box) → English for the story.
+async function translateTurn(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  const text = String((raw && raw.text) || '').replace(/\s+/g, ' ').trim().slice(0, 2000);
+  if (!text) { await showMapAnswer(id, { err: 'nothing to translate' }); return; }
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
+  try {
+    const adventure = String(raw.mode || '') === 'adventure';
+    const hero = await protagonist();
+    const tail = (await storyLines()).join('\n').slice(-1200);
+    const lore: string[] = [];
+    try { for (const c of (await listLoreCharacters()).slice(0, 40)) if (c && c.name) lore.push(c.name); } catch (_) { /* no lorebook */ }
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You translate the player\'s input for an English story into natural, fluent English. You answer with the English text only – no quotes, no notes, no explanation.' },
+        { role: 'user', content:
+          (tail ? 'The end of the story so far (for names, tense and tone):\n' + q + '\n' + tail + '\n' + q + '\n\n' : '') +
+          (lore.length ? 'Names in this story (keep them exactly): ' + lore.join(', ') + '\n' : '') +
+          (hero ? 'The player is ' + hero + '.\n' : '') +
+          (adventure
+            ? 'This is a turn of a text adventure. If it is an action of the player in the first person ("eu abro a porta", "vou até a taverna"), write it as a short action without "I" (open the door / go to the tavern). If it is something the player says, translate the words only. Keep it short.\n'
+            : 'This is the next part of the story, written by the player. Write it as story prose in the same person and tense as the story above, faithful to what the player said – do not add events.\n') +
+          'Translate (it may be Portuguese, Spanish or already English; fix the small mistakes of speech recognition):\n' + q + '\n' + text + '\n' + q },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.3, max_tokens: 400 } as any,
+      undefined,
+      'background'
+    );
+    const t = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*(english|translation)\s*:\s*/i, '').replace(/^["“”']+|["“”']+$/g, '').trim();
+    await showMapAnswer(id, t ? { t: t.slice(0, 2000) } : { err: 'the AI gave no text' });
+  } catch (e: any) {
+    await showMapAnswer(id, { err: e && e.message ? String(e.message).slice(0, 120) : 'the AI failed' });
+  }
+}
+
 async function bizIdea(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
