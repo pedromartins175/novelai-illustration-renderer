@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.7.0
+// @version      5.7.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -1444,7 +1444,6 @@
   // ---- Continue the story when the visual-novel text is finished ----
   const vnContinue = () => GM_getValue('vnContinue', true) !== false;
   const CONTINUE_LABEL = '▶ Continue story';
-  let watchTimer = null;
 
   function findContinueButton() {
     return [...document.querySelectorAll('button')]
@@ -2146,26 +2145,6 @@
     return true;
   }
 
-  function openDrawer() {
-    if (drawer) return true;
-    drawer = { root: null, hosts: [], bar: null };
-    if (!applyDrawer()) { drawer = null; return false; }
-    const bar = document.createElement('div');
-    bar.className = 'nai-il-drawer-bar';
-    const title = document.createElement('span');
-    title.textContent = '⚙️ Scene & characters';
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.textContent = '✕ Close';
-    close.addEventListener('click', (e) => { e.stopPropagation(); closeDrawer(); });
-    bar.append(title, close);
-    document.body.appendChild(bar);
-    drawer.bar = bar;
-    drawer.root.scrollTop = 0;
-    if (lb) { lb.el.classList.add('nai-il-has-drawer'); layoutLightbox(); }
-    return true;
-  }
-
   function closeDrawer() {
     if (!drawer) return;
     if (drawer.root) drawer.root.classList.remove('nai-il-drawer');
@@ -2699,64 +2678,6 @@
     row.append(msg, cancel, save);
     card.appendChild(row);
     showCard(card, { assets: true });
-  }
-
-  // ⚙️ Scene card: location + scene details (works in the separate window too).
-  function openSceneEditor() {
-    if (!lb) return;
-    if (lb.editing && lb.editing.scene) { closeCastEditor(); return; }
-    const data = readCastData();
-    const d = lb.doc;
-    const card = d.createElement('div');
-    card.className = 'nai-il-cedit';
-    const h = d.createElement('h3');
-    h.textContent = '⚙️ Scene';
-    card.appendChild(h);
-    if (!data) {
-      const m = d.createElement('div');
-      m.className = 'nai-il-cedit-msg';
-      m.textContent = CAST_MISSING;
-      card.appendChild(m);
-    }
-    const lab = (t) => { const l = d.createElement('label'); l.textContent = t; card.appendChild(l); };
-    lab('Location');
-    const fLoc = d.createElement('input');
-    fLoc.type = 'text';
-    fLoc.value = data && data.loc ? data.loc : '';
-    fLoc.placeholder = 'e.g. white modern convenience store';
-    card.appendChild(fLoc);
-    lab('Scene details (background, objects, lighting, camera – no characters)');
-    const fScene = d.createElement('textarea');
-    fScene.value = data && data.scene ? data.scene : '';
-    card.appendChild(fScene);
-    if (data && data.locked) {
-      const n = d.createElement('div');
-      n.className = 'nai-il-cedit-msg';
-      n.textContent = '🔒 The scene is locked – the location stays as you set it.';
-      card.appendChild(n);
-    }
-    const row = d.createElement('div');
-    row.className = 'nai-il-cedit-row';
-    const msg = d.createElement('span');
-    msg.className = 'nai-il-cedit-msg';
-    const cancel = d.createElement('button');
-    cancel.type = 'button';
-    cancel.textContent = 'Cancel';
-    cancel.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
-    const save = d.createElement('button');
-    save.type = 'button';
-    save.className = 'primary';
-    save.textContent = '💾 Save';
-    save.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!sendCastRequest({ loc: fLoc.value.trim(), scene: fScene.value.trim() })) { msg.textContent = CAST_MISSING; return; }
-      msg.textContent = 'Saved ✓';
-      setTimeout(() => { if (lb && lb.editor === card) closeCastEditor(); }, 600);
-    });
-    row.append(msg, cancel, save);
-    card.appendChild(row);
-    showCard(card, { scene: true });
-    fLoc.focus();
   }
 
   const firstLetter = (name) => (Array.from(String(name || '').trim())[0] || '?').toUpperCase();
@@ -5351,7 +5272,7 @@
   // 🏠 a room of a building, seen from above: floor, walls with a door, furniture
   function mapDrawRoom(g, r, st, rnd, th) {
     const x = Math.round(r.x) + 2, y = Math.round(r.y) + 2, w = Math.round(r.w) - 4, h = Math.round(r.h) - 4;
-    const cx = x + Math.round(w / 2), cy = y + Math.round(h / 2), k = st.kind;
+    const cx = x + Math.round(w / 2), k = st.kind;
     const box = (bx, by, bw, bh, c) => { g.fillStyle = c; g.fillRect(Math.round(bx), Math.round(by), Math.round(bw), Math.round(bh)); };
     const disc = (dx, dy, rr, c) => { g.fillStyle = c; g.beginPath(); g.arc(dx, dy, rr, 0, 7); g.fill(); };
     // floor
@@ -5710,7 +5631,6 @@
     const bw = Math.round(r.w - 4), bh = Math.round(r.h * (big ? 0.84 : 0.72));
     const bx = Math.round(r.x + 2), by = Math.round(r.y + r.h - bh - r.h * 0.07);
     const roofH = Math.round(bh * 0.38), wy = by + roofH, wallH = bh - roofH;
-    const cx = Math.round(bx + bw / 2);
     g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(bx + 3, by + bh - 1, bw, 4);
     g.fillStyle = '#d8d2c6'; g.fillRect(bx, by, bw, roofH); g.fillStyle = '#ebe6dc'; g.fillRect(bx + 2, by + 2, bw - 4, roofH - 5);
     g.fillStyle = shadeHex(st.roof, -0.35); g.fillRect(bx + 3, by + roofH - 9, bw - 6, 8); // sign board
@@ -7302,7 +7222,6 @@
     if (!Object.keys(fx).length) fx.calm = 0.8;
     return facClamp(fx);
   }
-  const BIZ_OWN_COST = 120;
   const facPriceText = (fx) => [fx.cap ? fx.cap + ' room × ' + BIZ_PRICE.cap : '', fx.fee ? fx.fee + '% × ' + BIZ_PRICE.fee : '', fx.rec ? fx.rec + ' recruiting × ' + BIZ_PRICE.rec : '',
     fx.calm ? 'calmer ' + Math.round((1 - fx.calm) * 100) + '% × ' + (BIZ_PRICE.calm / 100) : '', fx.train ? fx.train + ' training × ' + BIZ_PRICE.train : ''].filter(Boolean).join(' + ') + ' (at least ' + BIZ_PRICE.min + ')';
   const facUpkeep = (cost) => Math.max(1, Math.round(cost / 60)); // 💰 a day for what it costs to run
@@ -7713,7 +7632,6 @@
     return '';
   }
   // is that first name someone at the business already (or a newcomer waiting)?
-  const bizHasName = (b, n) => bizPeopleAll(b).some((y) => firstName(y.n) === firstName(n));
   function bizJoin(b, n, about, how, tier) { // → the new member, or null (already in, or no room)
     const name = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!name || [...(b.members || []), ...(b.staff || [])].some((m) => firstName(m.n) === firstName(name))) return null; // already there (same name, same person)
@@ -8498,8 +8416,6 @@
         fees.appendChild(fb);
       });
       box.appendChild(fees);
-      const v = rpgGet();
-      const next = (b.size || 1) + 1;
       const acts = row(
         fightBtn(d, '🤝 Recruit', 'Win someone over as a ' + k.who + ' – with your stats, told by the AI', () => { view = 'recruit'; who = null; err = ''; paint(); }),
         fightBtn(d, k.icon + ' A day at work', 'The story tells a day at ' + b.name + ' – the script reads the day passing and the money comes in (' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰)', () => {
@@ -9044,7 +8960,6 @@
     const hh = mapHintFor(heroName);
     const hero = mapSpriteLook(heroName || 'you', hh.g, '', hh.a, '#f1ead8', true);
     hero.pants = '#2f4a8a';
-    const fh = q.lore ? mapHintFor(q.n) : { a: '', g: '' };
     const foeOf = (p) => { const ph = p.lore ? mapHintFor(p.n) : { a: '', g: '' }; return mapSpriteLook(p.n, p.g || ph.g, p.lore ? '' : p.job || '', ph.a, p.c || '#a8443c', false); };
     const foe = foeOf(q);
     const ally = (n) => { const h = mapHintFor(n); return mapSpriteLook(n, h.g, '', h.a, '#5c8a3a', false); };
@@ -9528,7 +9443,6 @@
     const paint = () => {
       box.textContent = '';
       const v = rpgGet();
-      const cost = RPG.train(v.str);
       const h = d.createElement('b');
       h.textContent = '⚔️ Fight – or 🎯 try something';
       const st = d.createElement('div');
@@ -10832,7 +10746,6 @@
     for (const ev of ['click', 'pointerdown', 'pointerup']) stats.addEventListener(ev, (e) => e.stopPropagation());
     const showStats = () => {
       const v = rpgGet();
-      const cost = RPG.train(v.str);
       stats.textContent = '';
       const a = d.createElement('span');
       a.textContent = '⭐ ' + v.lvl + '  ·  ❤️ ' + v.hp + (v.cond.length ? ' 🩹' + (v.cond.length > 1 ? v.cond.length : '') : '') + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + '  ·  💰 ' + v.money;

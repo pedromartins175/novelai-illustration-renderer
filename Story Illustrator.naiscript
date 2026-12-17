@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797470635226
-version: 3.62.1
+updatedAt: 1797471573259
+version: 3.63.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -21,7 +21,6 @@ memoryLimit: 8
 // Make it an *Account script* if you want it in every story.
 // --------------------------------------------------------------
 
-const MARKER_PREFIX = '[[illustration:';
 const MARKER_RE = /^\s*\[\[illustration:[a-z0-9]+\]\]/;
 
 // Splits a paragraph into the marker itself and any story text that got attached after it
@@ -127,7 +126,6 @@ const DEFAULTS: { [k: string]: any } = {
   'il-vnLayers': false,
   'il-autoEvery': 1,
   'il-holdCut': true, // ✂️ automatic pictures wait one generation when the text stops mid-sentence
-  'il-useLorebook': true,
   'il-charPrompts': true,
   'il-maxCharacters': 6,
   'il-slotCount': 0,
@@ -136,7 +134,6 @@ const DEFAULTS: { [k: string]: any } = {
   'il-autoLocation': true,
   'il-scene': '',
   'il-loreCategory': '',
-  'il-loreMaxChars': 2500,
   'il-lastPrompt': '',
   'il-turnHint': '',
 };
@@ -387,22 +384,6 @@ async function listLoreCharacters(): Promise<LoreEntry[]> {
   return list.sort((x, y) => x.name.localeCompare(y.name));
 }
 
-async function findCharacters(story: string): Promise<LoreCharacter[]> {
-  if (!(await setting('il-useLorebook'))) return [];
-  return (await listLoreCharacters()).filter((c) => c.keys.some((k) => keyMatches(k, story)));
-}
-
-function characterBlock(chars: LoreCharacter[], maxChars: number): string {
-  let out = '';
-  for (const c of chars) {
-    const body = c.appearance || c.text;
-    const piece = '- ' + c.name + ': ' + body.replace(/\s+/g, ' ').slice(0, 900) + '\n';
-    if (out.length + piece.length > maxChars) break;
-    out += piece;
-  }
-  return out.trim();
-}
-
 // ---------------------------------------------------------------
 // Prompt text format (what you see and edit in "Last prompt"):
 //
@@ -472,13 +453,6 @@ function baseOnly(base: string, names: string[]): string {
     .filter((t) => t && !COUNT_TAG.test(t) && !nameRes.some((n) => keyMatches(n, t)))
     .join(', ');
 }
-
-const CHARACTER_FORMAT =
-  '\n\nAnswer in EXACTLY this format, one line each, nothing else:\n' +
-  'Base: <' + BASE_RULE + '>\n' +
-  'Character: <tags for ONE character: start with girl / boy / other, then physical appearance ' +
-  '(body, hair, eyes, species features, clothing), then pose, action and expression>\n' +
-  '(one "Character:" line per character visible in the image, at most MAX characters)';
 
 // Every AI call of this script goes through here. GLM normally "thinks" before answering; that thinking
 // costs the script's AI budget (2048 output tokens per 4 minutes) and can cut answers short, so – like
@@ -551,17 +525,6 @@ async function showTokens() {
 async function buildPrompt(story: string): Promise<string> {
   await aiFillSceneAndActions(story);
   return composeFinalPrompt();
-}
-
-async function finishPrompt(base: string, charPrompts: CharPrompt[]): Promise<string> {
-  base = stripEmphasis(base);
-  if (!base && !charPrompts.length) throw new Error('The prompt came back empty.');
-  const prefix = String(await setting('il-prefix'));
-  const suffix = String(await setting('il-suffix')).trim();
-  const location = cleanTags(stripEmphasis(String((await setting('il-location')) || '')));
-  base = mergeTags([location, base]);
-  base = (prefix + base + (suffix ? ', ' + suffix : '')).trim().replace(/,\s*$/, '');
-  return formatPromptText(base, charPrompts);
 }
 
 // Joins tag lists, dropping empty and repeated tags.
@@ -818,7 +781,7 @@ const POS_X: { [k: string]: number } = { 'far left': 0.1, left: 0.3, center: 0.5
 //   length: how much the AI writes in the first place – 'short', 'medium' or 'detailed'. Nothing is cut afterwards.
 //   The amounts follow NAI Studio's Scene Creator; V5 Full reads about three times as much prompt as the other models,
 //   so it gets the full amounts and the others a little less (their prompts are cut off after ~512 tokens).
-type PromptShape = { style: string; len: string; base: string; action: string; expr: string; note: string; words: string; setting: boolean };
+type PromptShape = { style: string; len: string; base: string; action: string; expr: string; words: string; setting: boolean };
 
 // ✏️ Editable presets. Each model's quality tags and negative presets (NovelAI's own, the same as in the renderer and NAI Studio)
 // and the three detail levels can be changed in ✏️ Edit presets; only what differs from the default is stored (account-wide).
@@ -840,28 +803,14 @@ async function presetTexts(model: string): Promise<{ name: string; q: string; he
   const pick = (k: 'q' | 'heavy' | 'light') => (typeof own[k] === 'string' ? own[k] : p[k]);
   return { name: p.name, q: pick('q'), heavy: pick('heavy'), light: pick('light') };
 }
-type DetailLevel = { big: string; small: string; act: string; expr: string; words: string; note: string };
+type DetailLevel = { big: string; small: string; act: string; expr: string; words: string };
 const DETAIL_DEFAULTS: { [k: string]: DetailLevel } = {
-  short: { big: '12-20', small: '10-15', act: '4-6', expr: '1-2', words: '6-12', note: '' },
-  medium: { big: '25-40', small: '18-28', act: '5-9', expr: '1-4', words: '10-20', note: '' },
-  detailed: { big: '45-70', small: '30-45', act: '8-12', expr: '1-4', words: '20-35', note: '' },
+  short: { big: '12-20', small: '10-15', act: '4-6', expr: '1-2', words: '6-12' },
+  medium: { big: '25-40', small: '18-28', act: '5-9', expr: '1-4', words: '10-20' },
+  detailed: { big: '45-70', small: '30-45', act: '8-12', expr: '1-4', words: '20-35' },
 };
 const STYLE_NAMES: [string, string][] = [['tags', 'Tags only'], ['mixed', 'Tags + short description'], ['natural', 'Natural language']];
 const DETAIL_WHAT: { [k: string]: string } = { short: 'only what matters most', medium: '', detailed: 'the place, background objects, light, weather, composition and mood in detail' };
-async function detailLevels(): Promise<{ [k: string]: DetailLevel }> {
-  const own = (await api.v1.storage.getOrDefault('il-details', {})) || {};
-  const out: { [k: string]: DetailLevel } = {};
-  for (const k of Object.keys(DETAIL_DEFAULTS)) out[k] = { ...DETAIL_DEFAULTS[k], ...(own[k] || {}) };
-  return out;
-}
-// "12-20", "12 to 20" or "15" → "12-20" / "15" (null when it is not a number or range)
-function parseRange(v: string): string | null {
-  const m = /^\s*(\d{1,3})\s*(?:(?:-|–|to)\s*(\d{1,3}))?\s*(?:tags?)?\s*$/i.exec(String(v || ''));
-  if (!m) return null;
-  const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
-  if (b < a || b > 150) return null;
-  return a === b ? String(a) : a + '-' + b;
-}
 function rangeText(r: string): string {
   const [a, b] = String(r).split('-');
   return (b ? a + ' to ' + b : a) + (a === '1' && !b ? ' tag' : ' tags');
@@ -872,15 +821,14 @@ async function promptShape(): Promise<PromptShape> {
   let big = false;
   try { big = /^nai-diffusion-5-full/.test(await imageModelId()); } catch (_) { /* custom model without an id */ }
   const L = (['short', 'medium', 'detailed'].includes(len) ? len : 'medium') as 'short' | 'medium' | 'detailed';
-  const d = (await detailLevels())[L], def = DETAIL_DEFAULTS[L];
-  const pic = big ? d.big : d.small, picDef = big ? def.big : def.small;
+  const d = DETAIL_DEFAULTS[L];
+  const pic = big ? d.big : d.small;
   return {
     style: ['tags', 'mixed', 'natural'].includes(style) ? style : 'mixed',
     len: L,
-    base: rangeText(pic) + (pic === picDef && DETAIL_WHAT[L] ? ' – ' + DETAIL_WHAT[L] : ''),
+    base: rangeText(pic) + (DETAIL_WHAT[L] ? ' – ' + DETAIL_WHAT[L] : ''),
     action: rangeText(d.act),
     expr: rangeText(d.expr),
-    note: d.note,
     words: rangeText(d.words).replace(/tags?$/, d.words === '1' ? 'word' : 'words'),
     setting: style === 'natural',
   };
@@ -994,7 +942,6 @@ async function composeFinalPrompt(): Promise<string> {
   const size = () => promptTokens(assemble().replace(/^(Base Prompt|Character \d+( UC)?):/gm, '')) + quality;
   const text = assemble();
   const after = size();
-  await api.v1.storage.set('il-promptLen', { n: after, max: budget.max });
   await api.v1.storage.set('il-lastPrompt', text);
   const lenLine = '\n\n📏 _~' + after + ' of ' + budget.max + ' tokens' + (after > budget.max ? ' ⚠️ NovelAI will cut the end off – your suffix first' : '') + '_';
   try { await api.v1.ui.updateParts([{ id: 'il-final', text: finalMarkdown(text) + lenLine } as any]); } catch (_) { /* window closed */ }
@@ -1301,23 +1248,6 @@ async function castBridgeParts(): Promise<any[]> {
 
 // AI step: fills the Scene field and each character's Action / Interaction from the story.
 // Characters with "Let the AI fill…" unchecked are left alone.
-// The moment to illustrate: the last sentences of the NEW text (not the earlier context).
-function finalMoment(story: string, maxChars = 450): string {
-  const marker = '[NEW SINCE THE LAST IMAGE – illustrate this]';
-  let text = story.includes(marker) ? story.slice(story.indexOf(marker) + marker.length) : story;
-  text = text.replace(/\s+/g, ' ').trim();
-  const sentences = text.match(/[^.!?…]+[.!?…]+["'”’»)\]]*|[^.!?…]+$/g) || [text];
-  let out = '';
-  let count = 0;
-  for (let i = sentences.length - 1; i >= 0 && count < 3; i--) { // at most the last 3 sentences
-    const next = sentences[i].trim() + (out ? ' ' + out : '');
-    if (out && next.length > maxChars) break;
-    out = next;
-    count++;
-  }
-  return out.trim();
-}
-
 // 🎯 The beats of the new text, how much each matters, and which one is drawn.
 type Beat = { d: string; who: string; imp: number };
 type BeatPick = { beats: Beat[]; key: number; why: string; forced: string };
@@ -1538,7 +1468,6 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     cam.guide +
     'Every ' + (doingAsk ? 'Doing, ' : '') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n\n' +
-    (ps.note ? 'NOTE FROM THE USER ON HOW TO WRITE THE TAGS: ' + ps.note + '\n\n' : '') +
     'Answer in EXACTLY this format, nothing else:\n' +
     (forcedMoment || light ? '' :
       'Beat 1: <what happens, max 8 words> | <who> | <importance 1-10>\n(one Beat line per beat, in story order)\n' +
@@ -2494,18 +2423,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.62.1';
-// The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
-(async () => {
-  try {
-    const meta: any = await api.v1.storage.getOrDefault('il-codeMeta', null);
-    if (!meta) return;
-    for (let i = 0; i < (Number(meta.n) || 0); i++) await api.v1.storage.set('il-code-' + i, '');
-    await api.v1.storage.set('il-codeMeta', null);
-    await api.v1.storage.set('il-codeTry', '');
-  } catch (_) { /* nothing saved */ }
-})();
-
+const SCRIPT_VERSION = '3.63.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -4557,7 +4475,6 @@ async function detectAndPlan(story: string) {
     'Every ' + (light && ps.style !== 'natural' ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n' +
     'Looks and outfits belong ONLY in the Present / New lines – never repeat them in the other lines.\n\n' +
-    (ps.note ? 'NOTE FROM THE USER ON HOW TO WRITE THE TAGS: ' + ps.note + '\n\n' : '') +
     'Answer in EXACTLY this format, nothing else:\n' +
     q.format + '\n' +
     (light ? '' :
@@ -6049,7 +5966,7 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
   },
   framing: {
     key: 'il-framing',
-    title: 'Camera framing',
+    title: 'Camera framing (Standard and Light plans only)',
     options: [
       ['auto', 'Automatic – the AI picks by the moment and varies it'],
       ['close-up', 'Always close-up (face)'],
@@ -6257,7 +6174,7 @@ async function savePresetEditor() {
   await composeFinalPrompt();
 }
 async function resetPresetEditor(what: 'model' | 'detail') {
-  if (what === 'detail') { await api.v1.storage.set('il-studio', {}); await api.v1.storage.set('il-details', {}); await api.v1.storage.set('il-styleNotes', {}); }
+  if (what === 'detail') await api.v1.storage.set('il-studio', {});
   else {
     let model = '';
     try { model = await imageModelId(); } catch (_) { /* custom */ }
@@ -6319,9 +6236,7 @@ function buildPanelContent(): any[] {
        'like NovelAI’s image page. In "Last prompt": `Base Prompt: …`, then `Character 1: …`, optional `Character 1 UC: …`, and so on.'),
 
   heading('Lorebook characters'),
-  ...check('Add the physical description of lorebook characters found in the scene', 'il-useLorebook'),
   ...txt('Only use this lorebook category (blank = all categories)', 'il-loreCategory'),
-  ...num('Max characters of lorebook text sent to GLM', 'il-loreMaxChars'),
   note('A character counts as present when one of its lorebook **keys** or its name appears in the paragraphs being read. ' +
        'Tip: add a line like `Appearance: blue hair, cat ears, yellow eyes` to a character entry – it is used directly, ' +
        'and it is the only part used when the prompt engine is set to none.'),
@@ -6329,9 +6244,9 @@ function buildPanelContent(): any[] {
   heading('Display & automation'),
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
-  ...dropdownParts('framing'),
   ...dropdownParts('plan'),
-  ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls', 'il-oneCall'),
+  ...dropdownParts('framing'),
+  ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls. Standard and Light plans only', 'il-oneCall'),
   note('Each picture spends part of the script’s AI tokens (2,048 every 4 minutes, shared by all steps). ' +
        'The 🪙 line in the 🎨 Illustration panel shows what is left and what the last steps used.'),
   ...check('🧠 Let the AI think before answering (better on hard scenes, but uses much more of the script’s AI budget)', 'il-aiThink'),
