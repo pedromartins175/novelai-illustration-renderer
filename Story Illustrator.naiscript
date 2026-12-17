@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797469431701
-version: 3.61.0
+updatedAt: 1797470360562
+version: 3.62.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -115,7 +115,7 @@ const DEFAULTS: { [k: string]: any } = {
   'il-promptStyle': 'mixed', // ✍️ tags, mixed or natural
   'il-promptLength': 'medium', // ✍️ short, medium or detailed
   'il-setting': '', // the place in plain words (natural style)
-  'il-plan': 'standard', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
+  'il-plan': 'studio', // scene plan: 'standard' (beats, director's shot) or 'light' (about half the AI tokens)
   'il-noExtras': true,
   'il-maxChars': 1500,
   'il-imageModel': 'nai-diffusion-4-5-full',
@@ -890,7 +890,7 @@ async function promptShape(): Promise<PromptShape> {
     base: rangeText(pic) + (pic === picDef && DETAIL_WHAT[L] ? ' – ' + DETAIL_WHAT[L] : ''),
     action: rangeText(d.act),
     expr: rangeText(d.expr),
-    note: [d.note, ((await api.v1.storage.getOrDefault('il-styleNotes', {})) || {})[['tags', 'mixed', 'natural'].includes(style) ? style : 'mixed'] || ''].filter(Boolean).join(' '),
+    note: d.note,
     words: rangeText(d.words).replace(/tags?$/, d.words === '1' ? 'word' : 'words'),
     setting: style === 'natural',
   };
@@ -949,8 +949,10 @@ async function composeFinalPrompt(): Promise<string> {
   // Action first and a little stronger, then the plain-words sentence, then looks – the pose must win over the description.
   const ps = await promptShape(); // ✍️ tags, mixed or natural (natural and mixed need V4 or newer)
   const style = v4 ? ps.style : 'tags';
+  const studio = String(await setting('il-plan')) === 'studio'; // 🎬 like NAI Studio: look, outfit, then the action, no extra weight
   const parts = cast.map((c, i) => {
     const action = cleanTags(stripEmphasis(c.action));
+    if (studio) return { strong: '', doing: '', verbs: extra[i], look: splitTags(c.prompt), outfit: splitTags(c.outfit), more: [...splitTags(cleanTags(stripEmphasis(c.extra))), ...splitTags(action)] };
     // natural: the character's sentence carries the action (its tags only when there is no sentence)
     const said = style === 'natural' && c.doing ? c.doing : '';
     return {
@@ -1338,8 +1340,123 @@ function weighBeats(beats: Beat[]): number {
   return key;
 }
 
+// ---------------------------------------------------------------
+// 🎬 NAI Studio Scene Creator plan: the same guidance text as the user's NAI Studio app ({style} and {detail} filled in),
+// one scene = the key moment, answered as JSON (prompt, location, and outfit + action per character). Everything is editable
+// in ✏️ Edit presets; only what differs from the app's text is stored.
+// ---------------------------------------------------------------
+const STUDIO_GUIDE = "You turn a story description into image prompts for the NovelAI Diffusion image generator. The user writes in any language; you answer in English.\nTarget model: {model}.\n{count_rule}\nFor each scene write three things, and keep them apart:\n1. \"prompt\": the base prompt. It holds the subject count tag first (1girl, solo / 2girls / 1boy, 1girl / no humans), then what belongs to this moment only: time of day, weather, lighting, camera angle and framing, and the mood. It must NOT name the place and must NOT describe any cast member's body, hair, eyes or clothes.\n2. \"location\": the place where the scene happens, as comma-separated tags: the kind of place first, then 3 to 6 things that are always there (office, desk, computer monitor, large window, city view). The location is what keeps the pictures consistent, so every scene that happens in the same place must carry EXACTLY the same \"location\" text, letter for letter. Write a different one only when the story moves somewhere else, and if it later comes back, reuse the earlier text.\n3. \"characters\": one entry per cast member who is in that scene, with \"id\" (the cast number) and \"name\" exactly as given, and:\n   - \"outfit\": what they are wearing, as 2 to 6 comma-separated tags (formal suit, white shirt, red necktie, black trousers). A character keeps EXACTLY the same \"outfit\" text, letter for letter, in every scene until the story gives them a reason to change (they go to the gym, to bed, to the beach, they get soaked). Then write the new outfit and keep that one from there on. Choose an outfit that fits the place and the person; if the cast text already fixes what they always wear and the story does not change it, leave \"outfit\" empty.\n   - \"action\": what they are doing there: pose, movement, expression, where they look, what they hold, and how they relate to the place. No clothing here.\nThe cast's appearance is fixed and is added by the application, so never repeat it in \"action\" or \"outfit\". Leave out cast members who are not in the scene. People who are not in the cast (a crowd, an innkeeper) are described in \"prompt\".\nStyle of \"prompt\": {style}\n{detail}\nWrite \"action\" as comma-separated tags, 5 to 12 of them.\nDo NOT add quality tags (masterpiece, best quality, very aesthetic) or a rating.\n{interaction_rule}\n{furry_rule}\n{cast}";
+const STUDIO_STYLE: { [k: string]: string } = {"tags": "Write comma-separated Danbooru-style tags only, lowercase, no sentences. Order: subject count (1girl, 2boys, no humans), then appearance, clothing, pose and action, expression, camera and composition, setting, lighting, art style.", "mixed": "Start with comma-separated Danbooru-style tags (subject count first), then finish with one or two plain English sentences that describe the scene, the mood and how the subjects relate to each other.", "natural": "Write fluent, concrete English sentences describing the subject, pose, clothing, setting, lighting, camera angle and art style. Start with a short tag for the subject count (for example 1girl, solo)."};
+const STUDIO_DETAIL: { [k: string]: string } = {"short": "Keep the base prompt compact: about 12 to 20 tags or two sentences.", "medium": "Aim for about 25 to 40 tags or three to four sentences in the base prompt.", "detailed": "Be rich and specific: about 45 to 70 tags or five to seven sentences in the base prompt, covering clothing details, background objects, lighting and composition."};
+const STUDIO_FORMAT =
+  'Answer with ONE JSON object and nothing else, no explanation and no code fence, in exactly this shape:\n' +
+  '{"scenes": [{"title": "short name of the moment", "prompt": "...", "location": "...", "characters": [{"id": 1, "name": "...", "outfit": "...", "action": "..."}]}]}\n' +
+  'Consistency: scenes in the same place repeat the same "location" text exactly, and a character repeats the same "outfit" text exactly until they change clothes.';
+async function studioTexts(): Promise<{ guide: string; style: { [k: string]: string }; detail: { [k: string]: string } }> {
+  const own = (await api.v1.storage.getOrDefault('il-studio', {})) || {};
+  return {
+    guide: typeof own.guide === 'string' && own.guide.trim() ? own.guide : STUDIO_GUIDE,
+    style: { ...STUDIO_STYLE, ...(own.style || {}) },
+    detail: { ...STUDIO_DETAIL, ...(own.detail || {}) },
+  };
+}
+function studioJson(raw: string): any {
+  const t = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```(?:json)?/gi, '');
+  const a = t.indexOf('{');
+  if (a < 0) return null;
+  for (let b = t.lastIndexOf('}'); b > a; b = t.lastIndexOf('}', b - 1)) {
+    try { return JSON.parse(t.slice(a, b + 1)); } catch (_) { /* try a shorter piece */ }
+  }
+  return null;
+}
+// true = planned; false = the answer could not be read (the Standard plan takes over)
+async function studioPlan(story: string, forcedMoment: string, correction: string): Promise<boolean> {
+  const n = await slotCount();
+  const cast: { m: CastMember; i: number }[] = [];
+  for (let i = 0; i < n; i++) { const m = await readSlot(i); if (m.prompt) cast.push({ m, i }); }
+  const names = cast.map((x, k) => x.m.name || 'Character ' + (k + 1));
+  const followOn = (await setting('il-outfitFollow')) !== false;
+  const locked: boolean[] = [];
+  for (const x of cast) locked.push(!followOn || (await outfitRuleOf(x.m.name)).l);
+  let model = '';
+  try { model = await imageModelId(); } catch (_) { /* custom model without an id */ }
+  const mname = (IMAGE_MODELS.find(([id]) => id === model) || [model, model])[1];
+  const ps = await promptShape();
+  const st = await studioTexts();
+  const castText = cast.length
+    ? ['CAST (fixed appearance, for your information only). The user may refer to them by name, nickname or role; work out who is meant:']
+        .concat(cast.map((x, k) => '- id ' + (k + 1) + ', name ' + names[k] + ': ' + x.m.prompt +
+          (x.m.outfit ? (locked[k] ? '. Always wears (fixed – leave "outfit" empty): ' : '. Wearing now: ') + x.m.outfit : ''))).join('\n')
+    : 'There is no cast: describe everyone inside "prompt" and leave "characters" empty.';
+  const values: { [k: string]: string } = {
+    model: 'NovelAI Diffusion ' + mname,
+    count_rule: forcedMoment
+      ? 'Write exactly 1 SCENE: the moment the user chose (given below).'
+      : 'Write exactly 1 SCENE: the key moment of the NEW part of the story. Normally that is the latest moment; if it is only a small follow-up to a bigger moment that is still happening, pick the bigger one.',
+    style: st.style[ps.style] || STUDIO_STYLE.mixed,
+    detail: st.detail[ps.len] || STUDIO_DETAIL.medium,
+    interaction_rule: (await setting('il-charPrompts')) !== false && cast.length > 1
+      ? 'When cast members interact, prefix the action tag with source# on the one doing it, target# on the one receiving it, or mutual# on both (source#hug / target#hug).' : '',
+    furry_rule: '',
+    cast: castText,
+  };
+  let guide = st.guide;
+  if (!guide.includes('{cast}')) guide = guide.replace(/\s+$/, '') + '\n{cast}';
+  const system = guide.replace(/\{(\w+)\}/g, (m0, k) => (k in values ? values[k] : m0)).replace(/\n{3,}/g, '\n\n').trim() + '\n\n' + STUDIO_FORMAT;
+  const places: string[] = (await api.v1.storyStorage.getOrDefault('il-studioLocs', [])) || [];
+  const curLoc = String((await setting('il-location')) || '').trim();
+  const guideText = await guidelinesFor([story, names.join(', '), curLoc].join('\n'));
+  const hero = await protagonist();
+  const Q = '"""';
+  const user =
+    guideText +
+    (hero ? '"You" / "I" in the story is ' + hero + '.\n\n' : '') +
+    (places.length ? 'Locations already used in this story (reuse one letter for letter when the scene is there):\n' + places.map((p) => '- ' + p).join('\n') + '\n\n' : '') +
+    (curLoc ? 'The story is now at: ' + curLoc + '\n\n' : '') +
+    (cast.some((x, k) => x.m.outfit && !locked[k]) ? 'An empty "outfit" keeps what a character is wearing now.\n\n' : '') +
+    'Story:\n' + Q + '\n' + story + '\n' + Q + '\n' +
+    (forcedMoment ? '\nTHE MOMENT TO DRAW (chosen by the user):\n' + Q + '\n' + forcedMoment + '\n' + Q + '\n' : '') +
+    (correction ? '\nTHE USER SAYS THE LAST PICTURE GOT THIS WRONG – fix it:\n' + Q + '\n' + correction + '\n' + Q + '\n' : '');
+  await status('🎬 Planning the scene (NAI Studio guidance)…');
+  const response = await glmGenerate(
+    [{ role: 'system', content: system }, { role: 'user', content: user }] as any,
+    { model: String(await setting('il-glmModel')), temperature: Math.min(0.6, Number(await setting('il-temperature')) || 0.5), max_tokens: 1000 } as any,
+    undefined,
+    'background'
+  );
+  const data = studioJson(String(response.choices[0].text || ''));
+  const sc = data && Array.isArray(data.scenes) ? data.scenes[data.scenes.length - 1] : data && data.prompt !== undefined ? data : null;
+  if (!sc || typeof sc !== 'object') { await status('🎬 The scene plan could not be read – using the Standard plan this time.'); return false; }
+  const prompt = dropFiller(baseOnly(cleanTags(stripEmphasis(String(sc.prompt || ''))), names));
+  const location = cleanTags(stripEmphasis(String(sc.location || '')));
+  await api.v1.storage.set('il-scene', prompt);
+  if (location && !(await sceneLocked())) {
+    await api.v1.storage.set('il-location', location);
+    const list = [location, ...places.filter((p) => p.toLowerCase() !== location.toLowerCase())].slice(0, 12);
+    await api.v1.storyStorage.set('il-studioLocs', list);
+  }
+  for (const k of ['il-composition', 'il-camera', 'il-setting', 'il-shot']) await api.v1.storage.set(k, '');
+  const got: any[] = Array.isArray(sc.characters) ? sc.characters : [];
+  const lower = (v: any) => String(v || '').trim().toLowerCase();
+  const changed: string[] = [];
+  for (let k = 0; k < cast.length; k++) {
+    const { m, i } = cast[k];
+    if (!m.append) continue; // filled by hand
+    const c = got.find((x) => x && lower(x.name) === names[k].toLowerCase()) ||
+      got.find((x) => x && Number(x.id) === k + 1 && !names.some((nm, j) => j !== k && lower(x.name) === nm.toLowerCase()));
+    await api.v1.storage.set(sk(i, 'inshot'), !!c);
+    await api.v1.storage.set(sk(i, 'action'), c ? cleanTags(stripEmphasis(String(c.action || ''))) : '');
+    for (const f of ['doing', 'pos', 'interaction', 'target', 'extra']) await api.v1.storage.set(sk(i, f), '');
+    const of = c && !locked[k] ? outfitOnly(cleanTags(stripEmphasis(String(c.outfit || ''))), m.prompt) : '';
+    if (of && of.toLowerCase() !== String(m.outfit || '').toLowerCase()) { await api.v1.storage.set(sk(i, 'outfit'), of); changed.push(names[k] + ' → ' + of); }
+  }
+  await status('🎬 ' + (String(sc.title || '').trim() || 'Scene planned') + (changed.length ? ' · 👗 ' + changed.join(' · ') : ''));
+  return true;
+}
+
 async function aiFillSceneAndActions(story: string, forcedMoment = '', correction = '', rawOverride: string | null = null) {
   if ((await setting('il-engine')) === 'none') return;
+  if (rawOverride === null && String(await setting('il-plan')) === 'studio' && (await studioPlan(story, forcedMoment, correction))) return;
   const n = await slotCount();
   const cast: { m: CastMember; i: number }[] = [];
   for (let i = 0; i < n; i++) {
@@ -2387,7 +2504,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.61.0';
+const SCRIPT_VERSION = '3.62.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4263,7 +4380,7 @@ async function detectAndBuild(story: string) {
       sameSceneNow = (await setting('il-sameLight')) !== false;
     } else {
       await api.v1.storage.set('il-autoLockRun', 0);
-      if ((await setting('il-oneCall')) !== false && (await setting('il-engine')) !== 'none') { await detectAndPlan(story); return; }
+      if ((await setting('il-oneCall')) !== false && (await setting('il-engine')) !== 'none' && String(await setting('il-plan')) !== 'studio') { await detectAndPlan(story); return; }
       await detectCast(story);
     }
   } else await detectLocationOnly(story);
@@ -5968,9 +6085,9 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
     key: 'il-promptLength',
     title: 'Image prompt detail',
     options: [
-      ['short', 'Short – about 12-20 tags for the picture (10-15 below V5 Full), 4-6 per character (your style counts most)'],
-      ['medium', 'Medium – about 25-40 tags for the picture (18-28 below V5 Full), 5-9 per character plus the expression'],
-      ['detailed', 'Detailed – about 45-70 tags (30-45 below V5 Full): background objects, light, composition, more per character'],
+      ['short', 'Short – compact: about 12 to 20 tags or two sentences'],
+      ['medium', 'Medium – about 25 to 40 tags or three to four sentences'],
+      ['detailed', 'Detailed – rich: about 45 to 70 tags or five to seven sentences, with clothing details, background objects, light and composition'],
     ],
     open: false,
   },
@@ -5988,7 +6105,8 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
     key: 'il-plan',
     title: 'Scene plan',
     options: [
-      ['standard', 'Standard – story beats, director’s shot and camera (best pictures, most AI tokens)'],
+      ['studio', 'NAI Studio Scene Creator – your app\'s scene guidance: prompt, location, outfit and action (edit it in ✏️ Edit presets)'],
+      ['standard', 'Standard – story beats, director’s shot and camera (most AI tokens)'],
       ['light', 'Light – key moment, actions and interactions only (about half the AI tokens)'],
     ],
     open: false,
@@ -6063,16 +6181,6 @@ async function selectOption(name: string, id: string) {
 let presetEditorOpen = false;
 const ED_LEVELS: [string, string][] = [['short', 'Short'], ['medium', 'Medium'], ['detailed', 'Detailed']];
 function presetEditorParts(): any[] {
-  const lv: any[] = [];
-  for (const [k, nm] of ED_LEVELS) {
-    lv.push(label('— ' + nm + ' —'),
-      ...txt('Tags for the picture with V5 Full (e.g. 25-40)', 'il-ed-' + k + '-big'),
-      ...txt('Tags for the picture with other models', 'il-ed-' + k + '-small'),
-      ...txt('Tags for what each character does', 'il-ed-' + k + '-act'),
-      ...txt('Tags for each character\'s expression', 'il-ed-' + k + '-expr'),
-      ...txt('Words per sentence (the description in Mixed and Natural)', 'il-ed-' + k + '-words'),
-      ...area('Extra instruction for the AI at this level (optional, e.g. "always say the time of day and the weather")', 'il-ed-' + k + '-note'));
-  }
   return [
     { type: 'button', id: 'il-pe-btn', text: '✏️ Edit presets ▾', callback: () => { togglePresetEditor(); } },
     {
@@ -6084,14 +6192,17 @@ function presetEditorParts(): any[] {
         ...area('Quality tags (added at the end of the prompt when "Add the model\'s own quality tags" is on)', 'il-ed-q'),
         ...area('Heavy negative preset', 'il-ed-heavy'),
         ...area('Light negative preset', 'il-ed-light'),
-        note('**Detail levels** – how many tags the AI writes at each "Image prompt detail" setting. A number (15) or a range (12-20).'),
-        ...lv,
-        note('**Prompt styles** – an extra instruction for the AI in each "Image prompt style" (optional), e.g. for Natural language: "describe the light like a film director".'),
+        note('**Scene guidance** – what the AI is told when it plans a picture (Scene plan "NAI Studio Scene Creator"). ' +
+             '{style} and {detail} become the texts below; {model}, {count_rule}, {interaction_rule}, {furry_rule} and {cast} are filled in by the script.'),
+        ...area('Scene guidance', 'il-ed-guide'),
+        note('**Prompt styles** – the text {style} becomes, for each "Image prompt style".'),
         ...STYLE_NAMES.flatMap(([k, nm]) => area(nm, 'il-ed-style-' + k)),
+        note('**Detail levels** – the text {detail} becomes, for each "Image prompt detail".'),
+        ...ED_LEVELS.flatMap(([k, nm]) => area(nm, 'il-ed-detail-' + k)),
         { type: 'text', id: 'il-pe-status', text: '', noTemplate: true },
         { type: 'button', text: '💾 Save presets', callback: () => { savePresetEditor(); } },
         { type: 'button', text: '↩ Back to NovelAI\'s presets for this model', callback: () => { resetPresetEditor('model'); } },
-        { type: 'button', text: '↩ Back to the default detail levels and styles', callback: () => { resetPresetEditor('detail'); } },
+        { type: 'button', text: '↩ Back to the app\'s guidance, styles and detail levels', callback: () => { resetPresetEditor('detail'); } },
       ],
     },
   ];
@@ -6103,10 +6214,10 @@ async function loadPresetEditor() {
   await api.v1.storage.set('il-ed-q', t ? t.q : '');
   await api.v1.storage.set('il-ed-heavy', t ? t.heavy : '');
   await api.v1.storage.set('il-ed-light', t ? t.light : '');
-  const d = await detailLevels();
-  for (const [k] of ED_LEVELS) for (const f of ['big', 'small', 'act', 'expr', 'words', 'note']) await api.v1.storage.set('il-ed-' + k + '-' + f, (d[k] as any)[f]);
-  const sn = (await api.v1.storage.getOrDefault('il-styleNotes', {})) || {};
-  for (const [k] of STYLE_NAMES) await api.v1.storage.set('il-ed-style-' + k, sn[k] || '');
+  const st = await studioTexts();
+  await api.v1.storage.set('il-ed-guide', st.guide);
+  for (const [k] of STYLE_NAMES) await api.v1.storage.set('il-ed-style-' + k, st.style[k] || '');
+  for (const [k] of ED_LEVELS) await api.v1.storage.set('il-ed-detail-' + k, st.detail[k] || '');
   const own = ((await api.v1.storage.getOrDefault('il-presets', {})) || {})[t ? t.name : ''];
   const head = t
     ? '✏️ Presets for **' + t.name + '** (the image model chosen above' + (own && Object.keys(own).length ? ', edited by you' : ', NovelAI\'s own') + '). ' +
@@ -6131,28 +6242,13 @@ async function presetEditorSay(t: string) {
 }
 const tidyTags = (t: string) => String(t || '').split(',').map((x) => x.trim()).filter(Boolean).join(', ');
 async function savePresetEditor() {
-  // detail levels first: a wrong number stops the save, so nothing is half saved
-  const own: any = {};
-  for (const [k, nm] of ED_LEVELS) {
-    const lv: any = {};
-    for (const [f, what] of [['big', 'picture tags (V5 Full)'], ['small', 'picture tags (other models)'], ['act', 'tags per character'], ['expr', 'expression tags'], ['words', 'words per sentence']]) {
-      const raw = String((await api.v1.storage.getOrDefault('il-ed-' + k + '-' + f, '')) || '').trim();
-      const v = raw ? parseRange(raw) : (DETAIL_DEFAULTS[k] as any)[f];
-      if (!v) { await presetEditorSay('⚠️ ' + nm + ', ' + what + ': "' + raw + '" is not a number or a range like 12-20 – nothing was saved.'); return; }
-      if (v !== (DETAIL_DEFAULTS[k] as any)[f]) lv[f] = v;
-      await api.v1.storage.set('il-ed-' + k + '-' + f, v);
-    }
-    const note = String((await api.v1.storage.getOrDefault('il-ed-' + k + '-note', '')) || '').replace(/\s+/g, ' ').trim().slice(0, 400);
-    if (note) lv.note = note;
-    if (Object.keys(lv).length) own[k] = lv;
-  }
-  await api.v1.storage.set('il-details', own);
-  const sn: any = {};
-  for (const [k] of STYLE_NAMES) {
-    const v = String((await api.v1.storage.getOrDefault('il-ed-style-' + k, '')) || '').replace(/\s+/g, ' ').trim().slice(0, 400);
-    if (v) sn[k] = v;
-  }
-  await api.v1.storage.set('il-styleNotes', sn);
+  const clean = (v: any) => String(v || '').replace(/\r/g, '').trim();
+  const own: any = { style: {}, detail: {} };
+  const g = clean(await api.v1.storage.getOrDefault('il-ed-guide', ''));
+  if (g && g !== STUDIO_GUIDE.trim()) own.guide = g; // an empty box means the app's guidance
+  for (const [k] of STYLE_NAMES) { const v = clean(await api.v1.storage.getOrDefault('il-ed-style-' + k, '')); if (v && v !== STUDIO_STYLE[k]) own.style[k] = v; }
+  for (const [k] of ED_LEVELS) { const v = clean(await api.v1.storage.getOrDefault('il-ed-detail-' + k, '')); if (v && v !== STUDIO_DETAIL[k]) own.detail[k] = v; }
+  await api.v1.storage.set('il-studio', own);
   let model = '';
   try { model = await imageModelId(); } catch (_) { /* custom */ }
   const p = model ? presetOf(model) : null;
@@ -6171,7 +6267,7 @@ async function savePresetEditor() {
   await composeFinalPrompt();
 }
 async function resetPresetEditor(what: 'model' | 'detail') {
-  if (what === 'detail') { await api.v1.storage.set('il-details', {}); await api.v1.storage.set('il-styleNotes', {}); }
+  if (what === 'detail') { await api.v1.storage.set('il-studio', {}); await api.v1.storage.set('il-details', {}); await api.v1.storage.set('il-styleNotes', {}); }
   else {
     let model = '';
     try { model = await imageModelId(); } catch (_) { /* custom */ }
@@ -6182,7 +6278,7 @@ async function resetPresetEditor(what: 'model' | 'detail') {
     await api.v1.storage.set('il-presets', all);
   }
   await loadPresetEditor();
-  await presetEditorSay(what === 'detail' ? '↩ Detail levels and styles are back to the defaults.' : '↩ NovelAI\'s own presets are back for this model.');
+  await presetEditorSay(what === 'detail' ? '↩ The app\'s guidance, styles and detail levels are back.' : '↩ NovelAI\'s own presets are back for this model.');
 }
 
 function buildPanelContent(): any[] {
@@ -6303,6 +6399,8 @@ async function rebuildPanel() {
       if (String(await api.v1.storage.getOrDefault('il-negative', '')) === 'lowres, bad anatomy, bad hands, text, watermark, blurry, worst quality') await api.v1.storage.set('il-negative', '');
       await api.v1.storage.set('il-mig360', true);
     }
+    // 3.62: pictures are planned with NAI Studio's Scene Creator guidance
+    if ((await api.v1.storage.getOrDefault('il-mig362', false)) !== true) { await api.v1.storage.set('il-plan', 'studio'); await api.v1.storage.set('il-mig362', true); }
   } catch (e) {
     logError('saving default settings', e);
   }
