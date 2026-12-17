@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797468874020
-version: 3.60.0
+updatedAt: 1797469431701
+version: 3.61.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script.
 memoryLimit: 8
@@ -828,23 +828,70 @@ const POS_X: { [k: string]: number } = { 'far left': 0.1, left: 0.3, center: 0.5
 //   length: how much the AI writes in the first place – 'short', 'medium' or 'detailed'. Nothing is cut afterwards.
 //   The amounts follow NAI Studio's Scene Creator; V5 Full reads about three times as much prompt as the other models,
 //   so it gets the full amounts and the others a little less (their prompts are cut off after ~512 tokens).
-type PromptShape = { style: string; len: string; base: string; action: string; expr: string; words: string; setting: boolean };
+type PromptShape = { style: string; len: string; base: string; action: string; expr: string; note: string; words: string; setting: boolean };
+
+// ✏️ Editable presets. Each model's quality tags and negative presets (NovelAI's own, the same as in the renderer and NAI Studio)
+// and the three detail levels can be changed in ✏️ Edit presets; only what differs from the default is stored (account-wide).
+type ModelPreset = { re: RegExp; name: string; q: string; heavy: string; light: string };
+const MODEL_PRESETS: ModelPreset[] = [
+  { re: /^nai-diffusion-5/, name: "V5", q: "very aesthetic, masterpiece, no text", heavy: "nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page", light: "nsfw, lowres, bad hands, bad anatomy, artistic error, sepia, white haze, worst quality, very displeasing, jpeg artifacts, 0::ai-generated::" },
+  { re: /^nai-diffusion-4-5-curated/, name: "V4.5 Curated", q: "location, masterpiece, no text, -0.8::feet::, rating:general", heavy: "blurry, lowres, upscaled, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, halftone, multiple views, logo, too many watermarks, negative space, blank page", light: "blurry, lowres, upscaled, artistic error, scan artifacts, jpeg artifacts, logo, too many watermarks, negative space, blank page" },
+  { re: /^nai-diffusion-4-5/, name: "V4.5 Full", q: "location, very aesthetic, masterpiece, no text", heavy: "nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page", light: "nsfw, lowres, artistic error, scan artifacts, worst quality, bad quality, jpeg artifacts, multiple views, very displeasing, too many watermarks, negative space, blank page" },
+  { re: /^nai-diffusion-4-curated/, name: "V4 Curated", q: "rating:general, amazing quality, very aesthetic, absurdres", heavy: "blurry, lowres, error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, logo, dated, signature, multiple views, gigantic breasts", light: "blurry, lowres, error, worst quality, bad quality, jpeg artifacts, very displeasing, logo, dated, signature" },
+  { re: /^nai-diffusion-4/, name: "V4 Full", q: "no text, best quality, very aesthetic, absurdres", heavy: "nsfw, blurry, lowres, error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, multiple views, logo, too many watermarks, white blank page, blank page", light: "nsfw, blurry, lowres, error, worst quality, bad quality, jpeg artifacts, very displeasing, white blank page, blank page" },
+  { re: /^nai-diffusion-(furry-3|3-furry)/, name: "V3 Furry", q: "{best quality}, {amazing quality}", heavy: "nsfw, {{worst quality}}, [displeasing], {unusual pupils}, guide lines, {{unfinished}}, {bad}, url, artist name, {{tall image}}, mosaic, {sketch page}, comic panel, impact (font), [dated], {logo}, ych, {what}, {where is your god now}, {distorted text}, repeated text, {floating head}, {1994}, {widescreen}, absolutely everyone, sequence, {compression artifacts}, hard translated, {cropped}, {commissioner name}, unknown text, high contrast", light: "nsfw, {worst quality}, guide lines, unfinished, bad, url, tall image, widescreen, compression artifacts, unknown text" },
+  { re: /^nai-diffusion-3/, name: "V3 Anime", q: "best quality, amazing quality, very aesthetic, absurdres", heavy: "nsfw, lowres, {bad}, error, fewer, extra, missing, worst quality, jpeg artifacts, bad quality, watermark, unfinished, displeasing, chromatic aberration, signature, extra digits, artistic error, username, scan, [abstract]", light: "nsfw, lowres, jpeg artifacts, worst quality, watermark, blurry, very displeasing" },
+];
+function presetOf(model: string): ModelPreset | null { return MODEL_PRESETS.find((p) => p.re.test(model)) || null; }
+async function presetTexts(model: string): Promise<{ name: string; q: string; heavy: string; light: string } | null> {
+  const p = presetOf(model);
+  if (!p) return null;
+  const own = ((await api.v1.storage.getOrDefault('il-presets', {})) || {})[p.name] || {};
+  const pick = (k: 'q' | 'heavy' | 'light') => (typeof own[k] === 'string' ? own[k] : p[k]);
+  return { name: p.name, q: pick('q'), heavy: pick('heavy'), light: pick('light') };
+}
+type DetailLevel = { big: string; small: string; act: string; expr: string; words: string; note: string };
+const DETAIL_DEFAULTS: { [k: string]: DetailLevel } = {
+  short: { big: '12-20', small: '10-15', act: '4-6', expr: '1-2', words: '6-12', note: '' },
+  medium: { big: '25-40', small: '18-28', act: '5-9', expr: '1-4', words: '10-20', note: '' },
+  detailed: { big: '45-70', small: '30-45', act: '8-12', expr: '1-4', words: '20-35', note: '' },
+};
+const STYLE_NAMES: [string, string][] = [['tags', 'Tags only'], ['mixed', 'Tags + short description'], ['natural', 'Natural language']];
+const DETAIL_WHAT: { [k: string]: string } = { short: 'only what matters most', medium: '', detailed: 'the place, background objects, light, weather, composition and mood in detail' };
+async function detailLevels(): Promise<{ [k: string]: DetailLevel }> {
+  const own = (await api.v1.storage.getOrDefault('il-details', {})) || {};
+  const out: { [k: string]: DetailLevel } = {};
+  for (const k of Object.keys(DETAIL_DEFAULTS)) out[k] = { ...DETAIL_DEFAULTS[k], ...(own[k] || {}) };
+  return out;
+}
+// "12-20", "12 to 20" or "15" → "12-20" / "15" (null when it is not a number or range)
+function parseRange(v: string): string | null {
+  const m = /^\s*(\d{1,3})\s*(?:(?:-|–|to)\s*(\d{1,3}))?\s*(?:tags?)?\s*$/i.exec(String(v || ''));
+  if (!m) return null;
+  const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+  if (b < a || b > 150) return null;
+  return a === b ? String(a) : a + '-' + b;
+}
+function rangeText(r: string): string {
+  const [a, b] = String(r).split('-');
+  return (b ? a + ' to ' + b : a) + (a === '1' && !b ? ' tag' : ' tags');
+}
 async function promptShape(): Promise<PromptShape> {
   const style = String(await setting('il-promptStyle')) || 'mixed';
   const len = String(await setting('il-promptLength')) || 'medium';
   let big = false;
   try { big = /^nai-diffusion-5-full/.test(await imageModelId()); } catch (_) { /* custom model without an id */ }
-  const base = big
-    ? { short: '12 to 20 tags – only what matters most', medium: '25 to 40 tags', detailed: '45 to 70 tags – the place, background objects, light, weather, composition and mood in detail' }
-    : { short: '10 to 15 tags – only what matters most', medium: '18 to 28 tags', detailed: '30 to 45 tags – the place, background objects, light, weather, composition and mood in detail' };
   const L = (['short', 'medium', 'detailed'].includes(len) ? len : 'medium') as 'short' | 'medium' | 'detailed';
+  const d = (await detailLevels())[L], def = DETAIL_DEFAULTS[L];
+  const pic = big ? d.big : d.small, picDef = big ? def.big : def.small;
   return {
     style: ['tags', 'mixed', 'natural'].includes(style) ? style : 'mixed',
     len: L,
-    base: base[L],
-    action: L === 'short' ? '4 to 6 tags' : L === 'detailed' ? '8 to 12 tags' : '5 to 9 tags',
-    expr: L === 'short' ? '1 to 2 tags' : '1 to 4 tags',
-    words: len === 'short' ? 'at most 12 words' : len === 'detailed' ? '20 to 35 words' : 'at most 20 words',
+    base: rangeText(pic) + (pic === picDef && DETAIL_WHAT[L] ? ' – ' + DETAIL_WHAT[L] : ''),
+    action: rangeText(d.act),
+    expr: rangeText(d.expr),
+    note: [d.note, ((await api.v1.storage.getOrDefault('il-styleNotes', {})) || {})[['tags', 'mixed', 'natural'].includes(style) ? style : 'mixed'] || ''].filter(Boolean).join(' '),
+    words: rangeText(d.words).replace(/tags?$/, d.words === '1' ? 'word' : 'words'),
     setting: style === 'natural',
   };
 }
@@ -1384,6 +1431,7 @@ async function aiFillSceneAndActions(story: string, forcedMoment = '', correctio
     cam.guide +
     'Every ' + (doingAsk ? 'Doing, ' : '') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n\n' +
+    (ps.note ? 'NOTE FROM THE USER ON HOW TO WRITE THE TAGS: ' + ps.note + '\n\n' : '') +
     'Answer in EXACTLY this format, nothing else:\n' +
     (forcedMoment || light ? '' :
       'Beat 1: <what happens, max 8 words> | <who> | <importance 1-10>\n(one Beat line per beat, in story order)\n' +
@@ -2339,7 +2387,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.60.0';
+const SCRIPT_VERSION = '3.61.0';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -4062,6 +4110,15 @@ async function negativeForImage(characterCount: number): Promise<string> {
   return mergeTags([neg, extra]);
 }
 
+async function presetFields(): Promise<{ qt?: string; ut?: string }> {
+  let model = '';
+  try { model = await imageModelId(); } catch (_) { return {}; }
+  const t = await presetTexts(model);
+  if (!t) return {};
+  const uc = String(await setting('il-ucPreset')) || 'heavy';
+  return { qt: t.q, ut: uc === 'light' ? t.light : uc === 'none' ? '' : t.heavy };
+}
+
 async function requestLine(prompt: string): Promise<string> {
   const seedText = String(await setting('il-seed')).trim();
   const size = await imageSize();
@@ -4082,6 +4139,7 @@ async function requestLine(prompt: string): Promise<string> {
     sa: String(await setting('il-sampler')).trim(),
     q: !!(await setting('il-qualityToggle')),
     uc: String(await setting('il-ucPreset')) || 'heavy', // 🎨 the model's negative preset (renderer 5.6+)
+    ...(await presetFields()), // ✏️ the preset texts as edited in ✏️ Edit presets (renderer 5.7+)
     s: seedText ? Number(seedText) : null,
     t: lastNewText || lastStoryText || (await readStory()), // story text for the visual-novel text box
   };
@@ -4392,6 +4450,7 @@ async function detectAndPlan(story: string) {
     'Every ' + (light && ps.style !== 'natural' ? '' : 'Doing, ') + 'Action and Interaction must show what each character is doing IN THE KEY MOMENT – not something they ' +
     'did before or after it. If a character does nothing special then, describe their pose and expression at that moment.\n' +
     'Looks and outfits belong ONLY in the Present / New lines – never repeat them in the other lines.\n\n' +
+    (ps.note ? 'NOTE FROM THE USER ON HOW TO WRITE THE TAGS: ' + ps.note + '\n\n' : '') +
     'Answer in EXACTLY this format, nothing else:\n' +
     q.format + '\n' +
     (light ? '' :
@@ -5900,7 +5959,7 @@ const DROPDOWNS: { [name: string]: Dropdown } = {
     title: 'Image prompt style',
     options: [
       ['tags', 'Tags only – comma-separated tags, the classic NovelAI way (precise, weaker at who does what)'],
-      ['mixed', 'Mixed – tags plus one sentence for the picture and one per character (V4 and newer)'],
+      ['mixed', 'Tags + short description – tags plus one sentence for the picture and one per character (V4 and newer)'],
       ['natural', 'Natural language – the picture, the place and each action in plain English sentences (V4 and newer; looks stay tags)'],
     ],
     open: false,
@@ -5988,6 +6047,7 @@ async function selectOption(name: string, id: string) {
   dd.open = false;
   await refreshDropdown(name);
   await status(dd.title + ': ' + optionName(dd, id));
+  if (name === 'model' && presetEditorOpen) await loadPresetEditor();
   if (name === 'display') {
     try {
       await renderPanel();
@@ -5997,6 +6057,132 @@ async function selectOption(name: string, id: string) {
       logError('switching where illustrations are shown', e);
     }
   }
+}
+
+// ✏️ Edit presets: the image model's quality tags and negative presets, and the three detail levels.
+let presetEditorOpen = false;
+const ED_LEVELS: [string, string][] = [['short', 'Short'], ['medium', 'Medium'], ['detailed', 'Detailed']];
+function presetEditorParts(): any[] {
+  const lv: any[] = [];
+  for (const [k, nm] of ED_LEVELS) {
+    lv.push(label('— ' + nm + ' —'),
+      ...txt('Tags for the picture with V5 Full (e.g. 25-40)', 'il-ed-' + k + '-big'),
+      ...txt('Tags for the picture with other models', 'il-ed-' + k + '-small'),
+      ...txt('Tags for what each character does', 'il-ed-' + k + '-act'),
+      ...txt('Tags for each character\'s expression', 'il-ed-' + k + '-expr'),
+      ...txt('Words per sentence (the description in Mixed and Natural)', 'il-ed-' + k + '-words'),
+      ...area('Extra instruction for the AI at this level (optional, e.g. "always say the time of day and the weather")', 'il-ed-' + k + '-note'));
+  }
+  return [
+    { type: 'button', id: 'il-pe-btn', text: '✏️ Edit presets ▾', callback: () => { togglePresetEditor(); } },
+    {
+      type: 'container',
+      id: 'il-pe',
+      style: { display: 'none' },
+      content: [
+        { type: 'text', id: 'il-pe-head', text: '…', markdown: true, noTemplate: true },
+        ...area('Quality tags (added at the end of the prompt when "Add the model\'s own quality tags" is on)', 'il-ed-q'),
+        ...area('Heavy negative preset', 'il-ed-heavy'),
+        ...area('Light negative preset', 'il-ed-light'),
+        note('**Detail levels** – how many tags the AI writes at each "Image prompt detail" setting. A number (15) or a range (12-20).'),
+        ...lv,
+        note('**Prompt styles** – an extra instruction for the AI in each "Image prompt style" (optional), e.g. for Natural language: "describe the light like a film director".'),
+        ...STYLE_NAMES.flatMap(([k, nm]) => area(nm, 'il-ed-style-' + k)),
+        { type: 'text', id: 'il-pe-status', text: '', noTemplate: true },
+        { type: 'button', text: '💾 Save presets', callback: () => { savePresetEditor(); } },
+        { type: 'button', text: '↩ Back to NovelAI\'s presets for this model', callback: () => { resetPresetEditor('model'); } },
+        { type: 'button', text: '↩ Back to the default detail levels and styles', callback: () => { resetPresetEditor('detail'); } },
+      ],
+    },
+  ];
+}
+async function loadPresetEditor() {
+  let model = '';
+  try { model = await imageModelId(); } catch (_) { /* custom model without an id */ }
+  const t = model ? await presetTexts(model) : null;
+  await api.v1.storage.set('il-ed-q', t ? t.q : '');
+  await api.v1.storage.set('il-ed-heavy', t ? t.heavy : '');
+  await api.v1.storage.set('il-ed-light', t ? t.light : '');
+  const d = await detailLevels();
+  for (const [k] of ED_LEVELS) for (const f of ['big', 'small', 'act', 'expr', 'words', 'note']) await api.v1.storage.set('il-ed-' + k + '-' + f, (d[k] as any)[f]);
+  const sn = (await api.v1.storage.getOrDefault('il-styleNotes', {})) || {};
+  for (const [k] of STYLE_NAMES) await api.v1.storage.set('il-ed-style-' + k, sn[k] || '');
+  const own = ((await api.v1.storage.getOrDefault('il-presets', {})) || {})[t ? t.name : ''];
+  const head = t
+    ? '✏️ Presets for **' + t.name + '** (the image model chosen above' + (own && Object.keys(own).length ? ', edited by you' : ', NovelAI\'s own') + '). ' +
+      'They are used for every picture made with this model; pick another model to edit its presets.'
+    : '✏️ This image model has no NovelAI presets – only the detail levels can be edited.';
+  try { await api.v1.ui.updateParts([{ id: 'il-pe-head', text: head } as any]); } catch (_) { /* sidebar closed */ }
+}
+async function togglePresetEditor() {
+  presetEditorOpen = !presetEditorOpen;
+  if (presetEditorOpen) await loadPresetEditor();
+  try {
+    await api.v1.ui.updateParts([
+      { id: 'il-pe', style: { display: presetEditorOpen ? 'flex' : 'none', flexDirection: 'column', gap: '4px' } } as any,
+      { id: 'il-pe-btn', text: presetEditorOpen ? '✏️ Edit presets ▴' : '✏️ Edit presets ▾' } as any,
+      { id: 'il-pe-status', text: '' } as any,
+    ]);
+  } catch (e) { logError('opening the preset editor', e); }
+}
+async function presetEditorSay(t: string) {
+  try { await api.v1.ui.updateParts([{ id: 'il-pe-status', text: t } as any]); } catch (_) { /* sidebar closed */ }
+  await status(t);
+}
+const tidyTags = (t: string) => String(t || '').split(',').map((x) => x.trim()).filter(Boolean).join(', ');
+async function savePresetEditor() {
+  // detail levels first: a wrong number stops the save, so nothing is half saved
+  const own: any = {};
+  for (const [k, nm] of ED_LEVELS) {
+    const lv: any = {};
+    for (const [f, what] of [['big', 'picture tags (V5 Full)'], ['small', 'picture tags (other models)'], ['act', 'tags per character'], ['expr', 'expression tags'], ['words', 'words per sentence']]) {
+      const raw = String((await api.v1.storage.getOrDefault('il-ed-' + k + '-' + f, '')) || '').trim();
+      const v = raw ? parseRange(raw) : (DETAIL_DEFAULTS[k] as any)[f];
+      if (!v) { await presetEditorSay('⚠️ ' + nm + ', ' + what + ': "' + raw + '" is not a number or a range like 12-20 – nothing was saved.'); return; }
+      if (v !== (DETAIL_DEFAULTS[k] as any)[f]) lv[f] = v;
+      await api.v1.storage.set('il-ed-' + k + '-' + f, v);
+    }
+    const note = String((await api.v1.storage.getOrDefault('il-ed-' + k + '-note', '')) || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (note) lv.note = note;
+    if (Object.keys(lv).length) own[k] = lv;
+  }
+  await api.v1.storage.set('il-details', own);
+  const sn: any = {};
+  for (const [k] of STYLE_NAMES) {
+    const v = String((await api.v1.storage.getOrDefault('il-ed-style-' + k, '')) || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (v) sn[k] = v;
+  }
+  await api.v1.storage.set('il-styleNotes', sn);
+  let model = '';
+  try { model = await imageModelId(); } catch (_) { /* custom */ }
+  const p = model ? presetOf(model) : null;
+  if (p) {
+    const all = (await api.v1.storage.getOrDefault('il-presets', {})) || {};
+    const mine: any = {};
+    for (const f of ['q', 'heavy', 'light'] as const) {
+      const v = tidyTags(String((await api.v1.storage.getOrDefault('il-ed-' + f, '')) || ''));
+      if (v !== p[f]) mine[f] = v; // an empty box is kept as empty: no tags at all
+    }
+    if (Object.keys(mine).length) all[p.name] = mine; else delete all[p.name];
+    await api.v1.storage.set('il-presets', all);
+  }
+  await loadPresetEditor();
+  await presetEditorSay('💾 Presets saved' + (p ? ' for ' + p.name : '') + ' – the next picture uses them.');
+  await composeFinalPrompt();
+}
+async function resetPresetEditor(what: 'model' | 'detail') {
+  if (what === 'detail') { await api.v1.storage.set('il-details', {}); await api.v1.storage.set('il-styleNotes', {}); }
+  else {
+    let model = '';
+    try { model = await imageModelId(); } catch (_) { /* custom */ }
+    const p = model ? presetOf(model) : null;
+    if (!p) { await presetEditorSay('This image model has no NovelAI presets.'); return; }
+    const all = (await api.v1.storage.getOrDefault('il-presets', {})) || {};
+    delete all[p.name];
+    await api.v1.storage.set('il-presets', all);
+  }
+  await loadPresetEditor();
+  await presetEditorSay(what === 'detail' ? '↩ Detail levels and styles are back to the defaults.' : '↩ NovelAI\'s own presets are back for this model.');
 }
 
 function buildPanelContent(): any[] {
@@ -6035,6 +6221,9 @@ function buildPanelContent(): any[] {
   ...area('Base Prompt prefix (quality / art style tags – no characters)', 'il-prefix'),
   ...txt('Suffix', 'il-suffix'),
   ...dropdownParts('ucPreset'),
+  ...dropdownParts('promptStyle'),
+  ...dropdownParts('promptLength'),
+  ...presetEditorParts(),
   ...area('Negative prompt (added on top of the preset)', 'il-negative'),
   ...check('Keep extra people out (adds "extra people, crowd…" to Undesired Content; "no humans" when nobody is in the scene)', 'il-noExtras'),
 
@@ -6056,8 +6245,6 @@ function buildPanelContent(): any[] {
   ...dropdownParts('display'),
   ...check('Illustrate automatically after each story generation (no review)', 'il-autoIllustrate'),
   ...dropdownParts('framing'),
-  ...dropdownParts('promptStyle'),
-  ...dropdownParts('promptLength'),
   ...dropdownParts('plan'),
   ...check('🔗 Detect the scene and plan the picture in one AI call (fewer tokens, faster). Untick to use two separate calls', 'il-oneCall'),
   note('Each picture spends part of the script’s AI tokens (2,048 every 4 minutes, shared by all steps). ' +

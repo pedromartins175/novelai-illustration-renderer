@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      5.6.0
+// @version      5.7.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -405,8 +405,11 @@
     const pre = imgPreset(model);
     const ucKey = ['heavy', 'light', 'none'].includes(m.uc) ? m.uc : 'heavy';
     const qualityOn = m.q !== false;
-    const prompt = pre && qualityOn ? imgAddQuality(m.p || '', pre.q) : (m.p || '');
-    const neg = pre && ucKey !== 'none' ? imgMergeUc(pre[ucKey], m.n || '', prompt) : (m.n || '');
+    // ✏️ the script sends the preset texts as you edited them (qt / ut); without them NovelAI's own are used
+    const qText = typeof m.qt === 'string' ? m.qt : pre ? pre.q : '';
+    const ucText = typeof m.ut === 'string' ? m.ut : pre && ucKey !== 'none' ? pre[ucKey] : '';
+    const prompt = qualityOn && qText ? imgAddQuality(m.p || '', qText) : (m.p || '');
+    const neg = ucText ? imgMergeUc(ucText, m.n || '', prompt) : (m.n || '');
     const seed = Number.isFinite(m.s) && m.s !== null ? m.s : Math.floor(Math.random() * 4294967295);
     const sampler = m.sa || 'k_euler_ancestral';
     const parameters = {
@@ -438,7 +441,7 @@
     const chars = Array.isArray(m.c) ? m.c.filter((c) => c && c.p) : [];
     let input = prompt;
     if (model.startsWith('nai-diffusion-3') || model.startsWith('nai-diffusion-furry')) {
-      if (chars.length) input = imgAddQuality([m.p || '', ...chars.map((c) => c.p)].filter(Boolean).join(', '), pre && qualityOn ? pre.q : '');
+      if (chars.length) input = imgAddQuality([m.p || '', ...chars.map((c) => c.p)].filter(Boolean).join(', '), qualityOn ? qText : '');
     } else {
       // 🎬 positions from the director step (left … right); without them NovelAI places the characters itself
       const coords = chars.length > 0 && chars.every((c) => typeof c.x === 'number');
