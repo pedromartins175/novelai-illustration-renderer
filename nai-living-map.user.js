@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.1.1
+// @version      1.2.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -267,7 +267,7 @@
   }
   const MAP_COLORS = ['#8a5a3c', '#a8443c', '#3f6fb0', '#5c8a3a', '#7a55a6', '#b08a2e', '#4a8f8f', '#6b6f7a'];
   S.MAP_COLORS = MAP_COLORS;
-  const MAP_SIZES = { s: 11, m: 15, l: 21 };
+  const MAP_SIZES = { s: 11, m: 15, l: 21, xl: 26 }; // xl: a business of ⭐ level 4 and up
   S.MAP_SIZES = MAP_SIZES; // side of the square, in % of the board's width
   const MAP_ICONS = [[/house|home|cottage|hut|cabin/i, '🏠'], [/smith|forge/i, '⚒️'], [/tavern|inn|bar|pub/i, '🍺'], [/shop|store|market|merchant/i, '🛒'],
     [/castle|palace|keep|fort/i, '🏰'], [/temple|church|shrine|chapel/i, '⛪'], [/forest|wood|grove/i, '🌲'], [/cave|mine|dungeon/i, '🕳️'],
@@ -729,6 +729,7 @@
   });
   const MAP_LEVEL_THEME = { town: 'village', region: 'r_green', inside: 'in_wood' };
   const mapThemeOf = (key) => MAP_THEMES[key] || MAP_THEMES.village;
+  S.mapThemeOf = mapThemeOf;
   // A quick guess at the look from the words of a description – used until (or when) the AI does not say which look fits.
   function mapThemeGuess(desc, level) {
     const t = String(desc || '').toLowerCase();
@@ -1222,6 +1223,28 @@
       default:
     }
   }
+  // ⭐ a business dressed up for its level: 2 lanterns and a sign · 3 flags on the roof · 4 a banner and lit windows ·
+  // 5 a golden crest and a sparkle
+  function mapDrawFame(g, r, lv) {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const cx = x + Math.round(w / 2), base = y + h - 6, roof = y + Math.round(h * 0.34); // the building stands in the lower part of its square
+    if (lv >= 2) {
+      for (const lx of [cx - Math.round(w * 0.2), cx + Math.round(w * 0.2)]) { g.fillStyle = '#3a2a1a'; g.fillRect(lx, base - 9, 1, 3); g.fillStyle = '#e8453c'; g.fillRect(lx - 2, base - 6, 5, 5); g.fillStyle = '#ffd27a'; g.fillRect(lx - 1, base - 5, 3, 2); }
+      g.fillStyle = '#5a3a1e'; g.fillRect(cx + Math.round(w * 0.26), base - 16, 11, 7); g.fillStyle = '#e9c46a'; g.fillRect(cx + Math.round(w * 0.26) + 1, base - 15, 9, 5);
+    }
+    if (lv >= 3) {
+      for (const [fx, c] of [[x + Math.round(w * 0.18), '#e8453c'], [x + Math.round(w * 0.82), '#3f7fc8']]) { g.fillStyle = '#3a3f4a'; g.fillRect(fx, roof - 12, 1, 16); g.fillStyle = c; g.beginPath(); g.moveTo(fx + 1, roof - 12); g.lineTo(fx + 9, roof - 9); g.lineTo(fx + 1, roof - 6); g.closePath(); g.fill(); }
+    }
+    if (lv >= 4) {
+      const bw = Math.round(w * 0.5), bx = cx - Math.round(bw / 2), by = y + Math.round(h * 0.42);
+      g.fillStyle = '#b0303a'; g.fillRect(bx, by, bw, 5); g.fillStyle = '#ffd43b'; g.fillRect(bx, by, bw, 1); g.fillRect(bx, by + 4, bw, 1);
+      g.fillStyle = 'rgba(255,220,120,.85)'; for (let i = 0; i < 4; i++) g.fillRect(x + Math.round(w * (0.2 + i * 0.2)) - 1, y + Math.round(h * 0.6), 3, 3);
+    }
+    if (lv >= 5) {
+      g.fillStyle = '#ffd43b'; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? 2.5 : 6; g.lineTo(cx + Math.cos(a) * rr, roof - 9 + Math.sin(a) * rr); } g.closePath(); g.fill();
+      g.fillStyle = '#fff8d0'; for (const [sx, sy] of [[x + 4, roof + 2], [x + w - 5, roof + 6], [cx - 13, roof - 14], [cx + 14, roof - 10]]) { g.fillRect(sx - 1, sy, 3, 1); g.fillRect(sx, sy - 1, 1, 3); }
+    }
+  }
   function mapDrawPlace(g, r, st, rnd, th) {
     const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
     const cx = x + Math.round(w / 2);
@@ -1487,7 +1510,7 @@
       }
     }
     // the places, back to front
-    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => mapDrawPlace(g, s.r, s.st, S.seeded(s.t.id || s.t.n), th));
+    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => { mapDrawPlace(g, s.r, s.st, S.seeded(s.t.id || s.t.n), th); if (s.t.lvl > 1 && th.build !== 'inside') mapDrawFame(g, s.r, s.t.lvl); });
     for (const s of squares) if (th.level === 'town' && !['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'cave', 'camp'].includes(s.st.kind) && rnd() < 0.7) {
       const side = rnd() < 0.5 ? s.r.x - 7 : s.r.x + s.r.w + 7, ty = s.r.y + s.r.h - 6;
       if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) mapDrawTree(g, Math.round(side), Math.round(ty), 0.85, th.trees[Math.floor(rnd() * th.trees.length)]);
@@ -3586,7 +3609,7 @@
       let size = t.s || 'm';
       const sizes = d.createElement('span');
       sizes.style.cssText = 'display:inline-flex;gap:4px';
-      for (const k of ['s', 'm', 'l']) {
+      for (const k of ['s', 'm', 'l'].concat(size === 'xl' ? ['xl'] : [])) {
         const b = mk(k.toUpperCase(), 'Size', () => { size = k; [...sizes.children].forEach((x) => x.classList.toggle('on', x === b)); });
         if (k === size) b.classList.add('on');
         sizes.appendChild(b);
@@ -3922,7 +3945,7 @@
       const tryB = mk('🎯 Try', 'What do you do? Three ideas read from the scene, or one of your own – sneak past the guard, pick the lock, solve the riddle. Played with the stat that fits; winning gives that stat experience', (e) => { e.stopPropagation(); openIdeas(tryHost(null), mapPeople().map((x) => ({ ...x }))); });
       const invB = mk('👜 Inventory', 'What you carry (' + invGet().length + ') – things picked up in the story and bought at shops; ✨ use one and the story goes on with it', (e) => { e.stopPropagation(); openInvCard({ d, parent: board, say, after: (msg) => { expectReaction(); afterAct(msg); } }); });
       const bz = S.bizGet?.();
-      const bizB = mk(bz ? S.bizKind?.(bz).icon + ' ' + (bz.name.length > 16 ? bz.name.slice(0, 15) + '…' : bz.name) : '🏯 Business', bz ? (bz.members || []).length + ' ' + S.bizKind?.(bz).whos + ', ' + (S.bizDaily?.(bz).net >= 0 ? '+' : '−') + Math.abs(S.bizDaily?.(bz).net) + ' 💰 a day – recruit, set the fees, grow the place' : 'Own a business – a dojo, a shop, a tavern…: members pay every day the story lets pass', (e) => { e.stopPropagation(); S.openBizCard?.({ d, parent: board, say, tryHost, people: () => mapPeople().map((x) => ({ ...x })), enter: (id) => { useMap(mapStore(), id); selected = ''; editor.style.display = 'none'; draw(); } }); });
+      const bizB = mk(bz ? S.bizKind?.(bz).icon + ' ' + (bz.name.length > 16 ? bz.name.slice(0, 15) + '…' : bz.name) + (bz.rlv ? ' ★' + bz.rlv : '') : '🏯 Business', bz ? (bz.members || []).length + ' ' + S.bizKind?.(bz).whos + ', ' + (S.bizDaily?.(bz).net >= 0 ? '+' : '−') + Math.abs(S.bizDaily?.(bz).net) + ' 💰 a day – recruit, set the fees, grow the place' : 'Own a business – a dojo, a shop, a tavern…: members pay every day the story lets pass', (e) => { e.stopPropagation(); S.openBizCard?.({ d, parent: board, say, tryHost, people: () => mapPeople().map((x) => ({ ...x })), enter: (id) => { useMap(mapStore(), id); selected = ''; editor.style.display = 'none'; draw(); } }); });
       // 🎒 gear and the class need the ⚔️ Battle add-on, 🏯 the business its own add-on
       const btns0 = [S.openClassCard ? ty : null, b, S.openGearCard ? gearB : null, invB, S.openBizCard ? bizB : null, tryB].filter(Boolean);
       stats.append(a, ...btns0);
@@ -4526,7 +4549,7 @@
         const nm = d.createElement('span'); nm.className = 'nm'; nm.textContent = t.n;
         b.append(ic, nm);
         if (m.here === t.id) { const p = d.createElement('span'); p.className = 'pin'; p.textContent = '📍'; p.title = 'You are here'; b.appendChild(p); }
-        { const bz = S.bizGet?.(); if (bz && bz.at && bz.at.tile === t.id && bz.at.map === mapMeta().id) { const p = d.createElement('span'); p.className = 'biz'; p.textContent = S.bizKind?.(bz).icon; p.title = bz.name + ' – your ' + S.bizKind?.(bz).n.toLowerCase(); b.appendChild(p); } }
+        { const bz = S.bizGet?.(); if (bz && bz.at && bz.at.tile === t.id && bz.at.map === mapMeta().id) { const p = d.createElement('span'); p.className = 'biz'; p.textContent = S.bizKind?.(bz).icon + (bz.rlv > 1 ? '★' + bz.rlv : ''); p.title = bz.name + ' – your ' + S.bizKind?.(bz).n.toLowerCase() + (bz.rlv ? ' (⭐ level ' + bz.rlv + ' of 5)' : ''); b.appendChild(p); } }
         if (MAP_DEEPER[mapMeta().level]) { // 🔍 the map inside this place
           const z = d.createElement('span');
           z.className = 'zoom' + (t.sub ? ' has' : '');
@@ -5130,6 +5153,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.1.1';
+  S.parts.map = '1.2.0';
   }
 })();

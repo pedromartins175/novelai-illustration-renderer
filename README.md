@@ -9,7 +9,7 @@ Illustrates NovelAI stories, turns them into a visual novel, and – with the ad
 | [NovelAI Illustration Renderer](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js) | 🎨 Makes the pictures; scene viewer, visual novel, full screen, window, 📚 scenes, Your turn box with 🎤 voice | – |
 | [NovelAI Living Map](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js) | 🗺 The map of the story: places, people, travel; your character (stats, level, inventory, equipment); quests; the saved game | Renderer |
 | [NovelAI Battle](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js) | ⚔️ Turn-based fights with classes, skills and spells; creatures on the map; the class and gear screens | Renderer + Living Map |
-| [NovelAI Business](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js) | 🏯 Run a business (dojo, shop, tavern…): members, moods, staff, facilities, events, promotions | Renderer + Living Map |
+| [NovelAI Business](https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js) | 🏯 Run a business (dojo, shop, convenience store, tavern…): members, moods, staff, facilities, events, promotions; ⭐ five reputation levels with goals, unlocks and a painting of the place for each | Renderer + Living Map |
 
 Open a link with Violentmonkey installed and press *Install*. The add-ons keep their data in the renderer's storage, so maps, inventory and businesses saved before the split are still there.
 
