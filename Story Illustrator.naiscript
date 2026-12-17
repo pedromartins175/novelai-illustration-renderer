@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797482433448
-version: 3.65.0
+updatedAt: 1797527240662
+version: 3.66.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script. Part of a suite with Living World and Story Tools.
 memoryLimit: 8
@@ -2311,7 +2311,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.65.0';
+const SCRIPT_VERSION = '3.66.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -3769,6 +3769,9 @@ async function vnUpdate(manual: boolean) {
     return;
   }
   vnRetries = 0;
+  // the newest text can reach the page a moment after the generation ends: wait until it stops changing (as 3.58 does
+  // for the scene view's pictures)
+  if (!manual) { let s0 = (await storyLines()).join('\n'); for (let k = 0; k < 6; k++) { await waitMs(700); const s1 = (await storyLines()).join('\n'); if (s1 === s0) break; s0 = s1; } }
   await runBusy(async () => {
     const story = await readStory('il-vnMark');
     if (!story) { if (manual) await status('No story text yet.'); return; }
@@ -3819,6 +3822,8 @@ async function vnUpdate(manual: boolean) {
         cr: Number(await setting('il-cfgRescale')),
         sa: String(await setting('il-sampler')).trim(),
         q: !!(await setting('il-qualityToggle')),
+        uc: String(await setting('il-ucPreset')) || 'heavy', // 🎨 the model's negative preset, and the presets as edited in ✏️ Edit presets
+        ...(await presetFields()),
       },
       chars,
       lines,

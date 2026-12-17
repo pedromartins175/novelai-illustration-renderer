@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.1.0
+// @version      6.2.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -2304,8 +2304,8 @@
         else d.documentElement.requestFullscreen().catch(() => { msg.textContent = 'Full screen was blocked – try F11.'; });
       });
     } else {
-      // (Scene & characters, New window, Map and Layered view left this side panel at the user's wish: the map has its own
-      // 🗺 button on the picture, the window and the layered view are still under the picture in the script's panel.)
+      // (Scene & characters, New window and Map left this side panel at the user's wish: the map has its own 🗺 button on
+      // the picture, the window is still under the picture in the script's panel. The 🎭 layered view switch is below.)
       add('📱 Picture bar', 'Only the picture and the character buttons, docked to the page – read the story itself (good on phones)', () => {
         openMini(S.lb && S.lb.viewer);
       });
@@ -2361,7 +2361,7 @@
       renderLightbox();
       setTimeout(() => { if (msg.textContent.startsWith('Reading the story')) msg.textContent = ''; }, 10000);
     });
-    if (layeredView()) tools.appendChild(vnBtn); // only as the way back while the layered view is on
+    tools.appendChild(vnBtn); // 🖼 ⇄ 🎭 the two views (the layered view is back in the side panel since 6.2)
     const refreshBtn = document.createElement('button');
     refreshBtn.type = 'button';
     setBtnText(refreshBtn, '🎭 Refresh scene');
@@ -5546,5 +5546,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.1.0';
+  S.parts.base = '6.2.0';
 })();

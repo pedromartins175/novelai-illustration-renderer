@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.1.0
+// @version      1.1.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -2499,6 +2499,8 @@
     .nai-il-choice{position:absolute;inset:0;z-index:12;overflow:hidden;border-radius:inherit;font-family:Georgia,'Times New Roman',serif;color:#fff;
       display:flex;flex-direction:column;justify-content:center;align-items:center;background:#0b1020}
     .nai-il-choice>.bg{position:absolute;inset:0;background:#141a2e center/cover no-repeat;filter:saturate(1.05)}
+    .nai-il-choice.over-stage{background:transparent}
+    .nai-il-choice.over-stage>.bg{background:rgba(5,8,20,.3)}
     .nai-il-choice>.bg::after{content:'';position:absolute;inset:0;background:linear-gradient(rgba(5,8,20,.25),rgba(5,8,20,.45) 60%,rgba(5,8,20,.7))}
     .nai-il-choice>.top{position:absolute;top:10px;right:12px;display:flex;gap:8px;z-index:2}
     .nai-il-choice.nai-il-ideas>.top button{font:600 clamp(12px,1.6vw,15px) sans-serif;color:#fff;background:rgba(10,14,30,.55);border:2px solid rgba(255,255,255,.85);
@@ -2567,8 +2569,15 @@
     for (const ev of ['click', 'pointerdown', 'pointerup', 'wheel']) box.addEventListener(ev, (e) => e.stopPropagation());
     const bg = d.createElement('div');
     bg.className = 'bg';
-    Promise.resolve(S.sceneNowUrl ? S.sceneNowUrl() : null).then((u) => { if (u) bg.style.backgroundImage = 'url("' + u + '")'; }).catch(() => {});
-    const close = () => { box.remove(); if (ideasBox === box) ideasBox = null; };
+    // 🎭 over the layered view the stage itself (background and characters) shows through; otherwise the scene's picture
+    const stageBox = host.parent.querySelector && host.parent.querySelector('.nai-il-vnstage');
+    const hidden = [];
+    if (stageBox) { // the stage's own text box steps aside while the choices are open (the line is in the dialogue box below)
+      box.classList.add('over-stage');
+      for (const el of stageBox.querySelectorAll('.nai-il-vn, .nai-il-vnname')) { hidden.push([el, el.style.visibility]); el.style.visibility = 'hidden'; }
+    }
+    else Promise.resolve(S.sceneNowUrl ? S.sceneNowUrl() : null).then((u) => { if (u) bg.style.backgroundImage = 'url("' + u + '")'; }).catch(() => {});
+    const close = () => { box.remove(); if (ideasBox === box) ideasBox = null; for (const [el, v] of hidden) el.style.visibility = v; };
     const top = d.createElement('div');
     top.className = 'top';
     const again = Object.assign(d.createElement('button'), { type: 'button', textContent: '🎲 Other ideas', title: 'Three new ideas from the scene (one more short AI call)' });
@@ -5121,6 +5130,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.1.0';
+  S.parts.map = '1.1.1';
   }
 })();
