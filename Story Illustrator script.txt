@@ -39,15 +39,6 @@ function splitMarker(text: string): { head: string; rest: string } | null {
   return { head: text.slice(0, i), rest: text.slice(i) };
 }
 
-const DEFAULT_INSTRUCTION =
-  'You turn story passages into prompts for an anime image generator.\n' +
-  'Read the passage and describe ONE image showing the current scene.\n' +
-  'Output ONLY a comma-separated list of tags, no sentences, no explanation.\n' +
-  "Order: number of characters (1girl, 1boy, 2girls...), each character's appearance " +
-  '(hair, eyes, clothes, species features), what they are doing, expression, ' +
-  'the setting/background, lighting, camera angle.\n' +
-  'Keep it under 60 tags.';
-
 // Image models shown in the dropdown: [model id, name]
 const IMAGE_MODELS: [string, string][] = [
   ['nai-diffusion-5-full', 'V5 Full'],
@@ -82,7 +73,6 @@ const DEFAULTS: { [k: string]: any } = {
   'il-engine': 'glm',               // 'glm' or 'none'
   'il-glmModel': 'glm-4-6',
   'il-temperature': 0.7,
-  'il-instruction': DEFAULT_INSTRUCTION,
   'il-paragraphs': 3,
   'il-readSince': true,
   'il-sumAuto': true,              // 📜 running story summary
@@ -2493,7 +2483,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.62.0';
+const SCRIPT_VERSION = '3.62.1';
 // The self-update of 3.0.0 / 3.0.1 was removed: its saved code is cleared once.
 (async () => {
   try {
@@ -6290,7 +6280,6 @@ function buildPanelContent(): any[] {
   ...txt('Engine: glm (AI writes tags) or none (raw story text)', 'il-engine'),
   ...txt('GLM model id', 'il-glmModel'),
   ...num('Temperature', 'il-temperature'),
-  ...area('Instruction for the engine (only used when separate character prompts are off)', 'il-instruction'),
 
   heading('Image generator'),
   ...dropdownParts('model'),
