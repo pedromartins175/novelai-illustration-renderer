@@ -2300,7 +2300,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.67.0';
+const SCRIPT_VERSION = '3.68.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -4666,7 +4666,7 @@ const castExtra: Record<string, any> = {}; // their part of the [[illustration-c
 const LW_REQ = ['lorecheck', 'lorepeople', 'quest', 'options', 'heroclass', 'fightline', 'mapstart', 'gamesave', 'gameload', 'biz', 'bizack',
   'bizidea', 'bizfind', 'bizfac', 'bizhire', 'bizevent', 'bizgoal', 'items', 'shop', 'mapfind', 'worldgen', 'mapgen'];
 function isLwRequest(req: any): boolean {
-  return LW_REQ.some((k) => (k === 'biz' ? req.biz !== undefined : !!req[k])) || Object.keys(req || {}).some((k) => /^biz\w+$/.test(k) && !!req[k]) || !!(req.lore && typeof req.lore === 'object'); // any 🏯 biz… request is the Living World's
+  return LW_REQ.some((k) => (k === 'biz' ? req.biz !== undefined : !!req[k])) || Object.keys(req || {}).some((k) => /^(biz|fight)\w+$/.test(k) && !!req[k]) || !!(req.lore && typeof req.lore === 'object'); // any 🏯 biz… request is the Living World's
 }
 async function forwardToLw(req: any) {
   if (!suite.lw) {

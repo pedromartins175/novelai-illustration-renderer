@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Battle
 // @namespace    https://novelai.net/
-// @version      1.0.0
+// @version      1.1.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
@@ -74,16 +74,149 @@
   S.FIGHT_MODES = FIGHT_MODES;
   const pickIntent = (e) => {
     if (e.charged) return 'smash';
-    if (e.skills && e.skills.length && !e.justSkill && Math.random() < 0.3) { // 🐾 a creature uses its class's skills
+    const sty = STYLES[e.style];
+    if (e.skills && e.skills.length && !e.justSkill && Math.random() < (sty ? sty.sk : 0.3)) { // 🐾 🎭 its class's skills
       const fit = e.skills.filter((s) => !(s.heal && !s.pow && e.hp >= e.max * 0.7) && !(s.buff && e.buff[s.buff.k]));
       if (fit.length) { e.next = fit[Math.floor(Math.random() * fit.length)]; e.justSkill = true; return 'skill'; }
     }
     e.justSkill = false;
     let r = Math.random();
-    for (const [k, p] of TURN.intents) { if ((r -= p) < 0) return k; }
+    for (const [k, p] of sty ? sty.w : TURN.intents) { if ((r -= p) < 0) return k; }
     return 'attack';
   };
-  const intentOf = (e) => (e.intent === 'skill' && e.next ? [e.next.icon, 'uses ' + e.next.n] : INTENT[e.intent]);
+  // 🔍 what it does after its next move – rolled ahead, shown once you have studied it
+  function rollAfter(e) {
+    if (e.intent === 'charge') { e.after = { i: 'smash', next: null }; return; }
+    const cur = e.next, js = e.justSkill, ch = e.charged;
+    e.justSkill = e.intent === 'skill';
+    e.charged = false; // after a 💥 smash it has to wind up again
+    const i = pickIntent(e);
+    e.after = { i, next: i === 'skill' ? e.next : null };
+    e.next = cur; e.justSkill = js; e.charged = ch;
+  }
+  function nextIntent(e) {
+    if (e.after && !e.charged) { e.intent = e.after.i; if (e.after.next) e.next = e.after.next; e.justSkill = e.intent === 'skill'; } else e.intent = pickIntent(e);
+    e.after = null;
+    rollAfter(e);
+  }
+  const afterOf = (e) => (e.after ? (e.after.i === 'skill' && e.after.next ? [e.after.next.icon, 'uses ' + e.after.next.n] : INTENT[e.after.i]) : null);
+  const moAdd = (me, n) => { me.mo = Math.min(MO.max, (me.mo || 0) + n); };
+  function foeTalk(f) { // 💬 a line when it is hurt, and when it falls
+    for (const e of f.foes) {
+      if (!e.lines) continue;
+      if (e.hp <= 0 && !e.fell) { e.fell = 1; if (e.lines.fall) tlog(f, '💬 ' + e.n + ': "' + e.lines.fall + '"'); }
+      else if (e.hp > 0 && e.hp <= e.max * 0.5 && !e.hurtSaid) { e.hurtSaid = 1; if (e.lines.hurt) tlog(f, '💬 ' + e.n + ': "' + e.lines.hurt + '"'); }
+    }
+  }
+  // ─────────── ⚔️ Deeper turn-based fights ───────────
+  // 🎭 Every enemy has a style (how it fights), a class with two of its skills, a hidden weakness and three lines –
+  // grown out of the story by the AI when the fight starts (script 3.68+), or drawn by the game. The place gives one or
+  // two things to use once (cover, a hazard…). ⚡ Momentum fills as you fight well and unleashes your class's finisher.
+  // 🔍 Study (Intelligence) reveals the weakness and what the enemy does after its next move. Items work by kind.
+  const STYLES = {
+    aggressive: { icon: '😠', n: 'aggressive', w: [['attack', 0.65], ['charge', 0.3], ['guard', 0.05]], sk: 0.3 },
+    cautious: { icon: '🛡', n: 'cautious', w: [['attack', 0.45], ['charge', 0.15], ['guard', 0.4]], sk: 0.25 },
+    treacherous: { icon: '🐍', n: 'treacherous', w: [['attack', 0.55], ['charge', 0.2], ['guard', 0.25]], sk: 0.5 },
+    proud: { icon: '👑', n: 'proud', w: [['attack', 0.45], ['charge', 0.45], ['guard', 0.1]], sk: 0.2 },
+    cowardly: { icon: '😰', n: 'cowardly', w: [['attack', 0.5], ['charge', 0.1], ['guard', 0.4]], sk: 0.2 },
+    wild: { icon: '🐺', n: 'wild', w: [['attack', 0.6], ['charge', 0.25], ['guard', 0.15]], sk: 0.35 },
+  };
+  const WEAK = { 0: '⚔️ melee', 1: '🏹 ranged', 2: '✨ magic', poison: '☠️ poison', stun: '💫 stuns', sleep: '💤 sleep', mark: '🔻 marks' };
+  const MO = { max: 100, guardHit: 25, weak: 20, crit: 15, hurt: 12, smashHurt: 20 }; // ⚡ momentum
+  const DEEP = { hp: 1.3, hpBig: 2.0, weak: 1.5, studyBase: 0.4, studyInt: 0.05, studyFoe: 0.04, hazard: 1.2, itemHit: 1.6, bombAll: 0.9, buffT: 3 };
+  // ⚡ the finisher of each class (and without one)
+  const FINISHERS = {
+    warrior: { n: 'Titan Strike', icon: '🗡️', type: 'w', pow: 4.2, about: 'one devastating blow' },
+    paladin: { n: 'Judgment of Light', icon: '🌟', type: 2, pow: 2.4, all: 1, heal: 0.3, about: 'holy light on every enemy, and +30 % ❤️' },
+    assassin: { n: 'Execution', icon: '💀', type: 'w', pow: 3.0, exec: 0.4, about: 'kills an enemy under 40 % outright, ×3 otherwise' },
+    ranger: { n: 'Storm of Arrows', icon: '🌪️', type: 1, pow: 2.0, all: 1, about: 'arrows on every enemy' },
+    mage: { n: 'Cataclysm', icon: '🌋', type: 2, pow: 2.8, all: 1, about: 'magic on every enemy' },
+    cleric: { n: 'Miracle', icon: '😇', heal: 1, cure: 1, buff: { k: 'shield', t: 2 }, about: 'full ❤️, cured, damage halved for 2 turns' },
+    monk: { n: 'Thousand Palms', icon: '🖐️', type: 'w', pow: 0.8, hits: 7, state: 'stun', about: '7 blows and a stun' },
+    bard: { n: 'Encore', icon: '🎭', sleepAll: 2, buff: { k: 'atk', t: 3 }, about: 'every enemy asleep for 2 turns, your attack up' },
+    none: { n: 'Desperate Strike', icon: '🔥', type: 'w', pow: 3.2, about: 'everything in one blow' },
+  };
+  const finisherOf = () => FINISHERS[(S.classOf(S.rpgGet()) || { id: 'none' }).id] || FINISHERS.none;
+  // 🎒 what an item does in a fight, by its name (the AI names the rest once; kept)
+  const ITEM_KIND_WORDS = [['escape', /\b(smoke|flash ?bang|flash powder|caltrops?)\b/i], ['attack', /\b(bomb|grenade|firebomb|explosive|dynamite|oil flask|flask of oil|molotov|throwing (knife|knives|star|axe)|darts?|shuriken|kunai)\b/i],
+    ['cure', /\b(antidote|remedy|holy water|cure|panacea)\b/i], ['buff', /\b(war ?paint|stimulant|strength potion|potion of strength|rage|adrenaline|energy drink|coffee)\b/i]];
+  const ITEM_KIND = { heal: ['🧪', 'heals'], cure: ['💊', 'cures poison and the like'], attack: ['💣', 'hurts the enemy'], escape: ['💨', 'gets you away for sure'], buff: ['💪', 'attack ×1.5 for 3 turns'] };
+  function itemKind(it) {
+    const s = it.n + ' ' + (it.d || '');
+    for (const [k, re] of ITEM_KIND_WORDS) if (re.test(s)) return k;
+    if (S.HEAL_WORDS.test(s)) return 'heal';
+    const known = S.GM_getValue('itemKinds', {}) || {};
+    return known[String(it.n).toLowerCase()] || '';
+  }
+  const itemAll = (it) => /\b(bomb|grenade|firebomb|explosive|dynamite|molotov|oil)\b/i.test(it.n);
+  // 🎭 the game's own guess, until (or unless) the AI answers
+  function foeGuess(e) {
+    const j = String((e.q && (e.q.job || e.q.d || '')) || '') + ' ' + e.n;
+    const cls = /guard|soldier|knight|warrior|captain|mercenar|brute|thug|bandit|pirate|berserk/i.test(j) ? (/knight|paladin|templar/i.test(j) ? 'paladin' : 'warrior')
+      : /thief|rogue|assassin|cutpurse|spy|ninja/i.test(j) ? 'assassin' : /archer|hunter|ranger|sniper|scout/i.test(j) ? 'ranger'
+      : /mage|wizard|witch|sorcer|warlock|necromanc|shaman/i.test(j) ? 'mage' : /priest|cleric|nun|monk(?!ey)/i.test(j) ? (/monk/i.test(j) ? 'monk' : 'cleric')
+      : /bard|singer|minstrel|dancer/i.test(j) ? 'bard' : ['warrior', 'assassin', 'ranger', 'mage'][Math.floor(Math.random() * 4)];
+    const style = /bandit|thug|brute|berserk|pirate/i.test(j) ? 'aggressive' : /guard|soldier|watch/i.test(j) ? 'cautious' : /thief|assassin|spy|rogue/i.test(j) ? 'treacherous'
+      : /knight|captain|lord|lady|champion|master/i.test(j) ? 'proud' : ['aggressive', 'cautious', 'treacherous', 'proud', 'cowardly'][Math.floor(Math.random() * 5)];
+    const types = [0, 1, 2].filter((t) => t !== e.type);
+    const weak = Math.random() < 0.75 ? types[Math.floor(Math.random() * types.length)] : ['poison', 'stun', 'mark'][Math.floor(Math.random() * 3)];
+    const LINES = { aggressive: ['You picked the wrong fight!', 'That… actually hurt.', 'This isn\'t over…'], cautious: ['Stay back. I\'m warning you.', 'Careful now…', 'Enough – enough!'],
+      treacherous: ['Let\'s make this quick, shall we?', 'Clever. But not clever enough.', 'Curse you…'], proud: ['You dare stand against me?', 'Impossible – a scratch like that?', 'I… yield to no one…'],
+      cowardly: ['W-wait, can\'t we talk about this?', 'Ow! Okay, okay!', 'Please… no more…'], wild: ['*a low growl*', '*a pained howl*', '*a last whimper*'] };
+    const l = LINES[style];
+    return { style, cls, weak, lines: { start: l[0], hurt: l[1], fall: l[2] } };
+  }
+  // 🏞 what the place offers to use once
+  function placeGuess() {
+    const cd = S.readCastData && S.readCastData();
+    const loc = String((cd && cd.loc) || '');
+    const P = [[/tavern|inn|bar\b|pub|saloon|restaurant|kitchen/i, [['Flip a table for cover', 'cover'], ['Hurl a bottle at them', 'hazard']]],
+      [/forest|wood|grove|jungle|tree/i, [['Duck behind a thick tree', 'cover'], ['Kick dirt and leaves in their eyes', 'blind']]],
+      [/cave|mine|tunnel|dungeon|ruin/i, [['Bring down loose rocks', 'hazard'], ['Douse the torch', 'blind']]],
+      [/street|market|square|town|city|alley|road|plaza|village/i, [['Duck behind a cart', 'cover'], ['Topple a market stall onto them', 'hazard']]],
+      [/shore|beach|river|lake|sea|harbor|dock|bridge/i, [['Splash water in their faces', 'blind'], ['Shove them toward the edge', 'trap']]],
+      [/store|shop|mart|konbini/i, [['Hide behind the shelves', 'cover'], ['Knock a shelf over on them', 'hazard']]]];
+    for (const [re, list] of P) if (re.test(loc)) return list.map(([n, k]) => ({ n, k, used: 0 }));
+    return [{ n: 'Find cover', k: 'cover', used: 0 }, { n: 'Kick up dust in their eyes', k: 'blind', used: 0 }];
+  }
+  const FEATURE = { cover: '🪵 cover – damage halved for 2 turns', hazard: '💥 hurts every enemy', blind: '🌫 the enemies miss this turn', trap: '🪤 the target loses a turn' };
+  function foeSetup(e, g) { // 🎭 a style, a class with two skills, a weakness, three lines
+    e.style = STYLES[g.style] ? g.style : 'aggressive';
+    if (!e.q.beast) { const cls = SKILLS[g.cls] ? g.cls : 'warrior'; e.cls = cls; e.skills = SKILLS[cls].slice(0, 2); }
+    if (!e.weakKnown) e.weak = g.weak === 0 || g.weak === 1 || g.weak === 2 || WEAK[g.weak] ? g.weak : 0;
+    e.lines = g.lines || e.lines || {};
+  }
+  // ✨ the AI reads the scene: styles, classes, weaknesses, lines, the place's features, unknown items (script 3.68+)
+  function fightPrep(f) {
+    if (!S.scriptAtLeast(3, 68)) return;
+    const known = S.GM_getValue('itemKinds', {}) || {};
+    const items = S.invGet().filter((it) => !itemKind(it) && !(String(it.n).toLowerCase() in known)).map((it) => it.n).slice(0, 8);
+    const humans = f.foes.filter((e) => !e.q.beast);
+    const id = 'fp' + Date.now().toString(36);
+    if (!S.sendCastRequest({ fightprep: { id, foes: f.foes.map((e) => ({ n: e.n, job: e.q.job || '', beast: e.q.beast ? 1 : 0 })), items } })) return;
+    tlog(f, '✨ The AI reads the scene…');
+    let n = 0;
+    const timer = setInterval(() => {
+      const a = S.readMapAnswer(id);
+      if (!a && ++n < 60) return;
+      clearInterval(timer);
+      if (S.fight !== f || f.over || !a || !a.ok) return;
+      for (const x of a.foes || []) {
+        const e = f.foes.find((y) => y.n.toLowerCase() === String(x.n || '').toLowerCase()) || (humans.length === 1 && (a.foes || []).length === 1 ? humans[0] : null);
+        if (!e) continue;
+        const w = /melee/i.test(x.weak) ? 0 : /ranged/i.test(x.weak) ? 1 : /magic/i.test(x.weak) ? 2 : ['poison', 'stun', 'sleep', 'mark'].find((k) => new RegExp(k, 'i').test(x.weak || '')) ?? e.weak;
+        foeSetup(e, { style: String(x.style || '').toLowerCase(), cls: e.q.beast ? '' : String(x.cls || '').toLowerCase(), weak: w, lines: { start: x.start || e.lines.start, hurt: x.hurt || e.lines.hurt, fall: x.fall || e.lines.fall } });
+        if (x.wants) e.wants = String(x.wants).slice(0, 80);
+      }
+      if (Array.isArray(a.place) && a.place.length) f.place = a.place.slice(0, 2).map((p) => ({ n: String(p.n).slice(0, 50), k: FEATURE[p.k] ? p.k : 'cover', used: 0 }));
+      if (a.items && typeof a.items === 'object') { const kk = { ...(S.GM_getValue('itemKinds', {}) || {}) }; for (const [nm, k] of Object.entries(a.items)) kk[String(nm).toLowerCase()] = ITEM_KIND[k] ? k : 'none'; S.GM_setValue('itemKinds', kk); }
+      tlog(f, '✨ ' + f.foes.map((e) => STYLES[e.style].icon + ' ' + e.n + ' fights ' + STYLES[e.style].n + (e.wants ? ' – wants ' + e.wants : '')).join(' · '));
+      const first = f.foes.find((e) => e.lines && e.lines.start && !e.said);
+      if (first && f.turn.n <= 1) { first.said = 1; tlog(f, '💬 ' + first.n + ': "' + first.lines.start + '"'); }
+      drawFight();
+    }, 500);
+  }
+  const intentOf = (e) =>(e.intent === 'skill' && e.next ? [e.next.icon, 'uses ' + e.next.n] : INTENT[e.intent]);
   const INTENT = { skill: ['✨', 'uses a skill'], attack: ['🗡', 'attacks'], charge: ['💢', 'winds up a heavy blow'], smash: ['💥', 'SMASH ×' + TURN.smash], guard: ['🛡', 'guards (takes half)'] };
   function turnStart(f, v) { // the fight becomes turn-based
     const me = f.side[0];
@@ -97,9 +230,22 @@
       e.dmg = Math.round(e.dmg * TURN.foeHit); e.st = {}; e.buff = {};
       const b = e.q.beast && BEAST_BY[e.q.beast];
       if (b) { e.cls = b.cls; e.icon = b.icon; e.skills = SKILLS[b.cls].filter((s, i) => !i || s.lvl <= e.lv); }
+      // ⏳ longer fights: an ordinary enemy lasts 4–6 turns, an important one (a quest's, a boss, a strong one) 8–12
+      const big = !!(e.q.foe || e.q.boss || e.s >= 4);
+      e.big = big;
+      e.hp = e.max = Math.max(1, Math.round(e.max * (big ? DEEP.hpBig : DEEP.hp)));
+      const g = foeGuess(e);
+      if (b) g.style = 'wild';
+      foeSetup(e, g);
       e.intent = pickIntent(e);
+      rollAfter(e);
     }
+    me.mo = 0; // ⚡
+    f.place = placeGuess(); // 🏞
     f.turn = { n: 1, log: ['⚔️ ' + fightFoeNames(f) + (f.foes.length > 1 ? ' face you.' : ' faces you.') + ' Choose what to do.'], skills: skillsOf(v), start: v.hp, busy: false };
+    const e0 = f.foes.find((e) => !e.q.beast);
+    if (e0 && !S.scriptAtLeast(3, 68)) { e0.said = 1; tlog(f, '💬 ' + e0.n + ': "' + e0.lines.start + '"'); }
+    fightPrep(f);
   }
   const tlog = (f, line) => { f.turn.log.push(line); if (f.turn.log.length > 6) f.turn.log.shift(); };
   function turnHit(f, e, skill) { // your blow on one enemy: the damage done
@@ -108,6 +254,8 @@
     let pow = skill ? skill.pow || 0 : 1;
     if (skill && skill.exec && e.hp / e.max < skill.exec[0]) pow *= skill.exec[1];
     let n = me.dmgBy[type] * pow * S.typeMult(type, e.type) * (0.85 + Math.random() * 0.3);
+    const weak = pow > 0 && e.weak === type; // 🎯 its weakness
+    if (weak) n *= DEEP.weak;
     const critP = 0.05 + 0.01 * (me.dex || 0) + (skill && skill.crit || 0);
     const crit = Math.random() < critP;
     if (crit) n *= TURN.crit;
@@ -119,7 +267,7 @@
     n = Math.max(1, Math.round(n));
     e.hp = Math.max(0, e.hp - n);
     if (e.st.sleep) delete e.st.sleep; // a blow wakes it
-    return { n, crit, m: S.typeMult(type, e.type) };
+    return { n, crit, m: S.typeMult(type, e.type), weak };
   }
   function turnAct(kind, skill, item) { // your turn, then theirs
     const f = S.fight;
@@ -127,7 +275,12 @@
     const me = f.side[0];
     const live = () => f.foes.filter((e) => e.hp > 0);
     let tg = f.foes[f.target] && f.foes[f.target].hp > 0 ? f.foes[f.target] : live()[0];
-    const word = (r) => (r.miss ? ' – it dodges!' : (r.m > 1 ? ' – strong!' : r.m < 1 ? ' – weak…' : '') + (r.crit ? ' Critical!' : ''));
+    const word = (r) => (r.miss ? ' – it dodges!' : (r.m > 1 ? ' – strong!' : r.m < 1 ? ' – weak…' : '') + (r.weak ? ' 🎯 Its weak spot!' : '') + (r.crit ? ' Critical!' : ''));
+    let gotWeak = false, gotCrit = false;
+    const gain = (r, e) => { // ⚡ momentum for a hit on the weak spot, a critical
+      if (r.weak) { if (!e.weakKnown) { e.weakKnown = 1; } if (!gotWeak) { gotWeak = true; moAdd(me, MO.weak); } }
+      if (r.crit && !gotCrit) { gotCrit = true; moAdd(me, MO.crit); }
+    };
     const held = me.st.stun || me.st.sleep; // 💫 💤 a creature's skill can cost you a turn
     me.guard = false;
     if (held) tlog(f, (me.st.stun ? '💫 You are stunned' : '💤 You are asleep') + ' and lose your turn.');
@@ -139,13 +292,52 @@
       const g = Math.round(me.mpMax * TURN.mpGuard);
       me.mp = Math.min(me.mpMax, me.mp + g);
       tlog(f, '🛡 You guard (+' + g + ' MP).');
-    } else if (kind === 'item') {
-      const h = Math.min(me.max - me.hp, potionHeal(me.max));
-      me.hp += h;
+    } else if (kind === 'item') { // 🎒 by its kind
+      const ik = itemKind(item) || 'heal';
       S.invLose(item.n);
-      tlog(f, S.invIcon(item) + ' You use the ' + item.n + ': +' + h + ' ❤️.');
+      if (ik === 'escape') { f.fled = true; tlog(f, '💨 The ' + item.n + ' – and you are gone.'); turnFinish(f, null); return; }
+      if (ik === 'heal') { const h = Math.min(me.max - me.hp, potionHeal(me.max)); me.hp += h; tlog(f, S.invIcon(item) + ' You use the ' + item.n + ': +' + h + ' ❤️.'); }
+      else if (ik === 'cure') { const had = Object.keys(me.st).length; me.st = {}; const w = S.rpgGet(); let c = ''; if (w.cond && w.cond.length) { S.rpgSet({ ...w, cond: w.cond.slice(1) }); c = ', 🩹 ' + w.cond[0].n + ' healed'; } tlog(f, '💊 The ' + item.n + ': ' + (had ? 'cured' : 'nothing to cure') + c + '.'); }
+      else if (ik === 'buff') { me.buff.atk = DEEP.buffT + 1; tlog(f, '💪 The ' + item.n + ': attack ×1.5 for ' + DEEP.buffT + ' turns.'); }
+      else if (ik === 'attack') {
+        const parts = [];
+        for (const e of itemAll(item) ? live() : [tg]) { let n = Math.round(me.dmgBy[me.type] * (itemAll(item) ? DEEP.bombAll : DEEP.itemHit) * (0.85 + Math.random() * 0.3)); if (e.intent === 'guard') n = Math.round(n * TURN.guard); n = Math.max(1, n); e.hp = Math.max(0, e.hp - n); delete e.st.sleep; parts.push(e.n + ' ' + n); }
+        tlog(f, '💣 The ' + item.n + ': ' + parts.join(', ') + '.');
+      }
+    } else if (kind === 'study') { // 🔍 Intelligence: its weakness, and what it does after its next move
+      const ch = studyChance(tg);
+      if (Math.random() < ch) { tg.studied = 1; tg.weakKnown = 1; const a = afterOf(tg); tlog(f, '🔍 You read ' + tg.n + ': weak to ' + WEAK[tg.weak] + (a ? '; after this it ' + a[1] : '') + '.'); }
+      else tlog(f, '🔍 You watch ' + tg.n + ' closely, but can\'t read them yet.');
+    } else if (kind === 'feature') { // 🏞 something of the place, once
+      const p = f.place && f.place[item];
+      if (!p || p.used) return;
+      p.used = 1;
+      if (p.k === 'cover') { me.buff.shield = 3; tlog(f, '🪵 ' + p.n + ': damage halved for 2 turns.'); }
+      else if (p.k === 'blind') { me.buff.evade = 1; tlog(f, '🌫 ' + p.n + ': they can\'t see you this turn.'); }
+      else if (p.k === 'trap') { tg.st.stun = 1; const n = Math.max(1, Math.round(me.dmgBy[me.type] * 0.5)); tg.hp = Math.max(0, tg.hp - n); tlog(f, '🪤 ' + p.n + ': ' + tg.n + ' ' + n + ' and loses a turn.'); }
+      else { const parts = []; for (const e of live()) { const n = Math.max(1, Math.round(me.dmgBy[me.type] * DEEP.hazard * (0.85 + Math.random() * 0.3))); e.hp = Math.max(0, e.hp - n); delete e.st.sleep; parts.push(e.n + ' ' + n); } tlog(f, '💥 ' + p.n + ': ' + parts.join(', ') + '.'); }
+    } else if (kind === 'finish') { // ⚡ the class's finisher
+      if ((me.mo || 0) < MO.max) return;
+      me.mo = 0;
+      const F = finisherOf();
+      const parts = [];
+      if (F.pow) {
+        for (const e of F.all ? live() : [tg]) {
+          if (F.exec && e.hp / e.max < F.exec) { e.hp = 0; parts.push(e.n + ' falls'); continue; }
+          let sum = 0, crit = false;
+          for (let k = 0; k < (F.hits || 1) && e.hp > 0; k++) { const r = turnHit(f, e, { type: F.type, pow: F.pow }); sum += r.n; crit = crit || r.crit; if (r.weak) e.weakKnown = 1; }
+          parts.push(e.n + ' ' + sum + (crit ? ' (critical)' : ''));
+        }
+      }
+      if (F.state === 'stun' && tg.hp > 0) { tg.st.stun = 1; parts.push(tg.n + ' 💫 stunned'); }
+      if (F.sleepAll) for (const e of live()) { e.st.sleep = F.sleepAll; parts.push(e.n + ' 💤'); }
+      if (F.heal) { const h = Math.min(me.max - me.hp, Math.round(me.max * F.heal)); me.hp += h; parts.push('+' + h + ' ❤️'); }
+      if (F.cure) me.st = {};
+      if (F.buff) { me.buff[F.buff.k] = F.buff.t + 1; parts.push(BUFFS[F.buff.k][0] + ' ' + BUFFS[F.buff.k][1]); }
+      tlog(f, '⚡ ' + F.icon + ' ' + F.n.toUpperCase() + '! ' + parts.join(', ') + '.');
     } else if (kind === 'attack') {
       const r = turnHit(f, tg);
+      gain(r, tg);
       tlog(f, '⚔️ You hit ' + tg.n + ': ' + r.n + word(r));
     } else if (skill) {
       if (me.mp < skill.mp) return;
@@ -155,17 +347,22 @@
       if (skill.pow) {
         for (const e of skill.all ? live() : [tg]) {
           let sum = 0, crit = false, m = 1;
-          for (let k = 0; k < (skill.hits || 1) && e.hp > 0; k++) { const r = turnHit(f, e, skill); sum += r.n; crit = crit || r.crit; m = r.m; }
-          parts.push(e.n + ' ' + sum + word({ m, crit }));
+          let wk = false;
+          for (let k = 0; k < (skill.hits || 1) && e.hp > 0; k++) { const r = turnHit(f, e, skill); sum += r.n; crit = crit || r.crit; m = r.m; wk = wk || r.weak; gain(r, e); }
+          parts.push(e.n + ' ' + sum + word({ m, crit, weak: wk }));
         }
       }
-      if (skill.state) for (const e of skill.all ? live() : [tg]) if (e.hp > 0 && Math.random() < (skill.state.p || 1)) { e.st[skill.state.k] = skill.state.t; parts.push(e.n + ' ' + STATES[skill.state.k][0] + ' ' + STATES[skill.state.k][1]); }
+      if (skill.state) for (const e of skill.all ? live() : [tg]) {
+        const wk = e.weak === skill.state.k; // 🎯 weak to it: it always takes, and lasts a turn longer
+        if (e.hp > 0 && (wk || Math.random() < (skill.state.p || 1))) { e.st[skill.state.k] = skill.state.t + (wk ? 1 : 0); parts.push(e.n + ' ' + STATES[skill.state.k][0] + ' ' + STATES[skill.state.k][1] + (wk ? ' 🎯 its weak spot!' : '')); if (wk) { e.weakKnown = 1; if (!gotWeak) { gotWeak = true; moAdd(me, MO.weak); } } }
+      }
       if (skill.heal) { const h = Math.min(me.max - me.hp, Math.round(me.max * skill.heal)); me.hp += h; parts.push('+' + h + ' ❤️'); }
       if (skill.cure) { me.st = {}; const w = S.rpgGet(); if (w.cond.length) { S.rpgSet({ ...w, cond: w.cond.slice(1) }); parts.push('🩹 ' + w.cond[0].n + ' healed'); } }
       if (skill.buff) { me.buff[skill.buff.k] = skill.buff.t + 1; parts.push(BUFFS[skill.buff.k][0] + ' ' + BUFFS[skill.buff.k][1]); }
       if (skill.mpGain) { const g = Math.round(me.mpMax * skill.mpGain); me.mp = Math.min(me.mpMax, me.mp + g); parts.push('+' + g + ' MP'); }
       tlog(f, skill.icon + ' ' + skill.n + ': ' + parts.join(', ') + '.');
     }
+    foeTalk(f);
     if (!live().length) { turnFinish(f, true); return; }
     // their turn
     for (const e of live()) {
@@ -195,6 +392,8 @@
         n = Math.max(1, Math.round(n));
         me.hp = Math.max(0, me.hp - n);
         delete me.st.sleep; // a blow wakes you
+        moAdd(me, smash ? MO.smashHurt : MO.hurt); // ⚡ taking it fills the momentum – guarding well, more
+        if (me.guard) moAdd(me, MO.guardHit);
       }
       if (sk && sk.state && me.hp > 0 && Math.random() < (sk.state.p || 0.7)) me.st[sk.state.k] = sk.state.t + (sk.state.k === 'poison' || sk.state.k === 'mark' ? 0 : 1);
       tlog(f, (sk ? sk.icon + ' ' + e.n + ' – ' + sk.n + (n ? ': ' + n : '') + (me.st[sk.state && sk.state.k] ? ', you are ' + STATES[sk.state.k][1] : '')
@@ -215,13 +414,15 @@
     if (me.buff.regen && me.hp > 0) { const h = Math.min(me.max - me.hp, Math.round(me.max * 0.08)); me.hp += h; if (h) tlog(f, '💚 +' + h + ' ❤️'); }
     for (const k of Object.keys(me.buff)) if (--me.buff[k] <= 0) delete me.buff[k];
     me.mp = Math.min(me.mpMax, me.mp + TURN.mpTurn);
+    foeTalk(f);
     if (me.hp <= 0) { turnFinish(f, false); return; }
     if (!live().length) { turnFinish(f, true); return; }
-    for (const e of live()) e.intent = pickIntent(e);
+    for (const e of live()) nextIntent(e);
     if (!f.foes[f.target] || f.foes[f.target].hp <= 0) f.target = f.foes.indexOf(live()[0]);
     f.turn.n++;
     drawFight();
   }
+  const studyChance = (e) => Math.max(0.2, Math.min(0.95, DEEP.studyBase + DEEP.studyInt * (S.rpgGet().int || 0) - DEEP.studyFoe * (e.s || 1)));
   function turnFinish(f, won) {
     const me = f.side[0];
     const v = S.rpgGet();
@@ -256,16 +457,25 @@
     };
     const buffs = Object.keys(me.buff).map((k) => BUFFS[k][0] + me.buff[k]).concat(Object.keys(me.st).map((k) => STATES[k][0] + me.st[k])).join(' ');
     const rows = [bar('You ' + S.TYPES[me.type][1], me.hp, me.max, '', buffs), bar('MP', me.mp, me.mpMax, 'mana')];
+    { // ⚡ momentum
+      const mo = bar('⚡', me.mo || 0, MO.max, 'mana', (me.mo || 0) >= MO.max ? 'READY' : '');
+      mo.classList.add('momentum');
+      const fi = mo.querySelector('i'); if (fi) fi.style.background = (me.mo || 0) >= MO.max ? '#ffd43b' : '#e0a030';
+      mo.title = 'Momentum: fills when you hit a weak spot, land a critical, take a blow – and most when you guard one. Full: ' + finisherOf().icon + ' ' + finisherOf().n + ' (' + finisherOf().about + ')';
+      rows.push(mo);
+    }
     const foeRows = f.foes.map((e, j) => {
       const aimed = many && j === f.target && e.hp > 0;
       const states = Object.keys(e.st).map((k) => STATES[k][0]).join('') + Object.keys(e.buff).map((k) => BUFFS[k][0]).join('');
       const intent = e.hp > 0 ? (e.st.stun || e.st.sleep ? (e.st.stun ? '💫' : '💤') : intentOf(e)[0]) : '';
-      const r = bar((aimed ? '🎯 ' : '') + (e.icon ? e.icon + ' ' : '') + e.n + ' Lv ' + e.lv + ' ' + S.TYPES[e.type][1] + (e.cls ? ' · ' + S.CLASSES.find((c) => c.id === e.cls).n : ''), e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && e.hp > 0 ? ' pick' : ''), states + ' ' + intent);
-      r.title = e.hp > 0 ? e.n + ' ' + (e.st.stun ? 'is stunned' : e.st.sleep ? 'is asleep' : intentOf(e)[1]) + (states ? ' · ' + Object.keys(e.st).map((k) => STATES[k][1] + ' ' + e.st[k]).join(', ') : '') : 'down';
+      const sty = STYLES[e.style];
+      const aft = e.studied && e.hp > 0 && !e.st.stun && !e.st.sleep ? afterOf(e) : null;
+      const r = bar((aimed ? '🎯 ' : '') + (e.icon ? e.icon + ' ' : '') + (sty && !e.q.beast ? sty.icon + ' ' : '') + e.n + ' Lv ' + e.lv + ' ' + S.TYPES[e.type][1] + (e.cls ? ' · ' + S.CLASSES.find((c) => c.id === e.cls).n : '') + (e.weakKnown ? ' · weak: ' + WEAK[e.weak] : ''), e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && e.hp > 0 ? ' pick' : ''), states + ' ' + intent + (aft ? ' → ' + aft[0] : ''));
+      r.title = e.hp > 0 ? e.n + (sty ? ' (' + sty.n + ')' : '') + ' ' + (e.st.stun ? 'is stunned' : e.st.sleep ? 'is asleep' : intentOf(e)[1]) + (aft ? ', then ' + aft[1] : '') + (states ? ' · ' + Object.keys(e.st).map((k) => STATES[k][1] + ' ' + e.st[k]).join(', ') : '') + (e.weakKnown ? ' · weak to ' + WEAK[e.weak] : ' · 🔍 Study to find its weak spot') + (e.wants ? ' · wants ' + e.wants : '') : 'down';
       if (many && e.hp > 0) r.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); });
       return r;
     });
-    const next = f.foes.filter((e) => e.hp > 0 && !e.st.stun && !e.st.sleep).map((e) => intentOf(e)[0] + ' ' + e.n + ' ' + intentOf(e)[1]).join(' · ');
+    const next = f.foes.filter((e) => e.hp > 0 && !e.st.stun && !e.st.sleep).map((e) => { const a = e.studied ? afterOf(e) : null; return intentOf(e)[0] + ' ' + e.n + ' ' + intentOf(e)[1] + (a ? ', then ' + a[1] : ''); }).join(' · ');
     const log = d.createElement('div');
     log.className = 'log turnlog';
     log.textContent = f.turn.log.slice(-4).join('\n') + (next ? '\nNext: ' + next + '.' : '');
@@ -277,8 +487,32 @@
     const guard = S.fightBtn(d, '🛡 Guard', 'Take half damage this turn – a 💥 smash too – and get ' + Math.round(me.mpMax * TURN.mpGuard) + ' MP back (key 2)', () => turnAct('guard'));
     guard.className = 'rps guard';
     btns.append(atk, guard);
-    const items = S.invGet().filter((it) => S.HEAL_WORDS.test(it.n + ' ' + (it.d || '')));
-    if (items.length) { const it = items[0]; const b = S.fightBtn(d, '🧪 ' + it.n + (items.length > 1 ? ' (' + items.length + ')' : ''), 'Drink or use it: +' + potionHeal(me.max) + ' ❤️, used up', () => turnAct('item', null, it)); b.disabled = me.hp >= me.max; btns.appendChild(b); }
+    if ((me.mo || 0) >= MO.max) { // ⚡ the finisher
+      const F = finisherOf();
+      const fb = S.fightBtn(d, '⚡ ' + F.icon + ' ' + F.n, F.about + ' – uses up the momentum', () => turnAct('finish'));
+      fb.className = 'rps strong finisher';
+      btns.insertBefore(fb, atk);
+    }
+    const st = S.fightBtn(d, '🔍 Study · ' + Math.round(studyChance(tg) * 100) + '%', 'Intelligence: read ' + tg.n + ' – its weak spot, and what it does after its next move (uses your turn)', () => turnAct('study'));
+    st.disabled = !!tg.studied;
+    btns.appendChild(st);
+    for (const [i, p] of (f.place || []).entries()) if (!p.used) { // 🏞 the place, once each
+      const pb = S.fightBtn(d, '🏞 ' + p.n, FEATURE[p.k] + ' – once (uses your turn)', () => turnAct('feature', null, i));
+      pb.className = 'feature';
+      btns.appendChild(pb);
+    }
+    { // 🎒 items, by kind (one button a kind)
+      const seen = new Set();
+      for (const it of S.invGet()) {
+        const ik = itemKind(it);
+        if (!ITEM_KIND[ik] || seen.has(ik)) continue;
+        seen.add(ik);
+        const same = S.invGet().filter((x) => itemKind(x) === ik).length;
+        const b = S.fightBtn(d, ITEM_KIND[ik][0] + ' ' + it.n + (same > 1 ? ' (' + same + ')' : ''), 'Use it: ' + (ik === 'heal' ? '+' + potionHeal(me.max) + ' ❤️' : ik === 'attack' && itemAll(it) ? 'hurts every enemy' : ITEM_KIND[ik][1]) + ' – used up (uses your turn)', () => turnAct('item', null, it));
+        if (ik === 'heal') b.disabled = me.hp >= me.max;
+        btns.appendChild(b);
+      }
+    }
     btns.appendChild(S.fightBtn(d, '🏃 Flee', 'Try to get away (' + Math.round(Math.min(1, TURN.flee + 0.03 * (me.dex || 0)) * 100) + '%): no reward and no cost; if it fails, they get a free turn', () => turnAct('flee')));
     const sk = d.createElement('div');
     sk.className = 'row spells';
@@ -1048,6 +1282,6 @@
     paint();
     S.lb.center.appendChild(box);
   }
-  S.parts.rpg = '1.0.0';
+  S.parts.rpg = '1.1.0';
   }
 })();
