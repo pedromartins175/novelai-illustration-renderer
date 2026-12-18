@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Business
 // @namespace    https://novelai.net/
-// @version      1.3.1
+// @version      1.4.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
@@ -55,6 +55,8 @@
     fees: [{ n: 'Cheap', x: 0.6, d: -1, risk: 0.01 }, { n: 'Fair', x: 1, d: 0, risk: 0.03 }, { n: 'Pricey', x: 1.6, d: 1, risk: 0.08 }], // per member per day: risk of growing unhappy
     talkDays: 3, // an unhappy member waits this long for you to talk to them
     maxDays: 60, // one passage of time counts at most this much
+    pay: 2, // 💰 members pay this many times their fee (a faster start)
+    walkIn: [0, 8, 11, 14, 18, 22], // 💰 a day from passers-by who are no members, by ⭐ level
   };
   const BIZ_APPROACH = {
     str: (n, b, k) => 'impress ' + n + ' with a show of strength so they join ' + b.name + ' as a ' + k.who,
@@ -235,7 +237,7 @@
   const bizDaily = (b) => {
     const fee = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
     const fx = bizFx(b);
-    const gross = Math.round((b.members || []).reduce((a, m) => a + memberFee(b, m) * moodPay(moodOf(m)), 0) * fee.x * (1 + fx.fee / 100) * 10) / 10; // 😊 happy ones pay more
+    const gross = Math.round(((b.members || []).reduce((a, m) => a + memberFee(b, m) * moodPay(moodOf(m)), 0) * BIZ.pay * fee.x + BIZ.walkIn[repLv(b)]) * (1 + fx.fee / 100) * 10) / 10; // 😊 happy ones pay more; 🚶 passers-by
     const boss = staffOf(b, 'boss');
     const run = boss ? 1 + STAFF.boss * staffWork(boss) : bizAway(b) ? STAFF.away : 1; // 🧑‍🏫 run well, or nobody runs it
     const upkeep = bizKind(b).upkeep * (b.size || 1) + fx.upkeep + bizWages(b);
@@ -845,6 +847,7 @@
     train: { icon: '🥋', n: 'Train them', tip: 'Train the members – they grow faster (seniority), a little happier' },
     publicize: { icon: '📣', n: 'Spread the word', tip: 'Talk the place up around town – ⭐ reputation, maybe someone comes by' },
     rest: { icon: '😴', n: 'Rest', tip: 'A day off – your ❤️ HP comes back; the place runs without you' },
+    events: { icon: '⚡', n: 'Look for opportunities', tip: 'Go looking for something to happen – a ⚡ event comes, grown out of the story (one at a time)' },
   };
   // 🥋 how strong a student is in a bout: their level and status, how they feel, the training, the facilities
   function fighterPower(b, m, p) {
@@ -1347,6 +1350,13 @@
         event = 'spend the day talking up ' + b.name + ' around town';
         about = 'the market, the square, anyone who listens' + (b.rival && !b.rival.beaten ? '; ' + b.rival.place + ' is the talk of the town too' : '') + (who ? '; ' + who + ' is curious' : '');
         say = '📣 ⭐ +' + gain + ' reputation' + (who ? ' – ' + who + ' will come by' : '');
+      } else if (id === 'events') { // ⚡ an event, now
+        if (b.event) return;
+        bizLog(b, '⚡ A day looking for opportunities');
+        event = 'spend the day around ' + b.name + ' and town looking for an opportunity – a deal, a chance, trouble worth taking on';
+        about = 'keep eyes and ears open' + (b.rival && !b.rival.beaten ? '; ' + b.rival.place + ' is up to something too' : '');
+        say = '⚡ Something is coming – see the ⚡ event in the business card';
+        setTimeout(bizEventAsk, 300);
       } else if (id === 'rest') {
         const hp = S.heroHp(v);
         S.rpgSet({ ...v, hp });
@@ -1665,8 +1675,9 @@
           const r = d.createElement('div'); r.className = 'gear';
           const a = d.createElement('div');
           a.append(Object.assign(d.createElement('strong'), { textContent: f.icon + ' ' + f.n }), Object.assign(d.createElement('small'), { textContent: f.tip }));
-          const go = S.fightBtn(d, today ? (b.focus === id ? '✔ Today' : '—') : 'Do it', '', () => dayFocus(id));
-          go.disabled = today;
+          const busyEv = id === 'events' && !!b.event;
+          const go = S.fightBtn(d, today ? (b.focus === id ? '✔ Today' : '—') : busyEv ? 'Answer the ⚡ first' : 'Do it', busyEv ? 'One event at a time – answer the one in the card first' : '', () => dayFocus(id));
+          go.disabled = today || busyEv;
           if (!today) go.className = 'rps';
           r.append(a, go);
           box.appendChild(r);
@@ -2079,6 +2090,6 @@
     host.parent.appendChild(box);
     S.gearBox = { el: box, parent: host.parent, kind: 'biz' };
   }
-  S.parts.biz = '1.3.1';
+  S.parts.biz = '1.4.0';
   }
 })();
