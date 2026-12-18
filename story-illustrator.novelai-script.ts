@@ -2300,7 +2300,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.68.0';
+const SCRIPT_VERSION = '3.69.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -3784,14 +3784,24 @@ async function vnUpdate(manual: boolean) {
     const model = await imageModelId();
     const alpha = /^nai-diffusion-5/.test(model);
     const spriteBg = alpha ? '2.1::transparent background::, has alpha' : 'simple background, white background';
+    let loreAll: LoreEntry[] = [];
+    try { loreAll = await listLoreCharacters(); } catch (_) { /* no lorebook */ }
     for (let i = 0; i < n; i++) {
       const m = await readSlot(i);
       if (!m.name || !(m.prompt || m.outfit)) continue;
+      const le = findLore(loreAll, m.name);
+      // 🧍 who is in the Lorebook (their own sprite) and who is not (a standard figure), and woman or man
+      const tagSx = (t: string) => (/\b(1girl|girl|woman|female|lady)\b/.test(t) ? 'f' : /\b(1boy|boy|man|male)\b/.test(t) ? 'm' : '');
+      const words = (t: string, re: RegExp) => (t.match(re) || []).length;
+      const lt = (le ? le.text : '').toLowerCase();
+      const sx = tagSx(m.prompt.toLowerCase()) || tagSx(lt) || (words(lt, /\b(she|her|hers)\b/g) > words(lt, /\b(he|his|him)\b/g) ? 'f' : words(lt, /\b(he|his|him)\b/g) ? 'm' : '');
       chars.push({
         n: m.name,
         p: mergeTags([prefix, spriteBg + ', solo, cowboy shot, standing, facing viewer, looking at viewer',
           m.prompt, m.outfit, cleanTags(stripEmphasis(m.extra)), suffix]),
         u: m.uc,
+        lb: le ? 1 : 0,
+        sx,
       });
     }
     await status('🎭 Reading who speaks and how they feel…');

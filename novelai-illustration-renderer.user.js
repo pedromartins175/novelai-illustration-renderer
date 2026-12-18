@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.2.1
+// @version      6.3.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -2756,6 +2756,35 @@
       ['basic', 'Four – neutral, happy, sad, angry'],
       ['neutral', 'Neutral only – one sprite per character and outfit'],
     ], 'Emotions that are not made use the closest one that is.');
+    const fStd = pick('Characters not in the Lorebook', o.unlisted || 'standard', [
+      ['standard', '🧍 A standard figure – a woman or a man (no pictures to make)'],
+      ['generate', '🎨 A sprite of their own, like Lorebook characters'],
+    ], 'Lorebook characters always get their own sprite. Needs the Story Illustrator script 3.69 or newer.');
+    { // 🧍 your own standard figures
+      const l = d.createElement('label'); l.textContent = 'Standard figures'; card.appendChild(l);
+      const r = d.createElement('div'); r.className = 'nai-il-cedit-row std';
+      const note = d.createElement('span'); note.className = 'nai-il-cedit-msg';
+      for (const [sx, t] of [['f', '👩 Woman'], ['m', '👨 Man']]) {
+        const prev = d.createElement('img'); prev.className = 'nai-il-stdprev'; prev.alt = t; prev.style.cssText = 'height:64px;background:#2a2f3e;border-radius:6px;padding:2px';
+        assetUrl('std|' + sx).then((u) => { prev.src = u || stdBuiltIn(sx); });
+        const inp = d.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
+        inp.addEventListener('change', async () => {
+          const file = inp.files && inp.files[0];
+          if (!file) return;
+          note.textContent = 'Cutting out the background…';
+          try { const cut = await finishSprite(file); await assetPut('std|' + sx, cut); assetUrls.delete('std|' + sx); prev.src = await assetUrl('std|' + sx); note.textContent = t + ' figure saved ✓'; }
+          catch (e) { note.textContent = 'Could not read that picture: ' + (e && e.message ? e.message : e); }
+        });
+        const b = d.createElement('button'); b.type = 'button'; b.textContent = t + '…'; b.title = 'Use your own picture (a plain or transparent background is cut out)';
+        b.addEventListener('click', (e) => { e.stopPropagation(); inp.click(); });
+        r.append(prev, b, inp);
+      }
+      const reset = d.createElement('button'); reset.type = 'button'; reset.textContent = '↺ Built-in';
+      reset.title = 'Back to the built-in figures';
+      reset.addEventListener('click', async (e) => { e.stopPropagation(); for (const sx of ['f', 'm']) { await assetDo('readwrite', (st) => st.delete('std|' + sx)).catch(() => {}); assetUrls.delete('std|' + sx); } for (const im of card.querySelectorAll('.nai-il-stdprev')) im.src = stdBuiltIn(im.alt.includes('Man') ? 'm' : 'f'); note.textContent = 'Built-in figures ✓'; });
+      r.append(reset, note);
+      card.appendChild(r);
+    }
     const lab = (t) => { const l = d.createElement('label'); l.textContent = t; card.appendChild(l); };
     lab('Automatic');
     const check = (text, on) => {
@@ -2791,7 +2820,7 @@
     save.textContent = '💾 Save';
     save.addEventListener('click', (e) => {
       e.stopPropagation();
-      GM_setValue('vnOpts', { bgSize: fBg.value, spSize: fSp.value, frame: fFrame.value, steps: fSteps.value, emotions: fEmo.value });
+      GM_setValue('vnOpts', { bgSize: fBg.value, spSize: fSp.value, frame: fFrame.value, steps: fSteps.value, emotions: fEmo.value, unlisted: fStd.value });
       GM_setValue('vnAutoBg', cBg.checked);
       GM_setValue('vnAutoSprites', cSp.checked);
       GM_setValue('vnPrefetch', cPre.checked);
@@ -3235,7 +3264,18 @@
     basic: ['neutral', 'happy', 'sad', 'angry'],
     neutral: ['neutral'],
   };
-  const VN_OPT_DEFAULTS = { bgSize: 'normal', spSize: 'normal', frame: 'cowboy', steps: 'same', emotions: 'all' };
+  const VN_OPT_DEFAULTS = { bgSize: 'normal', spSize: 'normal', frame: 'cowboy', steps: 'same', emotions: 'all', unlisted: 'standard' };
+  // 🧍 Characters who are not in the Lorebook stand on the stage as a standard figure – a woman's or a man's – instead of
+  // a sprite of their own (no pictures to make, no Anlas). Your own figures can replace the built-in ones (💰 Picture
+  // settings → Standard figures); they stay in this browser.
+  const STD_SVG = { f: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 900\"><defs><linearGradient id=\"g\" x1=\"0\" x2=\"1\" y1=\"0\" y2=\"0\"><stop offset=\"0\" stop-color=\"#c7cbd3\"/><stop offset=\".35\" stop-color=\"#f4f5f8\"/><stop offset=\".7\" stop-color=\"#e6e8ee\"/><stop offset=\"1\" stop-color=\"#b9bec8\"/></linearGradient><radialGradient id=\"h\" cx=\".42\" cy=\".38\" r=\".7\"><stop offset=\"0\" stop-color=\"#fafbfc\"/><stop offset=\".7\" stop-color=\"#e2e5eb\"/><stop offset=\"1\" stop-color=\"#bfc4cd\"/></radialGradient></defs><g stroke=\"#9aa0ab\" stroke-width=\"2.2\" stroke-linejoin=\"round\">  <path fill=\"url(#g)\" d=\"M140 238 C120 248 114 288 112 336 C110 396 108 446 112 496 C114 536 118 570 124 596 C127 610 141 610 142 596 C144 566 142 532 142 496 C144 446 148 396 152 346 C154 306 156 268 154 246 Z\"/><path fill=\"url(#g)\" d=\"M260 238 C280 248 286 288 288 336 C290 396 292 446 288 496 C286 536 282 570 276 596 C273 610 259 610 258 596 C256 566 258 532 258 496 C256 446 252 396 248 346 C246 306 244 268 246 246 Z\"/>  <path fill=\"url(#g)\" d=\"M130 540 C126 620 132 710 148 800 L158 900 L198 900 L200 640 C200 600 198 560 196 540 Z\"/><path fill=\"url(#g)\" d=\"M270 540 C274 620 268 710 252 800 L242 900 L202 900 L200 640 C200 600 202 560 204 540 Z\"/>  <path fill=\"url(#g)\" d=\"M180 200 L220 200 C224 220 234 228 256 234 C272 240 276 254 272 282 C270 300 266 312 264 330 C262 360 248 392 242 420 C238 446 248 476 262 500 C274 520 276 536 272 552 C262 574 230 586 200 588 C170 586 138 574 128 552 C124 536 126 520 138 500 C152 476 162 446 158 420 C152 392 138 360 136 330 C134 312 130 300 128 282 C124 254 128 240 144 234 C166 228 176 220 180 200 Z\"/>  <path fill=\"none\" d=\"M142 322 C154 360 192 362 200 340 C208 362 246 360 258 322\" stroke-width=\"2\"/>  <path fill=\"url(#g)\" d=\"M178 160 L222 160 L226 214 C214 222 186 222 174 214 Z\"/>  <ellipse cx=\"200\" cy=\"108\" rx=\"54\" ry=\"66\" fill=\"url(#h)\"/><ellipse cx=\"146\" cy=\"118\" rx=\"9\" ry=\"16\" fill=\"url(#h)\"/><ellipse cx=\"254\" cy=\"118\" rx=\"9\" ry=\"16\" fill=\"url(#h)\"/></g><g fill=\"none\" stroke=\"#b6bbc5\" stroke-width=\"1.6\"><path d=\"M200 42 C196 90 196 140 200 174\"/><path d=\"M148 106 C170 116 230 116 252 106\"/><path d=\"M200 214 L200 584\"/><path d=\"M158 430 C180 440 220 440 242 430\"/><path d=\"M128 540 C160 552 240 552 272 540\"/><path d=\"M175 560 C172 680 178 780 178 900\"/><path d=\"M225 560 C228 680 222 780 222 900\"/></g></svg>",
+    m: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 900\"><defs><linearGradient id=\"g\" x1=\"0\" x2=\"1\" y1=\"0\" y2=\"0\"><stop offset=\"0\" stop-color=\"#c7cbd3\"/><stop offset=\".35\" stop-color=\"#f4f5f8\"/><stop offset=\".7\" stop-color=\"#e6e8ee\"/><stop offset=\"1\" stop-color=\"#b9bec8\"/></linearGradient><radialGradient id=\"h\" cx=\".42\" cy=\".38\" r=\".7\"><stop offset=\"0\" stop-color=\"#fafbfc\"/><stop offset=\".7\" stop-color=\"#e2e5eb\"/><stop offset=\"1\" stop-color=\"#bfc4cd\"/></radialGradient></defs><g stroke=\"#9aa0ab\" stroke-width=\"2.2\" stroke-linejoin=\"round\">  <path fill=\"url(#g)\" d=\"M112 236 C84 250 78 292 76 344 C74 404 74 454 82 504 C86 544 94 579 102 604 C106 618 124 618 126 604 C128 574 122 539 122 504 C124 454 130 404 134 354 C136 314 136 274 134 246 Z\"/><path fill=\"url(#g)\" d=\"M288 236 C316 250 322 292 324 344 C326 404 326 454 318 504 C314 544 306 579 298 604 C294 618 276 618 274 604 C272 574 278 539 278 504 C276 454 270 404 266 354 C264 314 264 274 266 246 Z\"/>  <path fill=\"url(#g)\" d=\"M138 524 C132 600 130 700 146 800 L156 900 L198 900 L200 640 C200 600 198 560 196 540 Z\"/><path fill=\"url(#g)\" d=\"M262 524 C268 600 270 700 254 800 L244 900 L202 900 L200 640 C200 600 202 560 204 540 Z\"/>  <path fill=\"url(#g)\" d=\"M172 200 L228 200 C232 220 244 226 276 232 C300 238 308 252 306 280 C302 320 290 350 280 382 C270 414 262 440 262 470 C264 500 268 520 266 544 C258 570 230 584 200 588 C170 584 142 570 134 544 C132 520 136 500 138 470 C138 440 130 414 120 382 C110 350 98 320 94 280 C92 252 100 238 124 232 C156 226 168 220 172 200 Z\"/>  <path fill=\"none\" d=\"M140 330 C170 350 196 346 200 336 C204 346 230 350 260 330\" stroke-width=\"2\"/>  <path fill=\"url(#g)\" d=\"M174 160 L226 160 L230 214 C214 222 186 222 174 214 Z\"/>  <ellipse cx=\"200\" cy=\"106\" rx=\"56\" ry=\"68\" fill=\"url(#h)\"/><ellipse cx=\"146\" cy=\"118\" rx=\"9\" ry=\"16\" fill=\"url(#h)\"/><ellipse cx=\"254\" cy=\"118\" rx=\"9\" ry=\"16\" fill=\"url(#h)\"/></g><g fill=\"none\" stroke=\"#b6bbc5\" stroke-width=\"1.6\"><path d=\"M200 42 C196 90 196 140 200 174\"/><path d=\"M148 106 C170 116 230 116 252 106\"/><path d=\"M200 214 L200 584\"/><path d=\"M134 440 C170 452 230 452 266 440\"/><path d=\"M128 540 C160 552 240 552 272 540\"/><path d=\"M175 560 C172 680 178 780 178 900\"/><path d=\"M225 560 C228 680 222 780 222 900\"/></g></svg>" };
+  const stdBuiltIn = (sx) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(STD_SVG[sx === 'm' ? 'm' : 'f']);
+  const stdOn = (ch) => vnOpt().unlisted !== 'generate' && ch && ch.lb === 0; // (an older script sends no lb: sprites as before)
+  async function stdSpriteUrl(ch) {
+    const sx = ch.sx === 'm' ? 'm' : 'f';
+    return (await assetUrl('std|' + sx)) || stdBuiltIn(sx);
+  }
   const vnOpt = () => ({ ...VN_OPT_DEFAULTS, ...(GM_getValue('vnOpts', null) || {}) });
   function vnSteps(gp) {
     const o = vnOpt().steps;
@@ -3572,11 +3612,11 @@
   function prepareVn(vn) {
     if (vnAutoBg()) enqueue(bgJob(vn), 0);
     if (!vnAutoSprites()) return;
-    for (const ch of vn.chars || []) enqueue(spriteJob(vn, ch, 'neutral'), 0);
+    for (const ch of vn.chars || []) if (!stdOn(ch)) enqueue(spriteJob(vn, ch, 'neutral'), 0);
     if (!vnPrefetch()) return;
     for (const l of vn.lines) {
       const ch = (vn.chars || []).find((c) => c.n === l.f);
-      if (ch && l.e && l.e !== 'neutral') enqueue(spriteJob(vn, ch, l.e), 1);
+      if (ch && !stdOn(ch) && l.e && l.e !== 'neutral') enqueue(spriteJob(vn, ch, l.e), 1);
     }
   }
 
@@ -3620,9 +3660,13 @@
       ph.className = 'nai-il-vnph';
       ph.textContent = firstLetter(ch.n);
       ph.style.background = CAST_COLORS[k % CAST_COLORS.length];
-      box.append(ph, im);
+      const tag = d.createElement('div'); // 🧍 a standard figure wears its name
+      tag.className = 'nai-il-vnstdtag';
+      tag.textContent = ch.n;
+      tag.style.cssText = 'display:none;position:absolute;left:50%;top:2%;transform:translateX(-50%);padding:3px 10px;border-radius:999px;font:600 13px sans-serif;color:#fff;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.4);background:' + CAST_COLORS[k % CAST_COLORS.length];
+      box.append(ph, im, tag);
       actors.appendChild(box);
-      return { ch, box, im, ph, k, emotion: 'neutral', shownKey: null };
+      return { ch, box, im, ph, tag, k, emotion: 'neutral', shownKey: null };
     });
     return { vn, stage, bg, cg, chip, name, sprites, cur: null };
   }
@@ -3653,7 +3697,11 @@
     const someoneSpeaks = !!line.s && st.sprites.some((s) => s.ch.n === line.s);
     for (const s of st.sprites) {
       let url = null;
-      for (const emo of [s.emotion, 'neutral']) {
+      const std = stdOn(s.ch);
+      if (std) url = await stdSpriteUrl(s.ch); // 🧍 not in the Lorebook: the standard figure
+      s.box.classList.toggle('std', std);
+      if (s.tag) s.tag.style.display = std ? 'block' : 'none';
+      if (!std) for (const emo of [s.emotion, 'neutral']) {
         const job = spriteJob(vn, s.ch, emo);
         url = await assetUrl(job.key);
         if (url) break;
@@ -3662,8 +3710,7 @@
       if (!url) url = S.lb.vnSpriteFallback && S.lb.vnSpriteFallback[s.ch.n]; // their last face from an earlier scene
       if (url) {
         if (s.im.getAttribute('src') !== url) { s.im.classList.remove('on'); s.im.src = url; }
-        S.lb.vnSpriteFallback = S.lb.vnSpriteFallback || {};
-        S.lb.vnSpriteFallback[s.ch.n] = url;
+        if (!std) { S.lb.vnSpriteFallback = S.lb.vnSpriteFallback || {}; S.lb.vnSpriteFallback[s.ch.n] = url; }
       }
       s.ph.style.display = url ? 'none' : 'flex';
       s.box.classList.toggle('speaking', s.ch.n === line.s);
@@ -5550,5 +5597,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.2.1';
+  S.parts.base = '6.3.0';
 })();
