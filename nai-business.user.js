@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Business
 // @namespace    https://novelai.net/
-// @version      1.2.0
+// @version      1.3.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
@@ -362,15 +362,19 @@
     };
     const k = bizKind(b);
     const id = 'be' + Date.now().toString(36);
+    const rv = b.rival && !b.rival.beaten ? b.rival : null;
+    const rivalTurn = !!rv && Math.random() < (rivalHard(b) ? RIVAL.evShareHard : RIVAL.evShare); // 🥊 the rival's move
+    const local = () => (rivalTurn ? rivalEventLocal(b) : bizEventLocal(b));
     if (!S.scriptAtLeast(3, 55) || !S.sendCastRequest({ bizevent: { id, name: b.name, kind: k.n, who: k.who, whos: k.whos, members: (b.members || []).map((m) => m.n),
-      staff: (b.staff || []).map((s) => s.n + ' (' + staffName(b, s.role).toLowerCase() + ')'), fac: (b.fac || []).map((f) => f.n), mood: moodWord(moodAvg(b)), money: S.rpgGet().money } })) { put(bizEventLocal(b)); return; }
+      staff: (b.staff || []).map((s) => s.n + ' (' + staffName(b, s.role).toLowerCase() + ')'), fac: (b.fac || []).map((f) => f.n), mood: moodWord(moodAvg(b)), money: S.rpgGet().money,
+      ...(rv ? { rival: rivalLine(b), rivalHard: rivalTurn ? 1 : 0 } : {}) } })) { put(local()); return; }
     let n = 0;
     const timer = setInterval(() => {
       const a = S.readMapAnswer(id);
       if (!a && ++n < 90) return;
       clearInterval(timer);
-      if (a && a.ok && Array.isArray(a.choices) && a.choices.length >= 2) put({ title: a.title, what: a.what, choices: a.choices.slice(0, 3) }, true);
-      else put(bizEventLocal(b));
+      if (a && a.ok && Array.isArray(a.choices) && a.choices.length >= 2) put({ title: a.title, what: a.what, choices: a.choices.slice(0, 3), ...(rivalTurn ? { rival: 1 } : {}) }, true);
+      else put(local());
     }, 1000);
   }
   // the effect of an answer: gold for you, mood for every member; → a short line
@@ -415,7 +419,7 @@
   };
   const CONTEST_NAME = { smithy: 'Forging contest', shop: 'Grand sale', convenience: 'Rice-ball eating contest', tavern: 'Music night', inn: 'Harvest feast', other: 'Grand contest' };
   const promoName = (b, id) => (id === 'contest' ? CONTEST_NAME[b.kind] || CONTEST_NAME.other : BIZ_PROMO[id].n);
-  const promoFor = (b) => Object.keys(BIZ_PROMO).filter((id) => !BIZ_PROMO[id].for || BIZ_PROMO[id].for.includes(b.kind));
+  const promoFor = (b) => Object.keys(BIZ_PROMO).filter((id) => !BIZ_PROMO[id].for || BIZ_PROMO[id].for.includes(b.kind)); // (the 🔥 comeback and the 🥊 showdown are their own)
   const promoStat = (b, s) => (s === 'own' ? bizKind(b).stat : s);
 
   // ─────────────────────────────── ⭐ Reputation ───────────────────────────────
@@ -626,6 +630,219 @@
   // 🔒 what the level allows
   const facLvNeed = (cost, fx) => { let L = 1; while (L < 5 && (cost > REP.facMax[L] || (L < 2 && fx && fx.cap))) L++; return L; };
   const promoLvNeed = (id) => REP.promoLv[id] || 3;
+
+  // 🎬 Scenes the story tells by itself (pictured like any scene): one after another, a little apart, never twice
+  const sceneQ = [];
+  function bizScene(plain, ev) {
+    if (sceneQ.some((x) => x.plain === plain)) return;
+    sceneQ.push({ plain, ev });
+    if (sceneQ.length === 1) setTimeout(sceneNext, 4000);
+  }
+  function sceneNext() {
+    const s = sceneQ.shift();
+    if (!s) return;
+    bizTell(s.plain, s.ev);
+    if (sceneQ.length) setTimeout(sceneNext, 9000);
+  }
+
+  // ─────────────────────────────── 🔥 Crisis ───────────────────────────────
+  // The till ran dry, or the members stayed unhappy (mood under 35 on average) for three days. Never the end: a 🔥
+  // comeback – three easier steps, a plan grown out of the story by the AI – is always there. Won, the crisis is over,
+  // spirits and the till get a lift and the place is known for pulling through; lost, it can be tried again a few days
+  // later. A crisis that passes by itself (money again, happy for three days) ends too, without the fame.
+  const CRISIS = { lowMood: 35, lowDays: 3, okMood: 50, retry: 3, days: 6, won: 2, rep: 8, mood: 15, gold: 40, d: [1, 1, 2] };
+  const CRISIS_LOCAL = {
+    money: { title: 'Back on its feet', what: 'Scrape together money and trust, one step at a time.', steps: [{ n: 'ask an old friend for a small loan', stat: 'cha' }, { n: 'cut the costs and sell what is not needed', stat: 'int' }, { n: 'work double shifts to bring money in', stat: 'str' }] },
+    mood: { title: 'Win them back', what: 'Listen, fix what hurts, and give everyone a reason to smile again.', steps: [{ n: 'sit down with everyone and really listen', stat: 'cha' }, { n: 'fix what bothers them most with your own hands', stat: 'dex' }, { n: 'throw a small party to lift the spirits', stat: 'cha' }] },
+  };
+  const crisisWhy = (b, c) => (c.why === 'money' ? 'the till ran dry' : 'the ' + bizKind(b).whos + ' have been unhappy for days');
+  function crisisStart(b, why, parts) {
+    b.crisis = { why, since: bizDay(b), next: bizDay(b), tries: 0, plan: null };
+    bizLog(b, '🔥 ' + b.name + ' is in crisis – ' + crisisWhy(b, b.crisis) + '. 🔥 A comeback can turn it around');
+    if (parts) parts.push('🔥 crisis');
+    const k = bizKind(b);
+    bizScene('Hard times have come to ' + b.name + '.', { event: 'see hard times come to ' + b.name + ' – ' + crisisWhy(b, b.crisis), about: 'the ' + k.whos + (b.members && b.members.length ? ' (' + b.members.slice(0, 4).map((m) => m.n).join(', ') + ')' : '') + ' feel it; worried but not beaten – there is still a way to turn it around' });
+    setTimeout(crisisPlanAsk, 600);
+  }
+  function crisisEnd(b, how) {
+    const was = b.crisis;
+    b.crisis = null; b.unpaid = 0; b.lowDays = 0; b.okDays = 0;
+    bizLog(b, '🌤 The crisis at ' + b.name + ' is over' + (how ? ' – ' + how : ''));
+    bizScene(b.name + ' is through the hard times.', { event: 'see ' + b.name + ' come through its hard times' + (how ? ' – ' + how : ''), about: 'relief and new hope among the ' + bizKind(b).whos + (was && was.plan && was.plan.title ? '; it worked: ' + was.plan.title : '') });
+  }
+  let crisisAsking = false;
+  function crisisPlanAsk() { // the comeback's plan, from the story (or one of the game's own)
+    const b = bizGet();
+    if (!b || !b.crisis || b.crisis.plan || crisisAsking) return;
+    const put = (plan, ai) => {
+      crisisAsking = false;
+      const nb = bizGet();
+      if (!nb || !nb.crisis || nb.crisis.plan) return;
+      nb.crisis.plan = { title: plan.title || CRISIS_LOCAL[nb.crisis.why].title, what: plan.what || '', steps: plan.steps.slice(0, 3).map((s) => ({ n: String(s.n).slice(0, 90), stat: ['str', 'int', 'cha', 'dex'].includes(s.stat) ? s.stat : 'cha' })), ai: !!ai };
+      bizLog(nb, '🔥 A way out: ' + nb.crisis.plan.title + ' – ' + nb.crisis.plan.steps.map((s) => s.n).join(' → '));
+      bizSet(nb);
+    };
+    crisisAsking = true;
+    const k = bizKind(b);
+    const id = 'bc' + Date.now().toString(36);
+    if (!S.scriptAtLeast(3, 67) || !S.sendCastRequest({ bizcomeback: { id, name: b.name, kind: k.n, whos: k.whos, why: crisisWhy(b, b.crisis), members: (b.members || []).map((m) => m.n).slice(0, 20), staff: (b.staff || []).map((s) => s.n + ' (' + staffName(b, s.role).toLowerCase() + ')') } })) { put(CRISIS_LOCAL[b.crisis.why]); return; }
+    let n = 0;
+    const timer = setInterval(() => {
+      const a = S.readMapAnswer(id);
+      if (!a && ++n < 90) return;
+      clearInterval(timer);
+      const nb = bizGet();
+      if (a && a.ok && Array.isArray(a.steps) && a.steps.length >= 2) put(a, true); else put(CRISIS_LOCAL[(nb && nb.crisis && nb.crisis.why) || 'money']);
+    }, 1000);
+  }
+  function crisisGo(b) { // 🔥 the comeback starts: a promotion of its own, free and easier
+    const c = b.crisis;
+    if (!c || !c.plan || b.promo || bizDay(b) < (c.next || 0)) return false;
+    b.promo = { id: 'comeback', name: c.plan.title, icon: '🔥', at: 0, until: bizDay(b) + CRISIS.days, steps: c.plan.steps.map((s, i) => ({ n: s.n, kind: 'try', stat: s.stat, d: CRISIS.d[i] || 1 })) };
+    c.tries = (c.tries || 0) + 1;
+    bizLog(b, '🔥 The comeback starts: ' + c.plan.title + ' – ' + c.plan.steps.map((s) => s.n).join(' → '));
+    return true;
+  }
+  function crisisFinish(b, won, all, why) {
+    b.promo = null;
+    if (won >= Math.min(CRISIS.won, all) && all) {
+      for (const m of b.members || []) moodSet(m, moodOf(m) + CRISIS.mood);
+      const v = S.rpgGet(); S.rpgSet({ ...v, money: v.money + CRISIS.gold }); b.earned = (b.earned || 0) + CRISIS.gold;
+      repAdd(b, CRISIS.rep, 'pulled through the crisis');
+      b.crises = (b.crises || 0) + 1;
+      crisisEnd(b, 'the comeback worked');
+      return '🔥 The comeback worked (' + won + ' of ' + all + ')! The crisis is over: mood +' + CRISIS.mood + ', +' + CRISIS.gold + ' 💰, ⭐ +' + CRISIS.rep + ' reputation.';
+    }
+    if (b.crisis) { b.crisis.next = bizDay(b) + CRISIS.retry; b.crisis.plan = null; }
+    const line = '🔥 The comeback ' + (why || 'did not work') + ' (' + won + ' of ' + all + ') – the crisis goes on. A new plan from day ' + (bizDay(b) + CRISIS.retry) + '.';
+    bizLog(b, line);
+    return line;
+  }
+
+  // ─────────────────────────────── 🥊 The rival ───────────────────────────────
+  // Another place of the same kind in town – one from the story or the Lorebook, or one the AI makes up (📚 the
+  // Lorebook Builder can write its owner's entry). It appears at ⭐ level 2, keeps pace with you, and acts through the ⚡
+  // events; from level 4 it challenges you for real (more of its events, more at stake). ⚔️ Showdowns at levels 3 and 5 –
+  // the last one settles it.
+  const RIVAL = { from: 2, pace: 1.3, crisisPace: 2, evShare: 0.35, evShareHard: 0.6, hard: 4, showdown: [3, 5], retry: 7, win: { 3: 12, 5: 20 }, lose: -5, evPts: 3, showPts: 15, days: 7 };
+  const rivalLv = (r) => { let L = 1; while (L < 5 && (r.pts || 0) >= REP.need[L + 1]) L++; return L; };
+  const rivalMembers = (r) => 3 + rivalLv(r) * 3 + Math.floor((r.pts || 0) % 3);
+  const rivalHard = (b) => !!(b.rival && !b.rival.beaten && repLv(b) >= RIVAL.hard);
+  const rivalLine = (b) => (b.rival ? b.rival.owner + ' of ' + b.rival.place + (b.rival.about ? ' – ' + b.rival.about : '') : '');
+  let rivalAsking = false;
+  function rivalAsk() {
+    const b = bizGet();
+    if (!b || b.rival || rivalAsking || repLv(b) < RIVAL.from) return;
+    rivalAsking = true;
+    const k = bizKind(b);
+    const put = (r, ai) => {
+      rivalAsking = false;
+      const nb = bizGet();
+      if (!nb || nb.rival) return;
+      nb.rival = { place: r.place, owner: r.owner, about: r.about || '', from: ai ? r.from || 'new' : 'game', pts: Math.max(0, REP.need[repLv(nb)] - 5), wins: 0, losses: 0, show: {} };
+      bizLog(nb, '🥊 A rival: ' + rivalLine(nb));
+      if (nb.rival.from !== 'story') nb.lorePend = (nb.lorePend || []).filter((x) => x.n !== r.owner).concat({ n: r.owner, d: 'runs ' + r.place + ', a rival ' + k.n.toLowerCase() + ' to ' + nb.name + (r.about ? '; ' + r.about : '') }).slice(-6);
+      bizSet(nb);
+      bizSay('🥊 ' + nb.name + ' has a rival: ' + rivalLine(nb));
+    };
+    const local = () => { const o = bizNewName(b) || 'Morrow'; return { place: firstName(o).charAt(0).toUpperCase() + firstName(o).slice(1) + '\'s ' + k.n, owner: o, about: 'runs another ' + k.n.toLowerCase() + ' in town and wants to be the best' }; };
+    const id = 'br' + Date.now().toString(36);
+    if (!S.scriptAtLeast(3, 67) || !S.sendCastRequest({ bizrival: { id, name: b.name, kind: k.n, whos: k.whos, skip: [...bizTaken(b)].slice(0, 40) } })) { put(local()); return; }
+    let n = 0;
+    const timer = setInterval(() => {
+      const a = S.readMapAnswer(id);
+      if (!a && ++n < 90) return;
+      clearInterval(timer);
+      if (a && a.ok && a.place && a.owner) put(a, true); else put(local());
+    }, 1000);
+  }
+  // ⚡ a rival's move, when the AI cannot make one
+  function rivalEventLocal(b) {
+    const k = bizKind(b), r = b.rival, hard = rivalHard(b), x = hard ? 1.5 : 1;
+    const m = (b.members || [])[Math.floor(Math.random() * Math.max(1, (b.members || []).length))];
+    const R = (v) => Math.round(v * x);
+    const list = [
+      { title: r.owner + ' tries to poach', what: r.owner + ' offers ' + (m ? m.n : 'one of your ' + k.whos) + ' a better deal at ' + r.place + '.', choices: [
+        { label: 'talk ' + (m ? m.n : 'them') + ' into staying', kind: 'try', stat: 'Charisma', d: 2, win: { gold: 0, mood: R(8) }, lose: { gold: 0, mood: R(-10) } },
+        { label: 'match the offer', kind: 'pay', gold: R(30), win: { gold: R(-30), mood: 6 } },
+        { label: 'let them choose', kind: 'ignore', win: { gold: 0, mood: R(-8) } }] },
+      { title: 'Rumors from ' + r.place, what: 'People from ' + r.place + ' spread rumors about ' + b.name + ' around town.', choices: [
+        { label: 'set the record straight in public', kind: 'try', stat: 'Charisma', d: 2, win: { gold: 0, mood: R(10) }, lose: { gold: 0, mood: R(-8) } },
+        { label: 'prove them wrong with your work', kind: 'try', stat: S.STATS.find((s) => s.k === k.stat).n, d: 2, win: { gold: R(15), mood: 8 }, lose: { gold: 0, mood: R(-8) } },
+        { label: 'ignore the talk', kind: 'ignore', win: { gold: 0, mood: R(-8) } }] },
+      { title: 'A price war', what: r.place + ' cuts its prices to lure your ' + k.whos + ' away.', choices: [
+        { label: 'cut yours too for a while', kind: 'pay', gold: R(40), win: { gold: R(-40), mood: 6 } },
+        { label: 'offer something ' + r.place + ' cannot', kind: 'try', stat: 'Intelligence', d: 2, win: { gold: R(20), mood: 8 }, lose: { gold: R(-15), mood: -6 } },
+        { label: 'hold your prices', kind: 'ignore', win: { gold: R(-20), mood: -6 } }] },
+    ];
+    if (hard) list.push({ title: r.owner + ' throws down the gauntlet', what: r.owner + ' challenges you in front of everyone – the whole street watches.', choices: [
+      { label: 'accept and prove ' + b.name + ' is better', kind: 'try', stat: S.STATS.find((s) => s.k === k.stat).n, d: 3, win: { gold: 40, mood: 15 }, lose: { gold: 0, mood: -15 } },
+      { label: 'answer with words, not a fight', kind: 'try', stat: 'Charisma', d: 2, win: { gold: 0, mood: 10 }, lose: { gold: 0, mood: -10 } },
+      { label: 'refuse', kind: 'ignore', win: { gold: 0, mood: -12 } }] });
+    return { ...list[Math.floor(Math.random() * list.length)], rival: 1 };
+  }
+  // ⚔️ a showdown with the rival: a promotion of its own, at levels 3 and 5
+  const showdownLv = (b) => { const r = b.rival; if (!r || r.beaten) return 0; for (const L of RIVAL.showdown) if (repLv(b) >= L && r.show[L] !== 'won') return L; return 0; };
+  function showdownSteps(b, L) {
+    const r = b.rival, k = bizKind(b);
+    const fight = b.kind === 'dojo' || b.kind === 'guild';
+    const steps = fight ? [{ n: 'call out ' + r.owner + ' in front of the town', kind: 'try', stat: 'cha', d: 2 }, { n: 'the bouts: your best ' + k.whos + ' against ' + r.place, kind: 'bouts' }, { n: 'the final: coach your best ' + k.who + ' against ' + r.place + '\'s champion', kind: 'final', stat: 'cha', d: 3 }]
+      : [{ n: 'call out ' + r.owner + ' in front of the town', kind: 'try', stat: 'cha', d: 2 }, { n: 'show side by side what ' + b.name + ' can do', kind: 'try', stat: 'own', d: 2 }, { n: 'win over the judges', kind: 'try', stat: 'int', d: 3 }];
+    if (L >= 5) steps.splice(steps.length - 1, 0, { n: 'the last stand: everything ' + b.name + ' has become', kind: 'try', stat: 'own', d: 3 });
+    return steps;
+  }
+  function showdownGo(b) {
+    const L = showdownLv(b);
+    if (!L || b.promo || bizDay(b) < (b.rival.next || 0)) return false;
+    const steps = showdownSteps(b, L);
+    b.promo = { id: 'showdown', lv: L, name: (L >= 5 ? 'The final showdown with ' : 'Showdown with ') + b.rival.place, icon: '🥊', at: 0, until: bizDay(b) + RIVAL.days, steps };
+    bizLog(b, '🥊 ' + b.promo.name + ': ' + steps.map((s) => s.n).join(' → '));
+    return true;
+  }
+  function showdownFinish(b, p, won, all, why) {
+    b.promo = null;
+    const r = b.rival;
+    if (!r) return '';
+    const L = p.lv || 3, k = bizKind(b);
+    if (won * 2 > all) {
+      r.show[L] = 'won'; r.wins = (r.wins || 0) + 1; r.pts = Math.max(0, (r.pts || 0) - RIVAL.showPts);
+      repAdd(b, RIVAL.win[L] || 12, 'beat ' + r.place);
+      for (const m of b.members || []) moodSet(m, moodOf(m) + 10);
+      const names = [];
+      for (let i = 0; i < (L >= 5 ? 2 : 1) && (b.friends || []).length < 8; i++) { const fn = bizNewName(b); if (!fn) break; b.friends = (b.friends || []).concat({ n: fn, d: 'came over from ' + r.place, by: r.place, tier: L >= 5 && repLv(b) >= REP.topLv ? 3 : 2 }); names.push(fn); }
+      if (L >= 5) r.beaten = 1;
+      const line = '🥊 ' + b.name + ' won the ' + (L >= 5 ? 'final showdown' : 'showdown') + ' with ' + r.place + ' (' + won + ' of ' + all + ')! ⭐ +' + (RIVAL.win[L] || 12) + (names.length ? ' – ' + names.join(', ') + ' want to switch to ' + b.name : '') + (L >= 5 ? ' – the rivalry is settled.' : '.');
+      bizLog(b, line);
+      bizScene(b.name + ' wins the ' + (L >= 5 ? 'final showdown' : 'showdown') + ' with ' + r.place + '.', { event: 'see ' + b.name + ' beat ' + r.place + ' and ' + r.owner + ' in ' + (L >= 5 ? 'the final showdown – the rivalry is settled for good' : 'a showdown the whole town watched'), about: 'the ' + k.whos + ' celebrate; ' + r.owner + ' takes it in their own way' + (names.length ? '; ' + names.join(' and ') + ' want to switch over' : '') });
+      return line;
+    }
+    r.show[L] = 'lost'; r.losses = (r.losses || 0) + 1; r.next = bizDay(b) + RIVAL.retry; r.pts = (r.pts || 0) + RIVAL.evPts;
+    repAdd(b, RIVAL.lose, 'lost to ' + r.place);
+    for (const m of b.members || []) moodSet(m, moodOf(m) - 5);
+    const line = '🥊 ' + r.place + ' won the showdown ' + (why ? '(' + why + ') ' : '') + '(' + won + ' of ' + all + '). Another chance from day ' + r.next + '.';
+    bizLog(b, line);
+    bizScene(r.place + ' wins the showdown.', { event: 'see ' + r.owner + ' and ' + r.place + ' win the showdown against ' + b.name, about: 'a bitter evening for the ' + k.whos + ', but they want a rematch' });
+    return line;
+  }
+  // the rival keeps pace (a little faster while you are in crisis)
+  function rivalTime(b, days) {
+    const r = b.rival;
+    if (!r || r.beaten || !days) return;
+    const was = rivalLv(r);
+    r.pts = Math.round(((r.pts || 0) + days * (b.crisis ? RIVAL.crisisPace : RIVAL.pace)) * 10) / 10;
+    if (rivalLv(r) > was) bizLog(b, '🥊 ' + r.place + ' grows – level ' + rivalLv(r));
+  }
+
+  // ─────────────────────────────── 📅 The day's focus ───────────────────────────────
+  // Instead of only "a day at work": what you spend the day on. Once a story day; the story tells it, and the money
+  // comes in when the day has passed in the story.
+  const FOCUS = {
+    work: { icon: '🛠', n: 'Work', tip: 'Run the place all day – everyone is glad you are there (mood +), and you train your skill' },
+    recruit: { icon: '🤝', n: 'Find people', tip: 'Go around town looking for new members – 1–2 people come by (🤝 Recruit)' },
+    train: { icon: '🥋', n: 'Train them', tip: 'Train the members – they grow faster (seniority), a little happier' },
+    publicize: { icon: '📣', n: 'Spread the word', tip: 'Talk the place up around town – ⭐ reputation, maybe someone comes by' },
+    rest: { icon: '😴', n: 'Rest', tip: 'A day off – your ❤️ HP comes back; the place runs without you' },
+  };
   // 🥋 how strong a student is in a bout: their level and status, how they feel, the training, the facilities
   function fighterPower(b, m, p) {
     const trained = p && (p.steps || []).some((s) => s.train && s.won);
@@ -656,8 +873,10 @@
   function promoFinish(b, why) {
     const p = b.promo;
     if (!p) return '';
-    const def = BIZ_PROMO[p.id];
     const won = (p.steps || []).filter((s) => s.won).length, all = (p.steps || []).length;
+    if (p.id === 'comeback') return crisisFinish(b, won, all, why); // 🔥
+    if (p.id === 'showdown') return showdownFinish(b, p, won, all, why); // 🥊
+    const def = BIZ_PROMO[p.id];
     const rw = def.reward;
     const n = Math.max(0, Math.round(rw.base + rw.per * won));
     const top = Math.min(repLv(b) >= REP.topLv ? 3 : 2, won === all ? rw.tiers[1] : rw.tiers[0]); // ★★★ newcomers from level 4
@@ -680,6 +899,7 @@
     repAdd(b, REP.promoStep * won + (won === all && all ? REP.promoAll : 0), p.name + ': ' + won + '/' + all);
     if (won === all && all) b.perfect = (b.perfect || 0) + 1;
     b.promo = null;
+    if (why !== 'was called off') bizScene('The ' + p.name.toLowerCase() + ' of ' + b.name + ' is over.', { event: 'see how the ' + p.name.toLowerCase() + ' of ' + b.name + ' turned out – ' + won + ' of ' + all + ' steps went well', about: (names.length ? names.length + ' newcomer' + (names.length > 1 ? 's' : '') + ' want to join (' + names.map((x) => x.replace(/\s*★+$/, '')).join(', ') + ')' : 'nobody new came') + (gold ? '; sponsors pay ' + gold + ' gold' : '') }); // 🎬
     return line;
   }
   // a fight step: its quest on the map
@@ -738,6 +958,8 @@
     bizSync(b);
     if (repQueue.length) setTimeout(repAnnounce, 3000); // ⭐ a level reached: after what is being told now
     if (b) { const g = storyGoal(b); if (g && !g.t && !goalAsking) setTimeout(repGoalAsk, 400); }
+    if (b && !b.rival && !rivalAsking && repLv(b) >= RIVAL.from) setTimeout(rivalAsk, 900); // 🥊 the rival appears at level 2
+    if (b && b.crisis && !b.crisis.plan && !crisisAsking) setTimeout(crisisPlanAsk, 700); // 🔥 a (new) plan for the comeback
     for (const fn of [...bizWatch]) { try { fn(); } catch (e) { bizWatch.delete(fn); } }
   }
   // 📖 into the story, told by the AI; false (with a word to you) when the ✍️ Your turn box cannot be reached
@@ -822,7 +1044,10 @@
       const q = qs.filter((x) => x.biz && x.who === m.n && (!x.done || x.done >= (m.riskAt || 0))).sort((x, y) => y.at - x.at)[0]; // their talk quest (an open one, or one done since they grew unhappy)
       if (q && q.done) { m.risk = 0; moodSet(m, moodOf(m) + MOOD.quest); bizLog(b, '💬 You talked with ' + m.n + ' – ' + moodFace(m.mood) + ' they stay'); continue; }
       if (moodOf(m) >= MOOD.unhappy) { m.risk = 0; continue; } // they got over it
-      if (bizDay(b) + days > m.risk) { bizLeave(b, m.n, 'nobody talked with them in time'); repAdd(b, REP.leave, m.n + ' left unhappy'); parts.push('👋 ' + m.n + ' left'); }
+      if (bizDay(b) + days > m.risk) {
+        bizLeave(b, m.n, 'nobody talked with them in time'); repAdd(b, REP.leave, m.n + ' left unhappy'); parts.push('👋 ' + m.n + ' left');
+        if (tierOf(m) === 3) bizScene(m.n + ' leaves ' + b.name + '.', { event: 'see ' + m.n + ', the most prized ' + bizKind(b).who + ' of ' + b.name + ', leave for good', about: 'nobody talked with them in time – ' + (m.why || 'they felt overlooked') }); // 🎬
+      }
     }
     if (days > 0) {
       const dl = bizDaily(b);
@@ -860,6 +1085,17 @@
         const rate = !(b.members || []).length ? 0 : avg >= 60 ? REP.day.good : avg >= MOOD.unhappy ? REP.day.fair : 0;
         if (rate) repAdd(b, rate * days, days >= 1 ? (avg >= 60 ? 'good days' : 'quiet days') : '');
       }
+      rivalTime(b, days); // 🥊
+      { // 🔥 a crisis begins – or passes by itself
+        const has = (b.members || []).length;
+        const avg = has ? moodAvg(b) : 100;
+        b.lowDays = has && avg < CRISIS.lowMood ? (b.lowDays || 0) + days : 0;
+        if (!b.crisis && (b.unpaid || b.lowDays >= CRISIS.lowDays)) crisisStart(b, b.unpaid ? 'money' : 'mood', parts);
+        else if (b.crisis && !(b.promo && b.promo.id === 'comeback')) {
+          b.okDays = !b.unpaid && avg >= CRISIS.okMood ? (b.okDays || 0) + days : 0;
+          if (b.okDays >= CRISIS.lowDays) { crisisEnd(b, 'it passed'); parts.push('🌤 the crisis passed'); }
+        }
+      }
       // 👔 the staff: moods, quitting, the crier's new people
       for (const st of [...(b.staff || [])]) {
         const was = typeof st.mood === 'number' ? st.mood : 70;
@@ -871,6 +1107,7 @@
           b.past = [...(b.past || []), st.n].slice(-60);
           b.asks = (b.asks || []).filter((a) => a.n !== st.n);
           bizLog(b, '👋 ' + st.n + ', the ' + staffName(b, st.role).toLowerCase() + ', quit'); parts.push('👋 ' + st.n + ' quit');
+          bizScene(st.n + ' quits.', { event: 'see ' + st.n + ', the ' + staffName(b, st.role).toLowerCase() + ' of ' + b.name + ', quit', about: 'unhappy – ' + (st.trait === 'ambitious' ? 'no raise came' : 'it had been building for a while') + '; how they leave, and who is left' }); // 🎬
         } else if (st.mood < STAFF.low && !(b.asks || []).some((a) => a.n === st.n) && (b.asks || []).length < BIZ_ASK.max) {
           const topic = st.trait === 'ambitious' ? 'asks for a raise' : 'is thinking of leaving';
           b.asks = (b.asks || []).concat({ n: st.n, topic, until: bizDay(b) + BIZ_ASK.wait, low: 1, staff: 1 });
@@ -882,7 +1119,7 @@
           const fn = bizNewName(b);
           if (fn) { const tr = Math.random() < 0.6 ? 1 : 2; b.friends = (b.friends || []).concat({ n: fn, d: 'heard ' + cr.n + ' the crier', by: cr.n, tier: tr }); bizLog(b, '📣 ' + cr.n + '\'s calling brought ' + fn + ' – 🤝 Recruit'); parts.push('📣 ' + fn + ' came by'); }
         } }
-      if (bizAway(b) && !b.awayTold) { b.awayTold = 1; bizLog(b, '⚠️ Nobody has run ' + b.name + ' for days – half the income; the ' + bizKind(b).whos + ' feel it. 🥋 A day at work, or hire ' + aAn(staffName(b, 'boss').toLowerCase())); parts.push('⚠️ nobody runs it'); }
+      if (bizAway(b) && !b.awayTold) { b.awayTold = 1; bizLog(b, '⚠️ Nobody has run ' + b.name + ' for days – half the income; the ' + bizKind(b).whos + ' feel it. 📅 Plan the day → 🛠 Work, or hire ' + aAn(staffName(b, 'boss').toLowerCase())); parts.push('⚠️ nobody runs it'); }
       // 🎉 a promotion: its fight step, and its last day
       if (b.promo) {
         promoCheck(b);
@@ -1062,6 +1299,64 @@
     };
     const row = (...els) => { const r = d.createElement('div'); r.className = 'row'; r.append(...els); return r; };
     const line = (text, cls) => { const s = d.createElement('div'); s.className = cls || 'log'; s.textContent = text; return s; };
+    // 📅 the day's focus: its effect now, and the story tells the day (the money comes when the story passes it)
+    const dayFocus = (id) => {
+      const b = bizGet();
+      if (!b || b.focusDay === bizDay(b) || !FOCUS[id]) return;
+      const k = bizKind(b);
+      const names = (b.members || []).map((m) => m.n);
+      const v = S.rpgGet();
+      b.focusDay = bizDay(b); b.focus = id;
+      let event = '', about = '', say = '';
+      if (id !== 'rest') { b.awayTold = 0; if (b.workDay !== bizDay(b)) b.workDay = bizDay(b); }
+      if (id === 'work') {
+        for (const m of b.members || []) moodSet(m, moodOf(m) + MOOD.work);
+        S.rpgSet(S.statAdd(v, k.stat, 3 + bizFx(b).train).v);
+        const days = BIZ_DAY[b.kind] || ['an ordinary busy day', 'a visitor asks questions about the place', 'one of the ' + k.whos + ' shows real promise', 'something breaks and has to be mended', 'more people than usual show up'];
+        event = 'spend a whole day, from morning to evening, running ' + b.name + ' (a ' + k.n.toLowerCase() + ')';
+        about = (names.length ? 'with ' + names.slice(0, 6).join(', ') : 'no ' + k.whos + ' yet') + '; ' + days[Math.floor(Math.random() * days.length)];
+        say = '🛠 A day at work';
+      } else if (id === 'recruit') {
+        const n = 1 + (Math.random() < 0.4 + 0.03 * (v.cha || 0) ? 1 : 0);
+        const got = [];
+        for (let i = 0; i < n && (b.friends || []).length < 8; i++) {
+          const fn = bizNewName(b); if (!fn) break;
+          const tier = repLv(b) >= REP.topLv && Math.random() < 0.2 ? 3 : Math.random() < 0.5 ? 2 : 1;
+          b.friends = (b.friends || []).concat({ n: fn, d: 'met you around town', by: 'you', tier }); got.push(fn);
+        }
+        bizLog(b, '🤝 A day finding people: ' + (got.join(', ') || 'nobody') + ' – 🤝 Recruit');
+        event = 'spend the day around town looking for new ' + k.whos + ' for ' + b.name;
+        about = got.length ? 'meeting ' + got.join(' and ') + ', who might come by' : 'nobody bites today';
+        say = '🤝 ' + (got.length ? got.join(', ') + ' will come by – 🤝 Recruit' : 'Nobody today');
+      } else if (id === 'train') {
+        for (const m of b.members || []) { m.since = (m.since || 1) - 2; moodSet(m, moodOf(m) + 4); } // 📈 two days' seniority
+        S.rpgSet(S.statAdd(v, k.stat, 2).v);
+        bizLog(b, '🥋 A day of training: everyone grows faster');
+        event = 'spend the day training the ' + k.whos + ' of ' + b.name + ' hard';
+        about = (names.length ? names.slice(0, 6).join(', ') : 'nobody yet') + ' – who struggles, who shines';
+        say = '🥋 Training day – everyone grows faster';
+      } else if (id === 'publicize') {
+        const gain = 2 + Math.floor((v.cha || 0) / 4);
+        repAdd(b, gain, 'word around town');
+        let who = '';
+        if (Math.random() < 0.35 && (b.friends || []).length < 8) { who = bizNewName(b) || ''; if (who) b.friends = (b.friends || []).concat({ n: who, d: 'heard about ' + b.name, by: 'you', tier: 1 }); }
+        bizLog(b, '📣 A day spreading the word: ⭐ +' + gain + (who ? ', ' + who + ' wants to come by' : ''));
+        event = 'spend the day talking up ' + b.name + ' around town';
+        about = 'the market, the square, anyone who listens' + (b.rival && !b.rival.beaten ? '; ' + b.rival.place + ' is the talk of the town too' : '') + (who ? '; ' + who + ' is curious' : '');
+        say = '📣 ⭐ +' + gain + ' reputation' + (who ? ' – ' + who + ' will come by' : '');
+      } else if (id === 'rest') {
+        const hp = S.heroHp(v);
+        S.rpgSet({ ...v, hp });
+        bizLog(b, '😴 A day off');
+        event = 'take a day off from ' + b.name + ' and rest';
+        about = 'a slow, quiet day; ' + (staffOf(b, 'boss') ? staffOf(b, 'boss').n + ' runs the place' : 'the place runs itself for a day');
+        say = '😴 A day off – ❤️ ' + hp + '/' + hp;
+      }
+      bizSet(b);
+      close();
+      if (!S.scriptAtLeast(3, 51)) { const msg = bizTime(1, 'a day'); if (msg) host.say(msg); }
+      if (bizTell('You spend the day ' + (id === 'rest' ? 'resting' : 'on ' + b.name) + '.', { event, about }, host.say)) host.say(say + ' – the story tells it; the money comes in when the day has passed in the story.');
+    };
     const placeName = (b) => { if (!b.at) return ''; const rec = S.mapStore().list.find((r) => r.id === b.at.map); const t = rec && (rec.tiles || []).find((x) => x.id === b.at.tile); return t ? t.n : b.at.n || ''; };
     const paint = () => {
       box.textContent = '';
@@ -1116,6 +1411,8 @@
       if (!b.rlv) { repInit(b); S.ownSet('biz', b); bizSync(b); } // ⭐ an older business: the level it earned already
       repBuilding(b); // the building on the map dressed for its level
       { const sg = storyGoal(b); if (sg && !sg.t && !goalAsking) win.setTimeout(repGoalAsk, 300); } // ✨ its story goal, when it has none yet
+      if (!b.rival && !rivalAsking && repLv(b) >= RIVAL.from) win.setTimeout(rivalAsk, 500); // 🥊 its rival, from level 2
+      if (b.crisis && !b.crisis.plan && !crisisAsking) win.setTimeout(crisisPlanAsk, 500); // 🔥 a plan for the comeback
       if (!bizPlaceOk(b)) { bizBuild(b); S.ownSet('biz', b); bizSync(b); host.say(bizKind(b).icon + ' ' + b.name + ' has its building on the map now.'); win.setTimeout(() => { const nb = bizGet(); if (nb) bizSet(nb); }, 0); } // an older business, or its place was deleted
       const k = bizKind(b);
       const dl = bizDaily(b);
@@ -1355,6 +1652,25 @@
         box.appendChild(row(S.fightBtn(d, '← Back', '', () => { view = 'main'; err = ''; paint(); }), S.fightBtn(d, 'Close', '', close)));
         return;
       }
+      // ── 📅 the day's focus
+      if (view === 'focus') {
+        h.textContent = '📅 A day at ' + b.name;
+        const today = b.focusDay === bizDay(b);
+        box.append(h, line(today ? 'Today is planned already (' + FOCUS[b.focus || 'work'].icon + ' ' + FOCUS[b.focus || 'work'].n.toLowerCase() + ') – let the story pass the day first.' : 'What do you spend the day on? The story tells it; the money comes in when the day has passed in the story (' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰 a day).'));
+        for (const id of Object.keys(FOCUS)) {
+          const f = FOCUS[id];
+          const r = d.createElement('div'); r.className = 'gear';
+          const a = d.createElement('div');
+          a.append(Object.assign(d.createElement('strong'), { textContent: f.icon + ' ' + f.n }), Object.assign(d.createElement('small'), { textContent: f.tip }));
+          const go = S.fightBtn(d, today ? (b.focus === id ? '✔ Today' : '—') : 'Do it', '', () => dayFocus(id));
+          go.disabled = today;
+          if (!today) go.className = 'rps';
+          r.append(a, go);
+          box.appendChild(r);
+        }
+        box.appendChild(row(S.fightBtn(d, '← Back', '', () => { view = 'main'; paint(); }), S.fightBtn(d, 'Close', '', close)));
+        return;
+      }
       // ── 🖼 the gallery: a painting of the place at each level
       if (view === 'gallery') {
         h.textContent = '🖼 ' + b.name + ' through the years';
@@ -1442,6 +1758,57 @@
         }
         if ((b.repLog || []).length) tx.appendChild(small('Lately: ' + b.repLog.slice(-3).reverse().map((x) => (x.v > 0 ? '+' : '−') + Math.abs(x.v) + ' ' + x.why).join(' · '), 'opacity:.7'));
         r.appendChild(tx);
+        box.appendChild(r);
+      }
+      // 🔥 the crisis, and the way out
+      if (b.crisis) {
+        const c = b.crisis;
+        const r = d.createElement('div'); r.className = 'gear event crisis';
+        r.style.cssText = 'outline:2px solid #ff6b4a;text-align:left;flex-wrap:wrap';
+        const tx = d.createElement('div'); tx.style.cssText = 'flex:1 1 100%';
+        tx.append(Object.assign(d.createElement('strong'), { textContent: '🔥 Crisis since day ' + c.since + ' – ' + crisisWhy(b, c) }),
+          Object.assign(d.createElement('small'), { textContent: 'Never the end: a comeback turns it around – three easier steps; won, the crisis is over (mood +' + CRISIS.mood + ', +' + CRISIS.gold + ' 💰, ⭐ +' + CRISIS.rep + ').' + (c.plan ? ' The plan: ' + c.plan.title + (c.plan.what ? ' – ' + c.plan.what : '') + ' (' + c.plan.steps.map((x) => x.n).join(' → ') + ')' : ''), style: 'display:block' }));
+        r.appendChild(tx);
+        if (b.promo && b.promo.id === 'comeback') { /* under way: shown below */ }
+        else if (!c.plan) r.appendChild(Object.assign(d.createElement('small'), { textContent: '✨ The AI is finding a way out in the story…' }));
+        else if (bizDay(b) < (c.next || 0)) r.appendChild(Object.assign(d.createElement('small'), { textContent: '🔥 A new try from day ' + c.next + '.' }));
+        else if (b.promo) r.appendChild(Object.assign(d.createElement('small'), { textContent: '🔥 Finish or call off the ' + b.promo.name.toLowerCase() + ' first.' }));
+        else {
+          const go = S.fightBtn(d, '🔥 Start the comeback: ' + c.plan.title, 'Free; ' + c.plan.steps.length + ' steps in ' + CRISIS.days + ' days, easier than a promotion – the story tells it', () => {
+            const nb = bizGet(); if (!nb || !crisisGo(nb)) return;
+            bizSet(nb);
+            bizTell('You make a plan to turn things around at ' + nb.name + '.', { event: 'decide to fight for ' + nb.name + ' and turn things around: ' + nb.crisis.plan.title + (nb.crisis.plan.what ? ' – ' + nb.crisis.plan.what : ''), about: 'what comes next: ' + nb.crisis.plan.steps.map((x) => x.n).join(', then ') }, host.say);
+            paint();
+          });
+          go.className = 'rps';
+          r.appendChild(go);
+        }
+        box.appendChild(r);
+      }
+      // 🥊 the rival
+      if (b.rival) {
+        const rv = b.rival;
+        const r = d.createElement('div'); r.className = 'gear rival';
+        r.style.cssText = 'text-align:left;flex-wrap:wrap';
+        const tx = d.createElement('div'); tx.style.cssText = 'flex:1 1 100%';
+        tx.append(Object.assign(d.createElement('strong'), { textContent: '🥊 Rival: ' + rv.place + ' – ' + rv.owner + (rv.beaten ? '  ·  🏆 settled: ' + b.name + ' won' : '  ·  ⭐ ' + rivalLv(rv) + ' · about ' + rivalMembers(rv) + ' ' + k.whos) }),
+          Object.assign(d.createElement('small'), { textContent: (rv.about ? rv.about + ' · ' : '') + 'You ' + (rv.losses || 0) + ' – ' + (rv.wins || 0) + ' ' + rv.place + (rivalHard(b) ? ' · 🔥 the rivalry is fierce: more of its moves, more at stake' : rv.beaten ? '' : ' · it acts through the ⚡ events'), style: 'display:block' }));
+        r.appendChild(tx);
+        const L = showdownLv(b);
+        if (L && !(b.promo && b.promo.id === 'showdown')) {
+          if (bizDay(b) < (rv.next || 0)) r.appendChild(Object.assign(d.createElement('small'), { textContent: '🥊 A rematch from day ' + rv.next + '.' }));
+          else if (b.promo) r.appendChild(Object.assign(d.createElement('small'), { textContent: '🥊 A showdown is due – finish the ' + b.promo.name.toLowerCase() + ' first.' }));
+          else {
+            const go = S.fightBtn(d, '🥊 ' + (L >= 5 ? 'The final showdown' : 'Showdown') + ' with ' + rv.place, (L >= 5 ? 'Settle the rivalry for good' : 'The town watches') + ' – ' + showdownSteps(b, L).length + ' steps in ' + RIVAL.days + ' days; won: ⭐ +' + (RIVAL.win[L] || 12) + ' and some of their people switch over; lost: a rematch a week later', () => {
+              const nb = bizGet(); if (!nb || !showdownGo(nb)) return;
+              bizSet(nb);
+              bizTell('You challenge ' + rv.owner + ' and ' + rv.place + '.', { event: 'challenge ' + rv.owner + ' of ' + rv.place + ' to a ' + (L >= 5 ? 'final showdown that will settle the rivalry' : 'showdown the whole town will watch'), about: 'what comes next: ' + nb.promo.steps.map((x) => x.n).join(', then ') }, host.say);
+              paint();
+            });
+            go.className = 'rps';
+            r.appendChild(go);
+          }
+        }
         box.appendChild(r);
       }
       // 🎉 a promotion under way: its steps, and the next one to play
@@ -1551,6 +1918,7 @@
           const well = msg === 'won' || (msg === 'chosen' && c.kind !== 'ignore' && ((c.win && c.win.mood) || 0) >= 0); // ⭐ handled well
           if (well) nb.evWon = (nb.evWon || 0) + 1;
           repAdd(nb, msg === 'won' ? REP.evWin : msg === 'lost' ? REP.evLose : well ? REP.evOk : 0, e.title);
+          if (e.rival && nb.rival) { const r = nb.rival; if (well) { r.pts = Math.max(0, (r.pts || 0) - RIVAL.evPts); r.losses = (r.losses || 0) + 1; } else { r.pts = (r.pts || 0) + RIVAL.evPts; r.wins = (r.wins || 0) + 1; } } // 🥊
           nb.event = null; bizSet(nb); return t; };
         for (const c of e.choices || []) {
           let label = c.label.charAt(0).toUpperCase() + c.label.slice(1), tip = '';
@@ -1683,17 +2051,7 @@
       box.appendChild(fees);
       const acts = row(
         S.fightBtn(d, '🤝 Recruit', 'Win someone over as a ' + k.who + ' – with your stats, told by the AI', () => { view = 'recruit'; who = null; err = ''; paint(); }),
-        S.fightBtn(d, k.icon + ' A day at work', 'The story tells a day at ' + b.name + ' – the script reads the day passing and the money comes in (' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰)', () => {
-          close();
-          const names = (b.members || []).map((m) => m.n);
-          const days = BIZ_DAY[b.kind] || ['an ordinary busy day', 'a visitor asks questions about the place', 'one of the ' + k.whos + ' shows real promise', 'something breaks and has to be mended', 'a rival comes by to look', 'more people than usual show up'];
-          const happen = days[Math.floor(Math.random() * days.length)];
-          if (!S.scriptAtLeast(3, 51)) { const msg = bizTime(1, 'a day at work'); if (msg) host.say(msg); }
-          { const nb = bizGet(); nb.awayTold = 0; if (nb.workDay !== bizDay(nb)) { nb.workDay = bizDay(nb); for (const m of nb.members || []) moodSet(m, moodOf(m) + MOOD.work); bizSet(nb); } } // 😊 a day with you lifts them – once a day
-          const toldDay = bizTell('You spend the day running ' + b.name + '.', { event: 'spend a whole day, from morning to evening, running ' + b.name + ' (a ' + k.n.toLowerCase() + ')', about: (names.length ? 'with ' + names.slice(0, 6).join(', ') : 'no ' + k.whos + ' yet') + '; ' + happen }, host.say);
-          { const nv = S.rpgGet(); S.rpgSet(S.statAdd(nv, k.stat, 3 + bizFx(b).train).v); }
-          if (toldDay) host.say(k.icon + ' A day at ' + b.name + ' – the story tells it; the money comes in when the day has passed in the story.');
-        }),
+        S.fightBtn(d, '📅 ' + (b.focusDay === bizDay(b) ? 'Today: ' + FOCUS[b.focus || 'work'].icon + ' done' : 'Plan the day'), 'What you spend the day on: work, finding people, training them, spreading the word, or rest – the story tells it (once a story day)', () => { view = 'focus'; err = ''; paint(); }),
         S.fightBtn(d, '🏗 Facilities (' + (b.fac || []).length + ')', 'Buy rooms and equipment – each one appears on the map inside ' + b.name, () => { view = 'fac'; err = ''; paint(); }),
         S.fightBtn(d, '🎉 Promotions', 'Hold a publicity day or a ' + promoName(b, promoFor(b).includes('championship') ? 'championship' : 'contest').toLowerCase() + ' to bring new people in – a quest in steps', () => { view = 'promo'; err = ''; paint(); }),
         S.fightBtn(d, '👔 Staff (' + (b.staff || []).length + ')', 'Hire ' + aAn(staffName(b, 'boss').toLowerCase()) + ' to run it while you are away, a caretaker, a crier', () => { view = 'hire'; hireRole = ''; err = ''; paint(); }),
@@ -1718,6 +2076,6 @@
     host.parent.appendChild(box);
     S.gearBox = { el: box, parent: host.parent, kind: 'biz' };
   }
-  S.parts.biz = '1.2.0';
+  S.parts.biz = '1.3.0';
   }
 })();

@@ -289,7 +289,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.1.0';
+const SCRIPT_VERSION = '1.2.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -1391,6 +1391,91 @@ async function bizGoal(raw: any) {
   }
 }
 
+// 🥊 The business's rival: one already in the story or the Lorebook, or a new one that fits the world.
+// raw = { id, name, kind, whos, skip } → { ok, place, owner, about, from: 'story' | 'new' }
+async function bizRival(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const hero = await protagonist();
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1500) : '';
+    const tail = (await storyLines()).join('\n').slice(-2000);
+    let lore = '';
+    try { lore = (await readLorebook()).slice(0, 30).map((e) => '- ' + e.name + ': ' + loreBody(e).slice(0, 110)).join('\n'); } catch (_) { /* no lorebook */ }
+    const skip = (Array.isArray(raw.skip) ? raw.skip : []).map((x: any) => bizClean(x, 30)).filter(Boolean).slice(0, 40);
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game where the protagonist runs a business. You pick its rival. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          (lore ? 'The Lorebook:\n' + lore + '\n\n' : '') +
+          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + '.\n' +
+          'Its rival is another place of the same kind in town, run by someone who wants to be the best. If the story or the Lorebook already has such a rival place or person, use them. If not, invent one that fits this world – the owner gets a unique proper name' + (skip.length ? ', not one of: ' + skip.join(', ') : '') + '.\n' +
+          'Answer with:\nPlace: <the name of the rival place>\nOwner: <the owner\'s name>\nAbout: <one sentence: who the owner is and why they are rivals>\nFrom: story or new' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.85, max_tokens: 120 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const get = (k: string) => { const m = new RegExp('^\\s*\\**' + k + '\\**\\s*:\\s*(.+)$', 'im').exec(raw0); return m ? bizClean(m[1].replace(/\*+/g, ''), 160) : ''; };
+    const place = get('place').slice(0, 40), owner = get('owner').slice(0, 30);
+    if (!place || !owner) { await showMapAnswer(id, { err: 'the AI gave no rival' }); return; }
+    await showMapAnswer(id, { ok: true, place, owner, about: get('about'), from: /story/i.test(get('from')) ? 'story' : 'new' });
+  } catch (e: any) {
+    logError('finding the business\'s rival', e);
+    await showMapAnswer(id, { err: e && e.message ? e.message : String(e) });
+  }
+}
+
+// 🔥 A comeback for a business in crisis: a plan in three steps, grown out of the story.
+// raw = { id, name, kind, whos, why, members, staff } → { ok, title, what, steps: [{ n, stat }] }
+async function bizComeback(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const hero = await protagonist();
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1500) : '';
+    const tail = (await storyLines()).join('\n').slice(-2000);
+    const list = (k: string, n: number) => (Array.isArray(raw[k]) ? raw[k] : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, n);
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game where the protagonist runs a business. It is in trouble, and you give the protagonist a way to turn it around – hopeful, never hopeless. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ', and it is in crisis: ' + bizClean(raw.why, 120) + '.\n' +
+          'Its ' + bizClean(raw.whos || 'members', 30) + ': ' + (list('members', 20).join(', ') || 'none') + '. Staff: ' + (list('staff', 6).join(', ') || 'none') + '.\n\n' +
+          'Give a plan to turn it around that grows out of the story: three steps the protagonist does, each with the stat it needs (Strength, Intelligence, Charisma or Dexterity). Use people from the story or the members where it fits.\n' +
+          'Answer with:\nTitle: <a few words>\nWhat: <one sentence: the plan>\nStep: <what the protagonist does, a few words> | <stat>\nStep: <…> | <stat>\nStep: <…> | <stat>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.85, max_tokens: 160 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const get = (k: string) => { const m = new RegExp('^\\s*\\**' + k + '\\**\\s*:\\s*(.+)$', 'im').exec(raw0); return m ? bizClean(m[1].replace(/\*+/g, ''), 160) : ''; };
+    const steps: any[] = [];
+    for (const l of raw0.split('\n')) {
+      const m = /^\s*\**step\**\s*:\s*(.+)$/i.exec(l);
+      if (!m) continue;
+      const [n, st] = m[1].split('|').map((x) => x.trim());
+      const stat = (/str/i.test(st || '') ? 'str' : /int/i.test(st || '') ? 'int' : /dex/i.test(st || '') ? 'dex' : 'cha');
+      if (n) steps.push({ n: bizClean(n.replace(/\*+/g, ''), 90), stat });
+    }
+    if (steps.length < 2) { await showMapAnswer(id, { err: 'the AI gave no plan' }); return; }
+    await showMapAnswer(id, { ok: true, title: get('title').slice(0, 60), what: get('what'), steps: steps.slice(0, 3) });
+  } catch (e: any) {
+    logError('planning the business\'s comeback', e);
+    await showMapAnswer(id, { err: e && e.message ? e.message : String(e) });
+  }
+}
+
 async function bizEvent(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
@@ -1410,7 +1495,8 @@ async function bizEvent(raw: any) {
           (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
           (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + '.\n' +
           'Its ' + whos + ': ' + (list('members', 20).join(', ') || 'none yet') + '. Staff: ' + (list('staff', 6).join(', ') || 'none') + '. It has: ' + (list('fac', 10).join(', ') || 'nothing special') + '.\n' +
-          'Mood of the ' + whos + ': ' + bizClean(raw.mood, 20) + '. Money: ' + (Number(raw.money) || 0) + ' gold.\n\n' +
+          'Mood of the ' + whos + ': ' + bizClean(raw.mood, 20) + '. Money: ' + (Number(raw.money) || 0) + ' gold.\n' +
+          (raw.rival ? 'The rival: ' + bizClean(raw.rival, 160) + (raw.rivalHard ? ' – the rivalry is fierce now: make this event come from the rival, with more at stake.' : ' – now and then the event comes from them.') + '\n' : '') + '\n' +
           'Invent ONE event at the business that fits the story now – a rival, a visitor, an offer, trouble with a ' + bizClean(raw.who || 'member', 20) + ', an accident, a festival, a thief… Use people from the story or the members where it fits; a new person gets a unique proper name.\n' +
           'Then 2 or 3 ways to answer it. Each is one of:\n' +
           '- try: the protagonist attempts something with a stat (Strength, Intelligence, Charisma or Dexterity), difficulty 1 easy to 3 hard\n' +
@@ -1703,6 +1789,8 @@ async function lwHandle(req: any) {
     if (req.bizhire) { await bizHire(req.bizhire); return; }
     if (req.bizevent) { await bizEvent(req.bizevent); return; }
     if (req.bizgoal) { await bizGoal(req.bizgoal); return; }
+    if (req.bizrival) { await bizRival(req.bizrival); return; }
+    if (req.bizcomeback) { await bizComeback(req.bizcomeback); return; }
     if (req.items) {
       await itemsFromText(req.items);
       return;
