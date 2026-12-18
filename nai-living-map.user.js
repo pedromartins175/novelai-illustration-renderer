@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.2.0
+// @version      1.2.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -1850,6 +1850,7 @@
     w: Math.max(0, Math.min(5, v.w | 0)), a: Math.max(0, Math.min(5, v.a | 0)), // 🎒 weapon and armor tier
     lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0), // ⭐ level and experience
     int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; // 📊 the other stats, and each stat's experience
+    o.fates = v.fates || {}; // 🧠 what became of those you fought (⚔️ Battle)
     o.cls = v.cls || ''; o.wk = v.wk || ''; o.ak = v.ak || ''; o.wn = v.wn || ''; o.an = v.an || '';
     { const cl = classOf(o); if (cl) { if (!cl.w.includes(o.wk)) { o.wk = cl.w[0]; o.wn = ''; } if (!cl.a.includes(o.ak)) { o.ak = cl.a[cl.a.length - 1]; o.an = ''; } o.type = WEAPONS[o.wk].t; } else { o.cls = ''; } }
     o.cond = Array.isArray(v.cond) ? v.cond.filter((c) => c && STATS.some((x) => x.k === c.k)).slice(0, 6) : []; // 🩹 wounds: −2 on that stat's rolls until you rest
@@ -3753,6 +3754,7 @@
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
       nm.lastChild.textContent = '· ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).icon + ' ' + beastClass(q).n + ' – a creature of the wild' : questFor(q) ? '❗ ' + questFor(q).title : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
+      { const fate = S.fateOf?.(q.n); if (fate) nm.lastChild.textContent += ' · ' + fate; } // 🧠 what became of them after a fight
       const row = d.createElement('div');
       row.className = 'row';
       row.append(
@@ -5153,6 +5155,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.2.0';
+  S.parts.map = '1.2.1';
   }
 })();

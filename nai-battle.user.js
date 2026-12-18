@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Battle
 // @namespace    https://novelai.net/
-// @version      1.1.0
+// @version      1.2.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
@@ -73,6 +73,7 @@
   const FIGHT_MODES = { turns: '⚔️ Turn-based', dice: '🎲 One dice roll', timed: '⏱ Timed' };
   S.FIGHT_MODES = FIGHT_MODES;
   const pickIntent = (e) => {
+    if (e.ulted) return 'ult'; // ☠️ the ultimate it warned of
     if (e.charged) return 'smash';
     const sty = STYLES[e.style];
     if (e.skills && e.skills.length && !e.justSkill && Math.random() < (sty ? sty.sk : 0.3)) { // 🐾 🎭 its class's skills
@@ -87,6 +88,7 @@
   // 🔍 what it does after its next move – rolled ahead, shown once you have studied it
   function rollAfter(e) {
     if (e.intent === 'charge') { e.after = { i: 'smash', next: null }; return; }
+    if (e.intent === 'ultc') { e.after = { i: 'ult', next: null }; return; }
     const cur = e.next, js = e.justSkill, ch = e.charged;
     e.justSkill = e.intent === 'skill';
     e.charged = false; // after a 💥 smash it has to wind up again
@@ -95,7 +97,8 @@
     e.next = cur; e.justSkill = js; e.charged = ch;
   }
   function nextIntent(e) {
-    if (e.after && !e.charged) { e.intent = e.after.i; if (e.after.next) e.next = e.after.next; e.justSkill = e.intent === 'skill'; } else e.intent = pickIntent(e);
+    if (e.big && (e.mo || 0) >= 100 && !e.ulted && !e.charged) { e.mo = 0; e.intent = 'ultc'; e.after = null; rollAfter(e); return; } // ⚡ a boss warns of its ultimate
+    if (e.after && !e.charged && !e.ulted) { e.intent = e.after.i; if (e.after.next) e.next = e.after.next; e.justSkill = e.intent === 'skill'; } else e.intent = pickIntent(e);
     e.after = null;
     rollAfter(e);
   }
@@ -179,6 +182,9 @@
     for (const [re, list] of P) if (re.test(loc)) return list.map(([n, k]) => ({ n, k, used: 0 }));
     return [{ n: 'Find cover', k: 'cover', used: 0 }, { n: 'Kick up dust in their eyes', k: 'blind', used: 0 }];
   }
+  // 🎯 a fight with a goal other than a knockout (the AI sets one when the story calls for it)
+  const GOALS = { protect: { def: 'someone', turns: 0 }, escape: { def: 'get away', turns: 3 }, hold: { def: 'help is coming', turns: 5 }, grab: { def: 'the prize', turns: 0 } };
+  const goalText = (g) => (g.k === 'protect' ? 'Protect ' + g.what + ' – if they fall, you lose' : g.k === 'escape' ? 'Get away: from turn ' + g.turns + ' 🏃 Flee works for sure' : g.k === 'hold' ? 'Hold out ' + g.turns + ' turns – ' + g.what : 'Grab ' + g.what + ' (✋, Dexterity) – then it is won');
   const FEATURE = { cover: '🪵 cover – damage halved for 2 turns', hazard: '💥 hurts every enemy', blind: '🌫 the enemies miss this turn', trap: '🪤 the target loses a turn' };
   function foeSetup(e, g) { // 🎭 a style, a class with two skills, a weakness, three lines
     e.style = STYLES[g.style] ? g.style : 'aggressive';
@@ -193,7 +199,7 @@
     const items = S.invGet().filter((it) => !itemKind(it) && !(String(it.n).toLowerCase() in known)).map((it) => it.n).slice(0, 8);
     const humans = f.foes.filter((e) => !e.q.beast);
     const id = 'fp' + Date.now().toString(36);
-    if (!S.sendCastRequest({ fightprep: { id, foes: f.foes.map((e) => ({ n: e.n, job: e.q.job || '', beast: e.q.beast ? 1 : 0 })), items } })) return;
+    if (!S.sendCastRequest({ fightprep: { id, foes: f.foes.map((e) => ({ n: e.n, job: e.q.job || '', beast: e.q.beast ? 1 : 0, big: e.big ? 1 : 0, fate: fateOf(e.n).replace(/^\S+\s/, '') })), items } })) return;
     tlog(f, '✨ The AI reads the scene…');
     let n = 0;
     const timer = setInterval(() => {
@@ -205,10 +211,16 @@
         const e = f.foes.find((y) => y.n.toLowerCase() === String(x.n || '').toLowerCase()) || (humans.length === 1 && (a.foes || []).length === 1 ? humans[0] : null);
         if (!e) continue;
         const w = /melee/i.test(x.weak) ? 0 : /ranged/i.test(x.weak) ? 1 : /magic/i.test(x.weak) ? 2 : ['poison', 'stun', 'sleep', 'mark'].find((k) => new RegExp(k, 'i').test(x.weak || '')) ?? e.weak;
-        foeSetup(e, { style: String(x.style || '').toLowerCase(), cls: e.q.beast ? '' : String(x.cls || '').toLowerCase(), weak: w, lines: { start: x.start || e.lines.start, hurt: x.hurt || e.lines.hurt, fall: x.fall || e.lines.fall } });
+        foeSetup(e, { style: String(x.style || '').toLowerCase(), cls: e.q.beast ? '' : String(x.cls || '').toLowerCase(), weak: w, lines: { start: x.start || e.lines.start, hurt: x.hurt || e.lines.hurt, fall: x.fall || e.lines.fall, phase: x.phase || '' } });
         if (x.wants) e.wants = String(x.wants).slice(0, 80);
       }
       if (Array.isArray(a.place) && a.place.length) f.place = a.place.slice(0, 2).map((p) => ({ n: String(p.n).slice(0, 50), k: FEATURE[p.k] ? p.k : 'cover', used: 0 }));
+      if (a.goal && GOALS[a.goal.k] && f.turn.n <= 1 && !f.goal) { // 🎯 when the story calls for more than a knockout
+        const g = a.goal;
+        f.goal = { k: g.k, what: String(g.what || '').slice(0, 60) || GOALS[g.k].def, turns: Math.max(2, Math.min(8, Number(g.turns) || GOALS[g.k].turns || 0)) };
+        if (g.k === 'protect') { const me = f.side[0]; f.ward = { n: f.goal.what, hp: Math.round(me.max * 0.6), max: Math.round(me.max * 0.6) }; }
+        tlog(f, '🎯 ' + goalText(f.goal));
+      }
       if (a.items && typeof a.items === 'object') { const kk = { ...(S.GM_getValue('itemKinds', {}) || {}) }; for (const [nm, k] of Object.entries(a.items)) kk[String(nm).toLowerCase()] = ITEM_KIND[k] ? k : 'none'; S.GM_setValue('itemKinds', kk); }
       tlog(f, '✨ ' + f.foes.map((e) => STYLES[e.style].icon + ' ' + e.n + ' fights ' + STYLES[e.style].n + (e.wants ? ' – wants ' + e.wants : '')).join(' · '));
       const first = f.foes.find((e) => e.lines && e.lines.start && !e.said);
@@ -216,8 +228,80 @@
       drawFight();
     }, 500);
   }
+  // ─────────── 💔 Morale, 🗣 talk, and endings other than a knockout ───────────
+  // Every enemy has 💔 morale as well as ❤️: it falls with the damage it takes, when an ally of its falls, and when you
+  // intimidate it. At zero it acts by its style – the coward runs, the proud one fights on, the treacherous one pretends to
+  // give up, the rest surrender. Then you decide: spare, capture, let go, take their purse, or take them in – and the
+  // story tells it. Who was spared, captured or taken in is remembered.
+  const MORALE = { hurt: 60, allyDown: 25, proud: 0.5, coward: 1.3, persuadeAt: 30, phase: 30, taunt: 5, open: 1.3, scare: 35 };
+  const TALK = {
+    taunt: { icon: '😤', n: 'Taunt', base: 0.45, tip: 'It comes at you – no guarding – and takes ×1.3 damage this turn' },
+    intimidate: { icon: '😠', n: 'Intimidate', base: 0.35, tip: 'Breaks its will: −35 💔 morale' },
+    persuade: { icon: '🕊', n: 'Persuade', base: 0.35, tip: 'Talk it into giving up – only once its 💔 morale is low (30 or less)' },
+  };
+  const TALK_STYLE = { aggressive: { taunt: 0.2 }, cowardly: { intimidate: 0.25, persuade: 0.2 }, proud: { intimidate: -0.25, persuade: -0.25, taunt: 0.15 }, cautious: { taunt: -0.2, persuade: 0.1 }, treacherous: { persuade: -0.1 }, wild: { persuade: -0.5, taunt: 0.1 } };
+  const talkChance = (e, k) => Math.max(0.1, Math.min(0.95, TALK[k].base + 0.06 * (S.rpgGet().cha || 0) - 0.04 * (e.s || 1) + ((TALK_STYLE[e.style] || {})[k] || 0)));
+  const FATES = {
+    spare: { icon: '🤝', n: 'Spare them', note: 'owes you their life', tip: 'They walk away owing you their life – they may come back to help' },
+    capture: { icon: '⛓', n: 'Take them prisoner', note: 'your prisoner', tip: 'Tie them up – a 📜 quest counts them, and the story decides what comes of it' },
+    letgo: { icon: '🚪', n: 'Let them go', note: 'let go', tip: 'No more fighting – they leave' },
+    take: { icon: '💰', n: 'Take their purse', note: 'robbed by you', tip: 'Their money is yours' },
+    recruit: { icon: '🫂', n: 'Take them in', note: 'joined you', tip: 'They join you – the story makes them a companion' },
+  };
+  const fateOf = (name) => { const v = S.rpgGet(); const x = (v.fates || {})[String(name || '').toLowerCase()]; return !x ? '' : FATES[x.f] ? FATES[x.f].icon + ' ' + FATES[x.f].note : x.f === 'fled' ? '🏃 fled from you' : x.f === 'betrayed' ? '🐍 tricked you and ran' : x.f === 'biz' ? '🏯 joined your business' : ''; };
+  S.fateOf = fateOf;
+  function fateSave(list, fate) { // 🧠 remembered: who was spared, captured, taken in…
+    const v = S.rpgGet();
+    const fates = { ...(v.fates || {}) };
+    for (const e of list) fates[String(e.n).toLowerCase()] = { f: fate, at: Date.now() };
+    S.rpgSet({ ...v, fates });
+  }
+  // 🔥 important enemies (a quest's, a boss, a strong one): a second phase at half ❤️, and ⚡ an ultimate they warn of
+  const BOSS = { phaseAt: 0.5, moTurn: 20, moHit: 10, ult: 3, help: 0.4 };
+  const liveOf = (f) => f.foes.filter((e) => e.hp > 0 && !e.out);
+  function moraleHit(e, n) {
+    if (!e || e.out || e.hp <= 0 || !n) return;
+    const k = e.style === 'proud' ? MORALE.proud : e.style === 'cowardly' ? MORALE.coward : 1;
+    e.mor = Math.max(0, Math.round((e.mor ?? 100) - (n / e.max) * MORALE.hurt * k));
+    if (e.big) e.mo = Math.min(100, (e.mo || 0) + BOSS.moHit);
+  }
+  // at zero morale: by its style
+  function moraleCheck(f) {
+    for (const e of liveOf(f)) {
+      if ((e.mor ?? 100) > 0) continue;
+      if (e.style === 'proud' || (e.big && e.style !== 'cowardly' && e.phase !== 2)) { if (!e.fightsOn) { e.fightsOn = 1; e.buff.atk = 3; tlog(f, '👑 ' + e.n + ' refuses to give up – and fights harder!'); } continue; }
+      if (e.style === 'cowardly' || e.style === 'wild') { e.out = 'fled'; tlog(f, '🏃 ' + e.n + ' turns and runs!'); }
+      else { e.out = 'surr'; if (e.style === 'treacherous') e.fake = 1; tlog(f, '🏳 ' + e.n + (e.style === 'treacherous' ? ' drops their weapon and begs for mercy…' : ' gives up!')); }
+      for (const o of liveOf(f)) o.mor = Math.max(0, (o.mor ?? 100) - (o.style === 'proud' ? 10 : MORALE.allyDown));
+    }
+  }
+  function fallCheck(f) { // an enemy down: the others lose heart
+    for (const e of f.foes) if (e.hp <= 0 && !e.out && !e.downSeen) { e.downSeen = 1; for (const o of liveOf(f)) o.mor = Math.max(0, (o.mor ?? 100) - (o.style === 'proud' ? 10 : MORALE.allyDown)); }
+  }
+  // 🔥 the second phase
+  function bossPhase(f) {
+    for (const e of liveOf(f)) {
+      if (!e.big || e.phase === 2 || e.hp > e.max * BOSS.phaseAt) continue;
+      e.phase = 2;
+      e.mor = Math.min(100, (e.mor ?? 100) + MORALE.phase);
+      e.buff.atk = 3;
+      const more = (SKILLS[e.cls] || []).find((s) => !(e.skills || []).some((x) => x.id === s.id) && (s.pow || s.state || s.buff));
+      if (more) e.skills = [...(e.skills || []), more];
+      tlog(f, '🔥 ' + e.n + ' gets serious!' + (e.lines && e.lines.phase ? ' "' + e.lines.phase + '"' : '') + (more ? ' – ' + more.icon + ' ' + more.n : ''));
+      if (Math.random() < BOSS.help && f.foes.length < 4) { // 📯 reinforcements
+        const p = fightGang(e.q.job || 'thug', 1, {})[0];
+        if (p) {
+          const v = S.rpgGet(), s = Math.max(1, (e.s || 2) - 1), lv = S.foeLevel(v.lvl, s), hp = Math.round(S.RPG.foeHp(s) * S.foeScale(lv) * DEEP.hp);
+          const n = { q: p, n: p.n, hp, max: hp, dmg: Math.round(S.RPG.foeDmg(s) * S.foeScale(lv) * TURN.foeHit), type: S.foeType(p), s, lv, st: {}, buff: {}, mor: 80 };
+          foeSetup(n, foeGuess(n)); n.intent = pickIntent(n); rollAfter(n);
+          f.foes.push(n);
+          tlog(f, '📯 ' + n.n + ' comes to help ' + e.n + '!');
+        }
+      }
+    }
+  }
   const intentOf = (e) =>(e.intent === 'skill' && e.next ? [e.next.icon, 'uses ' + e.next.n] : INTENT[e.intent]);
-  const INTENT = { skill: ['✨', 'uses a skill'], attack: ['🗡', 'attacks'], charge: ['💢', 'winds up a heavy blow'], smash: ['💥', 'SMASH ×' + TURN.smash], guard: ['🛡', 'guards (takes half)'] };
+  const INTENT = { ultc: ['☠️', 'gathers all its power – ULTIMATE next turn'], ult: ['☠️', 'ULTIMATE ×' + 3], skill: ['✨', 'uses a skill'], attack: ['🗡', 'attacks'], charge: ['💢', 'winds up a heavy blow'], smash: ['💥', 'SMASH ×' + TURN.smash], guard: ['🛡', 'guards (takes half)'] };
   function turnStart(f, v) { // the fight becomes turn-based
     const me = f.side[0];
     me.hp = v.hp; me.max = S.heroHp(v); me.mp = me.mpMax = S.heroMana(v);
@@ -237,6 +321,7 @@
       const g = foeGuess(e);
       if (b) g.style = 'wild';
       foeSetup(e, g);
+      e.mor = 100; e.mo = 0; // 💔 morale, ⚡ a boss's momentum
       e.intent = pickIntent(e);
       rollAfter(e);
     }
@@ -261,20 +346,22 @@
     if (crit) n *= TURN.crit;
     if (me.buff.atk) n *= 1.5;
     if (e.st.mark) n *= 1.5;
-    if (e.intent === 'guard') n *= TURN.guard;
+    if (e.open) n *= MORALE.open; // 😤 taunted: wide open
+    else if (e.intent === 'guard') n *= TURN.guard;
     if (e.buff && e.buff.shield) n *= 0.5;
     if (e.buff && e.buff.evade && Math.random() < 0.75) return { n: 0, crit: false, m: 1, miss: true };
     n = Math.max(1, Math.round(n));
     e.hp = Math.max(0, e.hp - n);
     if (e.st.sleep) delete e.st.sleep; // a blow wakes it
+    moraleHit(e, n); // 💔
     return { n, crit, m: S.typeMult(type, e.type), weak };
   }
   function turnAct(kind, skill, item) { // your turn, then theirs
     const f = S.fight;
     if (!f || f.over || !f.turn || f.turn.busy) return;
     const me = f.side[0];
-    const live = () => f.foes.filter((e) => e.hp > 0);
-    let tg = f.foes[f.target] && f.foes[f.target].hp > 0 ? f.foes[f.target] : live()[0];
+    const live = () => liveOf(f);
+    let tg = f.foes[f.target] && f.foes[f.target].hp > 0 && !f.foes[f.target].out ? f.foes[f.target] : live()[0];
     const word = (r) => (r.miss ? ' – it dodges!' : (r.m > 1 ? ' – strong!' : r.m < 1 ? ' – weak…' : '') + (r.weak ? ' 🎯 Its weak spot!' : '') + (r.crit ? ' Critical!' : ''));
     let gotWeak = false, gotCrit = false;
     const gain = (r, e) => { // ⚡ momentum for a hit on the weak spot, a critical
@@ -285,6 +372,7 @@
     me.guard = false;
     if (held) tlog(f, (me.st.stun ? '💫 You are stunned' : '💤 You are asleep') + ' and lose your turn.');
     else if (kind === 'flee') {
+      if (f.goal && f.goal.k === 'escape' && f.turn.n >= f.goal.turns) { f.goal.done = 1; tlog(f, '🏃 You get away – just as planned.'); turnFinish(f, true); return; } // 🎯 the goal
       if (Math.random() < TURN.flee + 0.03 * (me.dex || 0)) { f.fled = true; tlog(f, '🏃 You get away.'); turnFinish(f, null); return; }
       tlog(f, '🏃 You try to run – they cut you off.');
     } else if (kind === 'guard') {
@@ -301,9 +389,21 @@
       else if (ik === 'buff') { me.buff.atk = DEEP.buffT + 1; tlog(f, '💪 The ' + item.n + ': attack ×1.5 for ' + DEEP.buffT + ' turns.'); }
       else if (ik === 'attack') {
         const parts = [];
-        for (const e of itemAll(item) ? live() : [tg]) { let n = Math.round(me.dmgBy[me.type] * (itemAll(item) ? DEEP.bombAll : DEEP.itemHit) * (0.85 + Math.random() * 0.3)); if (e.intent === 'guard') n = Math.round(n * TURN.guard); n = Math.max(1, n); e.hp = Math.max(0, e.hp - n); delete e.st.sleep; parts.push(e.n + ' ' + n); }
+        for (const e of itemAll(item) ? live() : [tg]) { let n = Math.round(me.dmgBy[me.type] * (itemAll(item) ? DEEP.bombAll : DEEP.itemHit) * (0.85 + Math.random() * 0.3)); if (e.intent === 'guard') n = Math.round(n * TURN.guard); n = Math.max(1, n); e.hp = Math.max(0, e.hp - n); delete e.st.sleep; moraleHit(e, n); parts.push(e.n + ' ' + n); }
         tlog(f, '💣 The ' + item.n + ': ' + parts.join(', ') + '.');
       }
+    } else if (kind === 'talk') { // 🗣 Charisma: taunt, intimidate, persuade
+      const k = item;
+      if (!TALK[k] || (k === 'persuade' && (tg.mor ?? 100) > MORALE.persuadeAt)) return;
+      const ok = Math.random() < talkChance(tg, k);
+      if (k === 'taunt') { if (ok) { tg.open = 1; tg.taunted = 1; if (tg.intent === 'guard' || tg.intent === 'charge') { tg.intent = 'attack'; tg.charged = false; } tg.mor = Math.max(0, (tg.mor ?? 100) - MORALE.taunt); tlog(f, '😤 You taunt ' + tg.n + ' – they come at you, wide open!'); } else tlog(f, '😤 ' + tg.n + ' doesn\'t take the bait.'); }
+      else if (k === 'intimidate') { if (ok) { tg.mor = Math.max(0, (tg.mor ?? 100) - MORALE.scare); tlog(f, '😠 You stare ' + tg.n + ' down – their nerve cracks (💔 ' + tg.mor + ').'); } else tlog(f, '😠 ' + tg.n + ' isn\'t impressed.'); }
+      else if (ok) { tg.out = 'surr'; tg.talked = 1; tlog(f, '🕊 ' + tg.n + ' lowers their weapon. "…Fine. It\'s over."'); for (const o of live()) o.mor = Math.max(0, (o.mor ?? 100) - MORALE.allyDown); }
+      else tlog(f, '🕊 ' + tg.n + ' won\'t hear it – not yet.');
+    } else if (kind === 'grab') { // 🎯 the goal: grab it
+      if (!f.goal || f.goal.k !== 'grab') return;
+      if (Math.random() < Math.max(0.15, Math.min(0.9, 0.35 + 0.05 * (me.dex || 0) - 0.03 * live().length))) { f.goal.done = 1; tlog(f, '✋ You grab ' + f.goal.what + '!'); turnFinish(f, true); return; }
+      tlog(f, '✋ You reach for ' + f.goal.what + ' – they block you.');
     } else if (kind === 'study') { // 🔍 Intelligence: its weakness, and what it does after its next move
       const ch = studyChance(tg);
       if (Math.random() < ch) { tg.studied = 1; tg.weakKnown = 1; const a = afterOf(tg); tlog(f, '🔍 You read ' + tg.n + ': weak to ' + WEAK[tg.weak] + (a ? '; after this it ' + a[1] : '') + '.'); }
@@ -314,8 +414,8 @@
       p.used = 1;
       if (p.k === 'cover') { me.buff.shield = 3; tlog(f, '🪵 ' + p.n + ': damage halved for 2 turns.'); }
       else if (p.k === 'blind') { me.buff.evade = 1; tlog(f, '🌫 ' + p.n + ': they can\'t see you this turn.'); }
-      else if (p.k === 'trap') { tg.st.stun = 1; const n = Math.max(1, Math.round(me.dmgBy[me.type] * 0.5)); tg.hp = Math.max(0, tg.hp - n); tlog(f, '🪤 ' + p.n + ': ' + tg.n + ' ' + n + ' and loses a turn.'); }
-      else { const parts = []; for (const e of live()) { const n = Math.max(1, Math.round(me.dmgBy[me.type] * DEEP.hazard * (0.85 + Math.random() * 0.3))); e.hp = Math.max(0, e.hp - n); delete e.st.sleep; parts.push(e.n + ' ' + n); } tlog(f, '💥 ' + p.n + ': ' + parts.join(', ') + '.'); }
+      else if (p.k === 'trap') { tg.st.stun = 1; const n = Math.max(1, Math.round(me.dmgBy[me.type] * 0.5)); tg.hp = Math.max(0, tg.hp - n); moraleHit(tg, n); tlog(f, '🪤 ' + p.n + ': ' + tg.n + ' ' + n + ' and loses a turn.'); }
+      else { const parts = []; for (const e of live()) { const n = Math.max(1, Math.round(me.dmgBy[me.type] * DEEP.hazard * (0.85 + Math.random() * 0.3))); e.hp = Math.max(0, e.hp - n); delete e.st.sleep; moraleHit(e, n); parts.push(e.n + ' ' + n); } tlog(f, '💥 ' + p.n + ': ' + parts.join(', ') + '.'); }
     } else if (kind === 'finish') { // ⚡ the class's finisher
       if ((me.mo || 0) < MO.max) return;
       me.mo = 0;
@@ -362,14 +462,17 @@
       if (skill.mpGain) { const g = Math.round(me.mpMax * skill.mpGain); me.mp = Math.min(me.mpMax, me.mp + g); parts.push('+' + g + ' MP'); }
       tlog(f, skill.icon + ' ' + skill.n + ': ' + parts.join(', ') + '.');
     }
-    foeTalk(f);
+    foeTalk(f); fallCheck(f); bossPhase(f); moraleCheck(f);
     if (!live().length) { turnFinish(f, true); return; }
     // their turn
     for (const e of live()) {
       if (e.st.stun || e.st.sleep) { tlog(f, (e.st.stun ? '💫 ' : '💤 ') + e.n + ' cannot act.'); if (e.intent === 'smash') e.charged = true; continue; }
       if (e.intent === 'charge') { e.charged = true; continue; }
+      if (e.intent === 'ultc') { e.ulted = 1; tlog(f, '☠️ ' + e.n + ' gathers all its power… (guard!)'); continue; }
       if (e.intent === 'guard') continue;
-      const smash = e.intent === 'smash';
+      const ult = e.intent === 'ult';
+      if (ult) e.ulted = 0;
+      const smash = e.intent === 'smash' || ult;
       const sk = e.intent === 'skill' ? e.next : null;
       e.charged = false;
       if (sk) { // ✨ its skill
@@ -382,7 +485,7 @@
       if (me.buff.evade) { tlog(f, '💨 ' + e.n + (sk ? '\'s ' + sk.n : '') + ' misses you.'); continue; }
       let n = 0;
       if (!sk || sk.pow) {
-        n = e.dmg * (smash ? TURN.smash : sk ? sk.pow * (sk.hits || 1) : 1) * (0.85 + Math.random() * 0.3) * S.typeMult(sk && sk.type !== 'w' ? sk.type : e.type, me.type);
+        n = e.dmg * (ult ? BOSS.ult : smash ? TURN.smash : sk ? sk.pow * (sk.hits || 1) : 1) * (0.85 + Math.random() * 0.3) * S.typeMult(sk && sk.type !== 'w' ? sk.type : e.type, me.type);
         if (sk && sk.exec && me.hp / me.max < sk.exec[0]) n *= sk.exec[1] / 2;
         if (sk && sk.crit && Math.random() < sk.crit) n *= TURN.crit;
         if (e.buff.atk) n *= 1.5;
@@ -390,6 +493,12 @@
         if (me.guard) n *= TURN.guard;
         if (me.buff.shield) n *= 0.5;
         n = Math.max(1, Math.round(n));
+        if (f.ward && f.ward.hp > 0 && !e.taunted && Math.random() < 0.4) { // 🎯 protect: they go for the one you protect
+          f.ward.hp = Math.max(0, f.ward.hp - n);
+          tlog(f, '🗡 ' + e.n + ' goes for ' + f.ward.n + ': ' + n + (f.ward.hp <= 0 ? ' – ' + f.ward.n + ' goes down!' : ''));
+          if (f.ward.hp <= 0) break;
+          continue;
+        }
         me.hp = Math.max(0, me.hp - n);
         delete me.st.sleep; // a blow wakes you
         moAdd(me, smash ? MO.smashHurt : MO.hurt); // ⚡ taking it fills the momentum – guarding well, more
@@ -397,7 +506,7 @@
       }
       if (sk && sk.state && me.hp > 0 && Math.random() < (sk.state.p || 0.7)) me.st[sk.state.k] = sk.state.t + (sk.state.k === 'poison' || sk.state.k === 'mark' ? 0 : 1);
       tlog(f, (sk ? sk.icon + ' ' + e.n + ' – ' + sk.n + (n ? ': ' + n : '') + (me.st[sk.state && sk.state.k] ? ', you are ' + STATES[sk.state.k][1] : '')
-        : smash ? '💥 ' + e.n + ' smashes you: ' + n : '🗡 ' + e.n + ' hits you: ' + n) + (me.guard && n ? ' (guarded)' : ''));
+        : ult ? '☠️ ' + e.n + '\'s ULTIMATE: ' + n : smash ? '💥 ' + e.n + ' smashes you: ' + n : '🗡 ' + e.n + ' hits you: ' + n) + (me.guard && n ? ' (guarded)' : ''));
       if (me.hp <= 0) break;
     }
     // the end of the round
@@ -414,11 +523,14 @@
     if (me.buff.regen && me.hp > 0) { const h = Math.min(me.max - me.hp, Math.round(me.max * 0.08)); me.hp += h; if (h) tlog(f, '💚 +' + h + ' ❤️'); }
     for (const k of Object.keys(me.buff)) if (--me.buff[k] <= 0) delete me.buff[k];
     me.mp = Math.min(me.mpMax, me.mp + TURN.mpTurn);
-    foeTalk(f);
+    foeTalk(f); fallCheck(f); bossPhase(f); moraleCheck(f);
+    for (const e of f.foes) { e.open = 0; e.taunted = 0; if (e.big && e.hp > 0 && !e.out && e.intent !== 'ultc' && !e.ulted) e.mo = Math.min(100, (e.mo || 0) + BOSS.moTurn); }
+    if (f.ward && f.ward.hp <= 0) { tlog(f, '💔 You could not protect ' + f.ward.n + '.'); turnFinish(f, false); return; }
     if (me.hp <= 0) { turnFinish(f, false); return; }
     if (!live().length) { turnFinish(f, true); return; }
+    if (f.goal && f.goal.k === 'hold' && f.turn.n >= f.goal.turns) { f.goal.done = 1; tlog(f, '⏳ You held out – ' + f.goal.what + '!'); turnFinish(f, true); return; } // 🎯
     for (const e of live()) nextIntent(e);
-    if (!f.foes[f.target] || f.foes[f.target].hp <= 0) f.target = f.foes.indexOf(live()[0]);
+    if (!f.foes[f.target] || f.foes[f.target].hp <= 0 || f.foes[f.target].out) f.target = f.foes.indexOf(live()[0]);
     f.turn.n++;
     drawFight();
   }
@@ -446,6 +558,7 @@
     const tg = fightAim(f);
     const h = d.createElement('b');
     h.textContent = '⚔️ You vs ' + fightFoeNames(f) + '  ·  turn ' + f.turn.n;
+    const goalEl = f.goal ? Object.assign(d.createElement('div'), { className: 'log goal', textContent: '🎯 ' + goalText(f.goal) + (f.goal.k === 'hold' ? ' (' + Math.max(0, f.goal.turns - f.turn.n + 1) + ' to go)' : '') }) : null;
     const bar = (label, n, max, cls, tail) => {
       const r = d.createElement('div'); r.className = 'hp' + (cls ? ' ' + cls : '') + (n <= 0 && cls !== 'mana' ? ' out' : '');
       const a = d.createElement('span'); a.textContent = label;
@@ -464,18 +577,22 @@
       mo.title = 'Momentum: fills when you hit a weak spot, land a critical, take a blow – and most when you guard one. Full: ' + finisherOf().icon + ' ' + finisherOf().n + ' (' + finisherOf().about + ')';
       rows.push(mo);
     }
+    if (f.ward) rows.push(bar('🛡 ' + f.ward.n, f.ward.hp, f.ward.max, 'ally', 'protect'));
     const foeRows = f.foes.map((e, j) => {
       const aimed = many && j === f.target && e.hp > 0;
       const states = Object.keys(e.st).map((k) => STATES[k][0]).join('') + Object.keys(e.buff).map((k) => BUFFS[k][0]).join('');
       const intent = e.hp > 0 ? (e.st.stun || e.st.sleep ? (e.st.stun ? '💫' : '💤') : intentOf(e)[0]) : '';
       const sty = STYLES[e.style];
       const aft = e.studied && e.hp > 0 && !e.st.stun && !e.st.sleep ? afterOf(e) : null;
-      const r = bar((aimed ? '🎯 ' : '') + (e.icon ? e.icon + ' ' : '') + (sty && !e.q.beast ? sty.icon + ' ' : '') + e.n + ' Lv ' + e.lv + ' ' + S.TYPES[e.type][1] + (e.cls ? ' · ' + S.CLASSES.find((c) => c.id === e.cls).n : '') + (e.weakKnown ? ' · weak: ' + WEAK[e.weak] : ''), e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && e.hp > 0 ? ' pick' : ''), states + ' ' + intent + (aft ? ' → ' + aft[0] : ''));
+      const gone = e.out === 'surr' ? '🏳 gave up' : e.out === 'fled' ? '🏃 ran' : '';
+      const r = bar((aimed ? '🎯 ' : '') + (e.icon ? e.icon + ' ' : '') + (sty && !e.q.beast ? sty.icon + ' ' : '') + e.n + ' Lv ' + e.lv + ' ' + S.TYPES[e.type][1] + (e.cls ? ' · ' + S.CLASSES.find((c) => c.id === e.cls).n : '') + (e.phase === 2 ? ' 🔥' : '') + (e.weakKnown ? ' · weak: ' + WEAK[e.weak] : ''), gone ? 0 : e.hp, e.max, 'foe' + (aimed ? ' aim' : '') + (many && e.hp > 0 && !e.out ? ' pick' : ''),
+        gone || (e.hp > 0 ? '💔' + (e.mor ?? 100) + (e.big ? ' ⚡' + (e.mo || 0) : '') + ' ' : '') + states + ' ' + intent + (aft ? ' → ' + aft[0] : ''));
+      if (gone) r.classList.add('out');
       r.title = e.hp > 0 ? e.n + (sty ? ' (' + sty.n + ')' : '') + ' ' + (e.st.stun ? 'is stunned' : e.st.sleep ? 'is asleep' : intentOf(e)[1]) + (aft ? ', then ' + aft[1] : '') + (states ? ' · ' + Object.keys(e.st).map((k) => STATES[k][1] + ' ' + e.st[k]).join(', ') : '') + (e.weakKnown ? ' · weak to ' + WEAK[e.weak] : ' · 🔍 Study to find its weak spot') + (e.wants ? ' · wants ' + e.wants : '') : 'down';
-      if (many && e.hp > 0) r.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); });
+      if (many && e.hp > 0 && !e.out) r.addEventListener('click', (ev) => { ev.stopPropagation(); f.target = j; drawFight(); });
       return r;
     });
-    const next = f.foes.filter((e) => e.hp > 0 && !e.st.stun && !e.st.sleep).map((e) => { const a = e.studied ? afterOf(e) : null; return intentOf(e)[0] + ' ' + e.n + ' ' + intentOf(e)[1] + (a ? ', then ' + a[1] : ''); }).join(' · ');
+    const next = f.foes.filter((e) => e.hp > 0 && !e.out && !e.st.stun && !e.st.sleep).map((e) => { const a = e.studied ? afterOf(e) : null; return intentOf(e)[0] + ' ' + e.n + ' ' + intentOf(e)[1] + (a ? ', then ' + a[1] : ''); }).join(' · ');
     const log = d.createElement('div');
     log.className = 'log turnlog';
     log.textContent = f.turn.log.slice(-4).join('\n') + (next ? '\nNext: ' + next + '.' : '');
@@ -493,6 +610,7 @@
       fb.className = 'rps strong finisher';
       btns.insertBefore(fb, atk);
     }
+    if (f.goal && f.goal.k === 'grab') { const gb = S.fightBtn(d, '✋ Grab ' + f.goal.what + ' · ' + Math.round(Math.max(0.15, Math.min(0.9, 0.35 + 0.05 * (me.dex || 0) - 0.03 * liveOf(f).length)) * 100) + '%', 'Dexterity – the fewer stand in your way, the easier; got it: the fight is won', () => turnAct('grab')); gb.className = 'rps'; btns.appendChild(gb); }
     const st = S.fightBtn(d, '🔍 Study · ' + Math.round(studyChance(tg) * 100) + '%', 'Intelligence: read ' + tg.n + ' – its weak spot, and what it does after its next move (uses your turn)', () => turnAct('study'));
     st.disabled = !!tg.studied;
     btns.appendChild(st);
@@ -513,7 +631,19 @@
         btns.appendChild(b);
       }
     }
-    btns.appendChild(S.fightBtn(d, '🏃 Flee', 'Try to get away (' + Math.round(Math.min(1, TURN.flee + 0.03 * (me.dex || 0)) * 100) + '%): no reward and no cost; if it fails, they get a free turn', () => turnAct('flee')));
+    { const sure = f.goal && f.goal.k === 'escape' && f.turn.n >= f.goal.turns;
+      const fl = S.fightBtn(d, sure ? '🏃 Escape – now!' : '🏃 Flee', sure ? 'The way is clear: you get away, and that is the win' : 'Try to get away (' + Math.round(Math.min(1, TURN.flee + 0.03 * (me.dex || 0)) * 100) + '%): no reward and no cost; if it fails, they get a free turn', () => turnAct('flee'));
+      if (sure) fl.className = 'rps';
+      btns.appendChild(fl); }
+    const talk = d.createElement('div'); // 🗣 Charisma
+    talk.className = 'row talk';
+    for (const k of Object.keys(TALK)) {
+      const T = TALK[k];
+      const locked = k === 'persuade' && (tg.mor ?? 100) > MORALE.persuadeAt;
+      const tb = S.fightBtn(d, T.icon + ' ' + T.n + (locked ? ' 🔒' : ' · ' + Math.round(talkChance(tg, k) * 100) + '%'), '💬 Charisma, uses your turn: ' + T.tip, () => turnAct('talk', null, k));
+      tb.disabled = locked;
+      talk.appendChild(tb);
+    }
     const sk = d.createElement('div');
     sk.className = 'row spells';
     f.turn.skills.forEach((s, i) => {
@@ -528,7 +658,7 @@
     });
     const nx = skillList(S.rpgGet()).find((s) => s.lvl > S.rpgGet().lvl);
     if (nx) { const l = d.createElement('small'); l.className = 'next'; l.textContent = '🔒 ' + nx.icon + ' ' + nx.n + ' at Lv ' + nx.lvl; sk.appendChild(l); }
-    box.append(h, ...rows, ...foeRows, log, btns, sk);
+    box.append(h, ...(goalEl ? [goalEl] : []), ...rows, ...foeRows, log, btns, talk, sk);
   }
   // 🐾 Creatures of the wild. A map whose name, description or look says forest, cave, swamp, mountain, plains, beach,
   // desert, snow, ruins or dark lands gets some (once, and again when you come back later and few are left). Each is one
@@ -787,11 +917,11 @@
     return arena;
   }
   const fightStanding = (f) => f.foes.filter((e) => e.hp > 0);
-  const fightAim = (f) => { if (!f.foes[f.target] || f.foes[f.target].hp <= 0) f.target = Math.max(0, f.foes.findIndex((e) => e.hp > 0)); return f.foes[f.target]; };
+  const fightAim = (f) => { if (!f.foes[f.target] || f.foes[f.target].hp <= 0 || f.foes[f.target].out) f.target = Math.max(0, f.foes.findIndex((e) => e.hp > 0 && !e.out)); return f.foes[f.target]; };
   function fightNextTarget() { // T: aim at the next enemy who still stands
     const f = S.fight;
     if (!f || f.over) return;
-    for (let k = 1; k <= f.foes.length; k++) { const j = (f.target + k) % f.foes.length; if (f.foes[j].hp > 0) { f.target = j; break; } }
+    for (let k = 1; k <= f.foes.length; k++) { const j = (f.target + k) % f.foes.length; if (f.foes[j].hp > 0 && !f.foes[j].out) { f.target = j; break; } }
     drawFight();
   }
   // ⏱ The fight runs in real time. Every enemy still standing shoots at you again and again; each shot flies across the
@@ -913,13 +1043,20 @@
       return;
     }
     const pay = S.RPG.gangPay[Math.min(f.foes.length, S.RPG.gangPay.length) - 1];
-    const gain = won ? Math.round(f.foes.reduce((a, e) => a + S.RPG.reward(e.s), 0) * pay) : 0;
-    const expGain = won ? Math.round(f.foes.reduce((a, e) => a + S.LEVEL.exp(e.lv || S.foeLevel(v.lvl, e.s)), 0) * pay) : 0;
+    // 💰 money from those knocked out; ⭐ experience: full for knocked out or given up, half for those who ran (or still stood when the goal was won)
+    const ko = (e) => e.hp <= 0 && !e.out;
+    const expShare = (e) => (ko(e) || e.out === 'surr' ? 1 : 0.5);
+    const gain = won ? Math.round(f.foes.filter((e) => !f.turn || ko(e)).reduce((a, e) => a + S.RPG.reward(e.s), 0) * pay) : 0;
+    const expGain = won ? Math.round(f.foes.reduce((a, e) => a + S.LEVEL.exp(e.lv || S.foeLevel(v.lvl, e.s)) * (f.turn ? expShare(e) : 1), 0) * pay) : 0;
+    f.surr = f.turn && won ? f.foes.filter((e) => e.out === 'surr') : [];
+    f.ran = f.turn ? f.foes.filter((e) => e.out === 'fled') : [];
+    if (f.ran.length) fateSave(f.ran, 'fled');
     const loss = won || f.dice || f.turn ? 0 : Math.floor(v.money / 2); // 🎲 with dice a loss costs a setback instead
     const foes = { ...v.foes };
     const gone = [];
     let hit = null, bonus = 0; // 📜 quest enemies: the quest counts down, and its last one pays the bonus
     if (won) for (const e of f.foes) {
+      if (f.turn && !ko(e)) { if (e.out === 'fled' && !e.q.gang && !e.q.beast) foes[String(e.n).toLowerCase()] = e.s + 1; continue; } // 🏃 ran: back stronger; 🏳 gave up: you decide below
       if (e.q.foe) { if (e.q.id) S.questBeaten.add(e.q.id); const h = S.questHit(e.q.foe); if (h) { hit = h; if (h.done) bonus += S.QUEST.bonus(h.quest); } }
       else if (e.q.beast) gone.push(e.q.id); // 🐾 a beaten creature leaves the map
       else if (!e.q.gang) foes[String(e.n).toLowerCase()] = e.s + 1; // a beaten opponent comes back stronger
@@ -939,6 +1076,52 @@
     f.shots = []; f.lane.textContent = '';
     drawFight();
   }
+  // 🏳 they gave up: what you do with them
+  function fateApply(k) {
+    const f = S.fight;
+    if (!f || !f.over || f.fate || !(f.surr || []).length) return;
+    const list = f.surr;
+    const fakes = k === 'capture' ? [] : list.filter((e) => e.fake);
+    const real = list.filter((e) => !fakes.includes(e));
+    const parts = [];
+    if (fakes.length) { // 🐍 it was a trick
+      const v = S.rpgGet(), cut = Math.max(1, Math.round(S.heroHp(v) * 0.2));
+      S.rpgSet({ ...v, hp: Math.max(1, (v.hp || 1) - cut) });
+      fateSave(fakes, 'betrayed');
+      f.betrayed = fakes.map((e) => e.n);
+      parts.push('🐍 ' + listAnd(f.betrayed) + ' only pretended – a knife in your side (−' + cut + ' ❤️), and gone');
+    }
+    if (real.length) {
+      if (k === 'capture') {
+        let hit = null, bonus = 0;
+        for (const e of real) if (e.q.foe) { if (e.q.id) S.questBeaten.add(e.q.id); const h = S.questHit(e.q.foe); if (h) { hit = h; if (h.done) bonus += S.QUEST.bonus(h.quest); } }
+        if (bonus) { const v = S.rpgGet(); S.rpgSet({ ...v, money: v.money + bonus }); }
+        if (hit) { f.hit = hit; f.bonus = bonus; }
+      }
+      if (k === 'take') { const add = real.reduce((a, e) => a + S.RPG.reward(e.s), 0); const v = S.rpgGet(); S.rpgSet({ ...v, money: v.money + add }); f.gain += add; parts.push('💰 +' + add + ' from their purse' + (real.length > 1 ? 's' : '')); }
+      if (k === 'biz' && S.bizRecruit) for (const e of real) S.bizRecruit(e.n, (e.q.job ? 'a ' + e.q.job + ', ' : '') + 'who gave up a fight with you', e.s >= 4 ? 3 : 2);
+      fateSave(real, k);
+      parts.unshift((k === 'biz' ? '🏯' : FATES[k].icon) + ' ' + listAnd(real.map((e) => e.n)) + ' – ' + (k === 'biz' ? 'joins ' + ((S.bizName && S.bizName()) || 'your business') : FATES[k].note));
+    }
+    f.fate = k;
+    f.fateLine = parts.join('. ');
+    drawFight();
+  }
+  // the ending in words, for the story
+  function endWords(f) {
+    const out = [];
+    if (f.goal && f.goal.done) out.push(f.goal.k === 'escape' ? 'gets away as planned' : f.goal.k === 'hold' ? 'holds out until ' + f.goal.what : f.goal.k === 'grab' ? 'grabs ' + f.goal.what : 'protects ' + f.goal.what);
+    if (f.goal && f.goal.k === 'protect' && f.ward && f.ward.hp <= 0) out.push('could not protect ' + f.goal.what);
+    const real = (f.surr || []).filter((e) => !(f.betrayed || []).includes(e.n));
+    if (real.length) {
+      const who = listAnd(real.map((e) => e.n));
+      const w = { spare: 'spares ' + who + ', who now owes the protagonist their life', capture: 'takes ' + who + ' prisoner', letgo: 'lets ' + who + ' go', take: 'takes ' + who + '\'s purse and lets them go', recruit: 'takes ' + who + ' in – they join the protagonist', biz: 'offers ' + who + ' a place at ' + ((S.bizName && S.bizName()) || 'the business') + ', and they accept' }[f.fate || 'letgo'];
+      out.push(who + (real.length > 1 ? ' give up' : ' gives up') + '; the protagonist ' + w);
+    }
+    if ((f.betrayed || []).length) out.push(listAnd(f.betrayed) + ' only pretended to give up, stabbed the protagonist and ran');
+    if ((f.ran || []).length) out.push(listAnd(f.ran.map((e) => e.n)) + ' ran away');
+    return out.join('; ');
+  }
   const listAnd = (names) => (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '');
   const fightFoeNames = (f) => listAnd(f.foes.map((e) => e.n));
   function fightTell() { // the result becomes your turn, so the story tells the fight
@@ -951,6 +1134,8 @@
     const whom = f.foes.length === 1 ? (q.foe && q.job ? q.n + ' the ' + q.job : q.n)
       : job ? 'the ' + f.foes.length + ' ' + S.questPlural({ count: 2, enemy: job }) + ' ' + fightFoeNames(f) : fightFoeNames(f);
     let text = f.mode ? 'try to ' + f.mode.act + ', and ' + (f.won ? 'succeed' : f.gaveUp ? 'give up' : 'fail') : 'fight ' + whom + withWho + ' and ' + (f.won ? 'win' : 'lose') + (f.gaveUp ? ', giving up' : '');
+    const ending = f.turn ? endWords(f) : '';
+    if (ending) text += ' – ' + ending.replace(/the protagonist/g, story ? 'you' : 'they');
     if (f.hit) text += f.hit.done ? '. That was the last one: the task is done' : '. ' + f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? S.questPlural(f.hit.quest) : f.hit.quest.enemy) + ' to go';
     if (story) text = 'You ' + text + '.';
     const ctl = S.findTurnControls(S.liveViewer());
@@ -973,7 +1158,7 @@
     const how = f.gaveUp ? '' : f.won ? (me.hp / me.max > 0.6 ? 'without much trouble' : me.hp / me.max < 0.3 ? 'only barely, badly hurt' : 'after a hard fight')
       : left < 0.3 ? 'after very nearly winning' : left > 0.75 ? 'without landing much' : 'after a hard fight';
     const foeTypes = [...new Set(f.foes.map((e) => S.TYPES[e.type][0] + (e.type === 2 ? '' : ' attacks')))].join(' and ');
-    const note = f.hit ? (f.hit.done ? 'That was the last of the ' + S.questPlural({ count: 2, enemy: f.hit.quest.enemy }) + ': the task is done.' : f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? S.questPlural(f.hit.quest) : f.hit.quest.enemy) + ' ' + (f.hit.quest.left > 1 ? 'are' : 'is') + ' still out there.') : '';
+    const note = (ending ? 'How it ended: ' + ending + '. ' : '') + (f.hit ? (f.hit.done ? 'That was the last of the ' + S.questPlural({ count: 2, enemy: f.hit.quest.enemy }) + ': the task is done.' : f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? S.questPlural(f.hit.quest) : f.hit.quest.enemy) + ' ' + (f.hit.quest.left > 1 ? 'are' : 'is') + ' still out there.') : '');
     const id = 'f' + Date.now().toString(36);
     const costs = lost && S.scriptAtLeast(3, 46) ? f.costs.map((o) => o.text) : undefined;
     if (f.mode ? !S.sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, act: f.mode.act, stat: S.STATS[f.mode.stat].n.toLowerCase(), foes: q.thing ? '' : q.n, setbacks: costs,
@@ -1066,6 +1251,19 @@
           hpTxt + grow + statLine + (f.won ? '' : ' It costs you something more – 📖 the story tells what: gold, a thing you carry, or a wound.');
         if (f.fled) log.textContent = f.log + '.  🏃 You got away – no reward, no cost.' + hpTxt;
       }
+      if (f.turn && f.turn.log.length) log.textContent = f.turn.log.slice(-2).join('\n') + '\n' + log.textContent; // how it ended
+      if (f.turn && (f.surr || []).length && !f.fate) { // 🏳 they gave up: you decide
+        const who = listAnd(f.surr.map((e) => e.n));
+        log.textContent += '\n🏳 ' + who + (f.surr.length > 1 ? ' have' : ' has') + ' given up. What do you do?';
+        for (const k of Object.keys(FATES)) { const b = S.fightBtn(d, FATES[k].icon + ' ' + FATES[k].n, FATES[k].tip, () => fateApply(k)); if (k === 'spare') b.className = 'rps'; btns.appendChild(b); }
+        if (S.bizName && S.bizName()) btns.appendChild(S.fightBtn(d, '🏯 Offer a place at ' + S.bizName(), 'They join your business as a member', () => fateApply('biz')));
+        const rows0 = f.side.map((a) => row(a.me ? 'You' : '🛡 ' + a.n, a.type, a.hp, a.max, a.me ? '' : 'ally'));
+        box.append(h, ...rows0, log, btns);
+        return;
+      }
+      if (f.fateLine) log.textContent += '\n' + f.fateLine + '.';
+      if (f.turn && (f.ran || []).length) log.textContent += '\n🏃 ' + listAnd(f.ran.map((e) => e.n)) + ' ran – half the experience; they may be back, stronger.';
+      if (f.goal && f.goal.done) log.textContent += '\n🎯 Goal: ' + goalText(f.goal) + ' ✅';
       const go = S.fightBtn(d, '📖 Continue the story', 'Sends the result as your turn, so the story tells the fight (Enter)', () => fightTell());
       go.className = 'rps';
       btns.append(go, S.fightBtn(d, 'Close', 'Keep the result, but do not put the fight into the story' + ((f.dice || f.turn) && !f.won && !f.fled ? ' (a loss then costs a wound)' : ''), () => { const host = f.host; const m = S.payCost(f); closeFight(); if (m) host.say(m.trim()); host.closed(f); }));
@@ -1282,6 +1480,6 @@
     paint();
     S.lb.center.appendChild(box);
   }
-  S.parts.rpg = '1.1.0';
+  S.parts.rpg = '1.2.0';
   }
 })();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Business
 // @namespace    https://novelai.net/
-// @version      1.3.0
+// @version      1.3.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
@@ -229,6 +229,9 @@
   S.bizGet = bizGet;
   const bizKind = (b) => { const k = BIZ_KINDS[b.kind] || BIZ_KINDS.other; return { ...k, icon: b.icon || k.icon, who: b.who || k.who, whos: b.whos || k.whos, n: b.kindName || k.n }; };
   S.bizKind = bizKind;
+  // ⚔️ for the Battle add-on: someone who gave up a fight joins the business
+  S.bizName = () => { const b = bizGet(); return b ? b.name : ''; };
+  S.bizRecruit = (n, about, tier) => { const b = bizGet(); if (!b) return null; const m = bizJoin(b, n, about, 'after a fight', Math.min(repLv(b) >= REP.topLv ? 3 : 2, tier || 2)); bizSet(b); return m; };
   const bizDaily = (b) => {
     const fee = BIZ.fees[b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1];
     const fx = bizFx(b);
@@ -2076,6 +2079,6 @@
     host.parent.appendChild(box);
     S.gearBox = { el: box, parent: host.parent, kind: 'biz' };
   }
-  S.parts.biz = '1.3.0';
+  S.parts.biz = '1.3.1';
   }
 })();
