@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797562417626
-version: 3.69.0
+updatedAt: 1797568340517
+version: 3.70.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script. Part of a suite with Living World and Story Tools.
 memoryLimit: 8
@@ -2037,8 +2037,9 @@ async function detectQuestion(story: string, lore: LoreEntry[], max: number): Pr
     wearing +
     'Passage:\n"""\n' + story + '\n"""\n\n';
   const rules =
-    'The picture shows the most important moment of the NEW text (the next step picks which one), so list everyone ' +
-    'who is PHYSICALLY PRESENT in the scene during the NEW text. Be strict – when unsure, leave them out:\n' +
+    'List everyone who is PHYSICALLY PRESENT at the END of the NEW text – in its last paragraphs, where the scene stands ' +
+    'now. Someone who was there earlier in the new text but left, went elsewhere or was only there for a while does NOT ' +
+    'count. Be strict – when unsure, leave them out:\n' +
     '- Do NOT count characters who are only mentioned, heard, remembered, thought of, talked about, or who already left.\n' +
     '- Do NOT count characters who appear only in the EARLIER part (context) and not in the new text.\n' +
     '- Do NOT add unnamed background people (crowd, guards, passers-by, customers…) unless they actively do something ' +
@@ -2171,6 +2172,12 @@ async function updateLocation(location: string) {
     if (!arriving) await presetSetValue('il-mapPlace', '');
   } catch (_) { /* no map */ }
   await api.v1.storage.set('il-location', location);
+  // 📌 characters kept by hand stay only until the scene moves: in a new place the story decides who is there
+  // (🔒 Lock scene still keeps everyone)
+  if (current) {
+    const n = await slotCount();
+    for (let i = 0; i < n; i++) { const m = await readSlot(i); if (!m.auto && m.name) await writeSlot(i, { ...m, auto: true }); }
+  }
   await status('The scene moved – new location: ' + location);
 }
 
@@ -2311,7 +2318,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.69.0';
+const SCRIPT_VERSION = '3.70.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -3372,11 +3379,17 @@ async function toggleSceneLock() {
   await refreshReviewWindow();
 }
 
+// 🎭 the scene view and the layered view share who is in the scene: the second one to read the same text keeps it
+let castFor = '';
+const storyKey = async () => { const t = (await storyLines()).join('\n'); return t.length + '|' + t.slice(-300); };
 async function detectAndBuild(story: string) {
   await syncOutfitRules(); // 👗 keep what was typed / ticked in the character cards before they are refilled
   if (await sceneLocked()) {
     await status('🔒 Scene locked – keeping the same location and characters.');
+  } else if ((await setting('il-autoCast')) && castFor && castFor === (await storyKey()) && !forceFullRead) {
+    await status('🎭 Same place and people as the layered view – only the picture is planned.');
   } else if (await setting('il-autoCast')) {
+    castFor = await storyKey();
     const why = forceFullRead ? 'turns skipped' : (await setting('il-autoLock')) !== false && (await setting('il-engine')) !== 'none' ? await sceneChange(story) : 'off';
     forceFullRead = false;
     if (!why) {
@@ -3418,6 +3431,9 @@ const CHANGE_WORDS = new RegExp('\\b(' + [
   'a (man|woman|girl|boy|stranger|figure|voice|guard|soldier|child)', 'an (old|unknown|elderly) (man|woman)', 'someone', 'somebody', 'two (men|women|guards|figures)',
   'another (man|woman|girl|boy|person)', 'stranger', 'newcomer',
 ].join('|') + ')\\b', 'i');
+// 🚪 words that say someone left (the automatic lock then reads the scene again)
+const EXIT_WORDS = /\b(left the|leaves the|walked out|walks out|went home|goes home|headed out|heads out|stormed (out|off)|storms (out|off)|walked away|walks away|ran off|runs off|disappeared|disappears|said goodbye|says goodbye|waved goodbye|waves goodbye|took (her|his|their) leave|takes (her|his|their) leave|excused (herself|himself|themselves)|excuses (herself|himself|themselves)|was gone|is gone|were gone|are gone|alone now|left alone|left (her|him|them|you|me) alone|departed|departs|closed the door behind)\b/i;
+const EXIT_MIN_TEXT = 400; // with this much new text, someone in the picture who is never named is probably gone
 async function sceneChange(story: string): Promise<string> {
   // a full reading at the start, and every 5th picture as a safety net
   const cast = (await readCast()).filter((m) => m.prompt);
@@ -3455,6 +3471,21 @@ async function sceneChange(story: string): Promise<string> {
   } catch (_) { /* no turn */ }
   // a scene break (*** or ---)
   if (/^\s*(\*\s*\*\s*\*|-{3,}|#{3,}|~{3,})\s*$/m.test(fresh)) return 'a scene break';
+  // 🚪 someone leaves – or someone in the picture is no longer in the story at all
+  const ex = EXIT_WORDS.exec(fresh);
+  if (ex) return '"' + ex[0] + '" in the new text';
+  if (fresh.trim().length >= EXIT_MIN_TEXT) {
+    const hero0 = (await protagonist()).toLowerCase();
+    const given0 = await givenNames();
+    for (const m of cast) {
+      const nm = String(m.name || '');
+      if (!nm || nm.toLowerCase() === hero0 || isYou(nm)) continue;
+      const lc = findLore(lore, nm);
+      const g = given0.find((x) => x.n.toLowerCase() === nm.toLowerCase());
+      const words = [nm, nm.split(/\s+/)[0], ...(lc ? lc.keys || [] : []), ...(g ? [plainLabel(g.a)] : [])].filter((k) => k && k.length >= 3 && !/[\\^$*+?()[\]{}|]/.test(k));
+      if (!words.some((k) => mentions(fresh, k))) return nm + ' is not in the new text';
+    }
+  }
   // a name nobody knows yet (a capitalised word inside a sentence that is no character, place or word of the story so far)
   try {
     const known = new Set<string>();
@@ -3549,7 +3580,7 @@ async function detectAndPlan(story: string) {
   if (hint && !squashT(story).includes(squashT(hint.line))) hint = null;
   const userMsg =
     q.head +
-    (fixed.length ? 'Already in the picture, chosen by the user – ALWAYS list each of them (as Present, or as New if not in the known list): ' +
+    (fixed.length ? 'Already in the picture, chosen by the user – list each of them (as Present, or as New if not in the known list) unless the scene has moved to another place: ' +
       fixed.join(', ') + '.\n\n' : '') +
     'PART A – WHO AND WHERE\n' + q.rules.replace(' (the next step picks which one)', '') + '\n' +
     'PART B – THE PICTURE\n' +
@@ -3781,8 +3812,16 @@ async function vnUpdate(manual: boolean) {
     const text = (lastNewText || story).trim();
     await status('🎭 Updating the visual-novel scene…');
     if (await sceneLocked()) { /* keep location and characters */ }
-    else if (await setting('il-autoCast')) await detectCast(story);
-    else await detectLocationOnly(story);
+    else if (await setting('il-autoCast')) {
+      const key = await storyKey();
+      if (castFor && castFor === key) { /* 🖼 the picture read this same text: the same people */ }
+      else {
+        const why = (await setting('il-autoLock')) !== false && (await setting('il-engine')) !== 'none' ? await sceneChange(story) : 'off';
+        if (why) { await api.v1.storage.set('il-autoLockRun', 0); await detectCast(story); }
+        else await api.v1.storage.set('il-autoLockRun', (Number(await setting('il-autoLockRun')) || 0) + 1);
+        castFor = key;
+      }
+    } else await detectLocationOnly(story);
 
     const prefix = String((await setting('il-prefix')) || '');
     const suffix = String((await setting('il-suffix')) || '');
