@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: c130e94b-be14-4856-8569-72192c7b34df
 name: Living World
 createdAt: 1797480000000
-updatedAt: 1797559079410
-version: 1.4.0
+updatedAt: 1797613808206
+version: 1.5.0
 author: Story Illustrator
 description: The AI side of the living map, the fights and the business (the NovelAI Living Map, Battle and Business Violentmonkey add-ons). Reads the story and the Lorebook for them and keeps the saved game in the story. Needs the Story Illustrator.
 memoryLimit: 8
@@ -300,7 +300,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.4.0';
+const SCRIPT_VERSION = '1.5.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -1539,6 +1539,71 @@ async function bizComeback(raw: any) {
   }
 }
 
+// 🗺 An event the player plays on the map, grown out of the story: visitors to show around (they may join), trouble to
+// drive off (a quest of enemies), or someone who needs the protagonist (a talk or delivery errand).
+// raw = { id, name, kind, who, whos, members, lv, rival, skip } →
+// { ok, title, what, kind: 'visitors' | 'trouble' | 'errand', people: [{ n, d, diff, tier }], enemy, count, str, act, who, item }
+async function bizQuest(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const hero = await protagonist();
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1500) : '';
+    const tail = (await storyLines()).join('\n').slice(-2200);
+    const list = (k: string, n: number) => (Array.isArray(raw[k]) ? raw[k] : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, n);
+    const q = '"""';
+    const whos = bizClean(raw.whos || 'members', 30), who = bizClean(raw.who || 'member', 30);
+    const skip = list('skip', 40);
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game where the protagonist runs a business. You make something happen that the player plays out on the map. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ' (level ' + (Number(raw.lv) || 1) + ' of 5). Its ' + whos + ': ' + (list('members', 20).join(', ') || 'none yet') + '.\n' +
+          (raw.rival ? 'The rival: ' + bizClean(raw.rival, 160) + '.\n' : '') +
+          '\nMake ONE thing happen that grows out of the story, of one of these kinds:\n' +
+          '- visitors: 2 or 3 people who are not ' + whos + ' come to see the place (an open day, a promotion, word of mouth…); the protagonist shows them around to win them over\n' +
+          '- trouble: a few troublemakers to drive off (rowdies, thugs, a rival\'s goons…)\n' +
+          '- errand: someone the protagonist should go and talk to, or bring something to, for the good of the place\n' +
+          'New people get unique proper names' + (skip.length ? ', not one of: ' + skip.join(', ') : '') + '.\n' +
+          'Answer with:\nTitle: <a few words>\nWhat: <one sentence>\nKind: visitors, trouble or errand\n' +
+          'Then for visitors, 2 or 3 lines: Visitor: <name> | <who they are, a few words> | <easy, medium or hard to win over>\n' +
+          'or for trouble: Enemy: <what they are, one or two words> | <how many, 1 to 4> | <how tough, 1 to 5>\n' +
+          'or for an errand: Errand: <talk or deliver> | <the person\'s name> | <the thing to bring, for deliver>' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 200 } as any,
+      undefined,
+      'background'
+    );
+    const raw0 = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const line = (k: string) => { const m = new RegExp('^\\s*\\**' + k + '\\**\\s*:\\s*(.+)$', 'im').exec(raw0); return m ? m[1].replace(/\*+/g, '') : ''; };
+    const get = (k: string) => bizClean(line(k), 200);
+    const cut = (k: string) => line(k).split('|').map((x) => bizClean(x, 60));
+    const kind = /visit/i.test(get('kind')) ? 'visitors' : /trouble/i.test(get('kind')) ? 'trouble' : /errand/i.test(get('kind')) ? 'errand' : '';
+    const out: any = { ok: true, title: get('title').slice(0, 60), what: get('what'), kind };
+    const lines = raw0.split('\n');
+    if (kind === 'visitors') {
+      out.people = [];
+      for (const l of lines) { const m = /^\s*\**visitor\**\s*:\s*(.+)$/i.exec(l); if (!m) continue; const p = m[1].split('|').map((x) => bizClean(x.replace(/\*+/g, ''), 60)); if (p[0]) out.people.push({ n: p[0].slice(0, 30), d: p[1] || '', diff: /hard/i.test(p[2] || '') ? 3 : /easy/i.test(p[2] || '') ? 1 : 2 }); }
+      out.people = out.people.slice(0, 3);
+      if (!out.people.length) { await showMapAnswer(id, { err: 'the AI gave no visitors' }); return; }
+    } else if (kind === 'trouble') {
+      const p = cut('enemy');
+      out.enemy = (p[0] || 'rowdy').replace(/s$/i, '').slice(0, 30); out.count = Math.max(1, Math.min(4, parseInt(p[1] || '2', 10) || 2)); out.str = Math.max(1, Math.min(5, parseInt(p[2] || '2', 10) || 2));
+    } else if (kind === 'errand') {
+      const p = cut('errand');
+      out.act = /deliver|bring/i.test(p[0] || '') ? 'deliver' : 'talk'; out.who = (p[1] || '').slice(0, 30); out.item = (p[2] || '').slice(0, 40);
+      if (!out.who) { await showMapAnswer(id, { err: 'the AI gave no one to go to' }); return; }
+    } else { await showMapAnswer(id, { err: 'the AI gave no kind' }); return; }
+    await showMapAnswer(id, out);
+  } catch (e: any) {
+    logError('making a map event for the business', e);
+    await showMapAnswer(id, { err: e && e.message ? e.message : String(e) });
+  }
+}
+
 async function bizEvent(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
@@ -1855,6 +1920,7 @@ async function lwHandle(req: any) {
     if (req.bizgoal) { await bizGoal(req.bizgoal); return; }
     if (req.bizrival) { await bizRival(req.bizrival); return; }
     if (req.bizcomeback) { await bizComeback(req.bizcomeback); return; }
+    if (req.bizquest) { await bizQuest(req.bizquest); return; }
     if (req.items) {
       await itemsFromText(req.items);
       return;

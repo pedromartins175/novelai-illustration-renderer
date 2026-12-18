@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Business
 // @namespace    https://novelai.net/
-// @version      1.4.0
+// @version      1.5.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
@@ -173,7 +173,9 @@
     const all = [...(b.members || []).map((m) => ({ n: m.n, job: bizKind(b).who })), ...(b.staff || []).map((x) => ({ n: x.n, job: staffName(b, x.role).toLowerCase() }))];
     const names = new Set(all.map((m) => m.n));
     const was = Array.isArray(rec.people) ? rec.people : [];
-    const list = was.filter((p) => !p.biz || names.has(p.n));
+    const vis = qevOpen(b) && b.quest.kind === 'visitors' ? qevVisitorsLeft(b) : []; // 🗺 visitors to show around
+    const list = was.filter((p) => (p.visit ? vis.some((x) => x.n === p.n && p.visit === b.quest.id) : !p.biz || names.has(p.n)));
+    for (const v of vis) if (!list.some((p) => p.n === v.n)) list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: v.n, g: Math.random() < 0.5 ? 'f' : 'm', job: 'visitor – ' + (v.d || 'curious'), c: '#d9a441', x: Math.round((12 + Math.random() * 72) * 10) / 10, y: Math.round((22 + Math.random() * 58) * 10) / 10, visit: b.quest.id });
     for (const m of all) {
       if (list.some((p) => p.n === m.n)) continue;
       list.push({ id: 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36), n: m.n, g: Math.random() < 0.5 ? 'f' : 'm', job: m.job,
@@ -351,10 +353,153 @@
     }
     return list[Math.floor(Math.random() * list.length)];
   }
+  // ─────────── 🗺 Events you play on the map ───────────
+  // Some events happen on the map instead of in the card: visitors come to look around (walk up and show them the place –
+  // won over, they join), troublemakers turn up (a 📜 quest to beat them), or someone needs you (a 📜 errand). The AI grows
+  // them out of the story; ⚡ Look for opportunities always brings one of these. Three story days, then whoever is left goes.
+  const QEV = { share: 0.4, days: 3, visitRep: 3, visitMood: 4, troubleRep: 5, troubleMood: 8, errandRep: 4, errandGold: 25, failMood: -6 };
+  const QEV_LOCAL = {
+    visitors: (b, k) => ({ title: 'Curious visitors', what: 'Some people from town came to see what ' + b.name + ' is about – show them around.', kind: 'visitors',
+      people: ((t) => [0, 1, 2].map((i) => { const n = bizNewName(b, t) || 'Visitor ' + (i + 1); t.add(n); return { n, d: ['a curious neighbor', 'someone new in town', 'a friend of a friend'][i], diff: [1, 2, 2][i] }; }))(new Set(bizTaken(b))) }),
+    trouble: (b, k) => ({ title: 'Trouble at the door', what: 'Rowdies are bothering the ' + k.whos + ' of ' + b.name + ' – drive them off.', kind: 'trouble', enemy: 'rowdy', count: 2, str: 2 }),
+    errand: (b, k) => ({ title: 'A favor asked', what: 'Someone in town asks for help – and it would do ' + b.name + '\'s name good.', kind: 'errand', act: 'talk', who: bizNewName(b) || 'Old Hal' }),
+  };
+  const qevOpen = (b) => !!(b && b.quest && !b.quest.over);
+  function qevVisitorsLeft(b) { return (b.quest.people || []).filter((p) => !p.done); }
+  // the result, when everyone is seen to (or the time is up)
+  function qevFinish(b, why) {
+    const q = b.quest;
+    if (!q || q.over) return '';
+    q.over = 1;
+    const k = bizKind(b);
+    let line = '';
+    if (q.kind === 'visitors') {
+      const won = (q.people || []).filter((p) => p.done === 'won').length, all = (q.people || []).length;
+      repAdd(b, QEV.visitRep * won, q.title + ': ' + won + '/' + all);
+      if (won) for (const m of b.members || []) moodSet(m, moodOf(m) + QEV.visitMood);
+      line = '🗺 ' + q.title + ': ' + won + ' of ' + all + ' won over' + (why ? ' (' + why + ')' : '') + (won ? ' – ⭐ +' + QEV.visitRep * won : '') + '.';
+    } else if (q.kind === 'trouble') {
+      const ok = !!q.won;
+      if (ok) { repAdd(b, QEV.troubleRep, q.title); for (const m of b.members || []) moodSet(m, moodOf(m) + QEV.troubleMood); }
+      else for (const m of b.members || []) moodSet(m, moodOf(m) + QEV.failMood);
+      line = '🗺 ' + q.title + ': ' + (ok ? 'the ' + q.enemy + 's are gone – ⭐ +' + QEV.troubleRep + ', the ' + k.whos + ' are relieved' : (why || 'nobody dealt with it') + ' – the ' + k.whos + ' are shaken') + '.';
+    } else {
+      const ok = !!q.won;
+      if (ok) { repAdd(b, QEV.errandRep, q.title); const v = S.rpgGet(); S.rpgSet({ ...v, money: v.money + QEV.errandGold }); b.earned = (b.earned || 0) + QEV.errandGold; }
+      line = '🗺 ' + q.title + ': ' + (ok ? 'done – ⭐ +' + QEV.errandRep + ', +' + QEV.errandGold + ' 💰' : (why || 'nobody went') + ' – a chance missed') + '.';
+    }
+    if (q.qid) { const qs = S.getQuests(); if (qs.some((x) => x.id === q.qid && !x.done)) S.setQuests(qs.filter((x) => x.id !== q.qid)); }
+    if (q.kind === 'visitors' || q.won) { b.evWon = (b.evWon || 0) + (q.won || (q.people || []).some((p) => p.done === 'won') ? 1 : 0); }
+    bizLog(b, line);
+    b.quest = null;
+    return line;
+  }
+  // a map event begins: visitors stand inside, or the map's 📜 quests bring the rowdies / the person
+  function qevStart(b, e, ai) {
+    const k = bizKind(b);
+    const q = { id: 'qe' + Date.now().toString(36), kind: e.kind, title: String(e.title || 'Something happens').slice(0, 60), what: String(e.what || '').slice(0, 200), until: bizDay(b) + QEV.days, ai: !!ai };
+    if (e.kind === 'visitors') q.people = (e.people || []).slice(0, 3).map((p) => ({ n: String(p.n).slice(0, 30), d: String(p.d || '').slice(0, 60), diff: Math.max(1, Math.min(3, Number(p.diff) || 2)), tier: Math.max(1, Math.min(repLv(b) >= REP.topLv ? 3 : 2, Number(p.tier) || 2)) })).filter((p) => p.n);
+    else if (e.kind === 'trouble') {
+      q.enemy = String(e.enemy || 'rowdy').toLowerCase().slice(0, 30); q.count = Math.max(1, Math.min(4, Number(e.count) || 2));
+      const mq = S.questAdd({ enemy: q.enemy, count: q.count, str: Math.max(1, Math.min(5, Number(e.str) || 2)), title: q.title, giver: b.name });
+      if (!mq) return false; q.qid = mq.id;
+    } else {
+      q.act = e.act === 'deliver' ? 'deliver' : 'talk'; q.who = String(e.who || '').slice(0, 30); q.item = String(e.item || '').slice(0, 40);
+      const mq = S.questAdd({ kind: q.act, who: q.who, item: q.item, title: q.title, giver: b.name });
+      if (!mq) return false; q.qid = mq.id;
+    }
+    if (q.kind === 'visitors' && !(q.people || []).length) return false;
+    b.quest = q;
+    bizLog(b, '🗺 ' + q.title + ' – ' + q.what);
+    return true;
+  }
+  // ✨ the AI grows one out of the story (or one of the game's own)
+  let qevBusy = false;
+  function qevAsk(force) {
+    const b = bizGet();
+    if (!b || qevOpen(b) || b.event || qevBusy) return;
+    qevBusy = true;
+    const k = bizKind(b);
+    const put = (e, ai) => {
+      qevBusy = false;
+      const nb = bizGet();
+      if (!nb || qevOpen(nb) || nb.event) return;
+      let ok = e && qevStart(nb, e, ai);
+      if (!ok) ok = qevStart(nb, QEV_LOCAL.visitors(nb, k)); // three quests open on the map already: visitors need none
+      if (!ok) { if (force) bizEventAsk(); return; }
+      bizSet(nb);
+      const q = nb.quest;
+      bizSay('🗺 ' + k.icon + ' ' + nb.name + ': ' + q.title + ' – ' + (q.kind === 'visitors' ? q.people.map((p) => p.n).join(', ') + ' are inside ' + nb.name + ' on the 🗺 map – walk up and show them around.' : q.kind === 'trouble' ? q.count + ' ' + q.enemy + (q.count > 1 ? 's are' : ' is') + ' on the 🗺 map (📜 quest).' : q.who + ' is marked ❗ on the 🗺 map (📜 quest).'));
+    };
+    const local = () => { const ks = ['visitors', 'visitors', 'trouble', 'errand']; return QEV_LOCAL[ks[Math.floor(Math.random() * ks.length)]](b, k); };
+    const id = 'bq' + Date.now().toString(36);
+    if (!S.scriptAtLeast(3, 67) || !S.sendCastRequest({ bizquest: { id, name: b.name, kind: k.n, who: k.who, whos: k.whos, members: (b.members || []).map((m) => m.n).slice(0, 20), lv: repLv(b), rival: rivalLine(b), skip: [...bizTaken(b)].slice(0, 40) } })) { put(local()); return; }
+    let n = 0;
+    const timer = setInterval(() => {
+      const a = S.readMapAnswer(id);
+      if (!a && ++n < 90) return;
+      clearInterval(timer);
+      if (a && a.ok && ['visitors', 'trouble', 'errand'].includes(a.kind)) put(a, true); else put(local());
+    }, 1000);
+  }
+  // 🗣 on the map: walk up to a visitor and show them the place (the timing game or 🎲 dice, like recruiting)
+  S.personActs = (q, ctx) => {
+    const b = bizGet();
+    if (!q || !q.visit || !qevOpen(b) || b.quest.id !== q.visit) return [];
+    const p = (b.quest.people || []).find((x) => x.n === q.n && !x.done);
+    if (!p) return [];
+    const k = bizKind(b), v = S.rpgGet();
+    const st = S.STATS.find((x) => x.k === k.stat);
+    const extra = bizFx(b).rec ? [['🏗 facilities', bizFx(b).rec]] : [];
+    if (moodRec(b)) extra.push([moodFace(moodAvg(b)) + ' word of mouth', moodRec(b)]);
+    const ch = Math.round(S.diceChance(S.diceBonus(v, st.k, extra).total, S.RPG.dice.task(p.diff)) * 100);
+    const act = 'show ' + p.n + ' around ' + b.name + ' ' + k.show + ', so they want to join as a ' + k.who;
+    const btn = ctx.d.createElement('button');
+    btn.type = 'button'; btn.className = 'rps';
+    btn.textContent = st.icon + ' Show them ' + b.name + ' · ' + ch + '%';
+    btn.title = (p.d ? p.d + ' – ' : '') + ['easy', 'medium', 'hard'][p.diff - 1] + '; won over, they join as ' + aAn(k.who) + ' (' + BIZ_TIER[p.tier].st + ')';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctx.close();
+      const th = ctx.tryHost(q);
+      const done0 = th.done, closed0 = th.closed;
+      let counted = false;
+      const result = (f) => {
+        if (counted || !f || !f.over) return;
+        counted = true;
+        const nb = bizGet();
+        if (!qevOpen(nb)) return;
+        const pp = (nb.quest.people || []).find((x) => x.n === p.n);
+        if (!pp || pp.done) return;
+        pp.done = f.won ? 'won' : 'lost';
+        let msg = '';
+        if (f.won) {
+          if ((nb.members || []).length < bizCap(nb)) { const m = bizJoin(nb, pp.n, pp.d, '🗺 ' + nb.quest.title, pp.tier); if (m) msg = '🤝 ' + m.n + ' joins ' + nb.name + '!'; }
+          else { nb.friends = (nb.friends || []).concat({ n: pp.n, d: pp.d, by: nb.quest.title, tier: pp.tier }).slice(-8); msg = '🤝 ' + pp.n + ' wants to join – ' + nb.name + ' is full (🤝 Recruit when there is room).'; }
+        } else { bizLog(nb, '🚪 ' + pp.n + ' was not convinced'); msg = '🚪 ' + pp.n + ' was not convinced.'; }
+        if (!qevVisitorsLeft(nb).length) msg += ' ' + qevFinish(nb);
+        bizSet(nb);
+        if (ctx.say) ctx.say(msg);
+      };
+      th.done = (f, m) => { result(f); if (done0) done0(f, m); };
+      th.closed = (f) => { result(f); if (closed0) closed0(f); };
+      S.startTry(act, S.STATS.indexOf(st), th, q, ctx.people(), p.diff, extra);
+    });
+    return [btn];
+  };
+  // the map's 📜 quest of a trouble or errand event: done there → done here
+  function qevCheck(b) {
+    if (!qevOpen(b) || !b.quest.qid) return '';
+    const mq = S.getQuests().find((x) => x.id === b.quest.qid);
+    if (mq && mq.done) { b.quest.won = 1; return qevFinish(b); }
+    if (!mq) return qevFinish(b, 'the quest was dropped');
+    return '';
+  }
+  setInterval(() => { try { const b = bizGet(); if (qevOpen(b) && b.quest.qid) { const t = qevCheck(b); if (t) { bizSet(b); bizSay(t); } } } catch (e) { /* the map is busy */ } }, 4000);
   let bizEventBusy = false;
   function bizEventAsk() {
     const b = bizGet();
-    if (!b || b.event || bizEventBusy) return;
+    if (!b || b.event || qevOpen(b) || bizEventBusy) return;
     bizEventBusy = true;
     const put = (e, ai) => {
       bizEventBusy = false;
@@ -847,7 +992,7 @@
     train: { icon: '🥋', n: 'Train them', tip: 'Train the members – they grow faster (seniority), a little happier' },
     publicize: { icon: '📣', n: 'Spread the word', tip: 'Talk the place up around town – ⭐ reputation, maybe someone comes by' },
     rest: { icon: '😴', n: 'Rest', tip: 'A day off – your ❤️ HP comes back; the place runs without you' },
-    events: { icon: '⚡', n: 'Look for opportunities', tip: 'Go looking for something to happen – a ⚡ event comes, grown out of the story (one at a time)' },
+    events: { icon: '⚡', n: 'Look for opportunities', tip: 'Go looking for something to happen – an event you play on the 🗺 map comes, grown out of the story: visitors to show around, trouble to deal with, someone who needs you (one at a time)' },
   };
   // 🥋 how strong a student is in a bout: their level and status, how they feel, the training, the facilities
   function fighterPower(b, m, p) {
@@ -1139,7 +1284,9 @@
         parts.push('⚡ ' + b.event.title + ': left alone' + (t ? ' (' + t + ')' : ''));
         b.event = null;
       }
-      if (!b.event && !bizEventBusy && Math.random() < 1 - Math.pow(1 - BIZ_EVENT.chance, days)) setTimeout(bizEventAsk, 300);
+      // 🗺 a map event: its quest done on the map, or its time up
+      if (qevOpen(b)) { const t = qevCheck(b) || (bizDay(b) > b.quest.until ? qevFinish(b, 'time ran out') : ''); if (t) parts.push(t); }
+      if (!b.event && !qevOpen(b) && !bizEventBusy && !qevBusy && Math.random() < 1 - Math.pow(1 - BIZ_EVENT.chance, days)) setTimeout(() => (Math.random() < (S.qevShare ?? QEV.share) ? qevAsk() : bizEventAsk()), 300); // S.qevShare: tests pick the kind
       // 💬 who comes up to you: an approach waits a couple of days – ignored, it stings
       b.asks = (b.asks || []).filter((a) => {
         const m = (b.members || []).find((y) => y.n === a.n) || (b.staff || []).find((y) => y.n === a.n);
@@ -1350,13 +1497,13 @@
         event = 'spend the day talking up ' + b.name + ' around town';
         about = 'the market, the square, anyone who listens' + (b.rival && !b.rival.beaten ? '; ' + b.rival.place + ' is the talk of the town too' : '') + (who ? '; ' + who + ' is curious' : '');
         say = '📣 ⭐ +' + gain + ' reputation' + (who ? ' – ' + who + ' will come by' : '');
-      } else if (id === 'events') { // ⚡ an event, now
-        if (b.event) return;
+      } else if (id === 'events') { // ⚡ an event on the map, now
+        if (b.event || qevOpen(b)) return;
         bizLog(b, '⚡ A day looking for opportunities');
         event = 'spend the day around ' + b.name + ' and town looking for an opportunity – a deal, a chance, trouble worth taking on';
         about = 'keep eyes and ears open' + (b.rival && !b.rival.beaten ? '; ' + b.rival.place + ' is up to something too' : '');
-        say = '⚡ Something is coming – see the ⚡ event in the business card';
-        setTimeout(bizEventAsk, 300);
+        say = '⚡ Something is coming – watch the 🗺 map and the business card';
+        setTimeout(() => qevAsk(true), 300);
       } else if (id === 'rest') {
         const hp = S.heroHp(v);
         S.rpgSet({ ...v, hp });
@@ -1675,8 +1822,8 @@
           const r = d.createElement('div'); r.className = 'gear';
           const a = d.createElement('div');
           a.append(Object.assign(d.createElement('strong'), { textContent: f.icon + ' ' + f.n }), Object.assign(d.createElement('small'), { textContent: f.tip }));
-          const busyEv = id === 'events' && !!b.event;
-          const go = S.fightBtn(d, today ? (b.focus === id ? '✔ Today' : '—') : busyEv ? 'Answer the ⚡ first' : 'Do it', busyEv ? 'One event at a time – answer the one in the card first' : '', () => dayFocus(id));
+          const busyEv = id === 'events' && (!!b.event || qevOpen(b));
+          const go = S.fightBtn(d, today ? (b.focus === id ? '✔ Today' : '—') : busyEv ? (b.event ? 'Answer the ⚡ first' : 'Finish the 🗺 event first') : 'Do it', busyEv ? 'One event at a time – ' + (b.event ? 'answer the one in the card first' : 'finish the one on the map (or let it go)') : '', () => dayFocus(id));
           go.disabled = today || busyEv;
           if (!today) go.className = 'rps';
           r.append(a, go);
@@ -1920,6 +2067,19 @@
         box.appendChild(r);
       }
       // ⚡ the event waiting for an answer
+      if (qevOpen(b)) { // 🗺 an event on the map
+        const q = b.quest;
+        const r = d.createElement('div'); r.className = 'gear event mapevent';
+        r.style.cssText = 'outline:2px solid #d9a441;text-align:left;flex-wrap:wrap';
+        const tx = d.createElement('div'); tx.style.cssText = 'flex:1 1 100%';
+        const here = q.kind === 'visitors' ? q.people.map((p) => (p.done === 'won' ? '✅ ' : p.done ? '🚪 ' : '👤 ') + p.n + (p.d ? ' (' + p.d + ')' : '')).join(' · ') + ' – inside ' + b.name + ' on the 🗺 map: walk up to each and show them around'
+          : q.kind === 'trouble' ? q.count + ' ' + q.enemy + (q.count > 1 ? 's' : '') + ' on the 🗺 map – the 📜 quest' : q.who + ' is marked ❗ on the 🗺 map – the 📜 quest';
+        tx.append(Object.assign(d.createElement('strong'), { textContent: '🗺 ' + q.title + '  ·  until day ' + q.until }), Object.assign(d.createElement('small'), { textContent: q.what + ' ' + here + '.', style: 'display:block' }));
+        r.appendChild(tx);
+        const gv = S.fightBtn(d, 'Let it go', 'End it now – whoever is left goes away', () => { const nb = bizGet(); if (!qevOpen(nb)) return; const t = qevFinish(nb, 'you let it go'); bizSet(nb); host.say(t); paint(); });
+        r.appendChild(gv);
+        box.appendChild(r);
+      }
       if (b.event) {
         const e = b.event;
         const r = d.createElement('div'); r.className = 'gear event';
@@ -2090,6 +2250,6 @@
     host.parent.appendChild(box);
     S.gearBox = { el: box, parent: host.parent, kind: 'biz' };
   }
-  S.parts.biz = '1.4.0';
+  S.parts.biz = '1.5.0';
   }
 })();
