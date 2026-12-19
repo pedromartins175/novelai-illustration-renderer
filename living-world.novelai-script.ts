@@ -289,7 +289,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.6.0';
+const SCRIPT_VERSION = '1.7.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -672,6 +672,60 @@ async function mapFromDescription(raw: any) {
 // ⚔️ A fight begins: the AI reads the scene – how each enemy fights, its class, its weak spot, what it wants, three lines
 // of its own; what the place offers to use once; and what unknown items do in a fight.
 // raw = { id, foes: [{ n, job, beast }], items: [names] } → { ok, foes: [{ n, style, cls, weak, wants, start, hurt, fall }], place: [{ n, k }], items: { name: kind } }
+// 🤝 The protagonist asks a Lorebook character to come along (the map's party). The AI reads who they are and how the
+// story stands and has them answer in their own words – yes or no – and says which class they would fight as.
+// raw = { id, name, party: [names], classes: [{ id, n, about }] } → { ok, join, says, cls }
+async function fightAlly(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  const name = bizClean(raw && raw.name, 40);
+  if (!id || !name) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const hero = (await protagonist()) || 'the protagonist';
+    const classes: any[] = (Array.isArray(raw.classes) ? raw.classes : []).map((c: any) => ({ id: String((c && c.id) || '').replace(/[^\w]/g, '').slice(0, 16).toLowerCase(), n: bizClean(c && c.n, 20), about: bizClean(c && c.about, 80) })).filter((c: any) => c.id).slice(0, 12);
+    const party = (Array.isArray(raw.party) ? raw.party : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 3);
+    let entry = '';
+    try {
+      const all = await readLorebook();
+      const low = name.toLowerCase();
+      const hit = all.find((e) => e.name.trim().toLowerCase() === low) || all.find((e) => e.kind === 'character' && e.keys.some((k) => keyMatches(k, name)));
+      if (hit) entry = hit.text.replace(/\s+/g, ' ').trim().slice(0, 800);
+    } catch (_) { /* no lorebook */ }
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 900) : '';
+    const tail = (await storyLines()).join('\n').slice(-2000);
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game. You speak for one character of the story, true to who they are. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (entry ? name + ' (from the Lorebook):\n' + q + '\n' + entry + '\n' + q + '\n\n' : '') +
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          hero + ' asks ' + name + ' to come along: to travel together and fight at ' + hero + '\'s side' + (party.length ? ' (already with ' + hero + ': ' + party.join(', ') + ')' : '') + '.\n' +
+          'Would ' + name + ' say yes right now – given who they are, what they want, their duties, and how things stand between the two in the story? Friends, allies and people with a reason to come say yes; ' +
+          'enemies, strangers with no reason, and people who cannot leave what they are doing say no.\n\n' +
+          'Answer with:\nJoin: yes or no\nSays: <what ' + name + ' answers, one short sentence in their own voice, without quotation marks>\n' +
+          (classes.length ? 'Class: <the ONE word that fits how ' + name + ' fights: ' + classes.map((c: any) => c.id + ' = ' + c.n + (c.about ? ' (' + c.about + ')' : '')).join('; ') + '>' : '') },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.7, max_tokens: 110 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const line = (k: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + k + '\\**\\s*:\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*+/g, '').trim() : ''; };
+    const j = line('join').toLowerCase();
+    if (!/^(yes|no)\b/.test(j)) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
+    const cw = (line('class').toLowerCase().match(/[a-z_]+/) || [''])[0];
+    const says = line('says').replace(/^["'“”]+|["'“”]+$/g, '').replace(/"/g, '\'').trim().slice(0, 160);
+    await showMapAnswer(id, { ok: true, join: /^yes/.test(j), says, cls: classes.some((c: any) => c.id === cw) ? cw : '' });
+    await status('🤝 ' + name + (/^yes/.test(j) ? ' joins ' : ' does not join ') + hero + '.');
+  } catch (e: any) {
+    logError('asking a character to follow', e);
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+  }
+}
+
 // ☠ Is a place of the map a DUNGEON – hostile ground, full of creatures and hostile people – or a safe place? The AI
 // reads the place's Lorebook entry and the story (not the name alone): a cave can be a hermit's home, a manor a den of
 // cultists. For a dungeon it also says how dangerous it is, what lives there, who rules it, and lays out its areas.
@@ -833,6 +887,7 @@ async function fightLine(raw: any) {
     ].filter(Boolean).join('\n') : [
       who + ' fought ' + foes + (clean(raw.foeKind, 60) ? ' (' + clean(raw.foeKind, 60) + ')' : '') + ' and ' + (raw.won ? 'WON' : raw.gaveUp ? 'LOST by giving up and backing off' : 'LOST') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',
       clean(raw.hero, 80) ? who + ' fights with ' + clean(raw.hero, 80) + '.' : '',
+      clean(raw.party, 120) ? 'Fighting at ' + who + '\'s side: ' + clean(raw.party, 120) + '.' : '', // 🛡 the party
       clean(raw.foe, 80) ? 'The opponent fights with ' + clean(raw.foe, 80) + '.' : '',
       clean(raw.note, 120),
     ].filter(Boolean).join('\n');
@@ -1999,6 +2054,7 @@ async function lwHandle(req: any) {
     if (req.bizcomeback) { await bizComeback(req.bizcomeback); return; }
     if (req.bizquest) { await bizQuest(req.bizquest); return; }
     if (req.fightzone) { await fightZone(req.fightzone); return; }
+    if (req.fightally) { await fightAlly(req.fightally); return; }
     if (req.items) {
       await itemsFromText(req.items);
       return;

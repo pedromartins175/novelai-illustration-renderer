@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.4.0
+// @version      1.5.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -1909,23 +1909,40 @@
   const beastClass = (q) => CLASSES.find((c) => c.id === ((S.BEAST_BY || {})[q.beast] || {}).cls) || { icon: '🐾', n: 'Creature' }; // (creatures: ⚔️ Battle add-on)
   const foeType = (q) => (q.beast && S.BEAST_BY && S.BEAST_BY[q.beast] ? S.BEAST_BY[q.beast].type : fighterType(q.n, (q.job || '') + ' ' + (q.lore ? mapHintFor(q.n).a : '') + ' ' + castLook(q.n)));
   S.foeType = foeType;
-  // 🛡 Your party: the characters who are in the scene with you (the story's cast, as the script reads it). Each fights
-  // with a skill of their own type.
-  function partyNow(foe) {
-    if (!RPG.party) return []; // you fight alone: the scene's cast is not a party (the AI sometimes lists an enemy there)
-    const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
-    if (!cd) return [];
-    const hero = String(cd.hero || '').trim().toLowerCase();
-    const out = [];
-    for (const c of cd.c || []) {
-      const n = String((c && c.n) || '').trim();
-      const key = n.toLowerCase();
-      if (!n || key === hero || key === String(foe.n).trim().toLowerCase() || out.some((a) => a.n.toLowerCase() === key)) continue;
-      out.push({ n, hp: RPG.allyHp, max: RPG.allyHp, dmg: RPG.allyDmg, type: fighterType(n, String(c.l || '') + ' ' + String(c.o || '') + ' ' + mapHintFor(n).a) });
-      if (out.length >= RPG.party) break;
-    }
-    return out;
+  // 🛡 Your party: Lorebook characters you asked to follow you (🤝 on their card – the AI reads who they are and how the
+  // story stands and has them say yes or no; a no can still be talked round with 💬 Charisma). Up to three. They walk with
+  // you on every map and fight at your side: in a turn-based fight each strikes once a turn and enemies sometimes go for
+  // them instead of you; with 🎲 dice each gives +1; in the timed fight they shoot along. Kept with your stats (v.party).
+  const PARTY = { max: 3, hp: 0.6, dmg: 0.5, aim: 0.3, dice: 1, wait: 30 };
+  S.PARTY = PARTY;
+  const partyHas = (n) => { const k = String(n || '').trim().toLowerCase(); return !!k && rpgGet().party.some((p) => p.n.toLowerCase() === k); };
+  function partyJoin(n, info) {
+    const v = rpgGet();
+    n = String(n || '').trim();
+    if (!n || partyHas(n) || v.party.length >= PARTY.max) return false;
+    const cls = info && CLASSES.some((c) => c.id === info.cls) ? info.cls : '';
+    rpgSet({ ...v, party: [...v.party, { n, cls, g: (info && info.g) || '', at: Date.now() }] });
+    return true;
   }
+  function partyLeave(n) {
+    const v = rpgGet();
+    const k = String(n || '').trim().toLowerCase();
+    if (!v.party.some((p) => p.n.toLowerCase() === k)) return false;
+    rpgSet({ ...v, party: v.party.filter((p) => p.n.toLowerCase() !== k) });
+    return true;
+  }
+  // those who fight at your side now (not the one you fight): a part of your own life and damage, a skill type of their own
+  function partyNow(foe) {
+    const v = rpgGet();
+    const fk = String((foe && foe.n) || '').trim().toLowerCase();
+    return v.party.filter((p) => p.n.toLowerCase() !== fk).map((p) => {
+      const cl = CLASSES.find((c) => c.id === p.cls);
+      const hp = Math.max(30, Math.round(heroHp(v) * PARTY.hp));
+      return { n: p.n, ally: 1, cls: p.cls || '', hp, max: hp, dmg: Math.max(4, Math.round(heroDmg(v) * PARTY.dmg)), type: cl && WEAPONS[cl.w[0]] ? WEAPONS[cl.w[0]].t : fighterType(p.n, castLook(p.n) + ' ' + mapHintFor(p.n).a) };
+    });
+  }
+  Object.assign(S, { partyHas, partyJoin, partyLeave });
+  const followNo = new Set(); // who said no to coming along (this session): they can still be talked round
   const rpgSlot = () => ownSlot('rpg');
   const heroTypeGuess = () => { const cd = S.readCastData() || (S.lb && S.lb.castData) || null; const n = (cd && cd.hero) || ''; return fighterType(n || 'you', castLook(n) + ' ' + mapHintFor(n).a); };
   const rpgGet = () => { const v = S.GM_getValue(rpgSlot(), null) || {}; const o = { str: Math.max(1, v.str || RPG.str), money: Math.max(0, v.money === undefined ? RPG.money : v.money), foes: v.foes || {},
@@ -1934,6 +1951,7 @@
     lvl: Math.max(1, v.lvl | 0), exp: Math.max(0, v.exp | 0), // ⭐ level and experience
     int: Math.max(1, v.int || RPG.str), cha: Math.max(1, v.cha || RPG.str), dex: Math.max(1, v.dex || RPG.str), sx: v.sx || {} }; // 📊 the other stats, and each stat's experience
     o.fates = v.fates || {}; // 🧠 what became of those you fought (⚔️ Battle)
+    o.party = Array.isArray(v.party) ? v.party.filter((p) => p && p.n).slice(0, 3) : []; // 🛡 who follows you
     o.cls = v.cls || ''; o.wk = v.wk || ''; o.ak = v.ak || ''; o.wn = v.wn || ''; o.an = v.an || '';
     { const cl = classOf(o); if (cl) { if (!cl.w.includes(o.wk)) { o.wk = cl.w[0]; o.wn = ''; } if (!cl.a.includes(o.ak)) { o.ak = cl.a[cl.a.length - 1]; o.an = ''; } o.type = WEAPONS[o.wk].t; } else { o.cls = ''; } }
     o.cond = Array.isArray(v.cond) ? v.cond.filter((c) => c && STATS.some((x) => x.k === c.k)).slice(0, 6) : []; // 🩹 wounds: −2 on that stat's rolls until you rest
@@ -3852,7 +3870,7 @@
       card.appendChild(face);
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
-      nm.lastChild.textContent = '· ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).icon + ' ' + beastClass(q).n + ' – a creature of the wild' : questFor(q) ? '❗ ' + questFor(q).title : q.hostile ? (q.boss ? '👑 ' + q.job + ' – rules this place' : '☠ ' + q.job + ' – hostile') + ' (💪 ' + (q.s || 1) + ')' : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
+      nm.lastChild.textContent = '· ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).icon + ' ' + beastClass(q).n + ' – a creature of the wild' : questFor(q) ? '❗ ' + questFor(q).title : q.hostile ? (q.boss ? '👑 ' + q.job + ' – rules this place' : '☠ ' + q.job + ' – hostile') + ' (💪 ' + (q.s || 1) + ')' : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.party ? '🛡 in your party – fights at your side' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
       { const fate = S.fateOf?.(q.n); if (fate) nm.lastChild.textContent += ' · ' + fate; } // 🧠 what became of them after a fight
       const row = d.createElement('div');
       row.className = 'row';
@@ -3864,7 +3882,10 @@
         ...(S.personActs?.(q, { d, say, tryHost, close: closeCard, people: () => mapPeople().map((x) => ({ ...x })) }) || []), // 🗺 an add-on's own (a visitor to show around…)
         q.temp || q.visit ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
         ...(q.temp || q.visit ? [] : gangOf(q).slice(0, RPG.gang.length - 1).map((x, k) => mk('👥 Fight ' + (k + 2) + ' at once', 'Take on ' + q.n + ' and ' + (k + 1) + ' more ' + (k ? questPlural({ count: 2, enemy: q.job }) : q.job) + ' together. In a group each has ' + Math.round(RPG.gang[k + 1] * 100) + '% of their HP and damage, they all hit every round – and the win pays ×' + RPG.gangPay[k + 1], () => startFightHere(q, k + 2)))),
-        q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
+        q.party ? mk('👋 Part ways', q.n + ' leaves your party (you can ask again later)', () => partWays(q))
+          : q.lore && !q.beast && !q.hostile && !q.foe && !q.visit && !questFor(q) ? mk('🤝 Ask to follow', 'Ask ' + q.n + ' to come with you: in your party they walk with you on every map and fight at your side (up to ' + PARTY.max + '). The AI reads who they are and how the story stands – they may say no', () => askFollow(q)) : '',
+        !q.party && q.lore && followNo.has(q.n.toLowerCase()) ? mk('💬 Persuade to follow', q.n + ' said no – change their mind with 💬 Charisma', () => persuadeFollow(q)) : '',
+        q.temp && !q.party ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
         q.lore || q.dz ? '' : mk('🎲 Other', q.beast ? 'Another creature of this place instead' : 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
           const mine = list.find((x) => x.id === q.id);
@@ -4040,7 +4061,8 @@
       stats.textContent = '';
       const a = d.createElement('span');
       a.textContent = '⭐ ' + v.lvl + '  ·  ❤️ ' + v.hp + (v.cond.length ? ' 🩹' + (v.cond.length > 1 ? v.cond.length : '') : '') + '  ·  ' + STATS.map((x) => x.icon + ' ' + v[x.k]).join(' ') + '  ·  💰 ' + v.money;
-      a.title = levelLine(v) + ' – winning fights gives experience. Strength ' + v.str + ', your level and your gear: ' + heroHp(v) + ' HP, about ' + heroDmg(v) + ' damage and ' + heroMana(v) + ' mana in a fight. Spells: ' + spellsOf(v).map((sp) => sp.icon + ' ' + sp.n).join(', ') + '. Money is won in fights and found in chests.';
+      if (v.party.length) a.textContent += '  ·  🛡 ' + v.party.map((m) => m.n.split(/\s+/)[0]).join(', ');
+      a.title = (v.party.length ? 'With you: ' + v.party.map((m) => m.n).join(', ') + ' – they fight at your side. ' : '') + levelLine(v) + ' – winning fights gives experience. Strength ' + v.str + ', your level and your gear: ' + heroHp(v) + ' HP, about ' + heroDmg(v) + ' damage and ' + heroMana(v) + ' mana in a fight. Spells: ' + spellsOf(v).map((sp) => sp.icon + ' ' + sp.n).join(', ') + '. Money is won in fights and found in chests.';
       const gearB = mk('🎒 Gear', 'Your weapon (' + gearName('weapon', v.w, v) + ') and armor (' + gearName('armor', v.a, v) + ') – buy better ones', (e) => { e.stopPropagation(); S.openGearCard?.({ d, parent: board, say }); });
       const ty = mk(classLabel(v), classTip(v), (e) => { e.stopPropagation(); S.openClassCard?.({ d, parent: board, say }); });
       const b = mk('📊 Stats', STATS.map((x) => x.icon + ' ' + x.n + ' ' + v[x.k] + ' (' + ((v.sx && v.sx[x.k]) || 0) + '/' + STAT.need(v[x.k]) + ' exp)').join(' · ') + ' – click for what each does, and to train', (e) => { e.stopPropagation(); openStatsCard({ d, parent: board, say }); });
@@ -4510,29 +4532,81 @@
     };
     // Who the story says is with you right now also stands on the map, next to you – on whatever map you are.
     let peopleNow = [];
-    const presentNames = () => { const cd = S.readCastData() || (S.lb && S.lb.castData) || null; return cd ? (cd.c || []).map((c) => String((c && c.n) || '').trim()).filter(Boolean).join('|') + '~' + (cd.hero || '') : ''; };
+    const presentNames = () => { const cd = S.readCastData() || (S.lb && S.lb.castData) || null; return (cd ? (cd.c || []).map((c) => String((c && c.n) || '').trim()).filter(Boolean).join('|') + '~' + (cd.hero || '') : '') + '~' + rpgGet().party.map((m) => m.n).join('|'); };
     let presentSig = presentNames();
     const presentPeople = (residents) => {
       const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
-      if (!cd) return [];
-      const hero = String(cd.hero || '').trim().toLowerCase();
+      const hero = String((cd && cd.hero) || '').trim().toLowerCase();
       const out = [];
-      for (const c of cd.c || []) {
-        const n = String((c && c.n) || '').trim();
+      const add = (name, look, member) => {
+        const n = String(name || '').trim();
         const key = n.toLowerCase();
-        if (!n || key === hero || residents.some((q) => String(q.n).trim().toLowerCase() === key) || out.some((q) => q.n.toLowerCase() === key)) continue;
+        if (!n || key === hero || out.some((q) => q.n.toLowerCase() === key) || (!member && residents.some((q) => String(q.n).trim().toLowerCase() === key))) return;
         const k = out.length, row = Math.floor(k / 2);
         const ox = (k % 2 ? 1 : -1) * (4.5 + row * 3.5), oy = 1.5 - row * 3.5;
-        out.push({ id: 'here:' + key, n, g: mapHintFor(n).g || mapLookFromText(c.l).g, job: '', lore: 1, temp: 1, met: 1, ox, oy, c: MAP_COLORS[(k + 2) % MAP_COLORS.length],
+        out.push({ id: 'here:' + key, n, g: mapHintFor(n).g || (member && member.g) || mapLookFromText(look).g, job: '', lore: 1, temp: 1, met: 1, party: member ? 1 : 0, ox, oy, c: MAP_COLORS[(k + 2) % MAP_COLORS.length],
           x: Math.max(3, Math.min(97, pos.x + ox)), y: Math.max(4, Math.min(96, pos.y + oy)) });
-        if (out.length >= 6) break;
-      }
+      };
+      for (const m of rpgGet().party) add(m.n, castLook(m.n), m); // 🛡 your party walks with you on every map
+      for (const c of (cd && cd.c) || []) { if (out.length >= 6) break; add(c && c.n, c && c.l, null); }
       return out;
+    };
+    // 🤝 Asking a Lorebook character to follow you. The AI reads who they are and how the story stands: they say yes or no
+    // in their own words (and it picks the class they fight as). The story tells the moment. Without the AI they just come.
+    let followBusy = '';
+    const followTell = (q, yes, line) => {
+      const story = S.vnInputMode() === 'storyteller';
+      const ctl = S.findTurnControls(S.liveViewer());
+      const text = (story ? 'You ask ' : 'ask ') + q.n + ' to come along with you' + (story ? '.' : '');
+      if (sendLively(text, story && ctl && ctl.buttons.write ? 'write' : 'do', { event: 'ask ' + q.n + ' to come along and travel at your side', about: q.n + (yes ? ' agrees and joins you' : ' says no, for now') + (line ? ' – "' + line + '"' : '') })) expectReaction();
+    };
+    const followJoin = (q, info, line) => {
+      if (!partyJoin(q.n, { cls: (info && info.cls) || '', g: q.g || '' })) { say('🛡 Your party is full (' + PARTY.max + ') – part ways with someone first.'); return false; }
+      followNo.delete(q.n.toLowerCase());
+      followTell(q, true, line);
+      const cl = CLASSES.find((c) => c.id === (info && info.cls));
+      afterAct('🤝 ' + q.n + ' joins you' + (cl ? ' as a ' + cl.icon + ' ' + cl.n : '') + (line ? ': "' + line + '"' : '.') + ' They walk with you and fight at your side.');
+      return true;
+    };
+    const askFollow = (q) => {
+      if (followBusy) { say('🤝 Still waiting for ' + followBusy + '\'s answer…'); return; }
+      if (rpgGet().party.length >= PARTY.max) { say('🛡 Your party is full (' + PARTY.max + ') – part ways with someone first.'); return; }
+      closeCard();
+      const id = 'fa' + Date.now().toString(36);
+      if (!S.scriptAtLeast(3, 68) || !S.sendCastRequest({ fightally: { id, name: q.n, party: rpgGet().party.map((m) => m.n), classes: CLASSES.map((c) => ({ id: c.id, n: c.n, about: c.about })) } })) { followJoin(q, null, ''); return; }
+      followBusy = q.n;
+      say('🤝 You ask ' + q.n + ' to come with you…');
+      let n = 0;
+      const timer = view0.setInterval(() => {
+        const a = S.readMapAnswer(id);
+        if (!a && ++n < PARTY.wait) return;
+        view0.clearInterval(timer);
+        followBusy = '';
+        if (!S.mapUi || S.mapUi.el !== el) return;
+        if (!a || !a.ok) { followJoin(q, null, ''); return; } // (no answer: an older Living World – they just come)
+        const line = String(a.says || '').slice(0, 160);
+        if (a.join) { followJoin(q, { cls: a.cls }, line); return; }
+        followNo.add(q.n.toLowerCase());
+        followTell(q, false, line);
+        afterAct('🤝 ' + q.n + ' won\'t come' + (line ? ': "' + line + '"' : '.') + ' Their card now has 💬 Persuade – or ask again when the story has moved on.');
+      }, 1000);
+    };
+    const persuadeFollow = (q) => {
+      closeCard();
+      const h = tryHost(q);
+      const won = (f) => { if (!(f && f.won) || !partyJoin(q.n, { g: q.g || '' })) return ''; followNo.delete(q.n.toLowerCase()); return '🤝 ' + q.n + ' joins you – they walk with you and fight at your side.'; }; // (the attempt itself is told by the story)
+      startTry('persuade ' + q.n + ' to come along with you', STATS.findIndex((x) => x.k === 'cha'), { ...h, done: (f, msg) => { const t = won(f); h.done(f, (msg || '') + (t ? ' ' + t : '')); }, closed: (f) => { const t = won(f); h.closed(f); if (t) say(t); } }, q, mapPeople().map((x) => ({ ...x })), 2);
+    };
+    const partWays = (q) => {
+      closeCard();
+      if (!partyLeave(q.n)) return;
+      draw();
+      say('👋 ' + q.n + ' goes their own way. Ask again whenever you like.');
     };
     const drawPeople = () => {
       nearNpc = null;
       closeCard();
-      const residents = mapPeople();
+      const residents = mapPeople().filter((q) => !q.lore || !partyHas(q.n)); // (🛡 someone in your party is at your side, not at home)
       peopleNow = residents.concat(presentPeople(residents));
       presentSig = presentNames();
       for (const q of peopleNow) {
@@ -4547,7 +4621,7 @@
         b._look = lookOf(q);
         b._walkUntil = 0;
         b._dir = 'down';
-        b.title = q.n + ' – ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).n + ' (💪 ' + q.s + ')' : q.hostile ? '☠ ' + q.job + (q.boss ? ' – rules this place' : ' – hostile') + ' (💪 ' + (q.s || 1) + ')' : q.foe ? '⚔ ' + q.job + ' (quest enemy, 💪 ' + (q.s || 1) + ')' : q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to ' + (q.foe || q.hostile ? 'fight, talk or look' : 'talk or look') + ' · drag to ' + (q.temp ? 'leave them here' : 'move');
+        b.title = q.n + ' – ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).n + ' (💪 ' + q.s + ')' : q.hostile ? '☠ ' + q.job + (q.boss ? ' – rules this place' : ' – hostile') + ' (💪 ' + (q.s || 1) + ')' : q.foe ? '⚔ ' + q.job + ' (quest enemy, 💪 ' + (q.s || 1) + ')' : q.party ? '🛡 in your party' : q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to ' + (q.foe || q.hostile ? 'fight, talk or look' : 'talk or look') + ' · drag to ' + (q.temp ? 'leave them here' : 'move');
         let start = null;
         b.addEventListener('click', (e) => e.stopPropagation());
         b.addEventListener('pointerdown', (e) => {
@@ -4576,7 +4650,7 @@
           start = null;
           e.stopPropagation();
           b.classList.remove('drag');
-          if (moved && q.temp) { pinPerson(q, q); draw(); say('📌 ' + q.n + ' stays on this map now.'); return; } // dropped somewhere: lives here
+          if (moved && q.temp && !q.party) { pinPerson(q, q); draw(); say('📌 ' + q.n + ' stays on this map now.'); return; } // dropped somewhere: lives here
           if (moved) {
             wander.delete(q.id);
             const list = mapPeople();
@@ -5450,6 +5524,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.4.0';
+  S.parts.map = '1.5.0';
   }
 })();

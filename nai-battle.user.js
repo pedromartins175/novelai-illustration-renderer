@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Battle
 // @namespace    https://novelai.net/
-// @version      1.2.0
+// @version      1.3.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
@@ -307,7 +307,7 @@
     me.hp = v.hp; me.max = S.heroHp(v); me.mp = me.mpMax = S.heroMana(v);
     me.buff = {}; me.dex = v.dex;
     me.dmgBy = [0, 1, 2].map((t) => (t === v.type ? S.heroDmg(v) : S.heroDmg(v, t))); // your weapon's attack, and the others' for skills of another type
-    f.side = [me];
+    f.side = [me, ...f.side.slice(1)]; // 🛡 your party fights along: each strikes once a turn, and enemies sometimes go for them
     f.spells = [];
     me.st = {};
     for (const e of f.foes) {
@@ -462,6 +462,20 @@
       if (skill.mpGain) { const g = Math.round(me.mpMax * skill.mpGain); me.mp = Math.min(me.mpMax, me.mp + g); parts.push('+' + g + ' MP'); }
       tlog(f, skill.icon + ' ' + skill.n + ': ' + parts.join(', ') + '.');
     }
+    // 🛡 your party: each one still standing strikes – at who you aim at, or the next one
+    for (const a of f.side.slice(1)) {
+      if (a.hp <= 0) continue;
+      const e = tg && tg.hp > 0 && !tg.out ? tg : live()[0];
+      if (!e) break;
+      const m = S.typeMult(a.type, e.type);
+      let n = a.dmg * m * (0.85 + Math.random() * 0.3);
+      if (e.intent === 'guard') n *= TURN.guard;
+      n = Math.max(1, Math.round(n));
+      e.hp = Math.max(0, e.hp - n);
+      delete e.st.sleep;
+      moraleHit(e, n);
+      tlog(f, '🛡 ' + a.n + ' ' + S.TYPES[a.type][1] + ' hits ' + e.n + ': ' + n + (m > 1 ? ' – strong!' : m < 1 ? ' – weak…' : ''));
+    }
     foeTalk(f); fallCheck(f); bossPhase(f); moraleCheck(f);
     if (!live().length) { turnFinish(f, true); return; }
     // their turn
@@ -481,6 +495,18 @@
         if (sk.buff) { e.buff[sk.buff.k] = sk.buff.t + 1; parts.push(BUFFS[sk.buff.k][0] + ' ' + BUFFS[sk.buff.k][1]); }
         if (sk.cost) e.hp = Math.max(1, e.hp - Math.round(e.max * sk.cost));
         if (!sk.pow && !sk.state) { tlog(f, sk.icon + ' ' + e.n + ' uses ' + sk.n + ': ' + parts.join(', ') + '.'); continue; }
+      }
+      { // 🛡 now and then they go for one of your party instead of you (not when you taunted them)
+        const al = f.side.slice(1).filter((a) => a.hp > 0);
+        if (al.length && (!sk || sk.pow) && !e.taunted && Math.random() < ((S.PARTY || {}).aim || 0.3)) {
+          const a = al[Math.floor(Math.random() * al.length)];
+          let na = e.dmg * (ult ? BOSS.ult : smash ? TURN.smash : sk ? sk.pow * (sk.hits || 1) : 1) * (0.85 + Math.random() * 0.3) * S.typeMult(sk && sk.type !== 'w' ? sk.type : e.type, a.type);
+          if (e.buff.atk) na *= 1.5;
+          na = Math.max(1, Math.round(na));
+          a.hp = Math.max(0, a.hp - na);
+          tlog(f, (ult ? '☠️ ' + e.n + '\'s ULTIMATE hits ' : smash ? '💥 ' + e.n + ' smashes ' : sk ? sk.icon + ' ' + e.n + ' – ' + sk.n + ' on ' : '🗡 ' + e.n + ' hits ') + a.n + ': ' + na + (a.hp <= 0 ? ' – ' + a.n + ' is down!' : ''));
+          continue;
+        }
       }
       if (me.buff.evade) { tlog(f, '💨 ' + e.n + (sk ? '\'s ' + sk.n : '') + ' misses you.'); continue; }
       let n = 0;
@@ -577,6 +603,7 @@
       mo.title = 'Momentum: fills when you hit a weak spot, land a critical, take a blow – and most when you guard one. Full: ' + finisherOf().icon + ' ' + finisherOf().n + ' (' + finisherOf().about + ')';
       rows.push(mo);
     }
+    for (const al of f.side.slice(1)) rows.push(bar('🛡 ' + al.n + ' ' + S.TYPES[al.type][1], al.hp, al.max, 'ally', al.hp <= 0 ? 'down' : '')); // 🛡 your party
     if (f.ward) rows.push(bar('🛡 ' + f.ward.n, f.ward.hp, f.ward.max, 'ally', 'protect'));
     const foeRows = f.foes.map((e, j) => {
       const aimed = many && j === f.target && e.hp > 0;
@@ -1164,7 +1191,8 @@
     if (f.mode ? !S.sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, act: f.mode.act, stat: S.STATS[f.mode.stat].n.toLowerCase(), foes: q.thing ? '' : q.n, setbacks: costs,
       how: f.gaveUp ? '' : f.won ? (me.hp / me.max > 0.6 ? 'easily' : me.hp / me.max < 0.3 ? 'only just' : 'with some effort') : left < 0.3 ? 'after very nearly managing it' : left > 0.75 ? 'getting nowhere at all' : 'despite a good try' } })
       : !S.sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, foes: fightFoeNames(f), foeKind: f.foes.length > 1 && job ? f.foes.length + ' ' + S.questPlural({ count: 2, enemy: job }) : f.foes.length === 1 && q.job && (q.foe || q.gang) ? 'a ' + q.job : '',
-      setbacks: costs, how, hero: (S.classOf(v) ? 'a ' + S.classOf(v).n.toLowerCase() + ', ' : '') + (v.w ? 'a ' + S.gearName('weapon', v.w, v).toLowerCase() + ' (' + S.TYPES[v.type][0] + ')' : S.TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note } })) { plain(); return; }
+      setbacks: costs, how, hero: (S.classOf(v) ? 'a ' + S.classOf(v).n.toLowerCase() + ', ' : '') + (v.w ? 'a ' + S.gearName('weapon', v.w, v).toLowerCase() + ' (' + S.TYPES[v.type][0] + ')' : S.TYPES[v.type][0] + (v.type === 2 ? '' : ' attacks')), foe: foeTypes, note,
+        party: names.length ? listAnd(names) + (f.side.slice(1).some((a) => a.hp <= 0) ? ' (' + listAnd(f.side.slice(1).filter((a) => a.hp <= 0).map((a) => a.n)) + ' was knocked down)' : '') : '' } })) { plain(); return; } // 🛡 who fought at your side
     f.host.say(f.mode ? '✍️ Writing how it turned out…' : '✍️ Writing how the fight ended…');
     let n = 0;
     const timer = setInterval(() => {
@@ -1310,7 +1338,7 @@
     const lane = host.d.createElement('div');
     lane.className = 'lane';
     lane.appendChild(Object.assign(host.d.createElement('i'), { className: 'mark' }));
-    S.fight = { q, host, mode: mode || null, spells: mode ? [] : S.spellsOf(v), side: [me, ...S.partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase()))], foes, target: 0, rounds: 0, log: '', over: false, el: box,
+    S.fight = { q, host, mode: mode || null, spells: mode ? [] : S.spellsOf(v), side: [me, ...(mode ? [] : S.partyNow(q).filter((a) => !all.some((p) => String(p.n).trim().toLowerCase() === a.n.toLowerCase())))], foes, target: 0, rounds: 0, log: '', over: false, el: box,
       lane, shots: [], clock: 0, prev: 0, atkReady: 0, defReady: 0, shieldUntil: 0, blocked: 0, taken: 0, fierce: 0, flash: { hero: false, foe: null }, ui: null };
     host.parent.appendChild(box);
     if (!mode && fightMode() === 'turns') { turnStart(S.fight, v); drawFight(); return; }
@@ -1322,9 +1350,10 @@
       } else {
         const m = S.typeMult(v.type, foes[0].type);
         f.dice = { k: S.heroStat(v), dc: S.RPG.dice.fight(Math.max(...foes.map((e) => e.s))) + S.RPG.dice.crowd * (foes.length - 1),
-          bonus: S.diceBonus(v, S.heroStat(v), [['🗡 ' + S.gearName('weapon', v.w, v), v.w], [S.TYPES[v.type][1] + ' ' + (m > 1 ? 'strong' : 'weak'), m > 1 ? S.RPG.dice.edge : m < 1 ? -S.RPG.dice.edge : 0]]) };
+          bonus: S.diceBonus(v, S.heroStat(v), [['🗡 ' + S.gearName('weapon', v.w, v), v.w], [S.TYPES[v.type][1] + ' ' + (m > 1 ? 'strong' : 'weak'), m > 1 ? S.RPG.dice.edge : m < 1 ? -S.RPG.dice.edge : 0],
+            ...f.side.slice(1).map((a) => ['🛡 ' + a.n, (S.PARTY || {}).dice || 1])]) }; // 🛡 each one of your party at your side: +1
         me.hp = v.hp; me.max = S.heroHp(v);
-        f.side = [me];
+        f.side = [me, ...f.side.slice(1)];
       }
       drawFight();
       return;
@@ -1480,6 +1509,6 @@
     paint();
     S.lb.center.appendChild(box);
   }
-  S.parts.rpg = '1.2.0';
+  S.parts.rpg = '1.3.0';
   }
 })();
