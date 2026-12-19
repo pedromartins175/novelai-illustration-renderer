@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: c130e94b-be14-4856-8569-72192c7b34df
 name: Living World
 createdAt: 1797480000000
-updatedAt: 1797648812892
-version: 1.7.0
+updatedAt: 1797710754601
+version: 1.8.0
 author: Story Illustrator
 description: The AI side of the living map, the fights and the business (the NovelAI Living Map, Battle and Business Violentmonkey add-ons). Reads the story and the Lorebook for them and keeps the saved game in the story. Needs the Story Illustrator.
 memoryLimit: 8
@@ -300,7 +300,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.7.0';
+const SCRIPT_VERSION = '1.8.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -683,6 +683,73 @@ async function mapFromDescription(raw: any) {
 // ⚔️ A fight begins: the AI reads the scene – how each enemy fights, its class, its weak spot, what it wants, three lines
 // of its own; what the place offers to use once; and what unknown items do in a fight.
 // raw = { id, foes: [{ n, job, beast }], items: [names] } → { ok, foes: [{ n, style, cls, weak, wants, start, hurt, fall }], place: [{ n, k }], items: { name: kind } }
+// 🌪 A twist in the middle of a fight. The AI reads the story and makes ONE thing happen that grows out of it; the game
+// knows what each kind does and lets the player choose how to answer.
+// raw = { id, turn, hero (% life), party: [names], foes: [{ n, job, hp, boss, beast }], kinds: [...], skip: [names] }
+// → { ok, kind, text, who: { n, job } | null, offer }
+async function fightTwist(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const hero = (await protagonist()) || 'the protagonist';
+    const KINDS: Record<string, string> = {
+      reinforce: 'reinforce = someone else arrives to fight on the ENEMY\'s side (give them a unique proper name and say what they are)',
+      hazard: 'hazard = the place itself turns dangerous for everyone (fire spreads, the roof gives way, the ice cracks, a cart breaks loose…)',
+      offer: 'offer = the enemy stops for a moment and offers a deal to end the fight (say what they want, in their own words)',
+      ally: 'ally = someone who already exists in the story or the Lorebook, and could really be nearby, comes to help ' + hero + ' (name them)',
+      opening: 'opening = the enemy makes a mistake, hesitates or is distracted, and ' + hero + ' gets an opening',
+    };
+    const kinds = (Array.isArray(raw.kinds) ? raw.kinds : Object.keys(KINDS)).map((k: any) => String(k)).filter((k: string) => KINDS[k]);
+    if (!kinds.length) { await showMapAnswer(id, { err: 'no kinds' }); return; }
+    const foes: any[] = (Array.isArray(raw.foes) ? raw.foes : []).slice(0, 4);
+    const beastsOnly = foes.length > 0 && foes.every((f: any) => f && f.beast);
+    const use = kinds.filter((k: string) => !(beastsOnly && k === 'offer')); // (an animal offers no deal)
+    const skip = (Array.isArray(raw.skip) ? raw.skip : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 12);
+    const party = (Array.isArray(raw.party) ? raw.party : []).map((x: any) => bizClean(x, 40)).filter(Boolean).slice(0, 4);
+    const pts = await sumPoints();
+    const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 900) : '';
+    const tail = (await storyLines()).join('\n').slice(-2000);
+    let people = '';
+    try { people = (await readLorebook()).filter((e) => e.kind === 'character').map((e) => e.name.trim()).filter((n) => n && n.toLowerCase() !== hero.toLowerCase()).slice(0, 14).join(', '); } catch (_) { /* no lorebook */ }
+    const q = '"""';
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a story game. In the middle of a fight you make one unexpected thing happen that grows out of the story. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
+          hero + ' (at ' + (Number(raw.hero) || 100) + '% of their strength' + (party.length ? ', with ' + party.join(' and ') + ' at their side' : '') + ') is fighting ' +
+          foes.map((f: any) => bizClean(f && f.n, 40) + (f && f.job ? ' (' + bizClean(f.job, 30) + ')' : '') + ' at ' + (Number(f && f.hp) || 100) + '%').join(', ') + '. It is turn ' + (Number(raw.turn) || 2) + '.\n' +
+          (people ? 'People of the Lorebook: ' + people + '.\n' : '') +
+          '\nMake ONE thing happen now, of the kind that grows most naturally out of this story and this place:\n' + use.map((k: string) => '- ' + KINDS[k]).join('\n') + '\n' +
+          'Do not decide how it ends and do not say what ' + hero + ' does about it.\n\n' +
+          'Answer with:\nKind: ' + use.join(', ').replace(/, ([^,]+)$/, ' or $1') + '\nTwist: <what happens, one or two short sentences, present tense>\n' +
+          'Who: <name> | <what they are, a few words>   (only for reinforce and ally' + (skip.length ? '; for reinforce a NEW name, not one of: ' + skip.join(', ') : '') + ')\n' +
+          'Offer: <the deal, in the enemy\'s own words, one sentence>   (only for offer)' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.9, max_tokens: 150 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const line = (k: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + k + '\\**\\s*:\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*+/g, '').trim() : ''; };
+    const kw = (line('kind').toLowerCase().match(/[a-z]+/) || [''])[0];
+    const kind = use.find((k: string) => kw.startsWith(k.slice(0, 5))) || '';
+    const twist = bizClean(line('twist'), 220);
+    if (!kind || !twist) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
+    const wp = line('who').split('|').map((x) => bizClean(x, 60));
+    const taken = new Set(skip.map((x: string) => x.toLowerCase()));
+    let who: any = wp[0] && !/^(none|no|n\/a|-+)\b/i.test(wp[0]) ? { n: wp[0].replace(/^["']|["'.]$/g, '').slice(0, 30), job: (wp[1] || '').replace(/[.]$/, '').slice(0, 40) } : null;
+    if (who && taken.has(who.n.toLowerCase())) who = null; // (already in the fight)
+    if ((kind === 'reinforce' || kind === 'ally') && !who) { await showMapAnswer(id, { err: 'it named no one' }); return; }
+    await showMapAnswer(id, { ok: true, kind, text: twist, who: kind === 'reinforce' || kind === 'ally' ? who : null, offer: kind === 'offer' ? bizClean(line('offer'), 160).replace(/^["'“”]+|["'“”]+$/g, '') : '' });
+  } catch (e: any) {
+    logError('making a twist in a fight', e);
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+  }
+}
+
 // 🤝 The protagonist asks a Lorebook character to come along (the map's party). The AI reads who they are and how the
 // story stands and has them answer in their own words – yes or no – and says which class they would fight as.
 // raw = { id, name, party: [names], classes: [{ id, n, about }] } → { ok, join, says, cls }
@@ -900,7 +967,7 @@ async function fightLine(raw: any) {
       clean(raw.hero, 80) ? who + ' fights with ' + clean(raw.hero, 80) + '.' : '',
       clean(raw.party, 120) ? 'Fighting at ' + who + '\'s side: ' + clean(raw.party, 120) + '.' : '', // 🛡 the party
       clean(raw.foe, 80) ? 'The opponent fights with ' + clean(raw.foe, 80) + '.' : '',
-      clean(raw.note, 120),
+      clean(raw.note, 360), // (what happened in the middle of it, how it ended, a quest's count)
     ].filter(Boolean).join('\n');
     // 💀 a loss or a failure costs something: the viewer offers what it could be, the AI picks the one that fits the story
     const costs = !event && !raw.won && Array.isArray(raw.setbacks) ? raw.setbacks.map((x: any) => clean(x, 110)).filter(Boolean).slice(0, 5) : [];
@@ -2066,6 +2133,7 @@ async function lwHandle(req: any) {
     if (req.bizquest) { await bizQuest(req.bizquest); return; }
     if (req.fightzone) { await fightZone(req.fightzone); return; }
     if (req.fightally) { await fightAlly(req.fightally); return; }
+    if (req.fighttwist) { await fightTwist(req.fighttwist); return; }
     if (req.items) {
       await itemsFromText(req.items);
       return;
