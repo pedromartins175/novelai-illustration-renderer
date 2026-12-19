@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.5.0
+// @version      1.6.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -1328,6 +1328,21 @@
       g.fillStyle = '#fff8d0'; for (const [sx, sy] of [[x + 4, roof + 2], [x + w - 5, roof + 6], [cx - 13, roof - 14], [cx + 14, roof - 10]]) { g.fillRect(sx - 1, sy, 3, 1); g.fillRect(sx, sy - 1, 1, 3); }
     }
   }
+  // 🧱 Depth. A building, a tower or a rock stands up from the ground: its foot (a part of its square, as fractions) cannot be
+  // walked through, and whoever stands behind it is hidden by it. Open places (a plaza, a field, water, a camp…) stay flat.
+  const MAP_FLAT_KINDS = ['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'camp', 'entry'];
+  const mapSolidKind = (kind) => !MAP_FLAT_KINDS.includes(kind);
+  const mapFoot = (kind) => (kind === 'tower' ? { x1: 0.28, x2: 0.72, y1: 0.56, y2: 0.91 } : kind === 'cave' ? { x1: 0.14, x2: 0.86, y1: 0.56, y2: 0.84 } : kind === 'hall' ? { x1: 0.05, x2: 0.95, y1: 0.44, y2: 0.93 } : { x1: 0.05, x2: 0.95, y1: 0.52, y2: 0.93 });
+  // One standing thing drawn alone on a clear canvas (only what is solid colour: no shadow), to lay over whoever is behind it
+  function mapCutOut(d, w, h, drawIt) {
+    const c = d.createElement('canvas');
+    c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    drawIt(g);
+    try { const im = g.getImageData(0, 0, c.width, c.height); const a = im.data; for (let i = 3; i < a.length; i += 4) a[i] = a[i] > 235 ? 255 : 0; g.putImageData(im, 0, 0); } catch (e) { /* keep it as drawn */ }
+    return c;
+  }
   function mapDrawPlace(g, r, st, rnd, th) {
     const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
     const cx = x + Math.round(w / 2);
@@ -1593,10 +1608,18 @@
       }
     }
     // the places, back to front
+    const up = { th, solids: [], trees: [] }; // 🧱 what stands up from the ground: you cannot walk through it, and you can walk behind it
+    const standing = th.build !== 'inside' && th.build !== 'region' && !th.isles;
+    for (const s of squares) if (standing && mapSolidKind(s.st.kind)) { // the shadow a building casts (light from the upper left)
+      const f = mapFoot(s.st.kind);
+      g.fillStyle = 'rgba(0,0,0,.16)';
+      g.fillRect(Math.round(s.r.x + s.r.w * f.x1 + 5), Math.round(s.r.y + s.r.h * (f.y1 - 0.12) + 4), Math.round(s.r.w * (f.x2 - f.x1)), Math.round(s.r.h * (f.y2 - f.y1 + 0.12)));
+      up.solids.push(s);
+    }
     squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => { mapDrawPlace(g, s.r, s.st, S.seeded(s.t.id || s.t.n), th); if (s.t.lvl > 1 && th.build !== 'inside') mapDrawFame(g, s.r, s.t.lvl); });
     for (const s of squares) if (th.level === 'town' && !['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'cave', 'camp'].includes(s.st.kind) && rnd() < 0.7) {
       const side = rnd() < 0.5 ? s.r.x - 7 : s.r.x + s.r.w + 7, ty = s.r.y + s.r.h - 6;
-      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) mapDrawTree(g, Math.round(side), Math.round(ty), 0.85, th.trees[Math.floor(rnd() * th.trees.length)]);
+      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) { const tr = { x: Math.round(side), y: Math.round(ty), s: 0.85, type: th.trees[Math.floor(rnd() * th.trees.length)] }; mapDrawTree(g, tr.x, tr.y, tr.s, tr.type); if (standing) up.trees.push(tr); }
     }
     // the edge of the map
     const edge = [];
@@ -1646,7 +1669,8 @@
       g.fillStyle = MAP_ROAD_EDGE[th.road]; for (const r of ring) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
       for (const r of ring) mapRoad(g, r, rnd, th.road);
     }
-    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => mapDrawTree(g, Math.round(x), Math.round(y), 1, th.trees[Math.floor(rnd() * th.trees.length)]));
+    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => { const tr = { x: Math.round(x), y: Math.round(y), s: 1, type: th.trees[Math.floor(rnd() * th.trees.length)] }; mapDrawTree(g, tr.x, tr.y, tr.s, tr.type); if (standing) up.trees.push(tr); });
+    return up;
   }
   // Without the AI: the places are picked out of the description by their words ("a market to the west").
   function mapPlacesFromWords(text, level) {
@@ -3185,6 +3209,7 @@
     let shown = [];
     const paint = () => {
       paintQueued = false;
+      depthBuild(null, 0, 0); // (nothing stands up until the town is drawn)
       const meta = mapMeta();
       board.classList.toggle('look-tiles', meta.look === 'tiles');
       board.classList.toggle('look-picture', meta.look === 'picture');
@@ -3193,8 +3218,38 @@
       const bw = board.clientWidth, bh = board.clientHeight;
       if (!bw || !bh) return;
       const W = MAP_LW, H = Math.max(120, Math.round((MAP_LW * bh) / bw));
-      mapPaintTown(cv, W, H, shown.map((t) => { const side = MAP_SIZES[t.s] || MAP_SIZES.m; return Object.assign({}, t, { px: (t.x / 100) * W, py: (t.y / 100) * H, ps: (side / 100) * W }); }), meta.id, meta.theme);
+      const up = mapPaintTown(cv, W, H, shown.map((t) => { const side = MAP_SIZES[t.s] || MAP_SIZES.m; return Object.assign({}, t, { px: (t.x / 100) * W, py: (t.y / 100) * H, ps: (side / 100) * W }); }), meta.id, meta.theme);
+      depthBuild(up, W, H);
     };
+    // 🧱 Depth: everyone on the map and every standing thing share one layer, drawn back to front by where their feet are –
+    // so you walk behind a house, a tower or a tree and in front of it. solids: where you cannot walk (in % of the board).
+    const depth = d.createElement('div');
+    depth.className = 'nai-il-map-depth';
+    depth.style.cssText = 'position:absolute;inset:0;z-index:3;pointer-events:none';
+    const depthCss = d.createElement('style');
+    depthCss.textContent = '.nai-il-map-depth>.nai-il-map-npc,.nai-il-map-depth>.nai-il-map-portal{pointer-events:auto}'
+      + '.nai-il-map-depth>.up{position:absolute;image-rendering:pixelated;image-rendering:crisp-edges;pointer-events:none}'
+      + '.nai-il-map-depth>.nai-il-map-npc::before,.nai-il-map-depth>.nai-il-map-player::before{content:"";position:absolute;left:14%;right:14%;bottom:4%;height:12%;border-radius:50%;background:rgba(0,0,0,.3);z-index:-1}'
+      + '.nai-il-map-depth>.nai-il-map-npc.beast::before{display:none}';
+    let solids = [];
+    const zOf = (y) => String(100 + Math.round(y * 10)); // (feet further down the board are nearer: drawn later)
+    const depthBuild = (up, W, H) => {
+      for (const c of [...depth.querySelectorAll('.up')]) c.remove();
+      solids = [];
+      if (!up || mapMeta().look !== 'tiles') return;
+      const put = (c, x, y, baseY) => { c.className = 'up'; c.style.left = (x / W) * 100 + '%'; c.style.top = (y / H) * 100 + '%'; c.style.width = (c.width / W) * 100 + '%'; c.style.height = (c.height / H) * 100 + '%'; c.style.zIndex = zOf((baseY / H) * 100); depth.appendChild(c); };
+      const M = 12; // (roofs, flags and eaves reach a little past the square)
+      for (const s of up.solids) {
+        const f = mapFoot(s.st.kind), r = s.r;
+        solids.push({ id: s.t.id, x1: ((r.x + r.w * f.x1) / W) * 100 - 1, x2: ((r.x + r.w * f.x2) / W) * 100 + 1, y1: ((r.y + r.h * f.y1) / H) * 100, y2: ((r.y + r.h * f.y2) / H) * 100 + 0.4 });
+        put(mapCutOut(d, r.w + M * 2, r.h + M * 2, (g) => { g.translate(M - Math.round(r.x), M - Math.round(r.y)); mapDrawPlace(g, r, s.st, S.seeded(s.t.id || s.t.n), up.th); if (s.t.lvl > 1) mapDrawFame(g, r, s.t.lvl);
+          g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, M + Math.round(r.h * f.y1) + 2, r.w + M * 2, r.h + M * 2); }), Math.round(r.x) - M, Math.round(r.y) - M, r.y + r.h * f.y2); // (only what rises behind its foot: nobody stands further down behind it, and its name stays readable)
+      }
+      for (const t of up.trees) { const R = Math.ceil(26 * t.s); put(mapCutOut(d, R * 2, R * 2 + 4, (g) => { g.translate(R - t.x, R * 2 - t.y); mapDrawTree(g, t.x, t.y, t.s, t.type); }), t.x - R, t.y - R * 2, t.y + 2); }
+    };
+    // where you may stand: not inside the foot of a standing thing
+    S.mapSolids = () => solids.map((o) => ({ ...o })); // (for tests)
+    const blocked = (x, y) => solids.find((s) => x > s.x1 && x < s.x2 && y > s.y1 && y < s.y2) || null;
     const queuePaint = () => { if (!paintQueued) { paintQueued = true; view0.requestAnimationFrame(paint); } };
     try { new view0.ResizeObserver(queuePaint).observe(board); } catch (e) { view0.addEventListener('resize', queuePaint); }
     const showPicture = async () => {
@@ -4418,6 +4473,7 @@
         b.classList.add('stroll');
         b.style.left = x + '%';
         b.style.top = y + '%';
+        b.style.zIndex = zOf(y);
       }
       findNear();
     };
@@ -4527,7 +4583,8 @@
       portalPaint(cv2, 0);
       for (const ev of ['pointerdown', 'pointerup']) b.addEventListener(ev, (e) => e.stopPropagation());
       b.addEventListener('click', (e) => { e.stopPropagation(); leave(); });
-      board.appendChild(b);
+      b.style.zIndex = zOf(at.y);
+      depth.appendChild(b);
       portal = b;
     };
     // Who the story says is with you right now also stands on the map, next to you – on whatever map you are.
@@ -4616,6 +4673,7 @@
         b.dataset.name = q.n;
         b.style.left = q.x + '%';
         b.style.top = q.y + '%';
+        b.style.zIndex = zOf(q.y);
         b.appendChild(spriteCanvas());
         if (q.beast) b.appendChild(Object.assign(d.createElement('span'), { className: 'emo', textContent: ((S.BEAST_BY || {})[q.beast] || {}).icon || '🐾' }));
         b._look = lookOf(q);
@@ -4643,6 +4701,7 @@
           q.y = Math.max(3, Math.min(97, start.y + (dy / start.h) * 100));
           b.style.left = q.x + '%';
           b.style.top = q.y + '%';
+          b.style.zIndex = zOf(q.y);
         });
         const end = (e) => {
           if (!start) return;
@@ -4666,7 +4725,7 @@
         };
         b.addEventListener('pointerup', end);
         b.addEventListener('pointercancel', end);
-        board.appendChild(b);
+        depth.appendChild(b);
       }
     };
 
@@ -4864,7 +4923,8 @@
       usePreset();
       if (S.mapUi && S.mapUi.shownMap !== mapMeta().id) { S.mapUi.shownMap = mapMeta().id; fTown.value = mapMeta().desc; } // another map: its own description
       board.textContent = '';
-      board.appendChild(cv);
+      depth.textContent = '';
+      board.append(cv, depthCss, depth);
       shown = m.tiles;
       nearTile = null;
       enter.style.display = 'none';
@@ -4983,7 +5043,8 @@
       if (!editing && !dzOnDraw()) { autoPeople(); autoBeasts(); } // (☠ a dungeon has its own dwellers)
       drawPeople();
       drawPortal();
-      board.append(sky, player, enter, badge, stats, questBox, loreBtn);
+      depth.appendChild(player);
+      board.append(sky, enter, badge, stats, questBox, loreBtn);
       dzShow();
       showQuests();
       showChest();
@@ -5024,6 +5085,7 @@
       }
       player.style.left = pos.x + '%';
       player.style.top = pos.y + '%';
+      player.style.zIndex = zOf(pos.y);
       const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
       player.title = ((cd && cd.hero) || 'You') + ' – arrow keys walk, E goes to the place next to you';
       player.dataset.name = (cd && cd.hero) || '';
@@ -5064,19 +5126,37 @@
     const placeEnter = () => { enter.style.left = Math.max(9, Math.min(91, pos.x)) + '%'; enter.style.top = (pos.y < 16 ? pos.y + 9 : pos.y - 7) + '%'; };
     const savePlayer = () => { if (pos.map === mapMeta().id) { const st = mapStore(); const rec = mapRec(st); const x = Math.round(pos.x * 10) / 10, y = Math.round(pos.y * 10) / 10; if (rec && (rec.px !== x || rec.py !== y)) { rec.px = x; rec.py = y; S.GM_setValue('maps', st); } } };
     const movePlayerTo = (t) => { const at = doorOf(t); pos.x = at.x; pos.y = at.y; pos.map = mapMeta().id; walkTo = null; placePlayer(); savePlayer(); };
+    let walkVia = null, walkStuck = 0; // a corner to go round first, and how long nothing moved
     const step = () => {
       const sp = 0.72; // % of the width per tick
       let dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
-      if (dx || dy) walkTo = null;
-      else if (walkTo) { const tx = walkTo.x - pos.x, ty = (walkTo.y - pos.y) / 1.2, dist = Math.hypot(tx, ty); if (dist < sp) { pos.x = walkTo.x; pos.y = walkTo.y; walkTo = null; } else { dx = tx / dist; dy = ty / dist; } }
-      if (!dx && !dy) { view0.clearInterval(walking); walking = null; savePlayer(); return; } // (the timer lives in the map's own window)
+      if (dx || dy) { walkTo = null; walkVia = null; }
+      else if (walkTo) {
+        const to = walkVia || walkTo;
+        const tx = to.x - pos.x, ty = (to.y - pos.y) / 1.2, dist = Math.hypot(tx, ty);
+        if (dist < sp) { if (walkVia) walkVia = null; else { if (!blocked(walkTo.x, walkTo.y) || blocked(pos.x, pos.y)) { pos.x = walkTo.x; pos.y = walkTo.y; } walkTo = null; } }
+        else { dx = tx / dist; dy = ty / dist; }
+      }
+      if (!dx && !dy && !walkTo) { walkVia = null; walkStuck = 0; view0.clearInterval(walking); walking = null; savePlayer(); return; } // (the timer lives in the map's own window)
       const len = Math.hypot(dx, dy) || 1;
-      pos.x = Math.max(1.5, Math.min(98.5, pos.x + (dx / len) * sp));
-      pos.y = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
-      player._dir = facing(dx, dy);
-      player._walkAt = Date.now();
+      let nx = Math.max(1.5, Math.min(98.5, pos.x + (dx / len) * sp)), ny = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
+      // 🧱 a standing thing in the way: slide along it – and on a clicked walk, go round its nearer corner
+      const wall = editing || blocked(pos.x, pos.y) ? null : blocked(nx, ny); // (already inside one – an old save, a place moved onto you: walk out freely)
+      if (wall) {
+        if (!blocked(nx, pos.y)) ny = pos.y; else if (!blocked(pos.x, ny)) nx = pos.x; else { nx = pos.x; ny = pos.y; }
+        if (walkTo && !walkVia) {
+          const beside = pos.x <= wall.x1 || pos.x >= wall.x2; // at its left or right side: go round over or under it
+          if (beside) { const a = wall.y1 - 0.8, b = wall.y2 + 0.8; const via = Math.abs(pos.y - a) + Math.abs(walkTo.y - a) <= Math.abs(pos.y - b) + Math.abs(walkTo.y - b) ? a : b; walkVia = { x: pos.x, y: Math.max(2, Math.min(98, via)) }; }
+          else { const a = wall.x1 - 0.8, b = wall.x2 + 0.8; const via = Math.abs(pos.x - a) + Math.abs(walkTo.x - a) <= Math.abs(pos.x - b) + Math.abs(walkTo.x - b) ? a : b; walkVia = { x: Math.max(1.5, Math.min(98.5, via)), y: pos.y }; }
+          if (blocked(walkTo.x, walkTo.y)) { walkTo = null; walkVia = null; } // (the spot itself is inside it)
+        }
+      }
+      if (walkTo) { walkStuck = Math.abs(nx - pos.x) + Math.abs(ny - pos.y) < 0.05 ? walkStuck + 1 : 0; if (walkStuck > 25) { walkTo = null; walkVia = null; walkStuck = 0; } }
+      if (dx || dy) { player._dir = facing(dx, dy); player._walkAt = Date.now(); }
+      pos.x = nx; pos.y = ny;
       player.style.left = pos.x + '%';
       player.style.top = pos.y + '%';
+      player.style.zIndex = zOf(pos.y);
       if (alive && !skyTimer && (mood.time === 'night' || mood.time === 'dusk')) paintSky(); // your lantern comes along
       findNear();
       dzAmbush(); // ☠ in a dungeon, whoever you walk up to attacks
@@ -5524,6 +5604,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.5.0';
+  S.parts.map = '1.6.0';
   }
 })();
