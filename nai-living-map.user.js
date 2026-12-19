@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.3.0
+// @version      1.4.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -392,6 +392,24 @@
     for (let rec = mapRec(st), n = 0; rec && n < 6; rec = st.list.find((x) => x.id === rec.parent) || null, n++) out.unshift({ id: rec.id, name: rec.name, level: MAP_LEVELS[rec.level] ? rec.level : 'town' });
     return out;
   }
+  // The map inside a place, made the first time (not opened here). null for a room: the innermost level.
+  function mapChild(st, cur, t) {
+    let child = t.sub ? st.list.find((x) => x.id === t.sub) : null;
+    if (child) return child;
+    const level = MAP_LEVELS[cur.level] ? cur.level : 'town';
+    const deeper = MAP_DEEPER[level];
+    if (!deeper) return null;
+    const kind = mapKindOf(t, level);
+    const ct = MAP_THEMES[cur.theme] || MAP_THEMES.village;
+    const theme = deeper === 'town' ? (mapThemeGuess(t.n + ' ' + (t.d || ''), 'town') || { r_desert: 'desert', r_snow: 'snow', r_dark: 'ruins', r_isles: 'harbor' }[cur.theme]
+        || (kind === 'r_castle' ? 'castle' : kind === 'r_ruins' ? 'ruins' : kind === 'camp' ? 'camp' : kind === 'farm' ? 'farm' : 'village'))
+      : ct.build === 'scifi' ? 'in_scifi' : ct.school ? 'in_school' : kind === 'cave' || ct.build === 'ruin' ? 'in_cave'
+      : ct.build === 'japanese' ? 'in_japan' : ct.build === 'modern' || ct.build === 'store' ? 'in_modern' : kind === 'hall' || kind === 'tower' || ct.build === 'stone' ? 'in_stone' : 'in_wood';
+    child = { id: 'm' + Date.now().toString(36) + 'c', story: cur.story || '', name: t.n, tiles: [], here: '', level: deeper, parent: cur.id, ptile: t.id, theme, themeAuto: true, desc: t.d || '' };
+    st.list.push(child);
+    t.sub = child.id;
+    return child;
+  }
   // Opens the map inside a place, making it the first time. Returns a message when it cannot.
   function mapZoomIn(tileId) {
     const st = mapStore();
@@ -401,17 +419,8 @@
     const level = MAP_LEVELS[cur.level] ? cur.level : 'town';
     let child = t.sub ? st.list.find((x) => x.id === t.sub) : null;
     if (!child) {
-      const deeper = MAP_DEEPER[level];
-      if (!deeper) return 'A room is the innermost level.';
-      const kind = mapKindOf(t, level);
-      const ct = MAP_THEMES[cur.theme] || MAP_THEMES.village;
-      const theme = deeper === 'town' ? (mapThemeGuess(t.n + ' ' + (t.d || ''), 'town') || { r_desert: 'desert', r_snow: 'snow', r_dark: 'ruins', r_isles: 'harbor' }[cur.theme]
-          || (kind === 'r_castle' ? 'castle' : kind === 'r_ruins' ? 'ruins' : kind === 'camp' ? 'camp' : kind === 'farm' ? 'farm' : 'village'))
-        : ct.build === 'scifi' ? 'in_scifi' : ct.school ? 'in_school' : kind === 'cave' || ct.build === 'ruin' ? 'in_cave'
-        : ct.build === 'japanese' ? 'in_japan' : ct.build === 'modern' || ct.build === 'store' ? 'in_modern' : kind === 'hall' || kind === 'tower' || ct.build === 'stone' ? 'in_stone' : 'in_wood';
-      child = { id: 'm' + Date.now().toString(36) + 'c', story: cur.story || '', name: t.n, tiles: [], here: '', level: deeper, parent: cur.id, ptile: t.id, theme, themeAuto: true, desc: t.d || '' };
-      st.list.push(child);
-      t.sub = child.id;
+      if (!MAP_DEEPER[level]) return 'A room is the innermost level.';
+      child = mapChild(st, cur, t);
     }
     useMap(st, child.id);
     return '';
@@ -446,6 +455,80 @@
     st.last = id;
     S.GM_setValue('maps', st);
   }
+  // ---------------------------------------------------------------
+  // ☠ Dungeons. A place can be HOSTILE GROUND: full of creatures and hostile people who set upon whoever walks in. It
+  // does not have to be a cave – the AI reads the place's Lorebook entry and the story and decides (a bandit hideout, a
+  // haunted manor, a cursed wood…), the first time you go there. A dungeon gets its own map inside the place, with the
+  // areas the AI lays out, its dwellers (by how dangerous it is, 1–5) and sometimes the one who rules it. Coming close to
+  // a dweller starts the fight; beating or talking down every one of them clears the place. Kept with the map:
+  // tile.dz = 0 safe | 1 dungeon; rec.danger = { on, lv, why, kinds, hostiles, boss, by: 'ai' | 'guess' | 'you', filled, cleared }.
+  // ---------------------------------------------------------------
+  const DUNGEON = { beasts: [0, 3, 4, 5, 6, 6], hostiles: [0, 1, 2, 3, 3, 4], near: 5.5, calm: 9000, refill: 30 * 60 * 1000, gold: 30, wait: 40,
+    words: /dungeon|lair\b|crypt|catacomb|tomb\b|hideout|bandit|haunted|cursed|infested|monster|goblin|\bden\b|abyss|necropolis|sewer/i };
+  S.DUNGEON = DUNGEON;
+  const dzOf = (rec) => (rec && rec.danger && rec.danger.on ? rec.danger : null);
+  const dzLive = (rec) => { const z = dzOf(rec); return z && !z.cleared ? z : null; };
+  S.dzOf = dzOf;
+  // the game's own guess from the words of the place, when the AI cannot be asked
+  function dzGuess(name, desc, force) {
+    const w = name + ' ' + (desc || '');
+    if (!force && !DUNGEON.words.test(w)) return { on: false, why: '' };
+    const hostiles = /bandit|thie[fv]|hideout|robber/i.test(w) ? ['bandit'] : /cult|haunted manor|coven/i.test(w) ? ['cultist'] : /pirate|smuggler/i.test(w) ? ['pirate'] : [];
+    return { on: true, lv: /abyss|necropolis|dragon|deadly/i.test(w) ? 4 : /crypt|catacomb|cursed|haunted|tomb/i.test(w) ? 3 : 2, why: '', kinds: [], hostiles, boss: null, areas: [] };
+  }
+  // the AI's answer, checked
+  function dzClean(a) {
+    if (!a.on) return { on: false, why: String(a.why || '').slice(0, 160) };
+    const strs = (v, n, len) => (Array.isArray(v) ? v : []).map((x) => String(x || '').trim().slice(0, len)).filter(Boolean).slice(0, n);
+    const boss = a.boss && a.boss.n ? { n: String(a.boss.n).slice(0, 30), job: String(a.boss.job || 'leader').slice(0, 40) } : null;
+    return { on: true, lv: Math.max(1, Math.min(5, Number(a.lv) || 2)), why: String(a.why || '').slice(0, 160), kinds: strs(a.kinds, 3, 20).filter((k) => !S.BEAST_BY || S.BEAST_BY[k]), hostiles: strs(a.hostiles, 2, 24),
+      boss: boss && !mapNamesTaken().has(boss.n.toLowerCase().split(/\s+/)[0]) ? boss : null, areas: (Array.isArray(a.areas) ? a.areas : []).filter((p) => Array.isArray(p) && p[0]).slice(0, 5) };
+  }
+  // Writes what a place is: on its tile, and on the map inside it (made now for a dungeon). o = { recId } or { parentId, tileId }
+  function dzStore(o, res, by) {
+    const st = mapStore();
+    let rec = o.recId ? st.list.find((x) => x.id === o.recId) || null : null;
+    const parent = st.list.find((x) => x.id === (rec ? rec.parent : o.parentId)) || null;
+    const t = parent ? (parent.tiles || []).find((x) => x.id === (rec ? rec.ptile : o.tileId)) || null : null;
+    if (!rec && t && t.sub) rec = st.list.find((x) => x.id === t.sub) || null;
+    if (!res.on) {
+      if (t) t.dz = 0;
+      if (rec) { rec.people = (rec.people || []).filter((q) => !q.dz); rec.danger = { on: 0, why: res.why || '', by }; }
+      S.GM_setValue('maps', st);
+      return rec;
+    }
+    if (!rec && parent && t) rec = mapChild(st, parent, t);
+    if (!rec) { if (t) { t.dz = 0; S.GM_setValue('maps', st); } return null; }
+    if (t) t.dz = 1;
+    rec.danger = { on: 1, lv: res.lv || 2, why: res.why || '', kinds: res.kinds || [], hostiles: res.hostiles || [], boss: res.boss || null, by, at: Date.now() };
+    if ((res.areas || []).length && !(rec.tiles || []).length) rec.danger.areas = res.areas;
+    S.GM_setValue('maps', st);
+    return rec;
+  }
+  // ✨ Asks the AI what a place is (one short call; the game's own guess when it cannot be asked or does not answer).
+  // o = { recId | parentId + tileId, name, desc, inside, level, force }; done(res, rec, by)
+  const dzAsking = {};
+  const dzKey = (o) => o.recId || o.parentId + ':' + o.tileId;
+  function dzAsk(o, done) {
+    const key = dzKey(o);
+    if (dzAsking[key]) return false;
+    const finish = (res, by) => { delete dzAsking[key]; const rec = dzStore(o, res, by); if (done) { try { done(res, rec, by); } catch (e) { /* the map was closed meanwhile */ } } };
+    const local = () => finish(dzGuess(o.name, o.desc, o.force), o.force ? 'you' : 'guess');
+    const id = 'fz' + Date.now().toString(36) + Math.floor(Math.random() * 1e3).toString(36);
+    const names = mapKindNames(o.level);
+    dzAsking[key] = 1;
+    if (!S.scriptAtLeast(3, 68) || !S.sendCastRequest({ fightzone: { id, name: o.name, desc: String(o.desc || '').slice(0, 240), inside: o.inside || '', level: o.level, beasts: Object.keys(S.BEAST_BY || {}),
+      kinds: Object.keys(names).map((k) => k + ' = ' + names[k]), skip: [...mapNamesTaken()].slice(0, 40), force: o.force ? 1 : 0 } })) { setTimeout(local, 0); return true; }
+    let n = 0;
+    const timer = setInterval(() => {
+      const a = S.readMapAnswer(id);
+      if (!a && ++n < DUNGEON.wait) return;
+      clearInterval(timer);
+      if (a && a.ok) finish(dzClean(a), o.force ? 'you' : 'ai'); else local();
+    }, 1000);
+    return true;
+  }
+  const dzStars = (z) => '★'.repeat(z.lv || 2);
   const mapSay = (name, text) => String(text || '').trim().replace(/\{name\}/gi, name) || '';
   // ---------------------------------------------------------------
   // 🗺 The map drawn as a little top-view town: grass, trees, stone roads, and each place as a building, a market,
@@ -2935,10 +3018,11 @@
     const meta = mapMeta();
     const verb = MAP_LEVELS[meta.level].verb;
     const own = mapSay(tile.n, tile.msg); // your own words for this place are sent as they are
+    const dzNote = (() => { const z = dzLive(tile.sub ? mapStore().list.find((x) => x.id === tile.sub) : null); return z ? 'hostile ground, dangerous to enter' + (z.why ? ' – ' + z.why.replace(/[.]$/, '') : '') : ''; })(); // ☠ the story is told it is dangerous
     const text = own || (story ? 'You ' + verb + tile.n + '.' : verb + tile.n);
     const ctl = S.findTurnControls(S.liveViewer());
     const kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
-    if (!(own ? S.sendTurn(S.liveViewer(), text, kind) : sendLively(text, kind, { event: verb + tile.n + (meta.level === 'inside' && meta.name ? ' (a part of ' + meta.name + ')' : ''), about: tile.d || '' }))) return 'Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.';
+    if (!(own ? S.sendTurn(S.liveViewer(), text, kind) : sendLively(text, kind, { event: verb + tile.n + (meta.level === 'inside' && meta.name ? ' (a part of ' + meta.name + ')' : ''), about: (tile.d || '') + (dzNote ? (tile.d ? '. ' : '') + dzNote : '') }))) return 'Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.';
     const m = getMap();
     m.here = tile.id;
     setMap(m);
@@ -3152,7 +3236,7 @@
 
     // ✨ the whole town from one description
     const sideOf = (sz) => MAP_SIZES[sz === 'S' || sz === 's' ? 's' : sz === 'L' || sz === 'l' ? 'l' : 'm'];
-    const applyPlaces = (list) => {
+    const applyPlaces = (list, quiet) => {
       const m = getMap();
       const ratio = (board.clientWidth || 4) / (board.clientHeight || 3);
       const taken = m.tiles.map((t) => ({ x: t.x, y: t.y, w: MAP_SIZES[t.s] || MAP_SIZES.m, h: (MAP_SIZES[t.s] || MAP_SIZES.m) * ratio }));
@@ -3186,7 +3270,7 @@
         taken.push({ x: tile.x, y: tile.y, w, h });
         added++;
       }
-      if (added) save(m);
+      if (added) { if (quiet) setMap(m); else save(m); } // (quiet: while the map is being drawn)
       return added;
     };
     let building = null;
@@ -3573,8 +3657,9 @@
     });
     const bPeople = mk('👥 People', 'Puts a few random people on this map, each with a name nobody else has. Click one to talk – it is sent as your turn', () => addPeople());
     const bBeasts = mk('🐾 Creatures', 'Puts a few creatures of the wild on this map – what lives in a forest, a cave, a swamp…, each with the class that fits it (a bear is a Warrior, a wolf an Assassin)', () => addBeasts());
+    const bDz = mk('☠ Dungeon', 'Hostile ground: a place full of creatures and hostile people who attack when you come close. The AI decides it by itself the first time you go to a place (from its Lorebook entry and the story). Click to make this map a dungeon – or a safe place again', () => dzToggle());
     const bCast = mk('📚 Cast', 'Puts the characters of your Lorebook on this map: pick who stands here, then click one to talk', () => pickCast());
-    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bBeasts, bCast, bEdit, bDelete, bClose);
+    head.append(title, bOut, pick, fName, fDesc, bAdd, bHere, bPeople, bBeasts, bDz, bCast, bEdit, bDelete, bClose);
 
     const openEditor = (id) => {
       const m = getMap();
@@ -3665,6 +3750,20 @@
       if (problem) { say(problem); return; }
       expectReaction();
       tellPlace((meta0.level === 'inside' && meta0.name ? meta0.name + ' – ' : '') + t.n, t.d);
+      { // ☠ the first time you go to a place the AI reads what it is: hostile ground gets its map and its dwellers, and you are in it
+        const st = mapStore();
+        const here = st.list.find((x) => x.id === meta0.id);
+        const tt = here && (here.tiles || []).find((x) => x.id === t.id);
+        const bz = S.bizGet?.();
+        if (S.startFight && tt && tt.dz === undefined && !tt.sub && MAP_DEEPER[meta0.level] && !dzOf(here) && !(bz && bz.at && bz.at.tile === t.id)) dzAsk({ parentId: meta0.id, tileId: t.id, name: t.n, desc: t.d || '', inside: meta0.name, level: MAP_DEEPER[meta0.level] }, (res, rec) => {
+          if (!res.on || !rec) return;
+          const st2 = mapStore();
+          const cur = mapRec(st2);
+          if (!cur || cur.id !== meta0.id || cur.here !== t.id) return; // you went on meanwhile: the place is marked ☠ on the map
+          useMap(st2, rec.id);
+          if (S.mapUi && S.mapUi.el === el) draw();
+        });
+      }
       afterAct('🚶 Going to ' + t.n + '…'); // its own window – or the map with the story beside it – stays open
     };
     const go = (ask) => {
@@ -3753,7 +3852,7 @@
       card.appendChild(face);
       nm.innerHTML = '<b></b> <span></span>';
       nm.firstChild.textContent = q.n;
-      nm.lastChild.textContent = '· ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).icon + ' ' + beastClass(q).n + ' – a creature of the wild' : questFor(q) ? '❗ ' + questFor(q).title : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
+      nm.lastChild.textContent = '· ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).icon + ' ' + beastClass(q).n + ' – a creature of the wild' : questFor(q) ? '❗ ' + questFor(q).title : q.hostile ? (q.boss ? '👑 ' + q.job + ' – rules this place' : '☠ ' + q.job + ' – hostile') + ' (💪 ' + (q.s || 1) + ')' : q.foe ? '⚔ ' + q.job + ' – quest enemy' : q.temp ? '👣 with you in this scene' : (q.lore ? '📚 from the Lorebook' : q.job) + (q.met ? ' · met' : ''));
       { const fate = S.fateOf?.(q.n); if (fate) nm.lastChild.textContent += ' · ' + fate; } // 🧠 what became of them after a fight
       const row = d.createElement('div');
       row.className = 'row';
@@ -3766,7 +3865,7 @@
         q.temp || q.visit ? '' : mk('⚔️ Fight (' + foeLine(q).short + ')', q.n + ': ' + foeLine(q).long + (partyNow(q).length ? '. With you: ' + partyNow(q).map((x) => x.n + ' ' + TYPES[x.type][1]).join(', ') : '') + '. Win: +' + RPG.reward(foeStr(q)) + ' money. Lose: half your money', () => startFightHere(q)),
         ...(q.temp || q.visit ? [] : gangOf(q).slice(0, RPG.gang.length - 1).map((x, k) => mk('👥 Fight ' + (k + 2) + ' at once', 'Take on ' + q.n + ' and ' + (k + 1) + ' more ' + (k ? questPlural({ count: 2, enemy: q.job }) : q.job) + ' together. In a group each has ' + Math.round(RPG.gang[k + 1] * 100) + '% of their HP and damage, they all hit every round – and the win pays ×' + RPG.gangPay[k + 1], () => startFightHere(q, k + 2)))),
         q.temp ? mk('📌 Lives here', 'Keep ' + q.n + ' on this map, also when the story moves on', () => { pinPerson(q, wander.get(q.id) || q); closeCard(); draw(); say('📌 ' + q.n + ' stays on this map now. Drag to move.'); }) : '',
-        q.lore ? '' : mk('🎲 Other', q.beast ? 'Another creature of this place instead' : 'Another random person here: new name and occupation', () => {
+        q.lore || q.dz ? '' : mk('🎲 Other', q.beast ? 'Another creature of this place instead' : 'Another random person here: new name and occupation', () => {
           const list = mapPeople();
           const mine = list.find((x) => x.id === q.id);
           if (mine && q.beast) {
@@ -3980,10 +4079,11 @@
     rpgWatch.add(onRpg);
     if (S.bizWatch) S.bizWatch.add(onRpg);
     // 👥 the other enemies of the same quest on this map, the nearest first
-    const gangOf = (q) => (q.foe || q.beast ? mapPeople().filter((x) => (q.foe ? x.foe === q.foe : x.beast && x.beast === q.beast) && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
+    const gangOf = (q) => (q.foe || q.beast || q.hostile ? mapPeople().filter((x) => (q.foe ? x.foe === q.foe : q.beast ? x.beast && x.beast === q.beast : x.hostile && !x.boss && x.job === q.job) && x.id !== q.id).map((x) => ({ x, at: wander.get(x.id) || x })).sort((a, b) => Math.hypot(a.at.x - q.x, a.at.y - q.y) - Math.hypot(b.at.x - q.x, b.at.y - q.y)).map((o) => o.x) : []);
     // 🎯 an attempt on the map: on someone (from their card) or on nothing in particular (the 🎯 Try button)
-    const tryHost = (q) => ({ d, parent: board, say, closed: () => draw(), done: (f, msg) => {
+    const tryHost = (q) => ({ d, parent: board, say, closed: (f) => { const t = q && q.dz && f && f.won ? dzAfter(f, '☠ ' + q.n + ' is out of your way.', q) : ''; dzCalm = Date.now() + DUNGEON.calm; draw(); if (t) say(t); }, done: (f, msg) => {
       expectReaction();
+      if (q && q.dz) { const gone = f && f.won; msg = dzAfter(f, (msg || '') + (gone ? ' ☠ ' + q.n + ' is out of your way.' : ''), q); } // ☠ a dweller talked down, tricked or scared off is gone too
       if (q) { const list = mapPeople(); const mine = list.find((x) => x.id === q.id); if (mine && !mine.met) { mine.met = 1; savePeople(list); } }
       afterAct(msg);
     } });
@@ -4000,8 +4100,9 @@
     };
     const startFightHere = (q, n) => {
       closeCard();
-      S.startFight?.(q, { d, parent: board, say, closed: () => draw(), done: (f, msg) => {
+      S.startFight?.(q, { d, parent: board, say, closed: (f) => { const t = dzAfter(f, ''); draw(); if (t) say(t); }, done: (f, msg) => {
         expectReaction();
+        msg = dzAfter(f, msg); // ☠ a dungeon dweller beaten is gone
         const list = mapPeople();
         const mine = list.find((x) => x.id === q.id);
         if (mine && !mine.met) { mine.met = 1; savePeople(list); }
@@ -4070,6 +4171,7 @@
     const autoBeasts = () => {
       const rec = mapRec(mapStore());
       if (!rec || !(rec.tiles || []).length || !S.mapBiomes?.(rec).length) return;
+      if (rec.danger && !rec.danger.on && rec.danger.by === 'you') return; // 🕊 you made this place safe: nothing comes by itself
       const have = (rec.people || []).filter((q) => q.beast).length;
       if (!rec.beastAt) makeBeasts(3);
       else if (have < 2 && Date.now() - rec.beastAt > 10 * 60 * 1000) makeBeasts(2);
@@ -4435,7 +4537,7 @@
       presentSig = presentNames();
       for (const q of peopleNow) {
         const b = d.createElement('div');
-        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '') + (q.foe ? ' foe' : '') + (q.beast ? ' beast' : '') + (questFor(q) ? ' goal' : '');
+        b.className = 'nai-il-map-npc' + (q.met ? ' met' : '') + (q.lore ? ' lore' : '') + (q.temp ? ' with' : '') + (q.foe || q.hostile ? ' foe' : '') + (q.beast ? ' beast' : '') + (questFor(q) ? ' goal' : '');
         b.dataset.id = q.id;
         b.dataset.name = q.n;
         b.style.left = q.x + '%';
@@ -4445,7 +4547,7 @@
         b._look = lookOf(q);
         b._walkUntil = 0;
         b._dir = 'down';
-        b.title = q.n + ' – ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).n + ' (💪 ' + q.s + ')' : q.foe ? '⚔ ' + q.job + ' (quest enemy, 💪 ' + (q.s || 1) + ')' : q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to ' + (q.foe ? 'fight, talk or look' : 'talk or look') + ' · drag to ' + (q.temp ? 'leave them here' : 'move');
+        b.title = q.n + ' – ' + (q.beast ? S.beastLabel?.(q) + ' · ' + beastClass(q).n + ' (💪 ' + q.s + ')' : q.hostile ? '☠ ' + q.job + (q.boss ? ' – rules this place' : ' – hostile') + ' (💪 ' + (q.s || 1) + ')' : q.foe ? '⚔ ' + q.job + ' (quest enemy, 💪 ' + (q.s || 1) + ')' : q.temp ? 'with you in this scene' : q.lore ? 'from the Lorebook' : q.job) + '\nClick to ' + (q.foe || q.hostile ? 'fight, talk or look' : 'talk or look') + ' · drag to ' + (q.temp ? 'leave them here' : 'move');
         let start = null;
         b.addEventListener('click', (e) => e.stopPropagation());
         b.addEventListener('pointerdown', (e) => {
@@ -4494,7 +4596,193 @@
       }
     };
 
+    // ---------- ☠ Dungeons: hostile ground (see DUNGEON) ----------
+    let dzCalm = 0; // no ambush before this time (right after a fight, or when you backed off)
+    let dzHere = false; // this map is a dungeon with dwellers left
+    const dzLine = (rec) => { const z = dzOf(rec); return z ? '☠ ' + rec.name + ' is hostile ground (threat ' + dzStars(z) + ')' + (z.why ? ' – ' + z.why.replace(/[.]$/, '') : '') + '. Its dwellers attack when you come close; beat them all to clear it. 🌀 is the way out.' : ''; };
+    // the areas the AI laid out, put on the map the first time it is shown
+    const dzAreas = () => {
+      const st = mapStore();
+      const rec = mapRec(st);
+      const z = dzOf(rec);
+      if (!z || !z.areas) return;
+      const areas = z.areas;
+      delete z.areas;
+      S.GM_setValue('maps', st);
+      if (!(rec.tiles || []).length) applyPlaces(areas, true);
+    };
+    // Its dwellers move in: creatures (⚔️ Battle add-on) and hostile people, by how dangerous the place is – and the one
+    // who rules it, once. again: fewer come back after it was cleared.
+    const dzFill = (again) => {
+      const st = mapStore();
+      const rec = mapRec(st);
+      const z = dzOf(rec);
+      if (!z) return;
+      const lv = z.lv || 2;
+      // people who were here by chance leave; those you met, placed or need stay
+      const out = (rec.people || []).filter((q) => q.lore || q.met || q.goal || q.foe || q.biz || q.visit || q.dz || (q.beast && !again));
+      const taken = mapNamesTaken();
+      const tiles = rec.tiles || [];
+      const gate = portalAt();
+      const free = (x, y) => !tiles.some((t) => { const r = rectOf(t); return x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 5; })
+        && !out.some((q) => Math.hypot(q.x - x, q.y - y) < 7) && Math.hypot(pos.x - x, pos.y - y) > 16 && Math.hypot(gate.x - x, gate.y - y) > 18;
+      const place = (q, deep) => { let ok = false; for (let tries = 0; tries < 90 && !ok; tries++) { q.x = Math.round((6 + Math.random() * 88) * 10) / 10; q.y = Math.round((deep ? 8 + Math.random() * 26 : 9 + Math.random() * 70) * 10) / 10; ok = free(q.x, q.y); } return q; };
+      const part = (n) => (again ? Math.ceil(n / 2) : n);
+      const kinds = S.BEAST_BY ? (z.kinds || []).filter((k) => S.BEAST_BY[k]) : [];
+      const biomes = S.mapBiomes?.(rec) || [];
+      const jobs0 = (z.hostiles || []).filter(Boolean);
+      const canBeast = !!(S.newBeast && S.BEAST_BY) && !(jobs0.length && !kinds.length && !biomes.length); // people only, when the AI named people and no creature
+      const jobs = jobs0.length ? jobs0 : canBeast ? [] : ['prowler'];
+      const added = [];
+      const have = out.filter((q) => q.beast).length;
+      for (let k = have; canBeast && k < part(DUNGEON.beasts[lv]); k++) {
+        let q = null;
+        if (kinds.length) {
+          const B = S.BEAST_BY[kinds[k % kinds.length]];
+          const names = (S.BEAST_NAMES || []).filter((x) => !taken.has(x.toLowerCase()));
+          if (!names.length) break;
+          const nm = names[Math.floor(Math.random() * names.length)];
+          taken.add(nm.toLowerCase());
+          q = { id: 'b' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36) + k, n: nm + ' the ' + B.k, beast: B.k, job: B.k, s: B.s, c: '#6b6f7a' };
+        } else q = S.newBeast(biomes.length ? biomes : ['cave', 'ruins', 'dark'], taken);
+        if (!q) break;
+        q.dz = 1;
+        out.push(place(q));
+        added.push(q.n);
+      }
+      for (const q of out) if (q.beast && !q.dz) q.dz = 1; // the creatures that already lived here are its dwellers too
+      const meta = mapMeta();
+      for (let k = 0; jobs.length && k < part(DUNGEON.hostiles[lv]) + (canBeast ? 0 : 2); k++) {
+        const p = mapNewPerson(meta.theme, meta.level, taken);
+        if (!p) break;
+        Object.assign(p, { job: jobs[k % jobs.length], hostile: 1, gang: 1, dz: 1, s: Math.max(1, Math.min(5, lv - 1 + (k % 2))), c: '#a8443c' });
+        out.push(place(p));
+        added.push(p.n + ' the ' + p.job);
+      }
+      if (!again && z.boss && z.boss.n && !z.bossDone && !out.some((q) => q.boss)) { // 👑 the one who rules the place waits in its depths
+        const p = place({ id: 'p' + Date.now().toString(36) + 'boss', n: z.boss.n, g: Math.random() < 0.5 ? 'f' : 'm', job: z.boss.job || 'leader', hostile: 1, gang: 1, boss: 1, dz: 1, s: Math.min(5, lv + 1), c: '#7a1f1f' }, true);
+        out.push(p);
+        added.push('👑 ' + p.n);
+      }
+      rec.people = out;
+      rec.auto = 1; // (no townsfolk by chance here)
+      z.filled = Date.now();
+      z.cleared = 0;
+      S.GM_setValue('maps', st);
+      return added;
+    };
+    // nobody hostile left: the place is cleared (a reward when the last one fell to you)
+    const dzClearCheck = (reward) => {
+      const st = mapStore();
+      const rec = mapRec(st);
+      const z = dzOf(rec);
+      if (!z || !z.filled || z.cleared || (rec.people || []).some((q) => q.dz)) return '';
+      z.cleared = Date.now();
+      let gold = 0;
+      if (reward) { z.clears = (z.clears || 0) + 1; gold = Math.round(DUNGEON.gold * (z.lv || 2) * (z.clears > 1 ? 0.5 : 1)); }
+      S.GM_setValue('maps', st);
+      if (gold) { const v = rpgGet(); rpgSet({ ...v, money: v.money + gold }); }
+      return gold ? '🏆 ' + rec.name + ' is cleared – ' + gold + ' 💰 among what they left behind. It stays quiet for a while.' : '☠ Nobody hostile is left in ' + rec.name + '.';
+    };
+    // After a fight or an attempt in a dungeon: the hostile people you beat (or talked down) are gone; a loss throws you
+    // back to the way in. Returns the message with what that brought.
+    const dzAfter = (f, msg, tried) => {
+      dzCalm = Date.now() + DUNGEON.calm;
+      const st = mapStore();
+      const rec = mapRec(st);
+      const z = dzOf(rec);
+      if (!z || !f) return msg;
+      if (f.won) {
+        const ids = tried ? (tried.dz ? [tried.id] : []) : (f.foes || []).map((e) => e.q).filter((q) => q && q.dz && !q.beast).map((q) => q.id); // (beaten creatures leave by themselves)
+        if (ids.length) {
+          if ((rec.people || []).some((q) => ids.includes(q.id) && q.boss)) z.bossDone = 1;
+          rec.people = (rec.people || []).filter((q) => !ids.includes(q.id));
+          S.GM_setValue('maps', st);
+        }
+        const t = dzClearCheck(true);
+        return t ? (msg ? msg + ' ' : '') + t : msg;
+      }
+      if (!tried && !f.fled) { const g = portalAt(); pos.x = g.x; pos.y = Math.max(4, g.y - 7); walkTo = null; savePlayer(); } // beaten: you drag yourself back to the way in
+      return msg;
+    };
+    // ⚠️ A dweller you walk up to attacks (with those of its kind standing near)
+    const dzAmbush = () => {
+      if (!dzHere || editing || card || !S.startFight || Date.now() < dzCalm || S.fight || S.gearBox) return;
+      let who = null, best = DUNGEON.near;
+      for (const q of peopleNow) { if (!q.dz) continue; const at = wander.get(q.id) || q; const dist = Math.hypot(at.x - pos.x, (at.y - pos.y) / 1.2); if (dist < best) { best = dist; who = q; } }
+      if (!who) return;
+      held.clear(); walkTo = null;
+      dzCalm = Date.now() + DUNGEON.calm;
+      const at0 = wander.get(who.id) || who;
+      const pack = gangOf(who).filter((x) => { const at = wander.get(x.id) || x; return Math.hypot(at.x - at0.x, (at.y - at0.y) / 1.2) < 18; }).length;
+      startFightHere(who, 1 + Math.min(RPG.gang.length - 1, pack));
+      say('⚠️ ' + who.n + (who.beast ? '' : ' the ' + who.job) + ' attacks' + (pack ? ' – and not alone' : '') + '!');
+    };
+    // What a map is, when it is shown. Returns true when its usual people and creatures must not come (a dungeon – or
+    // the AI is still reading what it is).
+    const dzOnDraw = () => {
+      const st = mapStore();
+      const rec = mapRec(st);
+      dzHere = false;
+      if (!rec || !S.startFight) return false; // (fights come with the ⚔️ Battle add-on: without it no place is a dungeon)
+      if (rec.danger === undefined && rec.parent && rec.level !== 'region') {
+        const parent = st.list.find((x) => x.id === rec.parent);
+        const pt = parent && (parent.tiles || []).find((x) => x.id === rec.ptile);
+        const bz = S.bizGet?.();
+        if (!pt || pt.dz === 0 || dzOf(parent) || (bz && bz.at && bz.at.tile === rec.ptile) || (rec.people || []).some((q) => q.biz)) { rec.danger = { on: 0 }; S.GM_setValue('maps', st); return false; }
+        if (!dzAsking[rec.id]) dzAsk({ recId: rec.id, name: rec.name, desc: rec.desc || pt.d || '', inside: parent.name, level: rec.level }, (res, r2) => {
+          if (!S.mapUi || S.mapUi.el !== el || mapNow() !== rec.id) return;
+          draw();
+          if (res.on) say(dzLine(r2));
+        });
+        return !!dzAsking[rec.id] || !!dzOf(mapRec(mapStore()));
+      }
+      if (dzAsking[rec.id]) return true;
+      const z = dzOf(rec);
+      if (!z) return false;
+      if (!z.filled) { const a = dzFill(false); say(dzLine(rec) + (a && a.length ? ' Inside: ' + a.join(', ') + '.' : '')); }
+      else if (z.cleared && Date.now() - z.cleared > DUNGEON.refill) { const a = dzFill(true); if (a && a.length) say('☠ ' + rec.name + ' is no longer quiet: ' + a.join(', ') + ' moved in.'); else { const st2 = mapStore(); const r2 = mapRec(st2); if (dzOf(r2)) { r2.danger.cleared = Date.now(); S.GM_setValue('maps', st2); } } }
+      else { const t = dzClearCheck(false); if (t) say(t); }
+      dzHere = !!dzLive(mapRec(mapStore()));
+      return true;
+    };
+    // the ☠ button: make this map a dungeon (the AI fills in what lives here), or safe again
+    const dzToggle = () => {
+      const st = mapStore();
+      const rec = mapRec(st);
+      if (!rec) return;
+      if (!S.startFight) { say('☠ Dungeons need the ⚔️ NovelAI Battle add-on script – install it in Violentmonkey.'); return; }
+      if (rec.level === 'region') { say('☠ A whole region is never a dungeon – open a place of it and mark that one.'); return; }
+      if (dzAsking[rec.id]) { say('☠ The AI is still reading what this place is…'); return; }
+      if (dzOf(rec)) {
+        dzStore({ recId: rec.id }, { on: false }, 'you');
+        draw();
+        say('🕊 ' + rec.name + ' is a safe place now – its creatures and hostile people are gone. ☠ Dungeon makes it hostile ground again.');
+        return;
+      }
+      const parent = st.list.find((x) => x.id === rec.parent);
+      say('☠ Making ' + rec.name + ' hostile ground – the AI reads the Lorebook and the story for what lives here…');
+      dzAsk({ recId: rec.id, name: rec.name, desc: rec.desc || '', inside: parent ? parent.name : '', level: rec.level, force: 1 }, (res, r2) => {
+        if (!S.mapUi || S.mapUi.el !== el || mapNow() !== rec.id) return;
+        draw();
+      });
+    };
+    const dzTag = d.createElement('div');
+    dzTag.style.cssText = 'position:absolute;right:6px;top:34px;z-index:7;font:600 11px sans-serif;padding:3px 8px;border-radius:10px;background:rgba(70,14,14,.88);color:#ffd9d9;pointer-events:none';
+    const dzShow = () => {
+      const rec = mapRec(mapStore());
+      const z = dzOf(rec);
+      bDz.textContent = z ? '☠ Dungeon ✓' : '☠ Dungeon';
+      bDz.classList.toggle('on', !!z);
+      bDz.style.display = rec && rec.level === 'region' ? 'none' : '';
+      if (!z) { dzTag.remove(); return; }
+      const left = (rec.people || []).filter((q) => q.dz).length;
+      dzTag.textContent = z.cleared ? '✅ cleared · ' + dzStars(z) : '☠ ' + dzStars(z) + ' · ' + left + ' left';
+      dzTag.style.background = z.cleared ? 'rgba(20,60,30,.88)' : 'rgba(70,14,14,.88)';
+      board.appendChild(dzTag);
+    };
     function draw() {
+      dzAreas(); // ☠ a new dungeon: its areas
       const m = getMap();
       fillPick();
       fillLook();
@@ -4508,7 +4796,7 @@
       enter.style.display = 'none';
       paint();
       showPicture();
-      if (!m.tiles.length) {
+      if (!m.tiles.length && !dzOf(mapRec(mapStore()))) {
         const e = d.createElement('div');
         e.className = 'nai-il-map-empty';
         const st0 = mapStore(), meta0 = mapMeta();
@@ -4537,6 +4825,7 @@
         board.appendChild(e);
         }
       }
+      const stDz = mapStore();
       for (const t of m.tiles) {
         const side = MAP_SIZES[t.s] || MAP_SIZES.m;
         const b = d.createElement('div');
@@ -4553,6 +4842,9 @@
         b.append(ic, nm);
         if (m.here === t.id) { const p = d.createElement('span'); p.className = 'pin'; p.textContent = '📍'; p.title = 'You are here'; b.appendChild(p); }
         { const bz = S.bizGet?.(); if (bz && bz.at && bz.at.tile === t.id && bz.at.map === mapMeta().id) { const p = d.createElement('span'); p.className = 'biz'; p.textContent = S.bizKind?.(bz).icon + (bz.rlv > 1 ? '★' + bz.rlv : ''); p.title = bz.name + ' – your ' + S.bizKind?.(bz).n.toLowerCase() + (bz.rlv ? ' (⭐ level ' + bz.rlv + ' of 5)' : ''); b.appendChild(p); } }
+        { const zr = t.sub ? stDz.list.find((x) => x.id === t.sub) : null; const z = dzOf(zr); // ☠ hostile ground
+          if (z) { const p = d.createElement('span'); p.className = 'dz'; p.textContent = z.cleared ? '✅' : '☠'; p.style.cssText = 'position:absolute;bottom:-7px;left:-5px;font-size:15px;filter:drop-shadow(0 1px 2px #000)';
+            p.title = z.cleared ? t.n + ' – cleared (it was hostile ground, threat ' + dzStars(z) + ')' : t.n + ' – hostile ground, threat ' + dzStars(z) + (z.why ? ': ' + z.why : ''); b.appendChild(p); } }
         if (MAP_DEEPER[mapMeta().level]) { // 🔍 the map inside this place
           const z = d.createElement('span');
           z.className = 'zoom' + (t.sub ? ' has' : '');
@@ -4614,10 +4906,11 @@
       }
       wander.clear();
       placePlayer(); // where you stand decides where the people with you stand
-      if (!editing) { autoPeople(); autoBeasts(); }
+      if (!editing && !dzOnDraw()) { autoPeople(); autoBeasts(); } // (☠ a dungeon has its own dwellers)
       drawPeople();
       drawPortal();
       board.append(sky, player, enter, badge, stats, questBox, loreBtn);
+      dzShow();
       showQuests();
       showChest();
       if (S.fight && S.fight.host.parent === board) board.appendChild(S.fight.el); // a fight in progress stays on the redrawn board
@@ -4712,6 +5005,7 @@
       player.style.top = pos.y + '%';
       if (alive && !skyTimer && (mood.time === 'night' || mood.time === 'dusk')) paintSky(); // your lantern comes along
       findNear();
+      dzAmbush(); // ☠ in a dungeon, whoever you walk up to attacks
     };
     const startWalking = () => { if (!walking) walking = view0.setInterval(step, 30); };
     const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', a: 'left', d: 'right', w: 'up', s: 'down' };
@@ -5156,6 +5450,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.3.0';
+  S.parts.map = '1.4.0';
   }
 })();

@@ -289,7 +289,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.5.0';
+const SCRIPT_VERSION = '1.6.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -672,6 +672,94 @@ async function mapFromDescription(raw: any) {
 // ⚔️ A fight begins: the AI reads the scene – how each enemy fights, its class, its weak spot, what it wants, three lines
 // of its own; what the place offers to use once; and what unknown items do in a fight.
 // raw = { id, foes: [{ n, job, beast }], items: [names] } → { ok, foes: [{ n, style, cls, weak, wants, start, hurt, fall }], place: [{ n, k }], items: { name: kind } }
+// ☠ Is a place of the map a DUNGEON – hostile ground, full of creatures and hostile people – or a safe place? The AI
+// reads the place's Lorebook entry and the story (not the name alone): a cave can be a hermit's home, a manor a den of
+// cultists. For a dungeon it also says how dangerous it is, what lives there, who rules it, and lays out its areas.
+// raw = { id, name, desc, level, inside, beasts: [kinds], kinds: [area kinds], skip: [names], force }
+// → { ok, on, lv, why, kinds: [beast], hostiles: [job], boss: { n, job } | null, areas: [[name, kind, col, row, size, look]], lore }
+async function fightZone(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  const name = bizClean(raw && raw.name, 50);
+  if (!id || !name) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const list = (k: string, n: number, len: number) => (Array.isArray(raw[k]) ? raw[k] : []).map((x: any) => String(x).replace(/[^\p{L}\p{N} =\/,'-]/gu, '').trim().slice(0, len)).filter(Boolean).slice(0, n);
+    const beasts = list('beasts', 40, 20).map((x: string) => x.toLowerCase());
+    const kindLines = list('kinds', 20, 50), kindKeys = kindLines.map((k: string) => k.split('=')[0].trim().toLowerCase()).filter(Boolean);
+    const skip = list('skip', 40, 30);
+    // the place's own Lorebook entry: by its name, or by a key of the entry
+    let entry = '';
+    try {
+      const all = await readLorebook();
+      const low = name.toLowerCase();
+      const hit = all.find((e) => e.name.trim().toLowerCase() === low) // (an entry of that very name counts whatever its category)
+        || all.find((e) => e.kind !== 'character' && e.name.trim().length > 3 && (e.name.toLowerCase().includes(low) || low.includes(e.name.trim().toLowerCase())))
+        || all.find((e) => e.kind !== 'character' && e.keys.some((k) => keyMatches(k, name)));
+      if (hit) entry = (loreBody(hit) || hit.text.replace(/\s+/g, ' ').trim()).slice(0, 700);
+    } catch (_) { /* no lorebook */ }
+    const tail = (await storyLines()).join('\n').slice(-1600);
+    const q = '"""';
+    const inside = bizClean(raw.inside, 50), desc = bizClean(raw.desc, 240);
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You are the game master of a role-playing game played on a map. You decide whether a place is hostile ground. You answer in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'The place: ' + name + (desc ? ' – ' + desc : '') + (inside ? ' (in ' + inside + ')' : '') + '.\n' +
+          (entry ? 'Its Lorebook entry:\n' + q + '\n' + entry + '\n' + q + '\n' : 'It has no Lorebook entry.\n') +
+          (tail.trim() ? '\nThe end of the story:\n' + q + '\n' + tail + '\n' + q + '\n' : '') +
+          '\nIn this game a DUNGEON is hostile ground: whoever walks in is set upon by the creatures or the hostile people who hold it – a monster-ridden cave, a bandit hideout, a haunted ruin, ' +
+          'an enemy stronghold, a cursed wood, sewers full of vermin, a house taken over by a cult. It does not have to be a cave. A SAFE place is everything else: towns, shops, homes, schools, temples, friendly camps, ' +
+          'ordinary nature – also when a fight once happened there.\n' +
+          (raw.force ? 'The player says this place IS a dungeon – answer Kind: dungeon and fill in the rest.\n' : 'Decide from the Lorebook entry and the story, not from the name alone.\n') +
+          '\nAnswer with:\nKind: dungeon or safe\nWhy: <one short sentence>\n' +
+          'and for a dungeon also:\n' +
+          'Threat: <1 to 5; 1 = pests, 3 = dangerous, 5 = deadly>\n' +
+          (beasts.length ? 'Creatures: <up to 3 of these that live there, with commas, or none: ' + beasts.join(', ') + '>\n' : '') +
+          'Hostiles: <up to 2 kinds of hostile people found there, singular, one or two words each (bandit, cultist, deserter…), or none>\n' +
+          'Boss: <a unique proper name> | <what they are, a few words>   (who rules the place; or none' + (skip.length ? '; not one of: ' + skip.join(', ') : '') + ')\n' +
+          'Area: <name> | <kind> | <column 1-5> | <row 1-4> | <size S, M or L> | <what it looks like, max 8 words>\n' +
+          '(3 to 5 Area lines: the parts of the place one walks through, the deepest one last' + (kindLines.length ? '; kind is ONE word before the = sign: ' + kindLines.join('; ') : '') + '; never two in the same column and row)' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.4, max_tokens: 300 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const line = (k: string) => { const m = new RegExp('^\\s*[-*]?\\s*\\**' + k + '\\**\\s*:\\s*(.+)$', 'im').exec(text); return m ? m[1].replace(/\*+/g, '').trim() : ''; };
+    const kind = line('kind').toLowerCase();
+    const on = raw.force ? true : /dungeon|hostile/.test(kind) && !/^\s*(safe|not)\b/.test(kind);
+    if (!on && !/safe/.test(kind)) { await showMapAnswer(id, { err: 'its answer could not be read' }); return; }
+    const why = bizClean(line('why'), 160);
+    if (!on) { await showMapAnswer(id, { ok: true, on: false, why, lore: !!entry }); await status('☠ ' + name + ': safe.'); return; }
+    const none = (x: string) => !x || /^(none|no|n\/a|-+)\b/i.test(x.trim());
+    const words = (x: string) => (none(x) ? [] : x.split(/[,;\/]/).map((y) => bizClean(y, 24).toLowerCase().replace(/^(an?|the)\s+/, '').replace(/[.]$/, '')).filter((y) => y && !none(y)));
+    const kinds = words(line('creatures')).map((k) => (beasts.includes(k) ? k : beasts.includes(k.replace(/s$/, '')) ? k.replace(/s$/, '') : '')).filter(Boolean).slice(0, 3);
+    const hostiles = words(line('hostiles')).map((k) => k.replace(/[^\p{L} '-]/gu, '').trim().replace(/ves$/, 'f').replace(/([^s])s$/, '$1')).filter((k) => k.length > 1).slice(0, 2); // (one of them: bandits → bandit)
+    const bp = line('boss').split('|').map((x) => bizClean(x, 60));
+    const taken = new Set(skip.map((x: string) => x.toLowerCase()));
+    const boss = !none(bp[0] || '') && bp[0].length > 1 && !taken.has(bp[0].toLowerCase()) ? { n: bp[0].replace(/^["']|["'.]$/g, '').slice(0, 30), job: (bp[1] || 'leader').replace(/[.]$/, '').slice(0, 40) } : null;
+    const areas: any[] = [];
+    for (const l of text.split(/\r?\n/)) {
+      const m = /^\s*[-*]?\s*\**area\**\s*:\s*(.+)$/i.exec(l);
+      if (!m) continue;
+      const c = m[1].split('|').map((x) => x.replace(/\*/g, '').trim());
+      const nm = (c[0] || '').replace(/^["']|["'.]$/g, '').slice(0, 40);
+      if (!nm || areas.some((a) => a[0].toLowerCase() === nm.toLowerCase())) continue;
+      areas.push([nm, kindKeys.includes((c[1] || '').toLowerCase()) ? c[1].toLowerCase() : '',
+        Math.max(1, Math.min(5, Math.round(Number((/\d/.exec(c[2] || '') || ['3'])[0])) || 3)), Math.max(1, Math.min(4, Math.round(Number((/\d/.exec(c[3] || '') || ['2'])[0])) || 2)),
+        /^l/i.test(c[4] || '') ? 'L' : /^s/i.test(c[4] || '') ? 'S' : 'M', (c[5] || '').replace(/\.$/, '').slice(0, 70)]);
+      if (areas.length >= 5) break;
+    }
+    const lv = Math.max(1, Math.min(5, parseInt((/\d/.exec(line('threat')) || ['2'])[0], 10) || 2));
+    await showMapAnswer(id, { ok: true, on: true, lv, why, kinds, hostiles, boss, areas, lore: !!entry });
+    await status('☠ ' + name + ': a dungeon (threat ' + lv + ')' + (why ? ' – ' + why : '') + '.');
+  } catch (e: any) {
+    logError('reading whether a place is hostile', e);
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+  }
+}
+
 async function fightPrep(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
@@ -1910,6 +1998,7 @@ async function lwHandle(req: any) {
     if (req.bizrival) { await bizRival(req.bizrival); return; }
     if (req.bizcomeback) { await bizComeback(req.bizcomeback); return; }
     if (req.bizquest) { await bizQuest(req.bizquest); return; }
+    if (req.fightzone) { await fightZone(req.fightzone); return; }
     if (req.items) {
       await itemsFromText(req.items);
       return;
