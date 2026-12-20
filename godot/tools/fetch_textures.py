@@ -66,6 +66,10 @@ def main():
         return 0
     assets = {k: v for k, v in assets.items() if isinstance(v, dict) and v.get("type", 1) == 1}
     print(len(assets), "textures on Poly Haven")
+    with open(os.path.join(OUT, "catalog.txt"), "w") as f:  # (what there is to choose from – for whoever pins the slots)
+        for k in sorted(assets):
+            v = assets[k]
+            f.write("%s | %s | %s | %s | %s mm | %s\n" % (k, v.get("name", ""), ",".join(v.get("categories", [])), ",".join(v.get("tags", [])), v.get("dimensions"), v.get("download_count", 0)))
     used, manifest = set(), {}
     for slot, (need, avoid) in SLOTS.items():
         choice = PINS.get(slot)
