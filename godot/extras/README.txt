@@ -2,10 +2,17 @@ Living Map 3D - the game window of the NovelAI Living Map
 ==========================================================
 
 What it is
-  A small 3D town of its own: Lantern Street, a Japanese-style street at night, with your home,
-  Mimasu Mart (convenience store), Blue Hour Bar and Awa Coin Laundry, and the people who are
-  usually there. The street is the game's; the story and the talk are written by NovelAI:
-  what you do here becomes a turn of your story, and the story's new text is shown here.
+  A small 3D town of its own: Lantern Street, a Japanese-style street at night. The town is
+  the game's; the story and the talk are written by NovelAI: what you do here becomes a turn
+  of your story, and the story's new text is shown here.
+
+  Places you can go into (each has its own room, things to do and someone to talk to):
+    your home, Mimasu Mart (convenience store), Blue Hour Bar, Awa Coin Laundry, Kumo Ramen,
+    Pixel Den (arcade), Niji Karaoke, Tsuru-no-Yu (bathhouse), Hinode Clinic, the police box.
+  Outside: Hoshikawa Station and the crossing at the north end, the bus stop, the side alley
+    behind Nami Sushi, Tsukimi Shrine up its steps and Hidamari Park at the south end,
+    the roof of Kaze Mansion (a door round its corner), and an oden stall that is only there
+    after dark.
 
 What you need
   - In Violentmonkey: NovelAI Illustration Renderer, NovelAI Living Map (1.8.1 or newer) and
@@ -19,8 +26,9 @@ How to use it
   2. Open your story in NovelAI. The two find each other by themselves (the hint at the top of
      this window goes away).
   3. Walk: W A S D, Shift runs, drag to look, wheel zooms, click to walk there.
-  4. E next to a person talks to them; E at a door goes in. Both are sent to your story as a
-     turn, with who or what it is, so the AI writes the scene. The answer appears in the Story
+  4. E next to a person talks to them; E at a door takes you inside; E at a thing (a counter,
+     a bench, the shrine, the swings...) does it. Each is sent to your story as a turn, with
+     who or what it is and where you are, so the AI writes the scene. Leaving a room is silent. The answer appears in the Story
      panel on the right (Tab shows or hides it).
   5. T (or a click in the line at the bottom of the panel) lets you write anything:
      Enter or "Do" sends it as an action, "Say" as something you say.

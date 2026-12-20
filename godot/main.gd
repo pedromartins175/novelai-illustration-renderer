@@ -53,6 +53,15 @@ var native := true
 var hero_name := ""
 var near_kind := ""            # what E would do: "npc" or "door"
 var near_id := ""
+var near_spot := {}
+var zone := "street"           # where you are: the street, a room (by its place's id) or the roof
+var zones := {}
+var spots: Array = []          # what E can do, and where
+var folk := {}                 # the people of the town, by id
+var street: Street
+var rooms: Interiors
+var mood_now := {"time": "night", "sky": "rain"}
+var came_from := {}
 var story := {"shown": -1, "waiting": false, "ready": false, "since": 0.0}
 var story_panel: PanelContainer
 var story_log: RichTextLabel
@@ -81,9 +90,13 @@ func _ready() -> void:
 			force_night = false
 			mood_key = ""
 			_apply_mood({"mood": {"time": mm0[0], "sky": mm0[1] if mm0.size() > 1 else "clear"}})
-		if args.has("pos"):
+		if args.has("zone") and zones.has(args.zone):
+			_enter(str(args.zone))
+		if args.has("pos"): # (in a room: counted from its north-west corner)
 			var pp0: PackedStringArray = str(args.pos).split(",")
-			hero.position = Vector3(float(pp0[0]), 0, float(pp0[1]))
+			var o0: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
+			hero.position = Vector3(o0.x + float(pp0[0]), 0, o0.z + float(pp0[1]))
+			hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
 		if args.has("look"):
 			var ll0: PackedStringArray = str(args.look).split(",")
 			yaw = float(ll0[0]); pitch = float(ll0[1]); dist = float(ll0[2])
@@ -319,45 +332,137 @@ func _send_typed(kind: String) -> void:
 
 
 ## What is next to you on the game's own street: a person first, then a door.
+## What is next to you: a person or a thing to do (a door, a bench, a counter…). The nearer for its reach wins.
 func _near() -> void:
 	near_kind = ""
 	near_id = ""
-	var best := 2.9
+	near_spot = {}
+	var night: bool = mood_now.time in ["night", "dusk"]
+	var best := 1.0
 	for id in people:
-		var dd: float = ((people[id].node as Node3D).position - hero.position).length()
-		if dd < best:
+		var f: Dictionary = folk.get(id, {})
+		if f.get("zone", "street") != zone or (f.get("night", false) and not night):
+			continue
+		var away: float = ((people[id].node as Node3D).position - hero.position).length()
+		var dd: float = away / 3.4 # (someone next to you comes before the thing they stand at)
+		if away < 2.7 and dd < best:
 			best = dd
 			near_kind = "npc"
 			near_id = str(id)
-	if near_kind != "":
-		return
-	best = 2.8
-	for l in City.LOTS:
-		if l.get("real", false) and town.doors.has(l.id):
-			var dd2: float = ((town.doors[l.id] as Vector3) - hero.position).length()
-			if dd2 < best:
-				best = dd2
-				near_kind = "door"
-				near_id = str(l.id)
+	for sp in spots:
+		if sp.zone != zone or (sp.get("night", false) and not night):
+			continue
+		var d2: float = ((sp.pos as Vector3) - hero.position).length() / float(sp.get("r", 1.8))
+		if d2 < best:
+			best = d2
+			near_kind = "spot"
+			near_id = str(sp.id)
+			near_spot = sp
 
 
 func _start_native() -> void:
 	level = "town"
 	have_town = true
 	map_open = true
-	var ppl := City.people()
 	var avoid: Array = []
 	town.build(City.world(hero_name), avoid)
+	street = Street.new()
+	town.add_child(street)
+	street.build(town)
+	rooms = Interiors.new()
+	town.add_child(rooms)
+	rooms.build(town, hero_name)
+	zones = {"street": {"kind": "out", "y": 0.0, "name": City.STREET}}
+	zones.merge(street.zones)
+	zones.merge(rooms.zones)
+	# what E does: the doors of the places, then what the street and the rooms offer
+	spots = []
+	for l in City.LOTS:
+		if not l.get("real", false) or not town.doors.has(l.id):
+			continue
+		var home: bool = l.id == "home"
+		var nm: String = "the police box" if l.id == "koban" else str(l.n)
+		spots.append({"id": "door." + str(l.id), "zone": "street", "pos": town.doors[l.id], "r": 2.0, "kind": "enter" if rooms.zones.has(l.id) else "act", "to": l.id,
+			"label": "E · Go home" if home else "E · Go into " + nm, "text": "Go home." if home else "Go into %s." % nm,
+			"event": "go into their own home on %s" % City.STREET if home else "go into %s on %s" % [nm, City.STREET],
+			"about": ("It is %s." % l.about) if home else ("%s is %s." % [nm.capitalize() if l.id == "koban" else nm, l.about])})
+	spots.append_array(street.spots)
+	spots.append_array(rooms.spots)
+	# who is where
+	folk = {}
+	for p in City.PEOPLE:
+		var f: Dictionary = (p as Dictionary).duplicate()
+		f["zone"] = "street"
+		f["y"] = 0.0
+		f["where"] = "on %s, near %s" % [City.STREET, City.lot(p.place).get("n", "the street")]
+		folk[p.id] = f
+	for p in street.people + rooms.people:
+		folk[p.id] = p
+	var ppl: Array = []
+	for id in folk:
+		var f2: Dictionary = folk[id]
+		ppl.append({"id": id, "n": f2.n, "x": float(f2.x) / K, "y": float(f2.z) / KZ, "look": (f2.look as Dictionary).duplicate(), "beast": "", "foe": false, "boss": false, "lore": true, "withYou": false, "goal": false})
 	for id in people.keys():
 		(people[id].node as Node3D).queue_free()
 	people.clear()
 	_sync_people(ppl)
+	for id in people:
+		var y: float = folk[id].get("y", 0.0)
+		(people[id].node as Node3D).position.y = y
+		people[id].t = Vector3(people[id].t.x, y, people[id].t.z)
 	if hero_fig == null:
 		hero.position = City.START
 		_sync_hero({"hero": {"look": {"skin": "#f6d3b3", "hair": "#3a5fb0", "style": "long", "shirt": "#f1ead8", "pants": "#2f4a8a", "dress": true, "ears": "cat", "hero": true}}})
+	if not zones.has(zone):
+		zone = "street"
+	rooms.show_only(zone)
 	mood_key = ""
-	_apply_mood({"mood": {"time": "night", "sky": "rain"}})
+	_apply_mood({"mood": mood_now})
 	last = {"open": true, "people": ppl}
+
+
+## Into a room (or up to the roof): you stand inside its door, and the light is the room's own.
+func _enter(to: String) -> void:
+	if not zones.has(to):
+		return
+	came_from = {"pos": hero.position, "yaw": yaw, "dist": dist, "pitch": pitch}
+	zone = to
+	var z: Dictionary = zones[to]
+	hero.position = z.spawn
+	walk_to = null
+	heading = PI
+	if hero_fig:
+		hero_fig.rotation.y = heading
+	if z.kind == "in":
+		yaw = 0.0
+		pitch = 0.34
+		dist = minf(dist, 5.6)
+	_zone_changed()
+
+
+func _leave() -> void:
+	var z: Dictionary = zones.get(zone, {})
+	var out: Vector3 = City.START
+	if z.has("out"):
+		out = z.out
+	elif town.doors.has(zone):
+		out = town.doors[zone]
+	elif came_from.has("pos"):
+		out = came_from.pos
+	hero.position = Vector3(out.x, Street.height(out.x, out.z), out.z)
+	if came_from.has("yaw"):
+		yaw = came_from.yaw + PI # (you come out looking away from the door)
+		dist = came_from.dist
+		pitch = came_from.pitch
+	walk_to = null
+	zone = "street"
+	_zone_changed()
+
+
+func _zone_changed() -> void:
+	rooms.show_only(zone)
+	mood_key = ""
+	_apply_mood({"mood": mood_now})
 
 
 func _story_add(text: String) -> void:
@@ -396,19 +501,28 @@ func _weather_line() -> String:
 	return ("It is night. " if parts[0] == "night" else ("It is evening. " if parts[0] == "dusk" else ("It is early morning. " if parts[0] == "dawn" else "It is daytime. "))) + sky
 
 
+func _where_now() -> String:
+	var z: Dictionary = zones.get(zone, {})
+	return ("inside " if z.get("kind", "out") == "in" else "on ") + str(z.get("name", City.STREET))
+
+
 func _act() -> void:
-	if near_kind == "npc":
-		for p in City.PEOPLE:
-			if p.id == near_id:
-				var where: Dictionary = City.lot(p.place)
-				_turn("do", "Talk to %s." % p.n, "walk up to %s on %s, near %s, and start talking with them" % [p.n, City.STREET, where.get("n", "the street")], "%s is %s. %s" % [p.n, p.about, _weather_line()])
-	elif near_kind == "door":
-		var l := City.lot(near_id)
-		if not l.is_empty():
-			if near_id == "home":
-				_turn("do", "Go home.", "go into their own home on %s" % City.STREET, "It is %s. %s" % [l.about, _weather_line()])
-			else:
-				_turn("do", "Go into %s." % l.n, "go into %s on %s" % [l.n, City.STREET], "%s is %s. %s" % [l.n, l.about, _weather_line()])
+	var outdoors: bool = zones.get(zone, {}).get("kind", "out") != "in"
+	var sky := (" " + _weather_line()) if outdoors else ""
+	if near_kind == "npc" and folk.has(near_id):
+		var p: Dictionary = folk[near_id]
+		_turn("do", "Talk to %s." % p.n, "walk up to %s, %s, and start talking with them" % [p.n, p.where], "%s is %s.%s" % [p.n, p.about, sky])
+	elif near_kind == "spot":
+		var sp := near_spot
+		match str(sp.kind):
+			"exit":
+				_leave()
+			"enter":
+				_enter(str(sp.to))
+				if sp.has("text"):
+					_turn("do", sp.text, sp.event, str(sp.about) + sky)
+			_:
+				_turn("do", sp.text, "%s (%s)" % [sp.event, _where_now()] if not outdoors else str(sp.event), str(sp.about) + sky)
 
 
 func _on_story(d: Dictionary) -> void:
@@ -459,6 +573,7 @@ func _apply_mood(d: Dictionary) -> void:
 	if key == mood_key:
 		return
 	mood_key = key
+	mood_now = mm
 	var m: Dictionary = MOODS[mm.time]
 	var rainy: bool = mm.sky in ["rain", "storm"]
 	var night: bool = mm.time == "night"
@@ -486,13 +601,26 @@ func _apply_mood(d: Dictionary) -> void:
 	town.set_mood(glow, wet, 1.0 if rainy else 0.0, 0.8 if (mm.sky == "snow" or town.th.get("snowy", false)) else 0.0)
 	rain.emitting = rainy
 	(hero.get_node("MeLight") as OmniLight3D).light_energy = 0.5 * glow
+	sun.visible = true
+	if native and street:
+		street.set_mood(glow, mm.time)
+		if zones.get(zone, {}).get("kind", "out") == "in": # a room has its own light, whatever the hour and the weather outside
+			sun.visible = false
+			env.ambient_light_color = Color("fff3e2")
+			env.ambient_light_energy = float(zones[zone].get("amb", 0.45))
+			env.fog_density = 0.0
+			env.tonemap_exposure = 1.0
+			rain.emitting = false
+			(hero.get_node("MeLight") as OmniLight3D).light_energy = 0.0
 
 
 func _on_got(d: Dictionary) -> void:
 	if native:
 		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
-			if d.dbg.has("goto"): # (for tests: stand there and press E)
-				hero.position = Vector3(float(d.dbg.goto[0]), 0, float(d.dbg.goto[1]))
+			if d.dbg.has("goto"): # (for tests: stand there and press E; in a room, counted from its corner)
+				var o1: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
+				hero.position = Vector3(o1.x + float(d.dbg.goto[0]), 0, o1.z + float(d.dbg.goto[1]))
+				hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
 			if d.dbg.has("act"):
 				_near()
 				_act()
@@ -500,6 +628,7 @@ func _on_got(d: Dictionary) -> void:
 				_turn("say", str(d.dbg.say))
 		_on_story(d)
 		Bridge.shown = int(story.shown)
+		Bridge.where = zone
 		Bridge.report_pos = false
 		Bridge.need_world = false
 		return
@@ -723,12 +852,14 @@ func _physics_process(dt: float) -> void:
 	hero.velocity = vel
 	var before := hero.position
 	hero.move_and_slide()
-	hero.position.y = 0.0
-	hero.position.x = clampf(hero.position.x, 1.5 * K, 98.5 * K)
-	hero.position.z = clampf(hero.position.z, 2.0 * KZ, 98.0 * KZ)
-	if native: # the street ends where the game's town ends
+	if not native:
+		hero.position.y = 0.0
+		hero.position.x = clampf(hero.position.x, 1.5 * K, 98.5 * K)
+		hero.position.z = clampf(hero.position.z, 2.0 * KZ, 98.0 * KZ)
+	else: # the street ends where the game's town ends; a room, at its walls
+		var rects: Array = (City.WALK + street.walk) if zone == "street" else (zones[zone].rects as Array)
 		var inside := func(p: Vector3) -> bool:
-			for rc in City.WALK:
+			for rc in rects:
 				if (rc as Rect2).has_point(Vector2(p.x, p.z)):
 					return true
 			return false
@@ -739,7 +870,9 @@ func _physics_process(dt: float) -> void:
 				hero.position.x = before.x
 			else:
 				hero.position = before
+		hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
 	var moved := (hero.position - before) / maxf(dt, 0.001)
+	moved.y = 0.0
 	var moving := moved.length() > 0.6
 	if moving:
 		heading = atan2(moved.x, moved.z)
@@ -836,8 +969,12 @@ func _process_native(now: float) -> void:
 	var text := ""
 	if near_kind == "npc" and people.has(near_id):
 		text = "E · Talk to " + str(people[near_id].q.get("n", ""))
-	elif near_kind == "door":
-		text = "E · Go home" if near_id == "home" else "E · Go into " + str(City.lot(near_id).get("n", ""))
+	elif near_kind == "spot":
+		text = str(near_spot.label)
+	var night: bool = mood_now.time in ["night", "dusk"]
+	for id in people: # (some are only there after dark)
+		if folk.get(id, {}).get("night", false):
+			(people[id].node as Node3D).visible = night
 	pr.visible = text != "" and not story_input.has_focus()
 	if pr.visible and pr.text != text:
 		pr.text = text

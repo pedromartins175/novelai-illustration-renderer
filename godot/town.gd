@@ -314,6 +314,8 @@ func _style(t: Dictionary, r: RandomNumberGenerator) -> Dictionary:
 	var look := str(t.get("style", ""))
 	if look == "house":
 		return {"urban": false, "roof": "eaves", "wall": Color("e6dfd0"), "kind": 2, "lit": 0.55, "sign": sign, "lantern": Color("ffcf8a"), "tall": 1.0, "trim": Color("2b1e15"), "beams": true}
+	if look == "sento":
+		return {"urban": false, "roof": "eaves", "wall": Color("d9d2c2"), "kind": 2, "lit": 0.5, "sign": sign, "lantern": Color("ffcf8a"), "tall": 1.0, "trim": Color("2b1e15"), "beams": true}
 	if look == "bar":
 		return {"urban": false, "roof": "eaves", "wall": Color("5a3d28"), "kind": 3, "lit": 0.5, "sign": sign, "lantern": Color("ff4a2e"), "tall": 1.0, "trim": Color("1d130c"), "beams": false}
 	if urban:
@@ -429,7 +431,7 @@ func _place(t: Dictionary) -> void:
 		return
 	var wall_h := h * 0.5 if st.roof == "ruin" else h
 	var base_h := 3.5 if is_urban else 0.0
-	var shop_c := Color("f2f6ff") if look in ["konbini", "laundry"] else tc
+	var shop_c := Color("f2f6ff") if look in ["konbini", "laundry", "koban", "clinic"] else tc
 	var mat := _wall_mat(st.wall, st.kind, wall_h, base_h, 0.15 if look == "closed" else st.lit, shop_c, st.trim, st.beams, 3.1 if is_urban else 2.9)
 	if look == "closed":
 		mat.set_shader_parameter("shop", Color(0.02, 0.02, 0.025))
@@ -448,7 +450,7 @@ func _place(t: Dictionary) -> void:
 			_box(g, Vector3(w - 0.9, 2.85, 0.07), Vector3(0, 1.62, dp / 2 + 0.05), _std(Color("6a6e76"), 0.45, 0.7))
 			for i in 9:
 				_box(g, Vector3(w - 0.9, 0.03, 0.09), Vector3(0, 0.4 + i * 0.3, dp / 2 + 0.06), _std(Color("3f4249"), 0.5, 0.6))
-		for i in r.randi_range(1, 3):
+		for i in (0 if t.get("bare_roof", false) else r.randi_range(1, 3)):
 			_box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _std(Color("3a3d44"), 0.7, 0.3))
 		_mesh(g, _unit_sphere, _emit(Color("ff2a2a"), 4.0), Vector3(w / 2 - 0.3, wall_h + 0.4, -dp / 2 + 0.3), Vector3.ONE * 0.09)
 		# the shop: an awning, a glass door, the name in neon
@@ -529,7 +531,7 @@ func _place(t: Dictionary) -> void:
 				_box(g, Vector3(0.09, 2.5, 0.09), Vector3(sx * 0.95, 1.25, dp / 2 + 0.78), _std(st.trim))
 		_box(g, Vector3(1.5, 2.4, 0.14), Vector3(0, 1.2, dp / 2 + 0.02), _std(st.trim))
 		_box(g, Vector3(1.25, 2.2, 0.08), Vector3(0, 1.1, dp / 2 + 0.08), _std(Color("1b1410") if th.get("build", "") == "japanese" else (st.trim as Color).lightened(0.25), 0.7))
-		if th.get("build", "") == "japanese" or look == "bar":
+		if th.get("build", "") == "japanese" or look in ["bar", "sento"]:
 			_box(g, Vector3(1.9, 0.8, 0.04), Vector3(0, 2.0, dp / 2 + 0.16), _std(tc, 0.9)) # the curtain over the door
 			for i in range(1, 4):
 				_box(g, Vector3(0.03, 0.55, 0.05), Vector3(-0.95 + i * 0.475, 1.9, dp / 2 + 0.17), _std(tc.darkened(0.4), 0.9))
