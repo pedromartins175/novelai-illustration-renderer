@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.6.0
+// @version      1.7.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -529,6 +529,115 @@
     return true;
   }
   const dzStars = (z) => '★'.repeat(z.lv || 2);
+  // ---------------------------------------------------------------
+  // 📯 News: the world moves on while you play. Every few minutes the script is asked whether the story has gone far enough
+  // since the last time (it keeps its own mark; nothing is generated until it has). Then the AI reads what was told and
+  // makes one thing go wrong near you that grows out of it – a place of this town taken over, overrun or cursed (or a new
+  // place just outside) – with who brings the news and what is asked: clear it, free someone held there, bring back what
+  // was taken. The place becomes a ☠ dungeon with a 📜 quest on it; clearing it pays the quest too. One at a time.
+  // Kept: rec.danger.quest = { title, news, giver, goal: { k, what }, gold, exp, done }; store.news = { at, titles }.
+  // ---------------------------------------------------------------
+  const NEWS = { every: 4 * 60 * 1000, gap: 10 * 60 * 1000, wait: 70, gold: 40, exp: 30 };
+  S.NEWS = NEWS;
+  let newsBusy = false;
+  const newsOpen = (st) => (st || mapStore()).list.find((r) => dzLive(r) && r.danger.quest && !r.danger.quest.done) || null;
+  S.newsOpen = () => { const r = newsOpen(); return r ? { place: r.name, ...r.danger.quest } : null; };
+  function newsTown(st) { // the town you are in (also when you stand inside one of its places)
+    let rec = mapRec(st);
+    for (let k = 0; rec && rec.level === 'inside' && k < 3; k++) rec = st.list.find((x) => x.id === rec.parent);
+    return rec && (rec.level === 'town' || !MAP_LEVELS[rec.level]) && !dzOf(rec) ? rec : null; // (a map without a level is a town)
+  }
+  function mapAddPlace(rec, name, desc) { // a new place on a free spot of a map (as the ✨ layout does)
+    const ratio = 1.2, w = MAP_SIZES.m, h = w * ratio;
+    const taken = (rec.tiles || []).map((t) => ({ x: t.x, y: t.y, w: MAP_SIZES[t.s] || MAP_SIZES.m, h: (MAP_SIZES[t.s] || MAP_SIZES.m) * ratio }));
+    const free = (x, y) => !taken.some((o) => x < o.x + o.w + 2 && x + w + 2 > o.x && y < o.y + o.h + 3 && y + h + 3 > o.y);
+    const low = mapThemeOf(rec.theme).sea ? 16 : 0;
+    const spot = (col, row) => ({ x: Math.max(4, Math.min(96 - w, 6 + ((col - 1) / 4) * (88 - w))), y: Math.max(6, Math.min(92 - low - h, 8 + ((row - 1) / 3) * (82 - low - h))) });
+    const order = [];
+    for (let r = 1; r <= 4; r += 0.5) for (let c = 1; c <= 5; c += 0.5) order.push([c, r]);
+    order.sort((a, b) => Math.max(Math.abs(b[0] - 3) / 2, Math.abs(b[1] - 2.5) / 1.5) - Math.max(Math.abs(a[0] - 3) / 2, Math.abs(a[1] - 2.5) / 1.5)); // the outskirts first
+    let at = null;
+    for (const [c, r] of order) { const s2 = spot(c, r); if (free(s2.x, s2.y)) { at = s2; break; } }
+    if (!at) return null;
+    const k = (rec.tiles || []).length;
+    const tile = { id: 't' + Date.now().toString(36) + k, n: name.slice(0, 40), ic: mapIconFor(name), c: MAP_COLORS[k % MAP_COLORS.length], s: 'm', msg: '', d: String(desc || '').slice(0, 70), x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 };
+    rec.tiles = [...(rec.tiles || []), tile];
+    return tile;
+  }
+  function newsApply(townId, a) {
+    const st = mapStore();
+    const town = st.list.find((x) => x.id === townId);
+    const nm = String((a.place && a.place.n) || '').replace(/\s+/g, ' ').trim();
+    const title = String(a.title || '').trim().slice(0, 50);
+    if (!town || !nm || !title || newsOpen(st)) return false;
+    const low = nm.toLowerCase();
+    let t = (town.tiles || []).find((x) => x.n.toLowerCase() === low) || (town.tiles || []).find((x) => x.n.length > 3 && (x.n.toLowerCase().includes(low) || low.includes(x.n.toLowerCase())));
+    const bz = S.bizGet?.();
+    if (t && ((bz && bz.at && bz.at.tile === t.id) || dzLive(t.sub ? st.list.find((x) => x.id === t.sub) : null))) return false; // not your own business, not a place already hostile
+    const fresh = !t;
+    if (!t) t = mapAddPlace(town, nm, a.place.d);
+    if (!t) return false;
+    S.GM_setValue('maps', st);
+    const news = String(a.news || '').slice(0, 220);
+    const rec = dzStore({ parentId: town.id, tileId: t.id }, dzClean({ on: true, lv: a.lv, why: news, kinds: a.kinds, hostiles: a.hostiles, boss: a.boss, areas: a.areas }), 'ai');
+    if (!rec) return false;
+    const st2 = mapStore();
+    const r2 = st2.list.find((x) => x.id === rec.id);
+    const lv = r2.danger.lv || 2;
+    const gk = a.goal && (a.goal.k === 'rescue' || a.goal.k === 'retrieve') && a.goal.what ? a.goal.k : 'clear';
+    r2.danger.quest = { id: 'n' + Date.now().toString(36), title, news, giver: { n: String((a.giver && a.giver.n) || '').slice(0, 30), job: String((a.giver && a.giver.job) || '').slice(0, 40) },
+      goal: { k: gk, what: gk === 'clear' ? '' : String(a.goal.what).slice(0, 50) }, gold: NEWS.gold * lv, exp: NEWS.exp * lv, at: Date.now(), done: 0 };
+    st2.news = { at: Date.now(), titles: [...((st2.news && st2.news.titles) || []), title].slice(-8) };
+    S.GM_setValue('maps', st2);
+    const q = r2.danger.quest;
+    questTell('📯 ' + (q.giver.n ? q.giver.n + (q.giver.job ? ' (' + q.giver.job + ')' : '') + ': ' : '') + news + ' 📜 New quest: ' + title + ' – ' + newsGoal(q, t.n) + '. ' + t.n + (fresh ? ' is new on the map, marked ☠' : ' is marked ☠ on the map') + ' (threat ' + dzStars(r2.danger) + '). Reward: +' + q.gold + ' 💰, +' + q.exp + ' exp.');
+    if (S.mapUi && S.mapUi.redraw) { try { S.mapUi.redraw(); } catch (e) { /* closed meanwhile */ } }
+    return true;
+  }
+  const newsGoal = (q, place) => (q.goal.k === 'rescue' ? 'free ' + q.goal.what + ', held in ' + place : q.goal.k === 'retrieve' ? 'bring back ' + q.goal.what + ' from ' + place : 'clear ' + place);
+  // Asks for news. force: asked by hand (the story need not have gone further). Returns why not, or ''.
+  function newsAsk(force) {
+    if (newsBusy) return 'The world is being asked already…';
+    if (!S.startFight) return 'News of dangerous places needs the ⚔️ NovelAI Battle add-on script.';
+    if (!S.scriptAtLeast(3, 68)) return 'News needs the Story Illustrator 3.68+ and the Living World script.';
+    const st = mapStore();
+    const town = newsTown(st);
+    if (!town || (town.tiles || []).length < 3) return 'News comes to a town with at least three places.';
+    const open = newsOpen(st);
+    if (open) return 'One thing at a time: ' + open.danger.quest.title + ' (' + open.name + ') is still open.';
+    const meta = st.news || {};
+    if (!force && Date.now() - (meta.at || 0) < NEWS.gap) return 'too soon';
+    const bz = S.bizGet?.();
+    const places = town.tiles.filter((t) => !(bz && bz.at && bz.at.tile === t.id)).map((t) => ({ n: t.n, d: String(t.d || '').slice(0, 60) })).slice(0, 14);
+    const id = 'fn' + Date.now().toString(36);
+    const names = mapKindNames('inside');
+    if (!S.sendCastRequest({ fightnews: { id, town: town.name || '', places, beasts: Object.keys(S.BEAST_BY || {}), kinds: Object.keys(names).map((k) => k + ' = ' + names[k]), skip: [...mapNamesTaken()].slice(0, 40), past: (meta.titles || []).slice(-5), force: force ? 1 : 0 } })) return 'Can\'t reach the script – open the 🎨 Illustration panel.';
+    newsBusy = true;
+    let n = 0;
+    const timer = setInterval(() => {
+      const a = S.readMapAnswer(id);
+      if (!a && ++n < NEWS.wait) return;
+      clearInterval(timer);
+      newsBusy = false;
+      if (a && a.ok && !a.wait && a.title) { if (!newsApply(town.id, a) && force) questTell('📯 The news did not fit the map – try again.'); }
+      else if (force) questTell(a && a.wait ? '📯 Nothing new yet – the story has to go a little further.' : '📯 No news: ' + ((a && a.err) || 'the script did not answer (Living World 1.9+ needed)') + '.');
+    }, 1000);
+    return '';
+  }
+  S.newsAsk = newsAsk;
+  setInterval(() => { try { newsAsk(false); } catch (e) { /* next time */ } }, NEWS.every);
+  // ⚔️ Battle asks, before a won fight is told: does this clear the dungeon you are in – and a quest on it?
+  S.dzNote = (f) => {
+    if (!f || !f.won) return '';
+    const rec = mapRec(mapStore());
+    const z = dzLive(rec);
+    if (!z || !z.filled) return '';
+    const ids = new Set((f.foes || []).map((e) => e.q && e.q.id));
+    if ((rec.people || []).some((q) => q.dz && !ids.has(q.id))) return '';
+    const q = z.quest && !z.quest.done ? z.quest : null;
+    return 'With this, ' + rec.name + ' is cleared of everything hostile' + (q ? ' – ' + (q.goal.k === 'rescue' ? q.goal.what + ', who was held there, is free' : q.goal.k === 'retrieve' ? 'the protagonist recovers ' + q.goal.what : 'the task is done')
+      + (q.giver && q.giver.n ? ' (' + q.giver.n + ' had asked for it)' : '') : '') + '. ';
+  };
   const mapSay = (name, text) => String(text || '').trim().replace(/\{name\}/gi, name) || '';
   // ---------------------------------------------------------------
   // 🗺 The map drawn as a little top-view town: grass, trees, stone roads, and each place as a building, a market,
@@ -3986,8 +4095,17 @@
         r.append(a, mk('✖', 'Give this quest up – what it put on the map leaves', (e) => { e.stopPropagation(); questDrop(q.id); }));
         questBox.appendChild(r);
       }
+      { const nr = newsOpen(); // 📯 the news quest: a place to clear
+        if (nr) { const q = nr.danger.quest; const r = d.createElement('div'); const a = d.createElement('span');
+          a.textContent = '☠ ' + q.title + ' · ' + nr.name;
+          a.title = (q.giver.n ? 'From ' + q.giver.n + (q.giver.job ? ' (' + q.giver.job + ')' : '') + '. ' : '') + q.news + ' – ' + newsGoal(q, nr.name) + ': ' + nr.name + ' is marked ☠ on the map (threat ' + dzStars(nr.danger) + '). Beat everyone hostile there. Reward: +' + q.gold + ' money, +' + q.exp + ' exp – on top of what clearing it pays';
+          a.style.cursor = 'help';
+          a.addEventListener('click', (e) => { e.stopPropagation(); say('📯 ' + q.news + ' 📜 ' + q.title + ': ' + newsGoal(q, nr.name) + ' – ☠ on the map.'); });
+          r.append(a, mk('✖', 'Give this quest up – the place stays dangerous, but nobody waits for you', (e) => { e.stopPropagation(); const st = mapStore(); const x = newsOpen(st); if (x) { x.danger.quest.done = Date.now(); x.danger.quest.dropped = 1; S.GM_setValue('maps', st); } draw(); }));
+          questBox.appendChild(r); } }
       const row = d.createElement('div');
-      row.append(mk('📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat. It also happens by itself when the text sounds like it', (e) => { e.stopPropagation(); say('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
+      row.append(mk('📯', 'News: ask now whether something has happened in the world. It also happens by itself as the story goes on – a place turns dangerous and someone needs it dealt with', (e) => { e.stopPropagation(); const why = newsAsk(true); say(why || '📯 Listening for news of the world…'); }),
+        mk('📜 Look for a quest', 'Ask the AI whether the latest story text gives you enemies to defeat. It also happens by itself when the text sounds like it', (e) => { e.stopPropagation(); say('📜 Reading the latest text for a quest…'); questScan(questLatestText(), true); }),
         mk('＋', 'Add a quest by hand, e.g. "3 thugs"', (e) => { e.stopPropagation(); questAddByHand(view0); }));
       questBox.appendChild(row);
     };
@@ -4732,7 +4850,7 @@
     // ---------- ☠ Dungeons: hostile ground (see DUNGEON) ----------
     let dzCalm = 0; // no ambush before this time (right after a fight, or when you backed off)
     let dzHere = false; // this map is a dungeon with dwellers left
-    const dzLine = (rec) => { const z = dzOf(rec); return z ? '☠ ' + rec.name + ' is hostile ground (threat ' + dzStars(z) + ')' + (z.why ? ' – ' + z.why.replace(/[.]$/, '') : '') + '. Its dwellers attack when you come close; beat them all to clear it. 🌀 is the way out.' : ''; };
+    const dzLine = (rec) => { const z = dzOf(rec); return z ? '☠ ' + rec.name + ' is hostile ground (threat ' + dzStars(z) + ')' + (z.why ? ' – ' + z.why.replace(/[.]$/, '') : '') + '. Its dwellers attack when you come close; beat them all to clear it. 🌀 is the way out.' + (z.quest && !z.quest.done ? ' 📜 ' + z.quest.title + ': ' + newsGoal(z.quest, rec.name) + '.' : '') : ''; };
     // the areas the AI laid out, put on the map the first time it is shown
     const dzAreas = () => {
       const st = mapStore();
@@ -4764,7 +4882,7 @@
       const kinds = S.BEAST_BY ? (z.kinds || []).filter((k) => S.BEAST_BY[k]) : [];
       const biomes = S.mapBiomes?.(rec) || [];
       const jobs0 = (z.hostiles || []).filter(Boolean);
-      const canBeast = !!(S.newBeast && S.BEAST_BY) && !(jobs0.length && !kinds.length && !biomes.length); // people only, when the AI named people and no creature
+      const canBeast = !!(S.newBeast && S.BEAST_BY) && !(jobs0.length && !kinds.length && (z.by !== 'guess' || !biomes.length)); // people only, when the AI named people and no creature
       const jobs = jobs0.length ? jobs0 : canBeast ? [] : ['prowler'];
       const added = [];
       const have = out.filter((q) => q.beast).length;
@@ -4813,9 +4931,20 @@
       z.cleared = Date.now();
       let gold = 0;
       if (reward) { z.clears = (z.clears || 0) + 1; gold = Math.round(DUNGEON.gold * (z.lv || 2) * (z.clears > 1 ? 0.5 : 1)); }
+      const q = z.quest && !z.quest.done ? z.quest : null; // 📜 the news quest on this place
+      if (q) q.done = Date.now();
       S.GM_setValue('maps', st);
-      if (gold) { const v = rpgGet(); rpgSet({ ...v, money: v.money + gold }); }
-      return gold ? '🏆 ' + rec.name + ' is cleared – ' + gold + ' 💰 among what they left behind. It stays quiet for a while.' : '☠ Nobody hostile is left in ' + rec.name + '.';
+      let more = '';
+      if (gold || (q && reward)) {
+        const v = rpgGet();
+        const up = q && reward ? rpgAddExp(v, q.exp) : { lvl: v.lvl, exp: v.exp, learned: [] };
+        rpgSet({ ...v, money: v.money + gold + (q && reward ? q.gold : 0), lvl: up.lvl, exp: up.exp });
+        if (q && reward) {
+          if (q.goal.k === 'retrieve') invAdd({ n: q.goal.what, icon: '📦', d: 'brought back from ' + rec.name }, rec.name);
+          more = ' 📜 Quest done – ' + q.title + ': +' + q.gold + ' 💰, +' + q.exp + ' exp' + (q.goal.k === 'rescue' ? ' – ' + q.goal.what + ' is free' : q.goal.k === 'retrieve' ? ' – ' + q.goal.what + ' is in your 👜' : '') + (up.lvl > v.lvl ? ' – ⭐ level ' + up.lvl + '!' : '') + '.';
+        }
+      }
+      return gold ? '🏆 ' + rec.name + ' is cleared – ' + gold + ' 💰 among what they left behind. It stays quiet for a while.' + more : '☠ Nobody hostile is left in ' + rec.name + '.';
     };
     // After a fight or an attempt in a dungeon: the hostile people you beat (or talked down) are gone; a loss throws you
     // back to the way in. Returns the message with what that brought.
@@ -4977,7 +5106,7 @@
         if (m.here === t.id) { const p = d.createElement('span'); p.className = 'pin'; p.textContent = '📍'; p.title = 'You are here'; b.appendChild(p); }
         { const bz = S.bizGet?.(); if (bz && bz.at && bz.at.tile === t.id && bz.at.map === mapMeta().id) { const p = d.createElement('span'); p.className = 'biz'; p.textContent = S.bizKind?.(bz).icon + (bz.rlv > 1 ? '★' + bz.rlv : ''); p.title = bz.name + ' – your ' + S.bizKind?.(bz).n.toLowerCase() + (bz.rlv ? ' (⭐ level ' + bz.rlv + ' of 5)' : ''); b.appendChild(p); } }
         { const zr = t.sub ? stDz.list.find((x) => x.id === t.sub) : null; const z = dzOf(zr); // ☠ hostile ground
-          if (z) { const p = d.createElement('span'); p.className = 'dz'; p.textContent = z.cleared ? '✅' : '☠'; p.style.cssText = 'position:absolute;bottom:-7px;left:-5px;font-size:15px;filter:drop-shadow(0 1px 2px #000)';
+          if (z) { const p = d.createElement('span'); p.className = 'dz'; p.textContent = z.cleared ? '✅' : z.quest && !z.quest.done ? '❗☠' : '☠'; p.style.cssText = 'position:absolute;bottom:-7px;left:-5px;font-size:15px;filter:drop-shadow(0 1px 2px #000)';
             p.title = z.cleared ? t.n + ' – cleared (it was hostile ground, threat ' + dzStars(z) + ')' : t.n + ' – hostile ground, threat ' + dzStars(z) + (z.why ? ': ' + z.why : ''); b.appendChild(p); } }
         if (MAP_DEEPER[mapMeta().level]) { // 🔍 the map inside this place
           const z = d.createElement('span');
@@ -5580,7 +5709,7 @@
     d.body.appendChild(el);
     const onKey = (e) => { if (e.key === 'Escape' && S.mapUi && !S.mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
-    S.mapUi = { el, doc: d, onKey, win, say, watch: null, slot: mapNow(), shownMap: mapMeta().id,
+    S.mapUi = { el, doc: d, onKey, win, say, redraw: () => draw(), watch: null, slot: mapNow(), shownMap: mapMeta().id,
       stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); view0.clearInterval(storyTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
     // the window was closed by hand, or another story was opened
     S.mapUi.watch = setInterval(() => {
@@ -5604,6 +5733,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.6.0';
+  S.parts.map = '1.7.0';
   }
 })();

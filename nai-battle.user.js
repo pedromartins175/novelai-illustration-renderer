@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Battle
 // @namespace    https://novelai.net/
-// @version      1.4.0
+// @version      1.4.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-battle.user.js
@@ -1516,7 +1516,7 @@
     const how = f.gaveUp ? '' : f.won ? (me.hp / me.max > 0.6 ? 'without much trouble' : me.hp / me.max < 0.3 ? 'only barely, badly hurt' : 'after a hard fight')
       : left < 0.3 ? 'after very nearly winning' : left > 0.75 ? 'without landing much' : 'after a hard fight';
     const foeTypes = [...new Set(f.foes.map((e) => S.TYPES[e.type][0] + (e.type === 2 ? '' : ' attacks')))].join(' and ');
-    const note = (f.twistNote ? 'In the middle of it: ' + f.twistNote + ' ' : '') + (ending ? 'How it ended: ' + ending + '. ' : '') + (f.hit ? (f.hit.done ? 'That was the last of the ' + S.questPlural({ count: 2, enemy: f.hit.quest.enemy }) + ': the task is done.' : f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? S.questPlural(f.hit.quest) : f.hit.quest.enemy) + ' ' + (f.hit.quest.left > 1 ? 'are' : 'is') + ' still out there.') : '');
+    const note = (f.twistNote ? 'In the middle of it: ' + f.twistNote + ' ' : '') + (S.dzNote?.(f) || '') + (ending ? 'How it ended: ' + ending + '. ' : '') + (f.hit ? (f.hit.done ? 'That was the last of the ' + S.questPlural({ count: 2, enemy: f.hit.quest.enemy }) + ': the task is done.' : f.hit.quest.left + ' more ' + (f.hit.quest.left > 1 ? S.questPlural(f.hit.quest) : f.hit.quest.enemy) + ' ' + (f.hit.quest.left > 1 ? 'are' : 'is') + ' still out there.') : '');
     const id = 'f' + Date.now().toString(36);
     const costs = lost && S.scriptAtLeast(3, 46) ? f.costs.map((o) => o.text) : undefined;
     if (f.mode ? !S.sendCastRequest({ fightline: { id, won: !!f.won, gaveUp: !!f.gaveUp, act: f.mode.act, stat: S.STATS[f.mode.stat].n.toLowerCase(), foes: q.thing ? '' : q.n, setbacks: costs,
@@ -1840,6 +1840,6 @@
     paint();
     S.lb.center.appendChild(box);
   }
-  S.parts.rpg = '1.4.0';
+  S.parts.rpg = '1.4.1';
   }
 })();
