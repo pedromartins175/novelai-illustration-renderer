@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         NovelAI Living Map 3D
 // @namespace    https://novelai.net/
-// @version      1.0.0
+// @version      1.1.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-3d.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-3d.user.js
 // @description  Add-on to the NovelAI Living Map – 🧊 walk the town in 3D: a third-person camera, streets and buildings built from the map, night, neon, rain and wet streets, a minimap.
 // @match        https://novelai.net/*
-// @require      https://cdn.jsdelivr.net/npm/three@0.159.0/build/three.min.js
+// @require      https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/lib/nai-three.js?v=1
 // @grant        GM_getValue
 // @grant        unsafeWindow
 // @run-at       document-idle
@@ -20,7 +20,7 @@
   let tries = 0;
   (function wait() {
     const S = W.__NAIIL;
-    const T = (typeof THREE !== 'undefined' && THREE) || W.THREE || (typeof window !== 'undefined' && window.THREE); // eslint-disable-line no-undef
+    const T = (typeof NAI_THREE !== 'undefined' && NAI_THREE) || (typeof NAI_THREE_LIB !== 'undefined' && NAI_THREE_LIB && NAI_THREE_LIB.default) || W.NAI_THREE || null; // eslint-disable-line no-undef
     if (!S || !S.parts || !S.parts.base || !S.parts.map || !T) {
       if (++tries === 150) console.warn('[NovelAI Living Map 3D] waiting for: ' + (!T ? 'three.js (the @require), ' : '') + 'base, map – is the 🗺 Living Map and the 🎨 NovelAI Illustration Renderer installed and on?');
       setTimeout(wait, 200);
@@ -51,7 +51,7 @@
 
   // 🌗 The hour and the weather come from the story, as on the map (🌃 "Night look" keeps it a rainy night).
   const MOODS = {
-    night: { sky: 0x05070f, fog: 0x070a14, dens: 0.011, amb: 0x2a3554, ambI: 0.62, sun: 0x8fa3d8, sunI: 0.22, glow: 1, bloom: 1.05, dark: 0.34 },
+    night: { sky: 0x05070f, fog: 0x070a14, dens: 0.011, amb: 0x2a3554, ambI: 0.62, sun: 0x8fa3d8, sunI: 0.22, glow: 1, bloom: 0.72, dark: 0.34 },
     dusk: { sky: 0x2a1c38, fog: 0x3a2638, dens: 0.008, amb: 0x7a5a6a, ambI: 0.8, sun: 0xff9a5a, sunI: 0.55, glow: 0.8, bloom: 0.8, dark: 0.6 },
     dawn: { sky: 0x5a6a8c, fog: 0x8a8296, dens: 0.008, amb: 0x8a8aa0, ambI: 0.85, sun: 0xffc9a0, sunI: 0.6, glow: 0.5, bloom: 0.6, dark: 0.75 },
     day: { sky: 0x8ec3ee, fog: 0xb9d3e8, dens: 0.0035, amb: 0xdfe8f5, ambI: 0.8, sun: 0xfff3dc, sunI: 0.85, glow: 0.12, bloom: 0.35, dark: 1 },
@@ -175,6 +175,46 @@
     }
     return { map: texOf(a), emis: texOf(b) };
   }
+  // the surface of a street, as a tile that repeats
+  function roadTile(d, kind, rnd) {
+    const c = d.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+    const fill = (col) => { g.fillStyle = col; g.fillRect(0, 0, 128, 128); };
+    const speck = (n, cols, sz) => { for (let i = 0; i < n; i++) { g.fillStyle = cols[Math.floor(rnd() * cols.length)]; g.fillRect(rnd() * 128, rnd() * 128, sz * (0.5 + rnd()), sz * (0.5 + rnd())); } };
+    if (kind === 'asphalt') { fill('#33353a'); speck(1100, ['rgba(255,255,255,.07)', 'rgba(0,0,0,.16)', 'rgba(255,255,255,.03)'], 2); }
+    else if (kind === 'neon') { fill('#222735'); speck(500, ['rgba(255,255,255,.05)', 'rgba(0,0,0,.2)'], 2); g.fillStyle = 'rgba(73,224,255,.4)'; g.fillRect(0, 62, 128, 2); g.fillRect(62, 0, 2, 128); }
+    else if (kind === 'walk') { fill('#74777e'); speck(500, ['rgba(255,255,255,.05)', 'rgba(0,0,0,.08)'], 2); g.fillStyle = 'rgba(0,0,0,.28)'; for (let i = 0; i < 128; i += 16) { g.fillRect(i, 0, 1, 128); g.fillRect(0, i, 128, 1); } }
+    else if (kind === 'cobble' || kind === 'rubble') { fill('#56564f'); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const v = 110 + Math.floor(rnd() * 60); g.fillStyle = 'rgb(' + v + ',' + v + ',' + (v - 8) + ')'; g.beginPath(); g.ellipse(x * 16 + 8 + (y % 2 ? 8 : 0) + (rnd() - 0.5) * 3, y * 16 + 8 + (rnd() - 0.5) * 3, 6.4 + rnd() * 1.2, 6 + rnd() * 1.2, 0, 0, 7); g.fill(); } if (kind === 'rubble') speck(60, ['rgba(0,0,0,.35)'], 6); }
+    else if (kind === 'paving') { fill('#c6bca5'); speck(400, ['rgba(255,255,255,.08)', 'rgba(0,0,0,.06)'], 2); g.fillStyle = 'rgba(0,0,0,.25)'; for (let i = 0; i < 128; i += 32) { g.fillRect(i, 0, 1, 128); g.fillRect(0, i, 128, 1); } }
+    else if (kind === 'boardwalk') { fill('#9a7446'); g.fillStyle = 'rgba(40,24,8,.45)'; for (let i = 0; i < 128; i += 10) g.fillRect(0, i, 128, 1); for (let i = 0; i < 40; i++) g.fillRect(rnd() * 128, Math.floor(rnd() * 13) * 10, 1, 10); speck(300, ['rgba(255,255,255,.06)', 'rgba(0,0,0,.1)'], 3); }
+    else if (kind === 'snow') { fill('#e4ebf1'); speck(500, ['rgba(160,190,220,.25)', 'rgba(255,255,255,.6)'], 3); }
+    else if (kind === 'sand') { fill('#d8c48a'); speck(900, ['rgba(255,255,255,.12)', 'rgba(120,90,30,.14)'], 2); }
+    else if (kind === 'gravel') { fill('#aaa596'); speck(1500, ['rgba(255,255,255,.18)', 'rgba(0,0,0,.2)', 'rgba(90,80,60,.25)'], 2.5); }
+    else { fill('#80603c'); speck(900, ['rgba(255,255,255,.07)', 'rgba(0,0,0,.14)', 'rgba(60,40,15,.3)'], 3); } // dirt
+    return c;
+  }
+  // 🛣 the streets of the town, drawn sharp over the map's own (coarser) drawing: surface, pavements, lines
+  function streetLayer(d, th, roads, rnd) {
+    const SW = 2048, SH = Math.round(SW * KZ / K), c = d.createElement('canvas'); c.width = SW; c.height = SH; const g = c.getContext('2d'), s = SW / (100 * K), urban = urbanOf(th);
+    const all = roads.slice(); if (th.edge === 'street') { const t = 2.9, W0 = 100 * K, D0 = 100 * KZ; all.push({ x1: 0, x2: W0, z1: 0, z2: t, ring: 1 }, { x1: 0, x2: W0, z1: D0 - t, z2: D0, ring: 1 }, { x1: 0, x2: t, z1: 0, z2: D0, ring: 1 }, { x1: W0 - t, x2: W0, z1: 0, z2: D0, ring: 1 }); }
+    const rect = (r, pad) => g.fillRect((r.x1 - pad) * s, (r.z1 - pad) * s, (r.x2 - r.x1 + pad * 2) * s, (r.z2 - r.z1 + pad * 2) * s);
+    if (urban) { g.fillStyle = g.createPattern(roadTile(d, 'walk', rnd), 'repeat'); for (const r of all) rect(r, 1.9); g.fillStyle = '#3f4146'; for (const r of all) rect(r, 0.2); } // the pavement and its kerb
+    else { g.fillStyle = 'rgba(0,0,0,.28)'; for (const r of all) rect(r, 0.22); }
+    { const pat = g.createPattern(roadTile(d, th.road, rnd), 'repeat'); if (!urban) { try { pat.setTransform(new (d.defaultView || window).DOMMatrix([0.42, 0, 0, 0.42, 0, 0])); } catch (e) { /* the stones stay large */ } } g.fillStyle = pat; for (const r of all) rect(r, 0); }
+    if (th.road === 'asphalt') for (const r of all) { const horiz = r.x2 - r.x1 >= r.z2 - r.z1, wd = horiz ? r.z2 - r.z1 : r.x2 - r.x1, len = horiz ? r.x2 - r.x1 : r.z2 - r.z1; if (wd < 2.6 || r.ring) continue;
+      g.fillStyle = 'rgba(226,204,104,.85)'; for (let a = 1; a < len - 2; a += 4.6) { if (horiz) g.fillRect((r.x1 + a) * s, ((r.z1 + r.z2) / 2 - 0.07) * s, 2 * s, 0.14 * s); else g.fillRect(((r.x1 + r.x2) / 2 - 0.07) * s, (r.z1 + a) * s, 0.14 * s, 2 * s); }
+      for (let i = 0; i < len / 30; i++) { const a = 4 + rnd() * (len - 8), o = (rnd() - 0.5) * wd * 0.5; g.fillStyle = 'rgba(20,21,24,.9)'; g.beginPath(); g.arc((horiz ? r.x1 + a : (r.x1 + r.x2) / 2 + o) * s, (horiz ? (r.z1 + r.z2) / 2 + o : r.z1 + a) * s, 0.42 * s, 0, 7); g.fill(); g.strokeStyle = 'rgba(120,124,132,.7)'; g.lineWidth = 1.5; g.stroke(); } } // a manhole now and then
+    const t = texOf(c); t.anisotropy = 8; return t;
+  }
+  // 🌒 where a house or a tree keeps the light off the ground (the light comes from the upper left of the map)
+  function shadeLayer(d, boxes, trees, sun) {
+    const SW = 512, SH = Math.round(SW * KZ / K), c = d.createElement('canvas'); c.width = SW; c.height = SH; const g = c.getContext('2d'), s = SW / (100 * K), kx = -sun.x / sun.y, kz = -sun.z / sun.y;
+    g.fillStyle = '#000'; g.fillRect(0, 0, SW, SH); try { g.filter = 'blur(2.2px)'; } catch (e) { /* no blur here */ } g.fillStyle = '#fff';
+    const poly = (pts) => { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0] * s, p[1] * s) : g.moveTo(p[0] * s, p[1] * s))); g.closePath(); g.fill(); };
+    for (const b of boxes) { const h = Math.max(1, (b.h || 6) - 2), ox = kx * h, oz = kz * h, P = [[b.x1, b.z1], [b.x2, b.z1], [b.x2, b.z2], [b.x1, b.z2]], Q = P.map((p) => [p[0] + ox, p[1] + oz]);
+      poly(P); poly(Q); for (let i = 0; i < 4; i++) poly([P[i], P[(i + 1) % 4], Q[(i + 1) % 4], Q[i]]); }
+    for (const t of trees) { g.beginPath(); g.ellipse((t.x + kx * 2.6) * s, (t.z + kz * 2.6) * s, 2.3 * t.s * s, 1.9 * t.s * s, 0, 0, 7); g.fill(); }
+    const t = new THREE.CanvasTexture(c); t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; return t;
+  }
   // one texture for the far buildings around an urban map
   function farWall(d, rnd) {
     const c = d.createElement('canvas'), e = d.createElement('canvas'); c.width = e.width = 128; c.height = e.height = 256;
@@ -234,7 +274,11 @@
       const pos = [], uv = [], side = (ax, az, bx, bz) => { pos.push(ax, 0, az, bx, 0, bz, bx, 1, bz, ax, 0, az, bx, 1, bz, ax, 1, az); uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1); };
       side(-0.5, 0.5, 0.5, 0.5); side(0.5, 0.5, 0.5, -0.5); side(0.5, -0.5, -0.5, -0.5); side(-0.5, -0.5, -0.5, 0.5);
       kit.walls = new THREE.BufferGeometry(); kit.walls.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); kit.walls.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); kit.walls.computeVertexNormals(); }
-    kit.free = () => { for (const v of Object.values(kit)) if (v && v.isBufferGeometry) v.dispose(); for (const m of mats.values()) m.dispose(); };
+    kit.free = () => { for (const v of Object.values(kit)) if (v && v.isBufferGeometry) v.dispose(); if (kit.fig) for (const v of Object.values(kit.fig)) v.dispose(); for (const m of mats.values()) m.dispose(); };
+    kit.solid = new THREE.CylinderGeometry(1, 1, 1, 12);
+    kit.vend = () => { if (kit.vendMat) return kit.vendMat; const c = d.createElement('canvas'); c.width = 64; c.height = 128; const q = c.getContext('2d'); q.fillStyle = '#dfeaf2'; q.fillRect(0, 0, 64, 128); q.fillStyle = '#0d1016'; q.fillRect(0, 84, 64, 44); q.fillStyle = '#39404c'; q.fillRect(8, 100, 48, 14);
+      const cols = ['#e0483c', '#3f8fd8', '#f0b23e', '#4fc06a', '#f4f4f4', '#b56bff']; for (let r = 0; r < 4; r++) { q.fillStyle = '#b9c6d0'; q.fillRect(4, 6 + r * 20 + 15, 56, 2); for (let i = 0; i < 6; i++) { q.fillStyle = cols[(r * 2 + i * 5) % 6]; q.fillRect(6 + i * 9, 6 + r * 20, 7, 14); } }
+      const m = new THREE.MeshBasicMaterial({ map: texOf(c) }); m.userData = { base: new THREE.Color('#ffffff'), k: 1.35 }; kit.glow.push(m); kit.vendMat = m; return m; };
     kit.mesh = (geo, mat, sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x || 0, y || 0, z || 0); return m; };
     return kit;
   }
@@ -287,9 +331,23 @@
     }
     const wallH = st.roofT === 'ruin' ? h * 0.5 : h;
     const front = facade(kit.d, t, st, w, wallH, true, rnd), side = facade(kit.d, t, st, dp, wallH, false, rnd), back = facade(kit.d, t, st, w, wallH, false, rnd);
-    const mF = wallMat(kit, front, st.urban ? 1.7 : 1.4), mS = wallMat(kit, side, 1.3), mB = wallMat(kit, back, 1.3);
+    const mF = wallMat(kit, front, st.urban ? 1.3 : 1.2), mS = wallMat(kit, side, 1.3), mB = wallMat(kit, back, 1.3);
     const wall = (mat, ww, x, z, ry) => { const m = new THREE.Mesh(kit.plane, mat); m.scale.set(ww, wallH, 1); m.position.set(x, wallH / 2, z); m.rotation.y = ry; g.add(m); };
     wall(mF, w, 0, dp / 2, 0); wall(mB, w, 0, -dp / 2, Math.PI); wall(mS, dp, w / 2, 0, Math.PI / 2); wall(mS, dp, -w / 2, 0, -Math.PI / 2);
+    // what stands out from the front: an awning and a drinks machine in a city; a little roof over the door, a barrel and a crate elsewhere
+    if (st.urban) {
+      const aw = kit.mesh(kit.box, kit.lam(t.c), w - 0.7, 0.07, 1.3, 0, 3.2, dp / 2 + 0.6); aw.rotation.x = 0.3; g.add(aw);
+      g.add(kit.mesh(kit.box, kit.lam('#55585f'), 2.2, 0.12, 0.7, 0, 0.06, dp / 2 + 0.35));
+      if (rnd() < 0.7) { const vx = (rnd() < 0.5 ? -1 : 1) * Math.min(w / 2 - 1, 2.6 + rnd() * 2), body = ['#c8332b', '#2b5fc8', '#e8e8ea', '#1f8a5a'][Math.floor(rnd() * 4)];
+        g.add(kit.mesh(kit.box, kit.lam(body), 1.0, 1.85, 0.7, vx, 0.925, dp / 2 + 0.4)); g.add(kit.mesh(kit.plane, kit.vend(), 0.86, 1.66, 1, vx, 0.95, dp / 2 + 0.76));
+        pools.push({ x: cx + vx, z: cz + dp / 2 + 1.6, r: 3.2, c: new THREE.Color('#cfe6ff'), i: 0.5 }); }
+      if (rnd() < 0.5) { const px2 = (rnd() < 0.5 ? -1 : 1) * (w / 2 - 0.5); g.add(kit.mesh(kit.solid, kit.lam('#5a4636'), 0.3, 0.5, 0.3, px2, 0.25, dp / 2 + 0.5)); g.add(kit.mesh(kit.ico, kit.lam('#3f7d3a', { flatShading: true }), 0.42, 0.5, 0.42, px2, 0.85, dp / 2 + 0.5)); }
+    } else if (st.roofT === 'gable' || st.roofT === 'eaves') {
+      const cn = kit.mesh(kit.box, kit.lam(st.snow ? '#eef3f7' : t.roof), 2.1, 0.09, 1.0, 0, 2.62, dp / 2 + 0.42); cn.rotation.x = 0.32; g.add(cn);
+      for (const sx of [-1, 1]) g.add(kit.mesh(kit.box, kit.lam(st.beam), 0.09, 2.5, 0.09, sx * 0.95, 1.25, dp / 2 + 0.78));
+      const bx = (rnd() < 0.5 ? -1 : 1) * Math.min(w / 2 - 0.8, 2.3 + rnd() * 1.5);
+      g.add(kit.mesh(kit.solid, kit.lam('#7a5232'), 0.36, 0.9, 0.36, bx, 0.45, dp / 2 + 0.5)); g.add(kit.mesh(kit.box, kit.lam('#8a6a3c'), 0.7, 0.7, 0.7, bx + 0.85, 0.35, dp / 2 + 0.55).rotateY(0.3));
+    }
     const roofC = st.snow ? '#eef3f7' : t.roof;
     if (st.roofT === 'flat') {
       g.add(kit.mesh(kit.plane, kit.lam(st.urban ? '#15171c' : shade(st.wallc, 0.7)), w, dp, 1, 0, wallH - 0.45, 0).rotateX(-Math.PI / 2));
@@ -353,41 +411,108 @@
     g.add(pole, arm, bulb);
     return g;
   }
-  // 🧍 a person: a small figure in the colours of their sprite on the map (hair, skin, clothes, ears, hat)
+  // 🧍 a person: a small figure in the colours of their sprite on the map (hair, skin, clothes, ears, hat) – knees and elbows bend
   function buildFigure(kit, look) {
     const L = look || {}, g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    const skin = kit.lam(L.skin || '#eec39a'), hair = kit.lam(L.hair || '#4a3020'), shirt = kit.lam(L.shirt || '#8aa0c8'), pants = kit.lam(L.dress ? (L.skin || '#eec39a') : (L.pants || '#3b4a6b')), dark = kit.lam('#1b1c22');
-    const limb = (mat, w, h, dp2, x, y) => { const p = new THREE.Group(); p.position.set(x, y, 0); const m = kit.mesh(kit.box, mat, w, h, dp2, 0, -h / 2, 0); p.add(m); body.add(p); return p; };
-    const legL = limb(pants, 0.15, 0.86, 0.17, -0.1, 0.86), legR = limb(pants, 0.15, 0.86, 0.17, 0.1, 0.86);
-    for (const leg of [legL, legR]) leg.add(kit.mesh(kit.box, dark, 0.16, 0.09, 0.25, 0, -0.83, 0.04)); // shoes
-    if (L.dress) body.add(kit.mesh(new THREE.CylinderGeometry(0.21, 0.38, 0.62, 10), shirt, 1, 1, 1, 0, 0.66, 0));
-    body.add(kit.mesh(kit.box, shirt, 0.4, 0.52, 0.23, 0, 1.13, 0));
-    const armL = limb(shirt, 0.11, 0.56, 0.12, -0.265, 1.37), armR = limb(shirt, 0.11, 0.56, 0.12, 0.265, 1.37);
-    for (const a of [armL, armR]) a.add(kit.mesh(kit.box, skin, 0.1, 0.1, 0.11, 0, -0.6, 0));
-    const head = new THREE.Group(); head.position.set(0, 1.58, 0); body.add(head);
-    head.add(kit.mesh(kit.sph, skin, 0.165, 0.18, 0.165, 0, 0, 0));
-    for (const sx of [-0.06, 0.06]) head.add(kit.mesh(kit.box, dark, 0.03, 0.045, 0.02, sx, 0.01, 0.158));
+    const skinC = L.skin || '#eec39a', hairC = L.hair || '#4a3020', skin = kit.lam(skinC), hair = kit.lam(hairC), shirt = kit.lam(L.shirt || '#8aa0c8'), pants = kit.lam(L.dress ? skinC : (L.pants || '#3b4a6b')), dark = kit.lam('#1b1c22'), white = kit.lam('#f4f4f4');
+    const G = kit.fig || (kit.fig = { thigh: new THREE.CapsuleGeometry(0.078, 0.28, 3, 10), shin: new THREE.CapsuleGeometry(0.062, 0.3, 3, 10), uarm: new THREE.CapsuleGeometry(0.052, 0.2, 3, 8), farm: new THREE.CapsuleGeometry(0.044, 0.2, 3, 8),
+      torso: new THREE.CapsuleGeometry(0.165, 0.24, 4, 12), skirt: new THREE.CylinderGeometry(0.2, 0.36, 0.52, 14, 1, true), cap: new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), tail: new THREE.CylinderGeometry(0.17, 0.1, 1, 10), solid: new THREE.CylinderGeometry(1, 1, 1, 14) });
+    const part = (parent, geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x || 0, y || 0, z || 0); parent.add(m); return m; };
+    const joint = (parent, x, y, z) => { const p = new THREE.Group(); p.position.set(x || 0, y || 0, z || 0); parent.add(p); return p; };
+    const leg = (sx) => { const hip = joint(body, sx * 0.092, 0.86, 0); part(hip, G.thigh, pants, 0, -0.2, 0); const knee = joint(hip, 0, -0.41, 0); part(knee, G.shin, pants, 0, -0.2, 0); const shoe = part(knee, kit.box, dark, 0, -0.42, 0.045); shoe.scale.set(0.13, 0.08, 0.24); return { hip, knee }; };
+    const arm = (sx) => { const sh = joint(body, sx * 0.24, 1.33, 0); part(sh, G.uarm, shirt, 0, -0.13, 0); const el = joint(sh, 0, -0.27, 0); part(el, G.farm, skin, 0, -0.12, 0); const hand = part(el, kit.sph, skin, 0, -0.27, 0); hand.scale.setScalar(0.05); sh.rotation.z = sx * 0.09; return { sh, el }; };
+    const legL = leg(-1), legR = leg(1), armL = arm(-1), armR = arm(1);
+    const torso = part(body, G.torso, shirt, 0, 1.12, 0); torso.scale.set(1, 1, 0.68);
+    if (L.dress) part(body, G.skirt, kit.lam(L.shirt || '#8aa0c8', { side: THREE.DoubleSide }), 0, 0.7, 0);
+    else { const hips = part(body, G.torso, pants, 0, 0.9, 0); hips.scale.set(0.98, 0.42, 0.68); }
+    const neck = part(body, G.solid, skin, 0, 1.4, 0); neck.scale.set(0.055, 0.1, 0.055);
+    const head = joint(body, 0, 1.565, 0);
+    const skull = part(head, kit.sph, skin); skull.scale.set(0.178, 0.19, 0.178);
+    for (const sx of [-1, 1]) { const e = part(head, kit.sph, white, sx * 0.068, 0.005, 0.152); e.scale.set(0.036, 0.046, 0.018); const iris = part(head, kit.sph, kit.lam(L.hero ? '#2a4a8a' : '#2a2018'), sx * 0.068, 0.002, 0.164); iris.scale.set(0.021, 0.033, 0.012); }
     let tail = null;
     if (L.style !== 'bald') {
-      const cap = kit.mesh(new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), hair, 0.185, 0.2, 0.19, 0, 0.012, -0.012); cap.rotation.x = -0.42; head.add(cap);
-      if (L.style === 'long') { const len = L.hero ? 1.05 : 0.72; tail = new THREE.Group(); tail.position.set(0, 0.02, -0.13); tail.add(kit.mesh(kit.box, hair, 0.35, len, 0.1, 0, -len / 2, 0)); head.add(tail); for (const sx of [-0.17, 0.17]) head.add(kit.mesh(kit.box, hair, 0.05, 0.32, 0.12, sx, -0.12, 0.02)); }
-      else if (L.style === 'pony') { tail = new THREE.Group(); tail.position.set(0, 0.08, -0.18); tail.add(kit.mesh(kit.sph, hair, 0.07, 0.07, 0.07, 0, 0, 0)); tail.add(kit.mesh(kit.cyl, hair, 0.05, 0.5, 0.05, 0, -0.27, -0.04)); head.add(tail); }
-      else if (L.style === 'twin') for (const sx of [-0.2, 0.2]) head.add(kit.mesh(kit.cyl, hair, 0.055, 0.58, 0.055, sx, -0.25, -0.04));
-      else if (L.style === 'bob') head.add(kit.mesh(kit.box, hair, 0.37, 0.24, 0.14, 0, -0.1, -0.11));
+      const cap = part(head, G.cap, hair, 0, 0.014, -0.012); cap.scale.set(0.196, 0.208, 0.2); cap.rotation.x = -0.4;
+      const fringe = part(head, kit.box, hair, 0, 0.1, 0.15); fringe.scale.set(0.3, 0.075, 0.07); fringe.rotation.x = 0.35;
+      if (L.style === 'long') { const len = L.hero ? 1.0 : 0.66; tail = joint(head, 0, 0.03, -0.12); const m = part(tail, G.tail, hair, 0, -len / 2, 0); m.scale.set(1, len, 0.42); for (const sx of [-1, 1]) { const lock = part(head, kit.box, hair, sx * 0.172, -0.12, 0.03); lock.scale.set(0.05, 0.34, 0.13); } }
+      else if (L.style === 'pony') { tail = joint(head, 0, 0.09, -0.19); const k = part(tail, kit.sph, hair); k.scale.setScalar(0.07); const m = part(tail, G.tail, hair, 0, -0.3, -0.04); m.scale.set(0.42, 0.52, 0.42); }
+      else if (L.style === 'twin') for (const sx of [-1, 1]) { const m = part(head, G.tail, hair, sx * 0.21, -0.24, -0.03); m.scale.set(0.4, 0.6, 0.4); }
+      else if (L.style === 'bob') { const m = part(head, kit.sph, hair, 0, -0.06, -0.04); m.scale.set(0.2, 0.17, 0.19); }
     }
-    if (L.ears) for (const sx of [-0.1, 0.1]) head.add(kit.mesh(kit.cone, kit.lam(L.hair || '#4a3020', { side: THREE.DoubleSide }), 0.06, 0.15, 0.045, sx, 0.2, 0));
-    if (L.beard) head.add(kit.mesh(kit.box, hair, 0.17, 0.1, 0.07, 0, -0.12, 0.12));
-    if (L.hat === 'helmet') head.add(kit.mesh(new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), kit.lam('#9aa0aa'), 0.2, 0.21, 0.2, 0, 0.03, 0));
-    else if (L.hat === 'cap') { head.add(kit.mesh(new THREE.CylinderGeometry(1, 1, 1, 12), kit.lam(L.shirt || '#26335c'), 0.18, 0.09, 0.18, 0, 0.16, 0)); head.add(kit.mesh(kit.box, kit.lam('#11131a'), 0.2, 0.02, 0.14, 0, 0.12, 0.2)); }
-    else if (L.hat === 'straw') { head.add(kit.mesh(new THREE.CylinderGeometry(1, 1, 1, 14), kit.lam('#d9c27a'), 0.36, 0.03, 0.36, 0, 0.13, 0)); head.add(kit.mesh(new THREE.CylinderGeometry(1, 1, 1, 12), kit.lam('#d9c27a'), 0.17, 0.12, 0.17, 0, 0.2, 0)); }
-    else if (L.hat === 'chef') head.add(kit.mesh(new THREE.CylinderGeometry(1, 1, 1, 12), kit.lam('#f4f1ea'), 0.15, 0.24, 0.15, 0, 0.28, 0));
-    const fig = { g, body, legL, legR, armL, armR, tail, ph: Math.random() * 6, move: 0 };
-    fig.tick = (dt, moving, fast) => { fig.move = lerp(fig.move, moving ? 1 : 0, Math.min(1, dt * 9)); fig.ph += dt * (fast ? 13 : 9) * (0.25 + fig.move);
-      const sw = Math.sin(fig.ph) * 0.75 * fig.move, idle = Math.sin(fig.ph * 0.35) * 0.04 * (1 - fig.move);
-      legL.rotation.x = sw; legR.rotation.x = -sw; armL.rotation.x = -sw * 0.8 + idle; armR.rotation.x = sw * 0.8 - idle; armL.rotation.z = 0.06; armR.rotation.z = -0.06;
-      body.position.y = Math.abs(Math.cos(fig.ph)) * 0.035 * fig.move; body.rotation.x = 0.07 * fig.move * (fast ? 1.8 : 1);
-      if (tail) tail.rotation.x = 0.1 + 0.3 * fig.move * (fast ? 1.5 : 1) + Math.sin(fig.ph * 0.5) * 0.04; };
+    if (L.ears) for (const sx of [-1, 1]) { const e = part(head, kit.cone, kit.lam(hairC, { side: THREE.DoubleSide }), sx * 0.11, 0.215, 0); e.scale.set(0.07, 0.17, 0.05); e.rotation.z = -sx * 0.25; }
+    if (L.beard) { const m = part(head, kit.sph, hair, 0, -0.12, 0.1); m.scale.set(0.11, 0.09, 0.08); }
+    if (L.hat === 'helmet') { const m = part(head, G.cap, kit.lam('#9aa0aa'), 0, 0.03, 0); m.scale.set(0.205, 0.22, 0.205); }
+    else if (L.hat === 'cap') { const m = part(head, G.solid, kit.lam(L.shirt || '#26335c'), 0, 0.165, 0); m.scale.set(0.185, 0.09, 0.185); const b = part(head, kit.box, dark, 0, 0.125, 0.2); b.scale.set(0.2, 0.02, 0.14); }
+    else if (L.hat === 'straw') { const m = part(head, G.solid, kit.lam('#d9c27a'), 0, 0.135, 0); m.scale.set(0.37, 0.03, 0.37); const b = part(head, G.solid, kit.lam('#d9c27a'), 0, 0.2, 0); b.scale.set(0.17, 0.12, 0.17); }
+    else if (L.hat === 'chef') { const m = part(head, G.solid, white, 0, 0.29, 0); m.scale.set(0.15, 0.24, 0.15); }
+    const fig = { g, body, ph: Math.random() * 6, t: Math.random() * 9, move: 0 };
+    fig.tick = (dt, moving, fast) => { fig.move = lerp(fig.move, moving ? 1 : 0, Math.min(1, dt * 9)); const m = fig.move, amp = fast ? 0.95 : 0.62; fig.t += dt; fig.ph += dt * (fast ? 12.5 : 8.2) * m;
+      const s = Math.sin(fig.ph), c = Math.cos(fig.ph), br = Math.sin(fig.t * 1.6) * 0.03;
+      legL.hip.rotation.x = -s * amp * m; legR.hip.rotation.x = s * amp * m;
+      legL.knee.rotation.x = Math.max(0, c) * (fast ? 1.5 : 1.0) * m; legR.knee.rotation.x = Math.max(0, -c) * (fast ? 1.5 : 1.0) * m;
+      armL.sh.rotation.x = s * amp * 0.8 * m + br; armR.sh.rotation.x = -s * amp * 0.8 * m - br;
+      armL.el.rotation.x = armR.el.rotation.x = -(0.12 + (fast ? 1.1 : 0.4) * m);
+      body.position.y = -Math.abs(s) * 0.02 * m * (fast ? 2 : 1); body.rotation.x = (fast ? 0.2 : 0.05) * m; body.rotation.y = s * 0.06 * m; head.rotation.y = -s * 0.04 * m;
+      if (tail) tail.rotation.x = 0.08 + (fast ? 0.5 : 0.25) * m + Math.sin(fig.t * 2.2) * 0.03; };
     return fig;
+  }
+
+  // ───────────────────────────────────────────── 🧍 your own 3D models (.vrm – the format of VRoid Studio)
+  // A model is kept in this browser (IndexedDB), under 'hero' or under the name of a person; nothing is uploaded anywhere.
+  const IDB = (typeof indexedDB !== 'undefined' && indexedDB) || W.indexedDB;
+  const DB = {
+    tx: (mode, fn) => new Promise((res, rej) => { let r; try { r = IDB.open('nai-il-m3', 1); } catch (e) { rej(e); return; }
+      r.onupgradeneeded = () => r.result.createObjectStore('models'); r.onerror = () => rej(r.error);
+      r.onsuccess = () => { const db = r.result, t = db.transaction('models', mode), q = fn(t.objectStore('models')); t.oncomplete = () => { db.close(); res(q ? q.result : undefined); }; t.onerror = t.onabort = () => { db.close(); rej(t.error); }; }; }),
+    get: (k) => DB.tx('readonly', (s) => s.get(k)), put: (k, v) => DB.tx('readwrite', (s) => s.put(v, k)), del: (k) => DB.tx('readwrite', (s) => s.delete(k)), keys: () => DB.tx('readonly', (s) => s.getAllKeys()),
+  };
+  const modelKey = (name) => (name === 'hero' ? 'hero' : 'n:' + String(name || '').trim().toLowerCase());
+  // Reads a .vrm and gives back someone who can stand in the town: { g, tick(dt, moving, fast), free() }
+  async function loadVrm(buf) {
+    const U = (typeof URL !== 'undefined' && URL) || W.URL, make = U.createObjectURL, blobs = new Map();
+    const loader = new THREE.GLTFLoader();
+    // the pictures inside the file are decoded straight from memory (the page's rules may not let a script fetch them by address)
+    loader.register((parser) => { parser.textureLoader = { isImageBitmapLoader: true, setOptions() { return this; }, setCrossOrigin() { return this; }, setRequestHeader() { return this; }, setPath() { return this; },
+      load(url, onLoad, onProgress, onError) { const b = blobs.get(url); if (!b) { if (onError) onError(new Error('picture not found in the file')); return; } createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).then(onLoad, onError); } }; return { name: 'NAI_pictures' }; });
+    loader.register((parser) => new THREE.VRMLoaderPlugin(parser));
+    U.createObjectURL = function (b) { const u = make.call(U, b); try { blobs.set(u, b); } catch (e) { /* ignore */ } return u; };
+    let gltf; try { gltf = await new Promise((res, rej) => loader.parse(buf.slice(0), '', res, rej)); } finally { U.createObjectURL = make; }
+    const vrm = gltf.userData.vrm; if (!vrm || !vrm.humanoid) throw new Error('this file has no VRM character in it');
+    THREE.VRMUtils.rotateVRM0(vrm); // (older VRM files look the other way)
+    const g = new THREE.Group(), lean = new THREE.Group(); g.add(lean); lean.add(vrm.scene);
+    vrm.scene.traverse((o) => { o.frustumCulled = false; });
+    const H = (n) => vrm.humanoid.getNormalizedBoneNode(n), Rw = (n) => vrm.humanoid.getRawBoneNode(n), v0 = new THREE.Vector3(), v1 = new THREE.Vector3();
+    const B = { hips: H('hips'), spine: H('spine'), chest: H('chest') || H('spine'), head: H('head'), lUL: H('leftUpperLeg'), rUL: H('rightUpperLeg'), lLL: H('leftLowerLeg'), rLL: H('rightLowerLeg'), lUA: H('leftUpperArm'), rUA: H('rightUpperArm'), lLA: H('leftLowerArm'), rLA: H('rightLowerArm') };
+    if (!B.lUL || !B.lUA) throw new Error('this character has no arms or legs to move');
+    // which way each joint turns differs between files: try each one and look where the hand or the foot goes
+    const where = (n, out) => { vrm.humanoid.update(); g.updateMatrixWorld(true); return (Rw(n) || Rw('hips')).getWorldPosition(out); };
+    const probe = (bone, axis, end, good) => { if (!bone) return 1; const a = where(end, v0).clone(); bone.rotation[axis] = 0.5; const b = where(end, v1).clone(); bone.rotation[axis] = 0; return good(b.sub(a)) ? 1 : -1; };
+    const kz = probe(B.lUA, 'z', 'leftHand', (dv) => dv.y < 0);                       // + lowers the left arm
+    const kx = probe(B.lUL, 'x', 'leftFoot', (dv) => dv.z > 0);                       // + swings a leg forward
+    const kk = probe(B.lLL, 'x', 'leftFoot', (dv) => dv.z < 0);                       // + bends a knee
+    B.lUA.rotation.z = kz * 1.25; const ka = probe(B.lUA, 'x', 'leftHand', (dv) => dv.z > 0); // + swings an arm forward
+    const ke = probe(B.lLA, 'y', 'leftHand', (dv) => dv.z > 0); B.lUA.rotation.z = 0;  // + bends an elbow
+    // their height: as they are, unless far from a person's
+    vrm.humanoid.update(); g.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(vrm.scene), hgt = Math.max(0.2, box.max.y - box.min.y), sc = clamp(hgt, 1.35, 1.85) / hgt; vrm.scene.scale.multiplyScalar(sc); vrm.scene.position.y = -box.min.y * sc;
+    const hipY = B.hips ? B.hips.position.y : 0;
+    const a = { g, vrm, isVrm: true, ph: Math.random() * 6, move: 0, t: Math.random() * 9, blink: 2 + Math.random() * 4, height: hgt * sc };
+    a.tick = (dt, moving, fast) => {
+      a.move = lerp(a.move, moving ? 1 : 0, Math.min(1, dt * 8)); const m = a.move, amp = fast ? 0.95 : 0.6; a.t += dt; a.ph += dt * (fast ? 12.5 : 8.2) * m;
+      const s = Math.sin(a.ph), c = Math.cos(a.ph), br = Math.sin(a.t * 1.6) * 0.025;
+      B.lUL.rotation.x = kx * s * amp * m; B.rUL.rotation.x = -kx * s * amp * m;
+      if (B.lLL) B.lLL.rotation.x = kk * Math.max(0, c) * (fast ? 1.5 : 1.0) * m; if (B.rLL) B.rLL.rotation.x = kk * Math.max(0, -c) * (fast ? 1.5 : 1.0) * m; // (a knee bends while its leg comes forward)
+      B.lUA.rotation.z = kz * (1.26 + br); B.rUA.rotation.z = -kz * (1.26 + br);
+      B.lUA.rotation.x = -ka * s * amp * 0.75 * m; B.rUA.rotation.x = ka * s * amp * 0.75 * m;
+      if (B.lLA) B.lLA.rotation.y = ke * (0.12 + (fast ? 1.1 : 0.4) * m); if (B.rLA) B.rLA.rotation.y = -ke * (0.12 + (fast ? 1.1 : 0.4) * m);
+      if (B.spine) B.spine.rotation.y = s * 0.07 * m; if (B.chest) B.chest.rotation.x = br * 0.8;
+      if (B.hips) B.hips.position.y = hipY - Math.abs(s) * 0.018 * m * (fast ? 2 : 1);
+      lean.rotation.x = (fast ? 0.2 : 0.05) * m;
+      if (vrm.expressionManager) { a.blink -= dt; const v = a.blink < 0 ? (a.blink > -0.13 ? 1 : 0) : 0; if (a.blink < -0.13) a.blink = 2.5 + Math.random() * 4; try { vrm.expressionManager.setValue('blink', v); } catch (e) { /* this face cannot blink */ } }
+      vrm.update(Math.min(dt, 0.05));
+    };
+    a.free = () => { try { THREE.VRMUtils.deepDispose(vrm.scene); } catch (e) { /* ignore */ } };
+    a.tick(0.016, false, false);
+    return a;
   }
 
   // ───────────────────────────────────────────── shaders
@@ -399,7 +524,7 @@
   const GROUND_VS = 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }';
   const GROUND_FS = `
     #define NP ${V3.pools}
-    uniform sampler2D tMap; uniform sampler2D tRefl; uniform mat4 reflVP; uniform vec2 mapSize; uniform vec3 outside;
+    uniform sampler2D tMap; uniform sampler2D tStreet; uniform sampler2D tShade; uniform sampler2D tRefl; uniform mat4 reflVP; uniform vec2 mapSize; uniform vec3 outside;
     uniform vec4 pool[NP]; uniform vec3 poolC[NP]; uniform int poolN;
     uniform vec3 ambient; uniform vec3 sunC; uniform vec3 sunDir; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float rain; uniform float reflOn; uniform float time; uniform float snow; uniform float dark;
     varying vec3 vW;
@@ -410,6 +535,9 @@
       vec3 base = mix(outside, texture2D(tMap, clamp(uv, 0.002, 0.998)).rgb, inside);
       float grain = vnoise(vW.xz * 2.6) * 0.5 + vnoise(vW.xz * 9.0) * 0.5;
       base *= 0.78 + 0.44 * grain;
+      vec4 street = texture2D(tStreet, clamp(uv, 0.001, 0.999)) * inside;       // the streets, drawn sharp
+      base = mix(base, street.rgb * (0.9 + 0.2 * grain), street.a);
+      float shade = texture2D(tShade, clamp(uv, 0.001, 0.999)).r * inside;       // where a house or a tree keeps the light off
       base *= dark;
       base = mix(base, vec3(0.86, 0.9, 0.95), snow * (0.55 + 0.3 * grain));
       float pud = smoothstep(0.42, 0.62, fbm(vW.xz * 0.16 + 3.7));
@@ -419,7 +547,7 @@
       float dist = length(cameraPosition - vW);
       vec2 rip = vec2(vnoise(vW.xz * 5.0 + time * 2.3), vnoise(vW.zx * 5.0 - time * 2.1)) - 0.5;
       vec3 N = normalize(vec3(rip.x * 0.10 * rain * pud, 1.0, rip.y * 0.10 * rain * pud));
-      vec3 lit = base * (ambient + sunC * max(dot(N, sunDir), 0.0));
+      vec3 lit = base * (ambient * (1.0 - 0.3 * shade) + sunC * max(dot(N, sunDir), 0.0) * (1.0 - shade));
       vec3 spec = vec3(0.0);
       for (int i = 0; i < NP; i++) { if (i >= poolN) break;
         vec2 dl = vW.xz - pool[i].xy; float d2 = dot(dl, dl), r = pool[i].z;
@@ -477,9 +605,12 @@
     + '.nai-il-m3-bar.flat{right:10px}'
     + '.nai-il-m3-bar button{font:600 11px sans-serif!important;padding:4px 9px!important;border-radius:9px!important;border:1px solid rgba(255,255,255,.3)!important;background:rgba(14,17,27,.82)!important;color:#fff!important;cursor:pointer;white-space:nowrap}'
     + '.nai-il-m3-bar button.on{border-color:#27e0ff!important;color:#bff4ff!important}'
+    + '.nai-il-m3-models{position:absolute;right:10px;bottom:176px;z-index:8;width:330px;max-width:calc(100% - 20px);max-height:60%;overflow:auto;background:rgba(14,17,27,.95);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:10px 12px;font:13px sans-serif;color:#fff;box-sizing:border-box}'
+    + '.nai-il-m3-models .row{display:flex;align-items:center;gap:6px;padding:4px 0;border-top:1px solid rgba(255,255,255,.08)}.nai-il-m3-models .row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nai-il-m3-models .row small{color:#9aa3b8;display:block;overflow:hidden;text-overflow:ellipsis}'
+    + '.nai-il-m3-models button{font:600 11px sans-serif!important;padding:3px 8px!important;border-radius:8px!important;border:1px solid rgba(255,255,255,.3)!important;background:rgba(255,255,255,.08)!important;color:#fff!important;cursor:pointer}.nai-il-m3-models p{margin:6px 0 2px;color:#b9c0d4;font-size:12px;line-height:1.35}'
     + '.nai-il-m3-tip{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:7;font:600 12px sans-serif;color:#fff;background:rgba(14,17,27,.8);border-radius:10px;padding:5px 11px;pointer-events:none;white-space:nowrap;transition:opacity .6s;max-width:92%;overflow:hidden;text-overflow:ellipsis}'
     + '.nai-il-map-board.v3d>.nai-il-map-tile,.nai-il-map-board.v3d>.nai-il-map-depth,.nai-il-map-board.v3d>.nai-il-map-sky,.nai-il-map-board.v3d>.nai-il-map-chest,.nai-il-map-board.v3d>.nai-il-map-cv,.nai-il-map-board.v3d>.nai-il-map-portal{visibility:hidden!important;pointer-events:none!important}'
-    + '.nai-il-map-board.v3d>.nai-il-map-enter{left:50%!important;top:auto!important;bottom:15%!important;transform:translateX(-50%)!important;font-size:14px!important}'
+    + '.nai-il-map-board.v3d>.nai-il-map-enter{left:50%!important;top:auto!important;bottom:4%!important;transform:translateX(-50%)!important;font-size:14px!important}'
     + '.nai-il-map-board.v3d>.nai-il-map-card{left:auto!important;right:10px!important;top:44px!important;bottom:auto!important}';
   function createView(ui) {
     const v3 = ui.v3, d = ui.doc, view = v3.view, board = v3.board;
@@ -496,16 +627,46 @@
     let hero = null, heroSig = '', heroAt = null, heroMoving = 0;
     const actors = new Map();
     let peopleAt = 0, worldAt = 0, lightsAt = 0, driveAt = 0;
+    // 🧍 your own models: which names have one in this browser, and the ones already read
+    const have = new Map(), models = new Map(); let panel = null;
+    DB.keys().then(async (ks) => { for (const k of ks || []) { try { const r = await DB.get(k); have.set(k, { file: (r && r.file) || 'model.vrm', name: (r && r.name) || '' }); } catch (e) { /* ignore */ } } heroSig = ''; }).catch(() => { /* no storage here: the built-in figures stay */ });
+    const wantModel = (key) => { if (!have.has(key) || models.has(key)) return; models.set(key, 'wait');
+      DB.get(key).then((r) => loadVrm(r.buf)).then((a) => { a.g.add(vrmBlob()); models.set(key, a); heroSig = ''; }).catch((e) => { console.error('[NovelAI Living Map 3D] model', key, e); models.set(key, null); say('🧍 The model for ' + (key === 'hero' ? 'you' : key.slice(2)) + ' could not be read (' + String(e && e.message || e).slice(0, 90) + ') – the built-in figure stays.'); }); };
+    const vrmOf = (key) => { const m = models.get(key); return m && m.isVrm ? m : null; };
+    const vrmBlob = () => { const r = new THREE.Mesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false })); r.rotation.x = -Math.PI / 2; r.scale.set(0.36, 0.36, 1); r.position.y = 0.03; r.layers.set(1); return r; };
+    me.setModel = async (key, buf, file, name) => { const a = await loadVrm(buf); await DB.put(key, { buf, file: file || 'model.vrm', name: name || '', at: Date.now() }); have.set(key, { file: file || 'model.vrm', name: name || '' });
+      const old = vrmOf(key); if (old) { if (old.g.parent) old.g.parent.remove(old.g); old.free(); } a.g.add(vrmBlob()); models.set(key, a); heroSig = ''; peopleAt = 0; worldAt = 0; return true; };
+    me.delModel = async (key) => { await DB.del(key); have.delete(key); const old = vrmOf(key); if (old) { if (old.g.parent) old.g.parent.remove(old.g); old.free(); } models.delete(key); heroSig = ''; peopleAt = 0; worldAt = 0; };
+    const pickFile = (key, name) => { const inp = d.createElement('input'); inp.type = 'file'; inp.accept = '.vrm,.glb,model/gltf-binary'; inp.style.display = 'none'; (d.body || d.documentElement).appendChild(inp);
+      inp.addEventListener('change', async () => { const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+        try { showTip('🧍 Reading ' + f.name + '…', 60000); const buf = await f.arrayBuffer(); await me.setModel(key, buf, f.name, name); showTip('🧍 ' + (key === 'hero' ? 'You are' : name + ' is') + ' now shown with ' + f.name, 5000); }
+        catch (e) { console.error('[NovelAI Living Map 3D]', e); showTip('🧍 That file could not be used: ' + String(e && e.message || e).slice(0, 90), 9000); }
+        if (panel) openModels(); });
+      inp.click(); };
+    const openModels = () => {
+      if (panel) panel.remove(); panel = mk('div', 'nai-il-m3-models'); for (const ev of ['click', 'pointerdown', 'pointerup', 'wheel']) panel.addEventListener(ev, (e) => e.stopPropagation());
+      const head = mk('div'); head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-weight:700'; head.textContent = '🧍 3D models'; const x = mk('button'); x.textContent = '✕'; x.addEventListener('click', () => { panel.remove(); panel = null; }); head.appendChild(x); panel.appendChild(head);
+      const rows = [{ key: 'hero', label: 'You' + (world && world.hero.name ? ' (' + world.hero.name + ')' : ''), name: (world && world.hero.name) || '' }];
+      const seen = new Set(['hero']); for (const q of v3.people()) { if (q.beast) continue; const k = modelKey(q.n); if (seen.has(k)) continue; seen.add(k); rows.push({ key: k, label: q.n, name: q.n }); }
+      for (const [k, r] of have) if (!seen.has(k)) rows.push({ key: k, label: r.name || k.slice(2), name: r.name || k.slice(2), away: true });
+      for (const r of rows) { const row = mk('div', 'row'), sp = mk('span'), h = have.get(r.key); sp.textContent = r.label + (r.away ? ' (not here)' : ''); const sm = mk('small'); sm.textContent = h ? h.file : 'built-in figure'; sp.appendChild(sm); row.appendChild(sp);
+        const b = mk('button'); b.textContent = h ? '📂 Change' : '📂 Load .vrm'; b.title = 'Choose a .vrm file for ' + r.label; b.addEventListener('click', () => pickFile(r.key, r.name)); row.appendChild(b);
+        if (h) { const rm = mk('button'); rm.textContent = '✖'; rm.title = 'Back to the built-in figure'; rm.addEventListener('click', async () => { await me.delModel(r.key); openModels(); }); row.appendChild(rm); }
+        panel.appendChild(row); }
+      const note = mk('p'); note.textContent = 'A .vrm is a 3D character – make one for free in VRoid Studio (hair, face, clothes; no modelling) and export it. A model is kept in this browser only, for the person of that name in any story.'; panel.appendChild(note);
+      board.appendChild(panel);
+    };
 
     const b3d = btn('Switch between the flat map and the 3D view of the town', () => { cfg.on = !cfg.on; S.GM_setValue('map3d', cfg.on); v3.repaint(); sync(true); say(cfg.on ? '🧊 The town in 3D: W A S D walk (Shift runs), drag to look around, the wheel zooms, click a door or a person. 🗺 2D brings the flat map back.' : '🗺 The flat map is back. 🧊 3D shows the town in 3D again.'); });
     const bNight = btn('🌃 Night look: always a rainy night with the signs lit. Off: the hour and the weather of the story, as on the map', () => { cfg.night = !cfg.night; S.GM_setValue('map3dNight', cfg.night); moodKey = ''; sync(true); say(cfg.night ? '🌃 Night look: the town is always shown on a rainy night.' : '🌗 The hour and the weather follow the story again.'); });
+    const bModels = btn('🧍 Show yourself or anyone here with a 3D model of your own (a .vrm file, as VRoid Studio makes them)', () => { if (panel) { panel.remove(); panel = null; } else openModels(); });
     const bQ = btn('Picture quality. High: glow, reflections on the wet ground, more rain. Light: none of them – for a slower computer', () => { cfg.q = cfg.q === 'high' ? 'low' : 'high'; S.GM_setValue('map3dQ', cfg.q); slowN = 0; slow = 0; resize(true); showBar(); say(cfg.q === 'high' ? '✨ High quality: glow and reflections.' : '🍃 Light quality: no glow and no reflections – easier on the computer.'); });
     const showBar = () => {
       const isTown = !!world && world.level === 'town' && !world.editing;
       bar.style.display = isTown ? 'flex' : 'none';
       bar.classList.toggle('flat', !me.active);
       b3d.textContent = !cfg.ok ? '🧊 3D not available' : me.active ? '🗺 2D' : '🧊 3D'; b3d.classList.toggle('on', me.active);
-      bNight.style.display = bQ.style.display = me.active ? '' : 'none';
+      bNight.style.display = bQ.style.display = bModels.style.display = me.active ? '' : 'none'; bModels.textContent = '🧍 Models'; if (!me.active && panel) { panel.remove(); panel = null; }
       bNight.textContent = cfg.night ? '🌃 Night look' : '🌗 Story hour'; bNight.classList.toggle('on', cfg.night);
       bQ.textContent = cfg.q === 'high' ? '✨ High' : '🍃 Light';
       mini.style.display = me.active ? 'block' : 'none';
@@ -534,7 +695,7 @@
       const mFinal = sm(FINAL_FS, { t: { value: null }, b1: { value: null }, b2: { value: null }, b3: { value: null }, bloom: { value: 1 }, time: { value: 0 }, expo: { value: 1 } });
       const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(pscene, pcam); };
       // the ground
-      const gU = { tMap: { value: null }, tRefl: { value: rtRefl.texture }, reflVP: { value: new THREE.Matrix4() }, mapSize: { value: new THREE.Vector2(100 * K, 100 * KZ) }, outside: { value: new THREE.Color(0x222222) },
+      const gU = { tMap: { value: null }, tStreet: { value: null }, tShade: { value: null }, tRefl: { value: rtRefl.texture }, reflVP: { value: new THREE.Matrix4() }, mapSize: { value: new THREE.Vector2(100 * K, 100 * KZ) }, outside: { value: new THREE.Color(0x222222) },
         pool: { value: Array.from({ length: V3.pools }, () => new THREE.Vector4()) }, poolC: { value: Array.from({ length: V3.pools }, () => new THREE.Vector3()) }, poolN: { value: 0 },
         ambient: { value: new THREE.Color() }, sunC: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(-0.45, 0.8, 0.4).normalize() }, fogC: { value: new THREE.Color() }, fogD: { value: 0.01 },
         wet: { value: 0 }, rain: { value: 0 }, reflOn: { value: 1 }, time: { value: 0 }, snow: { value: 0 }, dark: { value: 1 } };
@@ -569,7 +730,7 @@
     };
 
     // ── the town, built from the map
-    const freeTree = (o) => o.traverse((x) => { if (x.geometry && !Object.values(kit || {}).includes(x.geometry)) x.geometry.dispose(); const ms = x.material ? (Array.isArray(x.material) ? x.material : [x.material]) : []; for (const m of ms) { for (const k of ['map', 'emissiveMap']) if (m[k]) m[k].dispose(); m.dispose(); } });
+    const freeTree = (o) => o.traverse((x) => { if (x.geometry && !Object.values(kit || {}).includes(x.geometry) && !(kit && kit.fig && Object.values(kit.fig).includes(x.geometry))) x.geometry.dispose(); const ms = x.material ? (Array.isArray(x.material) ? x.material : [x.material]) : []; for (const m of ms) { for (const k of ['map', 'emissiveMap']) if (m[k]) m[k].dispose(); m.dispose(); } });
     const buildTown = (w) => {
       if (town) { R.scene.remove(town); freeTree(town); if (kit) kit.free(); }
       for (const a of actors.values()) R.people.remove(a.g); actors.clear(); if (hero) { R.people.remove(hero.g); hero = null; heroSig = ''; }
@@ -620,6 +781,18 @@
         for (const b of fill) boxes.push({ x1: b.x1, x2: b.x2, z1: b.z1, z2: b.z2, h: b.h, fill: true });
       }
       v3.setSolids(fill.map((b) => ({ id: 'f', x1: b.x1 / K - 0.5, x2: b.x2 / K + 0.5, y1: b.z1 / KZ - 0.3, y2: b.z2 / KZ + 0.5 })));
+      // poles and wires over the longest streets of a city
+      if (urban) { const rs = (up.roads || []).map((r) => ({ x1: cw(r.x), x2: cw(r.x + r.w), z1: cz2(r.y), z2: cz2(r.y + r.h) })), hz = rs.filter((r) => r.x2 - r.x1 > r.z2 - r.z1 && r.x2 - r.x1 > 40).sort((a, b) => (b.x2 - b.x1) - (a.x2 - a.x1)).slice(0, 2), vt = rs.filter((r) => r.z2 - r.z1 > r.x2 - r.x1 && r.z2 - r.z1 > 40).sort((a, b) => (b.z2 - b.z1) - (a.z2 - a.z1)).slice(0, 2);
+        const lines = [], poles = [], pm = kit.lam('#17191e');
+        const run = (pts, horiz) => { const ok2 = pts.filter((p) => !inBox(p[0], p[1], 0.4)); ok2.forEach((p) => poles.push([p[0], p[1], horiz]));
+          for (let i = 0; i + 1 < ok2.length; i++) { const a = ok2[i], b = ok2[i + 1]; if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 40) continue;
+            for (const o of [-0.65, 0, 0.65]) for (let k = 0; k < 8; k++) { const t0 = k / 8, t1 = (k + 1) / 8, sag = (tt) => 7.5 - Math.sin(tt * Math.PI) * 0.75; const ox = horiz ? 0 : o, oz = horiz ? o : 0;
+              lines.push(lerp(a[0], b[0], t0) + ox, sag(t0), lerp(a[1], b[1], t0) + oz, lerp(a[0], b[0], t1) + ox, sag(t1), lerp(a[1], b[1], t1) + oz); } } };
+        for (const r of hz) { const pts = []; for (let a = r.x1 + 5; a < r.x2 - 2; a += 21) pts.push([a, r.z1 - 0.9]); run(pts, true); }
+        for (const r of vt) { const pts = []; for (let a = r.z1 + 5; a < r.z2 - 2; a += 21) pts.push([r.x2 + 0.9, a]); run(pts, false); }
+        if (poles.length) { const im = new THREE.InstancedMesh(kit.cyl, pm, poles.length), bar = new THREE.InstancedMesh(kit.box, pm, poles.length), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), Sc = new THREE.Vector3();
+          poles.forEach((p, i) => { P.set(p[0], 4, p[1]); Sc.set(0.1, 8, 0.1); im.setMatrixAt(i, M.compose(P, Q, Sc)); P.y = 7.55; Sc.set(p[2] ? 0.1 : 1.7, 0.1, p[2] ? 1.7 : 0.1); bar.setMatrixAt(i, M.compose(P, Q, Sc)); });
+          const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)); town.add(im, bar, new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x0a0b0f }))); } }
       // street lamps along the streets
       const lamps = [];
       const lampAt = (x, z, ax, az) => { if (x < 3 || x > 100 * K - 3 || z < 3 || z > 100 * KZ - 3 || inBox(x, z, 1.2) || lamps.some((l) => Math.hypot(l.x - x, l.z - z) < (urban ? 13 : 11))) return; lamps.push({ x, z, ax: ax * (urban ? 1 : 0.3), az: az * (urban ? 1 : 0.3), c: new THREE.Color(urban ? (rnd() < 0.25 ? '#bfe8ff' : '#ffe2b8') : '#ffb45a') }); };
@@ -631,6 +804,10 @@
       for (const l of keep) pools.unshift({ x: l.x + l.ax, z: l.z + l.az, r: urban ? 10.5 : 7.5, c: l.c, i: 1 });
       // trees, where the map has them
       town.add(buildTrees(kit, (up.trees || []).map((t) => ({ x: cw(t.x), z: cz2(t.y), s: t.s, type: t.type })).filter((t) => !inBox(t.x, t.z, 0.6))));
+      { const treeList = (up.trees || []).map((t) => ({ x: cw(t.x), z: cz2(t.y), s: t.s }));
+        for (const k of ['tStreet', 'tShade']) if (R.gU[k].value) R.gU[k].value.dispose();
+        R.gU.tStreet.value = streetLayer(d, th, (up.roads || []).map((r) => ({ x1: cw(r.x), x2: cw(r.x + r.w), z1: cz2(r.y), z2: cz2(r.y + r.h) })), rndOf('st' + w.id));
+        R.gU.tShade.value = shadeLayer(d, boxes, treeList, R.gU.sunDir.value); }
       // what lies around the map
       if (urban) { const far = farWall(d, rnd), fm = wallMat(kit, far, 1.2), n = 54, im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), fm, n); const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), Sc = new THREE.Vector3();
         for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + rnd() * 0.08, ring = 1 + (i % 3) * 0.42 + rnd() * 0.2, hx = 50 * K + Math.cos(a) * (75 * K * 0.78 + 34) * ring, hz = 50 * KZ + Math.sin(a) * (75 * KZ * 0.78 + 34) * ring, hh = 16 + rnd() * 34 * ring;
@@ -664,8 +841,8 @@
       R.gU.wet.value = m.wet; R.gU.rain.value = m.weather === 'rain' || m.weather === 'storm' ? 1 : 0; R.gU.snow.value = m.weather === 'snow' || (world && world.th.snowy) ? 0.8 : 0;
       R.rainO.visible = m.weather === 'rain' || m.weather === 'storm'; R.snowO.visible = m.weather === 'snow';
       R.stars.visible = night && (m.weather === 'clear' || !m.weather); R.moon.visible = R.stars.visible;
-      R.heroLight.intensity = lerp(0.6, 0, m.dark) * 8;
-      R.mFinal.uniforms.bloom.value = m.bloom; R.mFinal.uniforms.expo.value = night ? 1.05 : m.time === 'day' ? 0.95 : 1.1; R.mBright.uniforms.th.value = night ? 0.85 : 1.15;
+      R.heroLight.intensity = lerp(0.6, 0, m.dark) * 3;
+      R.mFinal.uniforms.bloom.value = m.bloom; R.mFinal.uniforms.expo.value = night ? 1.05 : m.time === 'day' ? 0.95 : 1.1; R.mBright.uniforms.th.value = night ? 1.0 : 1.15;
       glowAll();
     };
     const glowAll = () => { if (!kit || !mood) return; const hi = post();
@@ -677,22 +854,25 @@
     const label = (text, color, glowC, y, hgt) => { const t = textTex(d, text, color, glowC), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false })); s.scale.set((hgt || 0.36) * t.userData.ar, hgt || 0.36, 1); s.position.y = y; s.layers.set(1); return s; };
     const pickBox = (g, h) => { const m = new THREE.Mesh(kit.box, new THREE.MeshBasicMaterial({ visible: false })); m.scale.set(0.9, h, 0.9); m.position.y = h / 2; g.add(m); };
     const syncHero = (w) => {
-      const s = JSON.stringify(w.hero.look) + w.hero.name; if (hero && s === heroSig) return; heroSig = s;
-      if (hero) R.people.remove(hero.g);
-      hero = buildFigure(kit, w.hero.look); hero.g.add(blob()); R.people.add(hero.g);
+      wantModel('hero'); const mdl = vrmOf('hero');
+      const s = JSON.stringify(w.hero.look) + w.hero.name + (mdl ? '|vrm' : ''); if (hero && s === heroSig) return; heroSig = s;
+      const ry = hero ? hero.g.rotation.y : heading; if (hero) R.people.remove(hero.g);
+      if (mdl) hero = mdl; else { hero = buildFigure(kit, w.hero.look); hero.g.add(blob()); }
+      hero.g.rotation.y = ry; R.people.add(hero.g);
     };
     const syncPeople = () => {
       const list = v3.people(), seen = new Set();
       for (const q of list) {
         seen.add(q.id);
         let a = actors.get(q.id);
-        const s = [q.n, q.foe, q.goal, q.withYou, q.beast, q.boss].join('|');
+        const mKey = q.beast ? '' : modelKey(q.n); if (mKey) wantModel(mKey); const mdl = mKey ? vrmOf(mKey) : null;
+        const s = [q.n, q.foe, q.goal, q.withYou, q.beast, q.boss, mdl ? 'vrm' : ''].join('|');
         if (a && a.sig !== s) { R.people.remove(a.g); actors.delete(q.id); a = null; }
         if (!a) {
           const g = new THREE.Group(); a = { g, sig: s, id: q.id, fig: null, q, moving: 0, face: Math.random() * 6.28 };
           if (q.beast) { const t = textTex(d, q.beast, '#fff', ''), sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true })); sp.scale.set(1.5 * t.userData.ar, 1.5, 1); sp.position.y = 0.8; a.sprite = sp; g.add(sp); }
-          else { a.fig = buildFigure(kit, q.look); g.add(a.fig.g); if (q.boss) a.fig.g.scale.setScalar(1.18); }
-          g.add(blob()); pickBox(g, q.beast ? 1.6 : 1.9);
+          else { a.fig = mdl || buildFigure(kit, q.look); if (mdl && mdl.g.parent) mdl.g.parent.remove(mdl.g); a.fig.g.position.set(0, 0, 0); g.add(a.fig.g); a.fig.g.scale.setScalar(q.boss ? 1.18 : 1); }
+          if (!mdl) g.add(blob()); pickBox(g, q.beast ? 1.6 : 1.9);
           if (q.foe) g.add(ringOf('#ff3a2e')); else if (q.withYou) g.add(ringOf('#3dff9e')); else if (q.goal) g.add(ringOf('#ffcf4a'));
           a.name = label((q.boss ? '☠ ' : '') + q.n, q.foe ? '#ff9a8a' : q.lore ? '#ffe08a' : '#eef2f8', q.foe ? '#ff3a2e' : '', q.beast ? 1.85 : q.boss ? 2.4 : 2.08); g.add(a.name);
           if (q.goal) { a.mark = label('❗', '#ffcf4a', '#ffcf4a', 2.7, 0.6); g.add(a.mark); }
@@ -720,6 +900,7 @@
         const t = now / 1000;
         if (now - worldAt > 900) { worldAt = now; const w = v3.world(); if (w.level !== 'town' || w.editing || signature(w) !== sig) { sync(false); return; } world = w; applyMood(w); syncHero(w); }
         if (now - peopleAt > 200) { peopleAt = now; syncPeople(); }
+        if (!hero) return;
         // you
         v3.tick();
         const hx = wx(v3.pos.x), hz = wz(v3.pos.y);
@@ -758,7 +939,7 @@
         for (const g of town.children) if (g.userData.spin) g.userData.spin.rotation.z = t * 0.9;
         // the lamps nearest to you light the walls and the people too
         if (now - lightsAt > 300) { lightsAt = now; const nearest = pools.map((p) => ({ p, d: Math.hypot(p.x - heroAt.x, p.z - heroAt.z) })).sort((a, b) => a.d - b.d).slice(0, R.near.length);
-          R.near.forEach((l, i) => { const n = nearest[i]; if (!n || !mood) { l.intensity = 0; return; } l.position.set(n.p.x, 3.6, n.p.z); l.color.copy(n.p.c); l.intensity = n.p.i * mood.glow * 55; l.distance = n.p.r * 2.4; }); }
+          R.near.forEach((l, i) => { const n = nearest[i]; if (!n || !mood) { l.intensity = 0; return; } l.position.set(n.p.x, 3.6, n.p.z); l.color.copy(n.p.c); l.intensity = n.p.i * mood.glow * 9; l.distance = n.p.r * 2.4; }); }
         R.gU.time.value = t; R.rainO.material.uniforms.time.value = t; R.snowO.material.uniforms.time.value = t; R.mFinal.uniforms.time.value = t % 60;
         // draw
         const r = R.renderer;
@@ -855,7 +1036,7 @@
       } else if (me.active) { me.active = false; v3.setSolids([]); board.classList.remove('v3d'); wrap.style.display = 'none'; v3.repaint(); for (const el of board.querySelectorAll('.nai-il-map-say')) el.style.visibility = ''; }
       showBar();
     };
-    me.attach = () => { if (wrap.parentNode !== board) board.appendChild(wrap); board.append(mini, bar, tip); };
+    me.attach = () => { if (wrap.parentNode !== board) board.appendChild(wrap); board.append(mini, bar, tip); if (panel) board.appendChild(panel); };
     me.sync = sync;
     me.drive = (held) => {
       if (!me.active) return null;
@@ -868,10 +1049,12 @@
     };
     me.state = () => ({ active: me.active, q: cfg.q, post: !!R && post(), yaw, pitch, dist, hero: heroAt ? { x: heroAt.x, z: heroAt.z } : null, places: places.length, boxes: boxes.length, lamps: lampN, pools: pools.length, actors: actors.size, mood: moodKey, frames: frameN, ms: Math.round(fpsAvg), err: me.err, calls: R ? R.renderer.info.render.calls : 0, tris: R ? R.renderer.info.render.triangles : 0 });
     me.screenOf = (id) => { const a = actors.get(id); if (!a || !R) return null; const r = canvas.getBoundingClientRect(); pv.set(a.g.position.x, 1.1, a.g.position.z).project(R.camera); return { x: r.left + (pv.x * 0.5 + 0.5) * r.width, y: r.top + (-pv.y * 0.5 + 0.5) * r.height, front: pv.z < 1 }; }; // (for tests)
+    me.models = () => ({ have: [...have.keys()], read: [...models].map(([k, m]) => k + ':' + (m && m.isVrm ? 'vrm' : m)), hero: !!(hero && hero.isVrm) });
     me.look = (y, p, dd) => { if (typeof y === 'number') yaw = y; if (typeof p === 'number') pitch = p; if (typeof dd === 'number') dist = dd; }; // (for tests)
     me.dispose = () => {
       view.cancelAnimationFrame(raf); d.removeEventListener('keydown', onShift, true); d.removeEventListener('keyup', onShift, true); view.removeEventListener('blur', onBlur);
-      try { board.classList.remove('v3d'); wrap.remove(); mini.remove(); bar.remove(); tip.remove(); } catch (e) { /* its window is gone */ }
+      try { board.classList.remove('v3d'); wrap.remove(); mini.remove(); bar.remove(); tip.remove(); if (panel) panel.remove(); } catch (e) { /* its window is gone */ }
+      for (const m of models.values()) if (m && m.isVrm) m.free();
       if (R) { try { if (town) freeTree(town); for (const t of [R.rtMain, R.rtRefl, ...R.rtB]) t.dispose(); R.renderer.dispose(); R.renderer.forceContextLoss(); } catch (e) { /* ignore */ } R = null; }
     };
     raf = view.requestAnimationFrame(frame);
@@ -891,9 +1074,10 @@
     state: () => (V ? V.state() : { active: false }),
     look: (y, p, dd) => { if (V) V.look(y, p, dd); },
     screenOf: (id) => (V ? V.screenOf(id) : null),
+    setModel: (key, buf, file, name) => V.setModel(key, buf, file, name), delModel: (key) => V.delModel(key), models: () => (V ? V.models() : null),
   };
   // the map was closed, or opened before this add-on was ready
   setInterval(() => { if (V && S.mapUi !== V.ui) { V.dispose(); V = null; } if (!V && S.mapUi && S.mapUi.v3) S.map3d.onDraw(); }, 1000);
-  S.parts.map3d = '1.0.0';
+  S.parts.map3d = '1.1.0';
   }
 })();
