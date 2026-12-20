@@ -12,10 +12,18 @@ uniform float urban = 0.0;
 uniform float wet = 0.0;
 uniform float rain = 0.0;
 uniform float snow = 0.0;
+// photographed surfaces, when the game was built with them (else everything is worked out)
 uniform sampler2D pave_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float pave_on = 0.0;
-uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform float grass_on = 0.0;
+uniform sampler2D open_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D open_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float open_on = 0.0;
+uniform float open_size = 2.0;
+uniform vec3 open_tint : source_color = vec3(1.0);
+uniform sampler2D road_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D road_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float road_on = 0.0;
+uniform float road_size = 2.0;
 varying vec3 wp;
 
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -31,9 +39,11 @@ void fragment() {
 	vec4 m = texture(mask, clamp(uv, 0.001, 0.999)) * inside;
 	float n1 = vnoise(wp.xz * 2.5), n2 = vnoise(wp.xz * 11.0), n3 = vnoise(wp.xz * 37.0), big = fbm(wp.xz * 0.12);
 	vec3 col = mix(ground_a, ground_b, smoothstep(0.3, 0.7, big)) * (0.72 + 0.3 * n1 + 0.26 * n2);
-	if (grass_on > 0.5) { // a photographed ground, in the colour of the map (two sizes over each other, so it does not repeat to the eye)
-		vec3 g1 = texture(grass_tex, wp.xz / 3.1).rgb, g2 = texture(grass_tex, wp.zx / 11.7 + 0.37).rgb;
-		col = mix(g1, g2, 0.45) * mix(ground_a, ground_b, smoothstep(0.3, 0.7, big)) * 2.1 * (0.85 + 0.3 * n1);
+	vec3 tn = vec3(0.5, 0.5, 1.0); float tn_k = 0.0;
+	if (open_on > 0.5) { // (two sizes over each other, so the eye does not find the repeat)
+		vec3 g1 = texture(open_tex, wp.xz / open_size).rgb, g2 = texture(open_tex, wp.zx / (open_size * 4.3) + 0.37).rgb;
+		col = mix(g1, g2, 0.4) * open_tint * (0.82 + 0.3 * big);
+		tn = texture(open_nrm, wp.xz / open_size).rgb; tn_k = 1.0;
 	}
 	float rough = 0.95;
 	vec2 bump = vec2(n2 - 0.5, n3 - 0.5) * 0.25;
@@ -41,14 +51,16 @@ void fragment() {
 		vec2 t = fract(wp.xz / 2.4);
 		float seam = clamp(step(t.x, 0.012) + step(t.y, 0.012), 0.0, 1.0);
 		col = vec3(0.19, 0.2, 0.22) * (0.75 + 0.3 * n1 + 0.2 * n3) * (1.0 - 0.5 * seam);
-		if (pave_on > 0.5) col = texture(pave_tex, wp.xz / 4.0).rgb * 0.42 * (0.8 + 0.3 * n1) * (1.0 - 0.5 * seam);
+		if (pave_on > 0.5) col = texture(pave_tex, wp.xz / 4.0).rgb * 0.5 * (0.8 + 0.3 * n1) * (1.0 - 0.5 * seam);
+		tn_k = 0.0;
 		rough = 0.85;
 	}
 	if (m.g > 0.01) { // the pavement: small slabs
 		vec2 t = fract(wp.xz / 0.62);
 		float seam = clamp(step(t.x, 0.035) + step(t.y, 0.035), 0.0, 1.0);
 		vec3 pc = vec3(0.27, 0.28, 0.3) * (0.82 + 0.22 * h21(floor(wp.xz / 0.62)) + 0.12 * n3) * (1.0 - 0.5 * seam);
-		if (pave_on > 0.5) pc = texture(pave_tex, wp.xz / 2.5).rgb * 0.62 * (0.85 + 0.2 * h21(floor(wp.xz / 0.62))) * (1.0 - 0.5 * seam);
+		if (pave_on > 0.5) pc = texture(pave_tex, wp.xz / 2.5).rgb * 0.8 * (0.85 + 0.2 * h21(floor(wp.xz / 0.62))) * (1.0 - 0.5 * seam);
+		tn_k *= 1.0 - m.g;
 		col = mix(col, pc, m.g); rough = mix(rough, 0.78, m.g); bump = mix(bump, vec2(seam * 0.5), m.g);
 	}
 	if (m.r > 0.01) {
@@ -71,6 +83,8 @@ void fragment() {
 		} else if (road_kind == 6) { float pl = fract(wp.z / 0.24); rc = vec3(0.3, 0.2, 0.1) * (0.75 + 0.4 * h21(vec2(floor(wp.z / 0.24), floor(wp.x / 2.6 + h21(vec2(floor(wp.z / 0.24), 1.0)))))) * (1.0 - 0.6 * step(pl, 0.06)); rr = 0.75;
 		} else if (road_kind == 7) { rc = vec3(0.82, 0.86, 0.9) * (0.9 + 0.12 * n1); rr = 0.6;
 		} else { rc = vec3(0.24, 0.16, 0.085) * (0.7 + 0.35 * n1 + 0.3 * n3); rr = 0.95; }
+		if (road_on > 0.5) { rc = texture(road_tex, wp.xz / road_size).rgb * (0.9 + 0.2 * n1); rb = vec2(0.0); tn = mix(tn, texture(road_nrm, wp.xz / road_size).rgb, m.r); tn_k = mix(tn_k, 1.0, m.r); }
+		else tn_k *= 1.0 - m.r;
 		col = mix(col, rc, m.r); rough = mix(rough, rr, m.r); bump = mix(bump, rb, m.r);
 		col = mix(col, vec3(0.62, 0.53, 0.2) * (0.8 + 0.3 * n3), m.b * m.r * 0.92);
 	}
@@ -84,6 +98,8 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	SPECULAR = 0.5;
-	NORMAL_MAP = vec3(0.5 + bump.x * (1.0 - wk * pud) * 0.5 + rip.x, 0.5 + bump.y * (1.0 - wk * pud) * 0.5 + rip.y, 1.0);
+	vec3 nm = mix(vec3(0.5 + bump.x * 0.5, 0.5 + bump.y * 0.5, 1.0), tn, tn_k);
+	nm.xy = mix(nm.xy, vec2(0.5), wk * pud) + rip; // (a puddle lies flat over what is under it)
+	NORMAL_MAP = nm;
 	NORMAL_MAP_DEPTH = 1.0;
 }
