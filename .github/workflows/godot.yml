@@ -1,0 +1,57 @@
+name: Build Living Map 3D (Godot)
+
+# Builds the game window (godot/) for Windows and publishes it under Releases.
+# Runs when its files change on main (raise config/version in godot/project.godot for a new release),
+# or by hand from the Actions tab.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['godot/**', '.github/workflows/godot.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    env:
+      GODOT: 4.5.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Godot and its Windows template
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && mv "Godot_v${GODOT}-stable_linux.x86_64" godot-bin
+          curl -sSL -o tpl.tpz "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_export_templates.tpz"
+          T="$HOME/.local/share/godot/export_templates/${GODOT}.stable"
+          mkdir -p "$T"
+          unzip -qj tpl.tpz templates/version.txt templates/windows_release_x86_64.exe templates/windows_release_x86_64_console.exe templates/windows_debug_x86_64.exe templates/windows_debug_x86_64_console.exe -d "$T"
+      - id: v
+        run: echo "version=$(grep -oP 'config/version="\K[^"]+' godot/project.godot)" >> "$GITHUB_OUTPUT"
+      - name: Export
+        run: |
+          mkdir -p godot/build
+          ./godot-bin --headless --path godot --import || true
+          ./godot-bin --headless --path godot --export-release "Windows Desktop" build/LivingMap3D.exe
+          test -s godot/build/LivingMap3D.exe
+          cp godot/extras/*.bat godot/extras/README.txt godot/build/
+          cd godot/build && zip -9 "../../LivingMap3D-Windows-${{ steps.v.outputs.version }}.zip" *
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LivingMap3D-Windows
+          path: LivingMap3D-Windows-*.zip
+          if-no-files-found: error
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: godot-v${{ steps.v.outputs.version }}
+          name: Living Map 3D (game window) ${{ steps.v.outputs.version }}
+          files: LivingMap3D-Windows-*.zip
+          body: |
+            The game window of the NovelAI Living Map: the town of your story in 3D (made with Godot).
+
+            Unzip, start **LivingMap3D.exe**, then open your story and its map in NovelAI – with the
+            *NovelAI Living Map – Godot bridge* script in Violentmonkey the two connect by themselves.
+            README.txt in the zip has the rest.
+
+            Windows may show "Windows protected your PC" because the program is not signed: choose *More info → Run anyway*.

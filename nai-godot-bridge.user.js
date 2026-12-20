@@ -1,0 +1,111 @@
+// ==UserScript==
+// @name         NovelAI Living Map – Godot bridge
+// @namespace    https://novelai.net/
+// @version      1.0.0
+// @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
+// @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
+// @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
+// @description  Add-on to the NovelAI Living Map – 🎮 shows the town in the Living Map 3D game window (a Godot program on this computer): the map tells it what the town is, and it tells the map where you walk.
+// @match        https://novelai.net/*
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        unsafeWindow
+// @connect      127.0.0.1
+// @connect      localhost
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+  const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  // Waits for the 🎨 NovelAI Illustration Renderer and the 🗺 Living Map (1.8.1 or newer) – this script is an add-on to them.
+  let tries = 0;
+  (function wait() {
+    const S = W.__NAIIL;
+    if (!S || !S.parts || !S.parts.base || !S.parts.map) {
+      if (++tries === 150) console.warn('[NovelAI Godot bridge] waiting for: base, map – is the 🗺 Living Map and the 🎨 NovelAI Illustration Renderer installed and on?');
+      setTimeout(wait, 200);
+      return;
+    }
+    if (S.parts.godot) return; // already running (installed twice)
+    start(S);
+  })();
+  function start(S) {
+  // 🎮 The game window is a program of its own (made with Godot) that listens on this computer only (127.0.0.1).
+  // Nothing of the game moves there: the map, the people, the fights and the story stay here. About eight times a second
+  // this script tells it what the map looks like right now, and it answers where you walked and what you pressed:
+  //   → { open, world? (the whole town: only when it changed or was asked for), people, hero, mood, prompt, hint, pos? (when the map moved you) }
+  //   ← { need? ('world'), pos {x, y}, events [ {t:'use'} | {t:'tap', id} | {t:'tile', id} | {t:'close'} | {t:'map'} (open the map again) ] }
+  const BR = { url: 'http://127.0.0.1:47811/sync', every: 125, retry: 2500, timeout: 4000 };
+  const cfg = { on: S.GM_getValue('godotOn', true) !== false };
+  const st = { connected: false, busy: false, seq: 0, sig: '', needWorld: true, applied: null, lastOk: 0, lastTry: 0, fails: 0, sent: 0, ver: '' };
+  const xhr = (typeof GM_xmlhttpRequest !== 'undefined' && GM_xmlhttpRequest) || W.GM_xmlhttpRequest; // eslint-disable-line no-undef
+  const post = (body) => new Promise((res, rej) => { try { (W.__godotXhr || xhr)({ method: 'POST', url: BR.url, data: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-NAI-Bridge': '1' }, timeout: BR.timeout,
+    onload: (r) => { if (r.status !== 200) { rej(new Error('status ' + r.status)); return; } try { res(JSON.parse(r.responseText)); } catch (e) { rej(e); } }, onerror: () => rej(new Error('no answer')), ontimeout: () => rej(new Error('timeout')) }); } catch (e) { rej(e); } });
+  // the whole town, as the game window needs it (everything in % of the map, as the map itself keeps it)
+  const LW = 480, LH = 400;
+  const worldOf = (v3, w) => {
+    const out = { id: w.id, name: w.name, level: w.level, theme: w.theme, th: { build: w.th.build, road: w.th.road, ground: w.th.ground, edge: w.th.edge || '', sea: !!w.th.sea, snowy: !!w.th.snowy, trees: w.th.trees || [], name: w.th.name || '' },
+      tiles: w.tiles.map((t) => ({ id: t.id, n: t.n, ic: t.ic, c: t.c, d: t.d, s: t.s, lvl: t.lvl, x: t.x, y: t.y, w: t.w, h: t.h, door: t.door, kind: t.kind, roof: t.roof, wall: t.wall, solid: t.solid, foot: t.foot, here: t.here, dz: t.dz, biz: t.biz })),
+      portal: w.portal, chest: w.chest, roads: [], trees: [] };
+    if (w.level === 'town' && S.mapPaintTown) { try { const doc = v3.board.ownerDocument, cv = doc.createElement('canvas');
+      const up = S.mapPaintTown(cv, LW, LH, w.tiles.map((t) => Object.assign({}, t.raw, { px: (t.x / 100) * LW, py: (t.y / 100) * LH, ps: (t.w / 100) * LW })), w.id, w.theme, { flat: true });
+      out.roads = (up.roads || []).map((r) => ({ x: r.x / LW * 100, y: r.y / LH * 100, w: r.w / LW * 100, h: r.h / LH * 100 })); out.trees = (up.trees || []).map((t) => ({ x: t.x / LW * 100, y: t.y / LH * 100, s: t.s, type: t.type })); } catch (e) { console.error('[NovelAI Godot bridge]', e); } }
+    return out;
+  };
+  const sigOf = (w) => JSON.stringify([w.id, w.level, w.theme, w.tiles.map((t) => [t.id, t.n, t.ic, t.c, t.s, t.lvl, Math.round(t.x), Math.round(t.y), t.dz, t.biz ? 1 : 0, t.kind]), w.portal ? 1 : 0, w.chest ? [Math.round(w.chest.x), Math.round(w.chest.y)] : 0]);
+  const tick = async () => {
+    if (!cfg.on || st.busy) return;
+    const now = Date.now(); if (!st.connected && now - st.lastTry < BR.retry) return;
+    st.busy = true; st.lastTry = now;
+    try {
+      const ui = S.mapUi, v3 = ui && ui.v3, body = { v: 1, seq: ++st.seq, open: !!v3 };
+      let w = null;
+      if (v3) { w = v3.world(); const sig = sigOf(w);
+        if (sig !== st.sig || st.needWorld) { body.world = worldOf(v3, w); st.sig = sig; st.needWorld = false; st.applied = null; }
+        body.map = w.id; body.level = w.level; body.place = w.name; body.editing = !!w.editing;
+        body.mood = S.GM_getValue('mapAlive', true) === false ? { time: 'day', sky: 'clear' } : w.mood;
+        body.hero = { name: w.hero.name, look: w.hero.look };
+        body.people = v3.people(); body.prompt = v3.prompt ? v3.prompt() : ''; body.hint = v3.hint ? v3.hint() : ''; body.card = v3.hasCard();
+        body.fight = !!(S.fight && S.fight.el && v3.board.contains(S.fight.el));
+        // the map moved you itself (a door, a click, the keys in the browser): the game window follows
+        const p = v3.pos; if (!st.applied || Math.abs(p.x - st.applied.x) + Math.abs(p.y - st.applied.y) > 0.02) body.pos = { x: p.x, y: p.y, tp: !st.applied || Math.hypot(p.x - st.applied.x, (p.y - st.applied.y) / 1.2) > 7 };
+      }
+      const at0 = v3 ? { x: v3.pos.x, y: v3.pos.y } : null;
+      const r = await post(body); st.sent++;
+      if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; S.map3dHold = true; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected: the town is shown there. Walk there or here – E, the people and the doors work in both.'); }
+      st.lastOk = Date.now();
+      if (r.need === 'world') st.needWorld = true;
+      const ui2 = S.mapUi, v = ui2 && ui2.v3;
+      if (v && ui2 === ui && w && w.level === 'town') {
+        const still = at0 && Math.abs(v.pos.x - at0.x) + Math.abs(v.pos.y - at0.y) < 0.02; // (you started to walk here while the answer was on its way: your walk comes first)
+        if (r.pos && typeof r.pos.x === 'number' && !body.pos && still) { if (v.setPos && v.setPos(r.pos.x, r.pos.y)) st.applied = { x: v.pos.x, y: v.pos.y }; }
+        else if (body.pos) st.applied = { x: body.pos.x, y: body.pos.y };
+        for (const e of r.events || []) { try { if (e.t === 'use') v.use(); else if (e.t === 'tap') v.tapNpc(String(e.id)); else if (e.t === 'tile') v.tapTile(String(e.id)); else if (e.t === 'close') v.closeCard(); } catch (err) { console.error('[NovelAI Godot bridge]', err); } }
+      } else if (v && body.pos) st.applied = { x: body.pos.x, y: body.pos.y };
+      // the map is closed here (after you act, one screen shows the story instead): walking in the game window opens it again
+      if (!v && (r.events || []).some((e) => e.t === 'map')) { const b = W.document.querySelector('.nai-il-mapbtn'); if (b) b.click(); }
+    } catch (e) {
+      if (st.connected) { st.fails++; if (st.fails >= 4) { st.connected = false; st.needWorld = true; st.applied = null; S.map3dHold = false; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is gone – the map carries on here. Start it again and it connects by itself.'); } }
+    }
+    st.busy = false;
+  };
+  // a small light on the map: is the game window there?
+  let chipEl = null;
+  const chip = () => {
+    const ui = S.mapUi; if (!ui || !ui.v3) return; const d = ui.doc, board = ui.v3.board;
+    if (!chipEl || chipEl.ownerDocument !== d) { chipEl = d.createElement('button'); chipEl.type = 'button'; chipEl.className = 'nai-il-godot-chip';
+      chipEl.style.cssText = 'position:absolute;left:8px;bottom:8px;z-index:7;font:600 11px sans-serif;padding:4px 9px;border-radius:9px;border:1px solid rgba(255,255,255,.3);background:rgba(14,17,27,.82);color:#fff;cursor:pointer';
+      for (const ev of ['pointerdown', 'pointerup']) chipEl.addEventListener(ev, (e) => e.stopPropagation());
+      chipEl.addEventListener('click', (e) => { e.stopPropagation(); cfg.on = !cfg.on; S.GM_setValue('godotOn', cfg.on); if (!cfg.on) { st.connected = false; st.needWorld = true; st.applied = null; S.map3dHold = false; } chip(); if (ui.say) ui.say(cfg.on ? '🎮 Looking for the game window (Living Map 3D, the Godot program) on this computer…' : '🎮 The game window is not used any more. Click again to look for it.'); }); }
+    if (chipEl.parentNode !== board) board.appendChild(chipEl);
+    chipEl.textContent = !cfg.on ? '🎮 Game window: off' : st.connected ? '🎮 Game window: connected' : '🎮 Game window: not running';
+    chipEl.title = 'The Living Map 3D game window (a Godot program on this computer). ' + (st.connected ? 'Connected – the town is shown there.' : cfg.on ? 'Start the program and it connects by itself.' : 'Click to use it.');
+    chipEl.style.borderColor = st.connected ? '#3dff9e' : 'rgba(255,255,255,.3)';
+  };
+  setInterval(tick, BR.every);
+  setInterval(chip, 1500);
+  S.godot = { state: () => Object.assign({ on: cfg.on }, st), url: BR.url };
+  S.parts.godot = '1.0.0';
+  }
+})();

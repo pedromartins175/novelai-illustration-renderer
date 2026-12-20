@@ -1,0 +1,109 @@
+extends Node
+## The door to the browser. The "NovelAI Living Map – Godot bridge" userscript posts the state of the map here about
+## eight times a second (POST /sync, JSON) and gets back where you walked and what you pressed. It listens on this
+## computer only (127.0.0.1) and answers nothing but that userscript (the X-NAI-Bridge header: a web page cannot send it).
+
+signal got(d: Dictionary)
+
+const PORT := 47811
+const VERSION := "0.1.0"
+
+var _server := TCPServer.new()
+var _peers: Array = []
+var events: Array = []          # what you did here, for the map: {t:"use"} {t:"tap", id} {t:"close"}
+var need_world := true          # ask the map for the whole town again
+var pos := Vector2(50, 85)      # where you stand, in % of the map
+var report_pos := false         # only while a town is shown
+var last_at := -100.0
+var listening := false
+var requests := 0
+
+
+func _ready() -> void:
+	listening = _server.listen(PORT, "127.0.0.1") == OK
+	if not listening:
+		push_warning("Living Map 3D: port %d is taken – is the game window already open?" % PORT)
+
+
+func is_linked() -> bool:
+	return Time.get_ticks_msec() / 1000.0 - last_at < 2.5
+
+
+func push(e: Dictionary) -> void:
+	if events.size() < 32:
+		events.append(e)
+
+
+func _process(_dt: float) -> void:
+	if not listening:
+		return
+	while _server.is_connection_available():
+		_peers.append({"p": _server.take_connection(), "buf": PackedByteArray(), "t": Time.get_ticks_msec()})
+	for c in _peers.duplicate():
+		var p: StreamPeerTCP = c.p
+		p.poll()
+		if p.get_status() != StreamPeerTCP.STATUS_CONNECTED or Time.get_ticks_msec() - int(c.t) > 5000:
+			p.disconnect_from_host()
+			_peers.erase(c)
+			continue
+		var n := p.get_available_bytes()
+		if n > 0:
+			var r: Array = p.get_data(n)
+			if r[0] == OK:
+				var b: PackedByteArray = c.buf
+				b.append_array(r[1])
+				c.buf = b
+		if c.has("done"):
+			if Time.get_ticks_msec() - int(c.done) > 120:
+				p.disconnect_from_host()
+				_peers.erase(c)
+		elif _answer(c):
+			c["done"] = Time.get_ticks_msec() # (answered: the line is closed a moment later, once the answer is on its way)
+
+
+func _answer(c: Dictionary) -> bool:
+	var buf: PackedByteArray = c.buf
+	if buf.size() < 16:
+		return false
+	var head := buf.slice(0, mini(buf.size(), 8192)).get_string_from_ascii()
+	var cut := head.find("\r\n\r\n")
+	if cut < 0:
+		return buf.size() > 8192
+	var lines := head.substr(0, cut).split("\r\n")
+	var first := lines[0].split(" ")
+	var headers := {}
+	for i in range(1, lines.size()):
+		var k := lines[i].find(":")
+		if k > 0:
+			headers[lines[i].substr(0, k).strip_edges().to_lower()] = lines[i].substr(k + 1).strip_edges()
+	var length := int(headers.get("content-length", "0"))
+	if length > 4_000_000:
+		_send(c.p, 413, "{}")
+		return true
+	if buf.size() < cut + 4 + length:
+		return false
+	if first.size() < 2 or first[0] != "POST" or first[1] != "/sync" or headers.get("x-nai-bridge", "") != "1":
+		_send(c.p, 403, "{}")
+		return true
+	var parsed: Variant = JSON.parse_string(buf.slice(cut + 4, cut + 4 + length).get_string_from_utf8())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_send(c.p, 400, "{}")
+		return true
+	requests += 1
+	last_at = Time.get_ticks_msec() / 1000.0
+	got.emit(parsed)
+	var out := {"ver": VERSION, "events": events.duplicate()}
+	events.clear()
+	if need_world:
+		out["need"] = "world"
+	if report_pos:
+		out["pos"] = {"x": snappedf(pos.x, 0.01), "y": snappedf(pos.y, 0.01)}
+	_send(c.p, 200, JSON.stringify(out))
+	return true
+
+
+func _send(p: StreamPeerTCP, code: int, body: String) -> void:
+	var data := body.to_utf8_buffer()
+	var text := "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % [code, "OK" if code == 200 else "Error", data.size()]
+	p.put_data(text.to_ascii_buffer())
+	p.put_data(data)

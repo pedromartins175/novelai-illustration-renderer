@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map 3D
 // @namespace    https://novelai.net/
-// @version      1.1.0
+// @version      1.1.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-3d.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-3d.user.js
@@ -898,7 +898,7 @@
         if (fighting && frameN % 6) return; // (a fight is on top: the town only ticks over)
         resize(false);
         const t = now / 1000;
-        if (now - worldAt > 900) { worldAt = now; const w = v3.world(); if (w.level !== 'town' || w.editing || signature(w) !== sig) { sync(false); return; } world = w; applyMood(w); syncHero(w); }
+        if (now - worldAt > 900) { worldAt = now; const w = v3.world(); if (w.level !== 'town' || w.editing || S.map3dHold || signature(w) !== sig) { sync(false); return; } world = w; applyMood(w); syncHero(w); }
         if (now - peopleAt > 200) { peopleAt = now; syncPeople(); }
         if (!hero) return;
         // you
@@ -1024,7 +1024,7 @@
     const sync = (force) => {
       let w; try { w = v3.world(); } catch (e) { return; }
       world = w;
-      const want = cfg.on && cfg.ok && w.level === 'town' && !w.editing;
+      const want = cfg.on && cfg.ok && w.level === 'town' && !w.editing && !S.map3dHold; // (🎮 a game window outside the browser shows the town: no need to draw it twice)
       if (want && !R) { try { R = makeR(); } catch (e) { console.error('[NovelAI Living Map 3D]', e); cfg.ok = false; say('🧊 The 3D view needs WebGL, which this browser did not give – the flat map stays.'); showBar(); return; } }
       if (want) {
         const was = me.active; me.active = true;
@@ -1077,7 +1077,8 @@
     setModel: (key, buf, file, name) => V.setModel(key, buf, file, name), delModel: (key) => V.delModel(key), models: () => (V ? V.models() : null),
   };
   // the map was closed, or opened before this add-on was ready
-  setInterval(() => { if (V && S.mapUi !== V.ui) { V.dispose(); V = null; } if (!V && S.mapUi && S.mapUi.v3) S.map3d.onDraw(); }, 1000);
-  S.parts.map3d = '1.1.0';
+  let held0 = false;
+  setInterval(() => { if (V && S.mapUi !== V.ui) { V.dispose(); V = null; } if (!V && S.mapUi && S.mapUi.v3) S.map3d.onDraw(); if (V && !!S.map3dHold !== held0) { held0 = !!S.map3dHold; V.sync(false); } }, 1000);
+  S.parts.map3d = '1.1.1';
   }
 })();

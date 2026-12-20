@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.8.0
+// @version      1.8.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -5739,6 +5739,7 @@
     d.addEventListener('keydown', onKey, true);
     S.mapUi = { el, doc: d, onKey, win, say, redraw: () => draw(), watch: null, slot: mapNow(), shownMap: mapMeta().id,
       stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); view0.clearInterval(storyTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
+    let v3Save = 0;
     // 🧊 What the 3D view (its own add-on) needs: the same map, people and walking – only seen another way.
     S.mapUi.v3 = {
       board, view: view0, pos, held,
@@ -5755,6 +5756,14 @@
       tapNpc: (id) => { const q = peopleNow.find((x) => x.id === id); const b = [...board.querySelectorAll('.nai-il-map-npc')].find((x) => x.dataset.id === id); if (q && b && !editing) openCard(q, b); },
       tapTile: (id) => { const t = shown.find((x) => x.id === id); if (t && !editing) { const at = doorOf(t); closeCard(); walkTo = { x: at.x, y: at.y }; walkVia = null; startWalking(); } },
       closeCard: () => closeCard(), hasCard: () => !!card,
+      // 🎮 for a game window outside the browser (the Godot bridge): it walks you, and presses E for you
+      setPos: (x, y) => { if (editing || pos.map !== mapMeta().id) return false; const nx = Math.max(1.5, Math.min(98.5, +x)), ny = Math.max(2, Math.min(98, +y)); if (!isFinite(nx) || !isFinite(ny)) return false;
+        if (Math.abs(nx - pos.x) + Math.abs(ny - pos.y) <= 0.01) return true; // (you stand there already: a walk you just began here goes on)
+        player._dir = facing(nx - pos.x, ny - pos.y); player._walkAt = Date.now();
+        pos.x = nx; pos.y = ny; walkTo = null; player.style.left = nx + '%'; player.style.top = ny + '%'; player.style.zIndex = zOf(ny); findNear(); dzAmbush();
+        if (!v3Save) v3Save = view0.setTimeout(() => { v3Save = 0; savePlayer(); }, 2500); return true; },
+      use: () => { if (editing) return; if (chestNear()) openChest(); else if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); },
+      prompt: () => (enter.style.display === 'none' ? '' : enter.textContent), hint: () => hint.textContent || '',
       repaint: () => queuePaint(), setSolids: (list) => { solids3 = Array.isArray(list) ? list : []; },
     };
     // the window was closed by hand, or another story was opened
@@ -5779,6 +5788,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.8.0';
+  S.parts.map = '1.8.1';
   }
 })();
