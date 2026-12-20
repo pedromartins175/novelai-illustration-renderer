@@ -6,7 +6,7 @@ extends Node
 signal got(d: Dictionary)
 
 const PORT := 47811
-const VERSION := "0.2.0"
+const VERSION := "0.3.0"
 
 var _server := TCPServer.new()
 var _peers: Array = []
@@ -17,6 +17,8 @@ var report_pos := false         # only while a town is shown
 var last_at := -100.0
 var listening := false
 var requests := 0
+var mode := "map"             # "native": the game's own town (the story comes from NovelAI); "map": the town of the browser's map
+var shown := -1                 # native: how much of the story the window has shown (its length)
 
 
 func _ready() -> void:
@@ -92,7 +94,9 @@ func _answer(c: Dictionary) -> bool:
 	requests += 1
 	last_at = Time.get_ticks_msec() / 1000.0
 	got.emit(parsed)
-	var out := {"ver": VERSION, "events": events.duplicate()}
+	var out := {"ver": VERSION, "mode": mode, "events": events.duplicate()}
+	if mode == "native":
+		out["shown"] = shown
 	events.clear()
 	if need_world:
 		out["need"] = "world"

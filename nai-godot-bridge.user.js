@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         NovelAI Living Map – Godot bridge
 // @namespace    https://novelai.net/
-// @version      1.0.0
+// @version      1.1.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
-// @description  Add-on to the NovelAI Living Map – 🎮 shows the town in the Living Map 3D game window (a Godot program on this computer): the map tells it what the town is, and it tells the map where you walk.
+// @description  Add-on to the NovelAI Living Map – 🎮 shows the town in the Living Map 3D game window (a Godot program on this computer). Its own street: you walk there, and what you do becomes a turn of your story here, whose text is shown there. Or (started with --map-town) the town of the map.
 // @match        https://novelai.net/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
@@ -38,7 +38,7 @@
   //   ← { need? ('world'), pos {x, y}, events [ {t:'use'} | {t:'tap', id} | {t:'tile', id} | {t:'close'} | {t:'map'} (open the map again) ] }
   const BR = { url: 'http://127.0.0.1:47811/sync', every: 125, retry: 2500, timeout: 4000 };
   const cfg = { on: S.GM_getValue('godotOn', true) !== false };
-  const st = { connected: false, busy: false, seq: 0, sig: '', needWorld: true, applied: null, lastOk: 0, lastTry: 0, fails: 0, sent: 0, ver: '' };
+  const st = { connected: false, busy: false, seq: 0, sig: '', needWorld: true, applied: null, lastOk: 0, lastTry: 0, fails: 0, sent: 0, ver: '', mode: '' };
   const xhr = (typeof GM_xmlhttpRequest !== 'undefined' && GM_xmlhttpRequest) || W.GM_xmlhttpRequest; // eslint-disable-line no-undef
   const post = (body) => new Promise((res, rej) => { try { (W.__godotXhr || xhr)({ method: 'POST', url: BR.url, data: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-NAI-Bridge': '1' }, timeout: BR.timeout,
     onload: (r) => { if (r.status !== 200) { rej(new Error('status ' + r.status)); return; } try { res(JSON.parse(r.responseText)); } catch (e) { rej(e); } }, onerror: () => rej(new Error('no answer')), ontimeout: () => rej(new Error('timeout')) }); } catch (e) { rej(e); } });
@@ -54,11 +54,33 @@
     return out;
   };
   const sigOf = (w) => JSON.stringify([w.id, w.level, w.theme, w.tiles.map((t) => [t.id, t.n, t.ic, t.c, t.s, t.lvl, Math.round(t.x), Math.round(t.y), t.dz, t.biz ? 1 : 0, t.kind]), w.portal ? 1 : 0, w.chest ? [Math.round(w.chest.x), Math.round(w.chest.y)] : 0]);
+  // 📖 The game window with its own town ("native"): nothing of the map goes there. It sends what you do as a turn of the
+  // story ({t:'turn', kind:'do'|'say', text, event?, about?}); this script puts it in ✍️ Your turn (with event/about the AI
+  // writes it into the story itself), and tells the game window the new text of the story once it has stopped growing.
+  const nat = { len: -1, at: 0, shown: -1, err: '' };
+  const tickNative = async () => {
+    const text = String((S.storyText && S.storyText()) || ''), now = Date.now();
+    if (text.length !== nat.len) { nat.len = text.length; nat.at = now; }
+    const settled = now - nat.at > 2200;
+    const cd = (S.readCastData && S.readCastData()) || (S.lb && S.lb.castData) || null;
+    const body = { v: 1, seq: ++st.seq, native: true, ready: !!(S.findTurnControls && S.findTurnControls(S.liveViewer && S.liveViewer())), heroName: (cd && cd.hero) || '', story: { len: text.length, settled } };
+    if (settled && text.length !== nat.shown) body.story.tail = text.slice(-6000);
+    if (nat.err) { body.turnError = nat.err; nat.err = ''; }
+    const r = await post(body); st.sent++; st.lastOk = Date.now(); st.mode = r.mode || 'map';
+    if (typeof r.shown === 'number') nat.shown = r.shown;
+    for (const e of r.events || []) { if (e.t !== 'turn' || !String(e.text || '').trim()) continue;
+      try { const kind = e.kind === 'say' ? 'say' : 'do', viewer = S.liveViewer && S.liveViewer();
+        const ok = e.event && S.sendLively ? S.sendLively(String(e.text), kind, { event: String(e.event), about: String(e.about || '') }) : S.sendTurn(viewer, String(e.text), kind);
+        if (!ok) nat.err = 'Can\'t find the ✍️ Your turn box on the NovelAI page – open your story and keep the script\'s 🎨 Illustration panel open.';
+        else { nat.at = Date.now(); }
+      } catch (err) { console.error('[NovelAI Godot bridge]', err); nat.err = 'The turn could not be sent: ' + (err && err.message || err); } }
+  };
   const tick = async () => {
     if (!cfg.on || st.busy) return;
     const now = Date.now(); if (!st.connected && now - st.lastTry < BR.retry) return;
     st.busy = true; st.lastTry = now;
     try {
+      if (st.mode === 'native') { await tickNative(); st.fails = 0; st.busy = false; return; }
       const ui = S.mapUi, v3 = ui && ui.v3, body = { v: 1, seq: ++st.seq, open: !!v3 };
       let w = null;
       if (v3) { w = v3.world(); const sig = sigOf(w);
@@ -72,7 +94,8 @@
         const p = v3.pos; if (!st.applied || Math.abs(p.x - st.applied.x) + Math.abs(p.y - st.applied.y) > 0.02) body.pos = { x: p.x, y: p.y, tp: !st.applied || Math.hypot(p.x - st.applied.x, (p.y - st.applied.y) / 1.2) > 7 };
       }
       const at0 = v3 ? { x: v3.pos.x, y: v3.pos.y } : null;
-      const r = await post(body); st.sent++;
+      const r = await post(body); st.sent++; st.mode = r.mode || 'map';
+      if (st.mode === 'native') { if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected. It has its own street: what you do there becomes a turn of this story.'); } st.lastOk = Date.now(); st.needWorld = true; st.applied = null; st.busy = false; return; }
       if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; S.map3dHold = true; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected: the town is shown there. Walk there or here – E, the people and the doors work in both.'); }
       st.lastOk = Date.now();
       if (r.need === 'world') st.needWorld = true;
@@ -86,7 +109,7 @@
       // the map is closed here (after you act, one screen shows the story instead): walking in the game window opens it again
       if (!v && (r.events || []).some((e) => e.t === 'map')) { const b = W.document.querySelector('.nai-il-mapbtn'); if (b) b.click(); }
     } catch (e) {
-      if (st.connected) { st.fails++; if (st.fails >= 4) { st.connected = false; st.needWorld = true; st.applied = null; S.map3dHold = false; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is gone – the map carries on here. Start it again and it connects by itself.'); } }
+      if (st.connected) { st.fails++; if (st.fails >= 4) { st.connected = false; st.mode = ''; st.needWorld = true; st.applied = null; S.map3dHold = false; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is gone – the map carries on here. Start it again and it connects by itself.'); } }
     }
     st.busy = false;
   };
@@ -97,15 +120,15 @@
     if (!chipEl || chipEl.ownerDocument !== d) { chipEl = d.createElement('button'); chipEl.type = 'button'; chipEl.className = 'nai-il-godot-chip';
       chipEl.style.cssText = 'position:absolute;left:8px;bottom:8px;z-index:7;font:600 11px sans-serif;padding:4px 9px;border-radius:9px;border:1px solid rgba(255,255,255,.3);background:rgba(14,17,27,.82);color:#fff;cursor:pointer';
       for (const ev of ['pointerdown', 'pointerup']) chipEl.addEventListener(ev, (e) => e.stopPropagation());
-      chipEl.addEventListener('click', (e) => { e.stopPropagation(); cfg.on = !cfg.on; S.GM_setValue('godotOn', cfg.on); if (!cfg.on) { st.connected = false; st.needWorld = true; st.applied = null; S.map3dHold = false; } chip(); if (ui.say) ui.say(cfg.on ? '🎮 Looking for the game window (Living Map 3D, the Godot program) on this computer…' : '🎮 The game window is not used any more. Click again to look for it.'); }); }
+      chipEl.addEventListener('click', (e) => { e.stopPropagation(); cfg.on = !cfg.on; S.GM_setValue('godotOn', cfg.on); if (!cfg.on) { st.connected = false; st.mode = ''; st.needWorld = true; st.applied = null; S.map3dHold = false; } chip(); if (ui.say) ui.say(cfg.on ? '🎮 Looking for the game window (Living Map 3D, the Godot program) on this computer…' : '🎮 The game window is not used any more. Click again to look for it.'); }); }
     if (chipEl.parentNode !== board) board.appendChild(chipEl);
     chipEl.textContent = !cfg.on ? '🎮 Game window: off' : st.connected ? '🎮 Game window: connected' : '🎮 Game window: not running';
-    chipEl.title = 'The Living Map 3D game window (a Godot program on this computer). ' + (st.connected ? 'Connected – the town is shown there.' : cfg.on ? 'Start the program and it connects by itself.' : 'Click to use it.');
+    chipEl.title = 'The Living Map 3D game window (a Godot program on this computer). ' + (st.connected ? (st.mode === 'native' ? 'Connected – what you do on its street becomes a turn of this story.' : 'Connected – the town is shown there.') : cfg.on ? 'Start the program and it connects by itself.' : 'Click to use it.');
     chipEl.style.borderColor = st.connected ? '#3dff9e' : 'rgba(255,255,255,.3)';
   };
   setInterval(tick, BR.every);
   setInterval(chip, 1500);
   S.godot = { state: () => Object.assign({ on: cfg.on }, st), url: BR.url };
-  S.parts.godot = '1.0.0';
+  S.parts.godot = '1.1.0';
   }
 })();

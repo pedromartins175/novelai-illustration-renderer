@@ -48,6 +48,16 @@ var test_mode := false
 var map_open := false
 var have_town := false
 var asked_map := 0.0
+# the game's own street (the default): the town is the game's, the story and the talk are NovelAI's
+var native := true
+var hero_name := ""
+var near_kind := ""            # what E would do: "npc" or "door"
+var near_id := ""
+var story := {"shown": -1, "waiting": false, "ready": false, "since": 0.0}
+var story_panel: PanelContainer
+var story_log: RichTextLabel
+var story_input: LineEdit
+var story_wait: Label
 var last: Dictionary = {}
 
 
@@ -61,6 +71,25 @@ func _ready() -> void:
 		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	force_night = args.has("night")
 	test_mode = args.has("test")
+	native = not args.has("map-town") and not args.has("world")
+	Bridge.mode = "native" if native else "map"
+	if native:
+		force_night = false
+		_start_native()
+		if args.has("mood"):
+			var mm0: PackedStringArray = str(args.mood).split(",")
+			force_night = false
+			mood_key = ""
+			_apply_mood({"mood": {"time": mm0[0], "sky": mm0[1] if mm0.size() > 1 else "clear"}})
+		if args.has("pos"):
+			var pp0: PackedStringArray = str(args.pos).split(",")
+			hero.position = Vector3(float(pp0[0]), 0, float(pp0[1]))
+		if args.has("look"):
+			var ll0: PackedStringArray = str(args.look).split(",")
+			yaw = float(ll0[0]); pitch = float(ll0[1]); dist = float(ll0[2])
+		if args.has("panel"):
+			_story_add("[i]Rain drums on the awnings of Lantern Street. Somewhere a shutter rattles down for the night.[/i]")
+			_story_open()
 	if args.has("world"): # (for tests: a saved message from the map instead of the browser)
 		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(args.world))
 		if typeof(d) == TYPE_DICTIONARY:
@@ -223,6 +252,196 @@ func _setup_hud() -> void:
 	(hud.help as Label).autowrap_mode = TextServer.AUTOWRAP_OFF
 	(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E use · click a person, a door or the ground · N night look · F11 full screen"
 	(hud.help as Label).visible = true
+	# 📖 the story, as NovelAI writes it, and a line to answer in
+	story_panel = PanelContainer.new()
+	story_panel.add_theme_stylebox_override("panel", _panel(Color(0.04, 0.05, 0.09, 0.9)))
+	story_panel.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	story_panel.offset_left = -560
+	story_panel.offset_right = -14
+	story_panel.offset_top = 14
+	story_panel.offset_bottom = -14
+	story_panel.visible = false
+	root.add_child(story_panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	story_panel.add_child(box)
+	var head := HBoxContainer.new()
+	box.add_child(head)
+	var title := Label.new()
+	title.text = "Story"
+	title.add_theme_font_size_override("font_size", 20)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var close := Button.new()
+	close.text = "✕"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func(): story_panel.visible = false)
+	head.add_child(close)
+	story_log = RichTextLabel.new()
+	story_log.bbcode_enabled = true
+	story_log.scroll_following = true
+	story_log.selection_enabled = true
+	story_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	story_log.add_theme_font_size_override("normal_font_size", 18)
+	story_log.add_theme_font_size_override("italics_font_size", 18)
+	story_log.add_theme_constant_override("line_separation", 5)
+	box.add_child(story_log)
+	story_wait = Label.new()
+	story_wait.text = "✍️ The story is being written…"
+	story_wait.add_theme_color_override("font_color", Color("ffe08a"))
+	story_wait.visible = false
+	box.add_child(story_wait)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	story_input = LineEdit.new()
+	story_input.placeholder_text = "What do you do or say? (Enter: do)"
+	story_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	story_input.add_theme_font_size_override("font_size", 17)
+	story_input.text_submitted.connect(func(t: String): _send_typed("do"))
+	row.add_child(story_input)
+	for kind in ["do", "say"]:
+		var b := Button.new()
+		b.text = "▶ Do" if kind == "do" else "▶ Say"
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(_send_typed.bind(kind))
+		row.add_child(b)
+	if native:
+		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · F11 full screen"
+
+
+func _send_typed(kind: String) -> void:
+	var t := story_input.text.strip_edges()
+	if t == "":
+		return
+	story_input.text = ""
+	story_input.release_focus()
+	_turn(kind, t)
+
+
+## What is next to you on the game's own street: a person first, then a door.
+func _near() -> void:
+	near_kind = ""
+	near_id = ""
+	var best := 2.9
+	for id in people:
+		var dd: float = ((people[id].node as Node3D).position - hero.position).length()
+		if dd < best:
+			best = dd
+			near_kind = "npc"
+			near_id = str(id)
+	if near_kind != "":
+		return
+	best = 2.8
+	for l in City.LOTS:
+		if l.get("real", false) and town.doors.has(l.id):
+			var dd2: float = ((town.doors[l.id] as Vector3) - hero.position).length()
+			if dd2 < best:
+				best = dd2
+				near_kind = "door"
+				near_id = str(l.id)
+
+
+func _start_native() -> void:
+	level = "town"
+	have_town = true
+	map_open = true
+	var ppl := City.people()
+	var avoid: Array = []
+	town.build(City.world(hero_name), avoid)
+	for id in people.keys():
+		(people[id].node as Node3D).queue_free()
+	people.clear()
+	_sync_people(ppl)
+	if hero_fig == null:
+		hero.position = City.START
+		_sync_hero({"hero": {"look": {"skin": "#f6d3b3", "hair": "#3a5fb0", "style": "long", "shirt": "#f1ead8", "pants": "#2f4a8a", "dress": true, "ears": "cat", "hero": true}}})
+	mood_key = ""
+	_apply_mood({"mood": {"time": "night", "sky": "rain"}})
+	last = {"open": true, "people": ppl}
+
+
+func _story_add(text: String) -> void:
+	if story_log.get_parsed_text() != "":
+		story_log.append_text("\n\n")
+	story_log.append_text(text)
+
+
+func _story_open() -> void:
+	story_panel.visible = true
+
+
+## Hands a turn to the story in NovelAI: what you do (in plain words) and, for the AI that writes it into the story,
+## what is going on and who or what it is about.
+func _turn(kind: String, text: String, event := "", about := "") -> void:
+	_story_open()
+	_story_add("[color=#9fc5ff]▶ " + text.replace("[", "[lb]") + "[/color]")
+	if not Bridge.is_linked():
+		_story_add("[color=#ff9a8a]Not connected to NovelAI: open your story there (with the \"NovelAI Living Map – Godot bridge\" script in Violentmonkey) and try again.[/color]")
+		return
+	var e := {"t": "turn", "kind": kind, "text": text}
+	if event != "":
+		e["event"] = event
+		e["about"] = about
+	Bridge.push(e)
+	story.waiting = true
+	story["sent_len"] = text.length()
+	story.since = Time.get_ticks_msec() / 1000.0
+
+
+func _weather_line() -> String:
+	var parts := mood_key.split("|")
+	if parts.size() < 2:
+		return ""
+	var sky: String = {"rain": "It is raining.", "storm": "A storm is over the town.", "snow": "It is snowing.", "fog": "Fog hangs in the street."}.get(parts[1], "")
+	return ("It is night. " if parts[0] == "night" else ("It is evening. " if parts[0] == "dusk" else ("It is early morning. " if parts[0] == "dawn" else "It is daytime. "))) + sky
+
+
+func _act() -> void:
+	if near_kind == "npc":
+		for p in City.PEOPLE:
+			if p.id == near_id:
+				var where: Dictionary = City.lot(p.place)
+				_turn("do", "Talk to %s." % p.n, "walk up to %s on %s, near %s, and start talking with them" % [p.n, City.STREET, where.get("n", "the street")], "%s is %s. %s" % [p.n, p.about, _weather_line()])
+	elif near_kind == "door":
+		var l := City.lot(near_id)
+		if not l.is_empty():
+			if near_id == "home":
+				_turn("do", "Go home.", "go into their own home on %s" % City.STREET, "It is %s. %s" % [l.about, _weather_line()])
+			else:
+				_turn("do", "Go into %s." % l.n, "go into %s on %s" % [l.n, City.STREET], "%s is %s. %s" % [l.n, l.about, _weather_line()])
+
+
+func _on_story(d: Dictionary) -> void:
+	story.ready = d.get("ready", false)
+	var hn := str(d.get("heroName", ""))
+	if hn != "" and hn != hero_name:
+		hero_name = hn
+		var keep := hero.position
+		_start_native() # (your name goes on your door)
+		hero.position = keep
+	if typeof(d.get("turnError")) == TYPE_STRING and d.turnError != "":
+		_story_add("[color=#ff9a8a]" + str(d.turnError) + "[/color]")
+		story.waiting = false
+	if typeof(d.get("story")) != TYPE_DICTIONARY:
+		return
+	var st: Dictionary = d.story
+	var ln := int(st.get("len", 0))
+	var tail := str(st.get("tail", ""))
+	if int(story.shown) < 0:
+		story.shown = ln
+		if tail.strip_edges() != "":
+			var lines := tail.strip_edges().split("\n")
+			_story_add("[i][color=#b9c0d4]… " + lines[lines.size() - 1].replace("[", "[lb]") + "[/color][/i]")
+	elif ln < int(story.shown):
+		story.shown = ln
+	elif st.get("settled", false) and ln > int(story.shown):
+		var fresh := tail.substr(maxi(0, tail.length() - (ln - int(story.shown)))).strip_edges()
+		story.shown = ln
+		if fresh != "":
+			_story_add(fresh.replace("[", "[lb]"))
+			_story_open()
+			if fresh.length() > int(story.get("sent_len", 0)) + 60 or Time.get_ticks_msec() / 1000.0 - float(story.since) > 25.0:
+				story.waiting = false # (the answer is there, not only your own line)
 
 
 func _mood_of(d: Dictionary) -> Dictionary:
@@ -270,6 +489,20 @@ func _apply_mood(d: Dictionary) -> void:
 
 
 func _on_got(d: Dictionary) -> void:
+	if native:
+		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
+			if d.dbg.has("goto"): # (for tests: stand there and press E)
+				hero.position = Vector3(float(d.dbg.goto[0]), 0, float(d.dbg.goto[1]))
+			if d.dbg.has("act"):
+				_near()
+				_act()
+			if d.dbg.has("say"):
+				_turn("say", str(d.dbg.say))
+		_on_story(d)
+		Bridge.shown = int(story.shown)
+		Bridge.report_pos = false
+		Bridge.need_world = false
+		return
 	if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY and d.dbg.has("map"):
 		Bridge.push({"t": "map"})
 	map_open = d.get("open", false)
@@ -464,6 +697,9 @@ func _physics_process(dt: float) -> void:
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
 	var speed := RUN if Input.is_physical_key_pressed(KEY_SHIFT) else WALK
+	if story_input and story_input.has_focus(): # (you are writing: the keys are letters)
+		f = 0.0
+		r = 0.0
 	var vel := Vector3.ZERO
 	if f != 0.0 or r != 0.0:
 		walk_to = null
@@ -490,6 +726,19 @@ func _physics_process(dt: float) -> void:
 	hero.position.y = 0.0
 	hero.position.x = clampf(hero.position.x, 1.5 * K, 98.5 * K)
 	hero.position.z = clampf(hero.position.z, 2.0 * KZ, 98.0 * KZ)
+	if native: # the street ends where the game's town ends
+		var inside := func(p: Vector3) -> bool:
+			for rc in City.WALK:
+				if (rc as Rect2).has_point(Vector2(p.x, p.z)):
+					return true
+			return false
+		if not inside.call(hero.position):
+			if inside.call(Vector3(hero.position.x, 0, before.z)):
+				hero.position.z = before.z
+			elif inside.call(Vector3(before.x, 0, hero.position.z)):
+				hero.position.x = before.x
+			else:
+				hero.position = before
 	var moved := (hero.position - before) / maxf(dt, 0.001)
 	var moving := moved.length() > 0.6
 	if moving:
@@ -502,7 +751,7 @@ func _physics_process(dt: float) -> void:
 		hero_fig.rotation.y = lerp_angle(hero_fig.rotation.y, heading, minf(1.0, dt * 11.0))
 		hero_fig.tick(dt, moving, moved.length() > 8.5)
 	Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
-	Bridge.report_pos = follow == null
+	Bridge.report_pos = follow == null and not native
 
 
 func _process(dt: float) -> void:
@@ -540,6 +789,9 @@ func _process(dt: float) -> void:
 			mark.position.y = 2.7 + sin(now * 3.0) * 0.1
 	if town.portal_ring:
 		town.portal_ring.rotation.y = now * 0.9
+	if native:
+		_process_native(now)
+		return
 	# what is written on the picture
 	var linked := Bridge.is_linked()
 	var st := hud.status as Label
@@ -578,18 +830,75 @@ func _process(dt: float) -> void:
 	hl.visible = show_hint
 
 
+func _process_native(now: float) -> void:
+	_near()
+	var pr := hud.prompt as Label
+	var text := ""
+	if near_kind == "npc" and people.has(near_id):
+		text = "E · Talk to " + str(people[near_id].q.get("n", ""))
+	elif near_kind == "door":
+		text = "E · Go home" if near_id == "home" else "E · Go into " + str(City.lot(near_id).get("n", ""))
+	pr.visible = text != "" and not story_input.has_focus()
+	if pr.visible and pr.text != text:
+		pr.text = text
+		pr.reset_size()
+	if story_panel.visible:
+		pr.position.x = (get_viewport().get_visible_rect().size.x - 560.0) / 2.0 - pr.size.x / 2.0
+	var hl := hud.hint as Label
+	var linked := Bridge.is_linked()
+	hl.visible = not linked or not story.ready
+	if not Bridge.listening:
+		hl.text = "This window is already open somewhere else (or another program uses its door, port 47811)."
+	elif not linked:
+		hl.text = "Not connected to NovelAI yet – open your story there. (The \"NovelAI Living Map – Godot bridge\" script in Violentmonkey connects by itself.)"
+	elif not story.ready:
+		hl.text = "Connected, but the story's ✍️ Your turn box is not there: open a story with the Story Illustrator script and keep its panel open."
+	var vw: float = get_viewport().get_visible_rect().size.x
+	hl.position.x = maxf(8.0, ((vw - 574.0) if story_panel.visible else vw) / 2.0 - hl.size.x / 2.0)
+	(hud.status as Label).visible = false
+	if story.waiting and now - float(story.since) > 150.0:
+		story.waiting = false
+		_story_add("[color=#ff9a8a]Nothing came back from NovelAI – look at the story page in the browser.[/color]")
+	story_wait.visible = story.waiting
+	town.visible = true
+	people_root.visible = true
+	hero.visible = true
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
 			KEY_E:
-				if level == "town" and map_open:
+				if native:
+					_act()
+				elif level == "town" and map_open:
 					Bridge.push({"t": "use"})
+			KEY_T:
+				if native:
+					_story_open()
+					story_input.grab_focus()
+					get_viewport().set_input_as_handled()
+			KEY_TAB:
+				if native:
+					story_panel.visible = not story_panel.visible
 			KEY_ESCAPE:
-				Bridge.push({"t": "close"})
+				if native:
+					story_input.release_focus()
+				else:
+					Bridge.push({"t": "close"})
 			KEY_N:
-				force_night = not force_night
-				mood_key = ""
-				_apply_mood(last)
+				if native: # the hour and the weather of the game's street, by hand
+					var looks := [["night", "rain"], ["night", "clear"], ["dusk", "clear"], ["day", "clear"], ["day", "rain"]]
+					var at := 0
+					for i in looks.size():
+						if mood_key == looks[i][0] + "|" + looks[i][1]:
+							at = (i + 1) % looks.size()
+					force_night = false
+					_apply_mood({"mood": {"time": looks[at][0], "sky": looks[at][1]}})
+				else:
+					force_night = not force_night
+					mood_key = ""
+					_apply_mood(last)
 			KEY_F11:
 				var w := get_window()
 				w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
@@ -627,6 +936,15 @@ func _click(at: Vector2) -> void:
 	if hit.is_empty():
 		return
 	var c: Object = hit.collider
+	if native:
+		var p0: Vector3 = hit.position
+		if c.has_meta("tile") and town.doors.has(c.get_meta("tile")):
+			p0 = town.doors[c.get_meta("tile")]
+		elif c.has_meta("npc"):
+			p0 = (c as Node3D).position + ((hero.position - (c as Node3D).position).normalized() * 1.6)
+		walk_to = Vector3(p0.x, 0, p0.z)
+		follow = null
+		return
 	if c.has_meta("npc"):
 		Bridge.push({"t": "tap", "id": c.get_meta("npc")})
 	elif last.get("card", false):

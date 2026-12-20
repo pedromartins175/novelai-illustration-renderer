@@ -303,13 +303,19 @@ func _post(parent: Node3D, t: Dictionary, color: Color, pos: Vector3) -> void:
 
 func _label_of(t: Dictionary) -> String:
 	var danger: bool = t.get("dz", "") in ["on", "quest"]
-	return ("☠ " if danger else "") + str(t.get("ic", "")) + " " + str(t.get("n", "")) + (" ★%d" % int(t.lvl) if int(t.get("lvl", 1)) > 1 else "")
+	var ic := str(t.get("ic", ""))
+	return ("☠ " if danger else "") + (ic + " " if ic != "" else "") + str(t.get("n", "")) + (" ★%d" % int(t.lvl) if int(t.get("lvl", 1)) > 1 else "")
 
 
 func _style(t: Dictionary, r: RandomNumberGenerator) -> Dictionary:
 	var danger: bool = t.get("dz", "") in ["on", "quest"]
 	var sign := Color("ff3a2e") if danger else (Color("ffcf4a") if t.get("biz", false) else NEON[absi(hash(str(t.get("id", t.n)))) % NEON.size()])
 	var tc := Color(str(t.get("c", "#888888")))
+	var look := str(t.get("style", ""))
+	if look == "house":
+		return {"urban": false, "roof": "eaves", "wall": Color("e6dfd0"), "kind": 2, "lit": 0.55, "sign": sign, "lantern": Color("ffcf8a"), "tall": 1.0, "trim": Color("2b1e15"), "beams": true}
+	if look == "bar":
+		return {"urban": false, "roof": "eaves", "wall": Color("5a3d28"), "kind": 3, "lit": 0.5, "sign": sign, "lantern": Color("ff4a2e"), "tall": 1.0, "trim": Color("1d130c"), "beams": false}
 	if urban:
 		var wc: Color = URBAN_WALLS[r.randi() % URBAN_WALLS.size()]
 		if th.get("build", "") == "scifi":
@@ -344,14 +350,19 @@ func _place(t: Dictionary) -> void:
 	var x2 := wx(t.x + t.w * foot.x2)
 	var z1 := wz(t.y + t.h * foot.y1)
 	var z2 := wz(t.y + t.h * foot.y2)
-	var w := maxf(3.0, x2 - x1)
-	var dp := maxf(3.0, z2 - z1)
+	var face := int(t.get("face", 0)) # which way its front looks: 0 south, 1 east, 2 north, 3 west
+	var w := maxf(3.0, (z2 - z1) if face % 2 == 1 else (x2 - x1))
+	var dp := maxf(3.0, (x2 - x1) if face % 2 == 1 else (z2 - z1))
 	var cx := (x1 + x2) / 2.0
 	var cz := (z1 + z2) / 2.0
 	var g := Node3D.new()
 	g.name = "Place_" + str(t.get("id", ""))
+	g.rotation.y = face * PI / 2.0
 	add_child(g)
-	doors[str(t.id)] = Vector3(wx(t.door.x), 0, wz(t.door.y))
+	var out_dir := Vector3(0, 0, 1).rotated(Vector3.UP, face * PI / 2.0)
+	doors[str(t.id)] = Vector3(wx(t.door.x), 0, wz(t.door.y)) if t.has("door") else Vector3(cx, 0, cz) + out_dir * (dp / 2.0 + 1.6)
+	var is_urban: bool = st.urban
+	var look := str(t.get("style", ""))
 	if not t.get("solid", true):
 		# an open place (a plaza, a market, a pond, a field): its name on a post, and a few things of its own
 		var px := wx(t.x + t.w / 2.0)
@@ -394,8 +405,12 @@ func _place(t: Dictionary) -> void:
 	g.position = Vector3(cx, 0, cz)
 	var kind := str(t.get("kind", ""))
 	var h: float = float(SIZE_H.get(str(t.get("s", "m")), 8.5)) * float(st.tall) * (2.0 if kind == "tower" else (1.25 if kind == "hall" else 1.0)) + (int(t.get("lvl", 1)) - 1) * 0.5
-	if urban:
+	if is_urban:
 		h = 3.6 + maxf(1.0, roundf((h + r.randi_range(0, 2) * 3.1 - 3.6) / 3.1)) * 3.1 + 0.7
+		if t.has("floors"):
+			h = 3.6 + float(t.floors) * 3.1 + 0.7
+	elif t.has("floors"):
+		h = float(t.floors) * 2.9 + 0.6
 	if kind == "cave":
 		_mesh(g, _unit_sphere, _std(Color("4a4a52"), 1.0), Vector3(0, 1.0, 0), Vector3(w * 0.62, 4.6, dp * 0.9))
 		_mesh(g, _unit_sphere, _std(Color("020203"), 1.0), Vector3(0, 1.0, dp * 0.74), Vector3(1.6, 2.0, 0.5))
@@ -413,26 +428,40 @@ func _place(t: Dictionary) -> void:
 		_solid(cx - rr * 0.75, cx + rr * 0.75, cz - rr * 0.75, cz + rr * 0.6, 4.0, str(t.id))
 		return
 	var wall_h := h * 0.5 if st.roof == "ruin" else h
-	var base_h := 3.5 if urban else 0.0
-	var mat := _wall_mat(st.wall, st.kind, wall_h, base_h, st.lit, tc, st.trim, st.beams, 3.1 if urban else 2.9)
+	var base_h := 3.5 if is_urban else 0.0
+	var shop_c := Color("f2f6ff") if look in ["konbini", "laundry"] else tc
+	var mat := _wall_mat(st.wall, st.kind, wall_h, base_h, 0.15 if look == "closed" else st.lit, shop_c, st.trim, st.beams, 3.1 if is_urban else 2.9)
+	if look == "closed":
+		mat.set_shader_parameter("shop", Color(0.02, 0.02, 0.025))
 	var walls := _mesh(g, _walls(w, dp, wall_h), mat, Vector3.ZERO)
 	walls.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	_relief(g, w, dp, wall_h, base_h, 3.1 if urban else 2.9, st, r, tc)
+	_relief(g, w, dp, wall_h, base_h, 3.1 if is_urban else 2.9, st, r, tc)
 	var roof_c := Color("eef3f7") if th.get("snowy", false) else Color(str(t.get("roof", "#8a4a3a")))
 	var label := _label_of(t)
-	if urban:
+	if is_urban:
 		_box(g, Vector3(w + 0.3, 0.35, dp + 0.3), Vector3(0, wall_h + 0.1, 0), _std(Color("15171c"), 0.8))
+		if look == "konbini": # the three stripes of a convenience store over its windows
+			for i in 3:
+				_box(g, Vector3(w - 0.3, 0.16, 0.1), Vector3(0, 3.42 - i * 0.2, dp / 2 + 0.3), _emit([Color("2fbf6a"), Color("f4f4f4"), Color("ff7a2e")][i], 1.6))
+			_light(g, Vector3(0, 2.6, dp / 2 + 2.6), Color("f2f6ff"), 2.2, 11.0)
+		if look == "closed": # a shutter, pulled down for the night
+			_box(g, Vector3(w - 0.9, 2.85, 0.07), Vector3(0, 1.62, dp / 2 + 0.05), _std(Color("6a6e76"), 0.45, 0.7))
+			for i in 9:
+				_box(g, Vector3(w - 0.9, 0.03, 0.09), Vector3(0, 0.4 + i * 0.3, dp / 2 + 0.06), _std(Color("3f4249"), 0.5, 0.6))
 		for i in r.randi_range(1, 3):
 			_box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _std(Color("3a3d44"), 0.7, 0.3))
 		_mesh(g, _unit_sphere, _emit(Color("ff2a2a"), 4.0), Vector3(w / 2 - 0.3, wall_h + 0.4, -dp / 2 + 0.3), Vector3.ONE * 0.09)
 		# the shop: an awning, a glass door, the name in neon
-		var aw := _box(g, Vector3(w - 0.7, 0.07, 1.4), Vector3(0, 3.15, dp / 2 + 0.62), _std(tc, 0.8))
-		aw.rotation.x = 0.3
-		_box(g, Vector3(1.7, 2.6, 0.12), Vector3(0, 1.3, dp / 2 + 0.02), _std(Color("0c0e13"), 0.4))
-		_box(g, Vector3(1.4, 2.3, 0.06), Vector3(0, 1.25, dp / 2 + 0.08), _emit(tc.lerp(Color("ffe2b0"), 0.7), 1.4))
+		if look != "konbini":
+			var aw := _box(g, Vector3(w - 0.7, 0.07, 1.4), Vector3(0, 3.15, dp / 2 + 0.62), _std(tc, 0.8))
+			aw.rotation.x = 0.3
+		if look != "closed":
+			_box(g, Vector3(1.7, 2.6, 0.12), Vector3(0, 1.3, dp / 2 + 0.02), _std(Color("0c0e13"), 0.4))
+			_box(g, Vector3(1.4, 2.3, 0.06), Vector3(0, 1.25, dp / 2 + 0.08), _emit(shop_c.lerp(Color("ffe2b0"), 0.5), 1.4))
 		_box(g, Vector3(2.2, 0.12, 0.8), Vector3(0, 0.06, dp / 2 + 0.4), _std(Color("55585f")))
 		_sign(g, label, st.sign, minf(w - 0.6, 12.0), Vector3(0, 4.35, dp / 2 + 0.12), true, 1.15)
-		_light(g, Vector3(0, 2.2, dp / 2 + 2.2), tc.lerp(Color("ffe2b0"), 0.7), 1.3, 8.0)
+		if look != "closed":
+			_light(g, Vector3(0, 2.2, dp / 2 + 2.2), shop_c.lerp(Color("ffe2b0"), 0.5), 1.3, 8.0)
 		# a sign down the corner, letter under letter
 		var letters := ""
 		for ch in str(t.n).to_upper():
@@ -464,7 +493,7 @@ func _place(t: Dictionary) -> void:
 				blade.add_child(l3)
 			_light(blade, Vector3(0, 4.2, 0), st.sign, 1.2, 7.0)
 		# a drinks machine, a plant
-		if r.randf() < 0.75:
+		if r.randf() < 0.75 or look == "laundry":
 			var vx := (-1.0 if r.randf() < 0.5 else 1.0) * minf(w / 2 - 1.0, 2.8 + r.randf() * 2.0)
 			_vending(g, Vector3(vx, 0, dp / 2 + 0.42), r)
 		if r.randf() < 0.6:
@@ -500,8 +529,23 @@ func _place(t: Dictionary) -> void:
 				_box(g, Vector3(0.09, 2.5, 0.09), Vector3(sx * 0.95, 1.25, dp / 2 + 0.78), _std(st.trim))
 		_box(g, Vector3(1.5, 2.4, 0.14), Vector3(0, 1.2, dp / 2 + 0.02), _std(st.trim))
 		_box(g, Vector3(1.25, 2.2, 0.08), Vector3(0, 1.1, dp / 2 + 0.08), _std(Color("1b1410") if th.get("build", "") == "japanese" else (st.trim as Color).lightened(0.25), 0.7))
-		if th.get("build", "") == "japanese":
-			_box(g, Vector3(1.9, 0.8, 0.04), Vector3(0, 2.0, dp / 2 + 0.16), _std(tc, 0.9))
+		if th.get("build", "") == "japanese" or look == "bar":
+			_box(g, Vector3(1.9, 0.8, 0.04), Vector3(0, 2.0, dp / 2 + 0.16), _std(tc, 0.9)) # the curtain over the door
+			for i in range(1, 4):
+				_box(g, Vector3(0.03, 0.55, 0.05), Vector3(-0.95 + i * 0.475, 1.9, dp / 2 + 0.17), _std(tc.darkened(0.4), 0.9))
+		if look == "bar": # red paper lanterns along the eaves
+			for i in 4:
+				var lx := -w / 2 + 1.0 + (w - 2.0) * i / 3.0
+				if absf(lx) < 1.2:
+					continue
+				_mesh(g, _unit_cyl, _emit(Color("ff3a22"), 2.6), Vector3(lx, 2.75, dp / 2 + 0.55), Vector3(0.2, 0.46, 0.2))
+				_mesh(g, _unit_cyl, _std(Color("15100c")), Vector3(lx, 3.02, dp / 2 + 0.55), Vector3(0.1, 0.06, 0.1))
+			_light(g, Vector3(0, 2.4, dp / 2 + 1.6), Color("ff5a3a"), 2.0, 9.0)
+		if look == "house": # a low wall and a gate in front
+			for sx in [-1.0, 1.0]:
+				_box(g, Vector3(w / 2 - 1.2, 1.1, 0.25), Vector3(sx * (w / 4 + 0.6), 0.55, dp / 2 + 1.5), _photo("concrete_b", Color("c9c9c4"), 2.2) if _tex("concrete_b_albedo") else _std(Color("9a9a96")))
+				_box(g, Vector3(0.3, 1.35, 0.3), Vector3(sx * 1.2, 0.68, dp / 2 + 1.5), _std(Color("8d8d88")))
+			_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(-w / 2 + 1.4, 0.7, dp / 2 + 0.85), Vector3(0.7, 0.7, 0.6))
 		var danger: bool = t.get("dz", "") in ["on", "quest"]
 		var lc: Color = Color("ff4a3a") if danger else st.lantern
 		_mesh(g, _unit_sphere, _emit(lc, 3.2), Vector3(1.25, 2.0, dp / 2 + 0.3), Vector3(0.15, 0.22, 0.15))
@@ -514,7 +558,7 @@ func _place(t: Dictionary) -> void:
 		for sx in [-1.0, 1.0]:
 			var bh2 := minf(3.2, wall_h * 0.3)
 			_box(g, Vector3(0.7, bh2, 0.04), Vector3(sx * (w / 2 - 0.9), wall_h - bh2 / 2 - 0.6, dp / 2 + 0.06), _std(tc, 0.9))
-	_solid(cx - w / 2, cx + w / 2, cz - dp / 2, cz + dp / 2, wall_h, str(t.id))
+	_solid(x1, x2, z1, z2, wall_h, str(t.id))
 
 
 ## What stands out from the front of a house, so that it is not a flat box: ledges under each floor, balconies with
@@ -617,7 +661,8 @@ func build(w: Dictionary, avoid: Array) -> void:
 		roads.append({"x1": wx(r.x), "x2": wx(r.x + r.w), "z1": wz(r.y), "z2": wz(r.y + r.h)})
 	_build_ground(roads, W0, D0)
 	if urban:
-		_fill_streets(roads, w, rnd, W0, D0, avoid)
+		if not w.get("designed", false): # (a street laid out by hand has its own houses)
+			_fill_streets(roads, w, rnd, W0, D0, avoid)
 		_wires(roads)
 	_lamps(roads, rnd, W0, D0)
 	_trees(w.get("trees", []))
