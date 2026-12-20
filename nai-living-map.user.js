@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.7.1
+// @version      1.8.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -1458,6 +1458,7 @@
   // walked through, and whoever stands behind it is hidden by it. Open places (a plaza, a field, water, a camp…) stay flat.
   const MAP_FLAT_KINDS = ['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'camp', 'entry'];
   const mapSolidKind = (kind) => !MAP_FLAT_KINDS.includes(kind);
+  S.mapPaintTown = mapPaintTown;
   const mapFoot = (kind) => (kind === 'tower' ? { x1: 0.28, x2: 0.72, y1: 0.56, y2: 0.91 } : kind === 'cave' ? { x1: 0.14, x2: 0.86, y1: 0.56, y2: 0.84 } : kind === 'hall' ? { x1: 0.05, x2: 0.95, y1: 0.44, y2: 0.93 } : { x1: 0.05, x2: 0.95, y1: 0.52, y2: 0.93 });
   // One standing thing drawn alone on a clear canvas (only what is solid colour: no shadow), to lay over whoever is behind it
   function mapCutOut(d, w, h, drawIt) {
@@ -1617,7 +1618,8 @@
     }
   }
   // The whole place. tiles: [{…, px, py, ps}] with the squares already in drawing pixels.
-  function mapPaintTown(cv, W, H, tiles, seed, themeKey) {
+  function mapPaintTown(cv, W, H, tiles, seed, themeKey, opt) {
+    const flat = !!(opt && opt.flat); // 🧊 the 3D view: only the ground – what stands up is built there
     const th = mapThemeOf(themeKey);
     cv.width = W; cv.height = H;
     const g = cv.getContext('2d');
@@ -1738,14 +1740,14 @@
     const standing = th.build !== 'inside' && th.build !== 'region' && !th.isles;
     for (const s of squares) if (standing && mapSolidKind(s.st.kind)) { // the shadow a building casts (light from the upper left)
       const f = mapFoot(s.st.kind);
-      g.fillStyle = 'rgba(0,0,0,.16)';
-      g.fillRect(Math.round(s.r.x + s.r.w * f.x1 + 5), Math.round(s.r.y + s.r.h * (f.y1 - 0.12) + 4), Math.round(s.r.w * (f.x2 - f.x1)), Math.round(s.r.h * (f.y2 - f.y1 + 0.12)));
+      if (!flat) { g.fillStyle = 'rgba(0,0,0,.16)';
+      g.fillRect(Math.round(s.r.x + s.r.w * f.x1 + 5), Math.round(s.r.y + s.r.h * (f.y1 - 0.12) + 4), Math.round(s.r.w * (f.x2 - f.x1)), Math.round(s.r.h * (f.y2 - f.y1 + 0.12))); }
       up.solids.push(s);
     }
-    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => { mapDrawPlace(g, s.r, s.st, S.seeded(s.t.id || s.t.n), th); if (s.t.lvl > 1 && th.build !== 'inside') mapDrawFame(g, s.r, s.t.lvl); });
+    squares.slice().sort((a, b) => a.r.y + a.r.h - (b.r.y + b.r.h)).forEach((s) => { if (flat && up.solids.includes(s)) return; mapDrawPlace(g, s.r, s.st, S.seeded(s.t.id || s.t.n), th); if (s.t.lvl > 1 && th.build !== 'inside') mapDrawFame(g, s.r, s.t.lvl); });
     for (const s of squares) if (th.level === 'town' && !['forest', 'water', 'plaza', 'farm', 'yard', 'market', 'cave', 'camp'].includes(s.st.kind) && rnd() < 0.7) {
       const side = rnd() < 0.5 ? s.r.x - 7 : s.r.x + s.r.w + 7, ty = s.r.y + s.r.h - 6;
-      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) { const tr = { x: Math.round(side), y: Math.round(ty), s: 0.85, type: th.trees[Math.floor(rnd() * th.trees.length)] }; mapDrawTree(g, tr.x, tr.y, tr.s, tr.type); if (standing) up.trees.push(tr); }
+      if (!busy(side, ty - 8, 2) && side > 12 && side < W - 12) { const tr = { x: Math.round(side), y: Math.round(ty), s: 0.85, type: th.trees[Math.floor(rnd() * th.trees.length)] }; if (!flat) mapDrawTree(g, tr.x, tr.y, tr.s, tr.type); if (standing) up.trees.push(tr); }
     }
     // the edge of the map
     const edge = [];
@@ -1795,7 +1797,8 @@
       g.fillStyle = MAP_ROAD_EDGE[th.road]; for (const r of ring) g.fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
       for (const r of ring) mapRoad(g, r, rnd, th.road);
     }
-    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => { const tr = { x: Math.round(x), y: Math.round(y), s: 1, type: th.trees[Math.floor(rnd() * th.trees.length)] }; mapDrawTree(g, tr.x, tr.y, tr.s, tr.type); if (standing) up.trees.push(tr); });
+    edge.sort((a, b) => a[1] - b[1]).forEach(([x, y]) => { const tr = { x: Math.round(x), y: Math.round(y), s: 1, type: th.trees[Math.floor(rnd() * th.trees.length)] }; if (!flat) mapDrawTree(g, tr.x, tr.y, tr.s, tr.type); if (standing) up.trees.push(tr); });
+    up.roads = roads; up.squares = squares; up.hub = { x: hubX, y: hubY }; up.seaY = seaY;
     return up;
   }
   // Without the AI: the places are picked out of the description by their words ("a market to the west").
@@ -3362,7 +3365,9 @@
     const depthBuild = (up, W, H) => {
       for (const c of [...depth.querySelectorAll('.up')]) c.remove();
       solids = [];
-      if (!up || mapMeta().look !== 'tiles') return;
+      if (!up || mapMeta().look !== 'tiles') { // 🧊 the 3D view builds every place, whatever the 2D look: they are solid there too
+        if (S.map3d && S.map3d.on && S.map3d.on() && mapMeta().level === 'town') { const th3 = mapThemeOf(mapMeta().theme); for (const t of shown) { const k = mapStyleOf(t, th3).kind; if (!mapSolidKind(k)) continue; const f = mapFoot(k), r = rectOf(t); solids.push({ id: t.id, x1: r.x + r.w * f.x1 - 1, x2: r.x + r.w * f.x2 + 1, y1: r.y + r.h * f.y1, y2: r.y + r.h * f.y2 + 0.4 }); } }
+        return; }
       const put = (c, x, y, baseY) => { c.className = 'up'; c.style.left = (x / W) * 100 + '%'; c.style.top = (y / H) * 100 + '%'; c.style.width = (c.width / W) * 100 + '%'; c.style.height = (c.height / H) * 100 + '%'; c.style.zIndex = zOf((baseY / H) * 100); depth.appendChild(c); };
       const M = 12; // (roofs, flags and eaves reach a little past the square)
       for (const s of up.solids) {
@@ -3375,7 +3380,8 @@
     };
     // where you may stand: not inside the foot of a standing thing
     S.mapSolids = () => solids.map((o) => ({ ...o })); // (for tests)
-    const blocked = (x, y) => solids.find((s) => x > s.x1 && x < s.x2 && y > s.y1 && y < s.y2) || null;
+    let solids3 = []; // 🧊 what only stands in the 3D view (the houses that line its streets)
+    const blocked = (x, y) => solids.find((s) => x > s.x1 && x < s.x2 && y > s.y1 && y < s.y2) || (solids3.length && S.map3d && S.map3d.active && S.map3d.active() ? solids3.find((s) => x > s.x1 && x < s.x2 && y > s.y1 && y < s.y2) : null) || null;
     const queuePaint = () => { if (!paintQueued) { paintQueued = true; view0.requestAnimationFrame(paint); } };
     try { new view0.ResizeObserver(queuePaint).observe(board); } catch (e) { view0.addEventListener('resize', queuePaint); }
     const showPicture = async () => {
@@ -5203,6 +5209,7 @@
       placePlayer();
       showMood();
       findNear();
+      if (S.map3d && S.map3d.onDraw) S.map3d.onDraw(); // 🧊
     }
     // 🔵 The player: a dot for the protagonist. Arrow keys (or W A S D) walk it, a click on open ground sends it there;
     // next to a place, E goes to that place – the same as clicking the place.
@@ -5274,8 +5281,10 @@
     const movePlayerTo = (t) => { const at = doorOf(t); pos.x = at.x; pos.y = at.y; pos.map = mapMeta().id; walkTo = null; placePlayer(); savePlayer(); };
     let walkVia = null, walkStuck = 0; // a corner to go round first, and how long nothing moved
     const step = () => {
-      const sp = 0.72; // % of the width per tick
+      let sp = 0.72; // % of the width per tick
       let dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
+      const drive = S.map3d && S.map3d.drive ? S.map3d.drive(held) : null; // 🧊 in the 3D view the keys go by where the camera looks, at a walking pace
+      if (drive) { dx = drive.x; dy = drive.y; sp = drive.sp; }
       if (dx || dy) { walkTo = null; walkVia = null; }
       else if (walkTo) {
         const to = walkVia || walkTo;
@@ -5283,9 +5292,11 @@
         if (dist < sp) { if (walkVia) walkVia = null; else { if (!blocked(walkTo.x, walkTo.y) || blocked(pos.x, pos.y)) { pos.x = walkTo.x; pos.y = walkTo.y; } walkTo = null; } }
         else { dx = tx / dist; dy = ty / dist; }
       }
-      if (!dx && !dy && !walkTo) { walkVia = null; walkStuck = 0; view0.clearInterval(walking); walking = null; savePlayer(); return; } // (the timer lives in the map's own window)
+      if (!dx && !dy && !walkTo && !(drive && drive.keep)) { walkVia = null; walkStuck = 0; view0.clearInterval(walking); walking = null; savePlayer(); return; }
+      if (!dx && !dy && !walkTo) return; // (only turning) // (the timer lives in the map's own window)
       const len = Math.hypot(dx, dy) || 1;
-      let nx = Math.max(1.5, Math.min(98.5, pos.x + (dx / len) * sp)), ny = Math.max(2, Math.min(98, pos.y + (dy / len) * sp * 1.2));
+      const len2 = drive ? Math.max(1, len) : len; // (the 3D view may ask for less than a full step)
+      let nx = Math.max(1.5, Math.min(98.5, pos.x + (dx / len2) * sp)), ny = Math.max(2, Math.min(98, pos.y + (dy / len2) * sp * 1.2));
       // 🧱 a standing thing in the way: slide along it – and on a clicked walk, go round its nearer corner
       const wall = editing || blocked(pos.x, pos.y) ? null : blocked(nx, ny); // (already inside one – an old save, a place moved onto you: walk out freely)
       if (wall) {
@@ -5728,6 +5739,24 @@
     d.addEventListener('keydown', onKey, true);
     S.mapUi = { el, doc: d, onKey, win, say, redraw: () => draw(), watch: null, slot: mapNow(), shownMap: mapMeta().id,
       stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); view0.clearInterval(storyTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
+    // 🧊 What the 3D view (its own add-on) needs: the same map, people and walking – only seen another way.
+    S.mapUi.v3 = {
+      board, view: view0, pos, held,
+      world: () => { const meta = mapMeta(); const th = mapThemeOf(meta.theme); const bz = S.bizGet?.(); const st = mapStore();
+        return { id: meta.id, name: meta.name || '', level: meta.level, theme: meta.theme, th, look: meta.look, editing: editing || deleting, alive, mood: { time: mood.time, sky: mood.sky },
+          tiles: shown.map((t) => { const r = rectOf(t), dr = doorOf(t), stl = mapStyleOf(t, th); const zr = t.sub ? st.list.find((x) => x.id === t.sub) : null; const z = dzOf(zr);
+            return { raw: t, id: t.id, n: t.n, ic: t.ic || '📍', c: t.c || MAP_COLORS[0], d: t.d || '', s: t.s || 'm', lvl: t.lvl || 1, x: r.x, y: r.y, w: r.w, h: r.h, door: dr, kind: stl.kind, roof: stl.roof, wall: stl.wall, solid: mapSolidKind(stl.kind), foot: mapFoot(stl.kind),
+              here: getMap().here === t.id, dz: z ? (z.cleared ? 'cleared' : z.quest && !z.quest.done ? 'quest' : 'on') : '', biz: !!(bz && bz.at && bz.at.tile === t.id && bz.at.map === meta.id) }; }),
+          solids: solids.map((o) => ({ ...o })), portal: portal ? portalAt() : null, chest: chestHere(), hero: { name: player.dataset.name || '', look: player._look || heroLook(), going: Date.now() - (player._walkAt || 0) < 150 } }; },
+      people: () => peopleNow.map((q) => { const at = wander.get(q.id) || q; return { id: q.id, n: q.n, x: at.x, y: at.y, look: q.beast ? null : lookOf(q), beast: q.beast ? (((S.BEAST_BY || {})[q.beast] || {}).icon || '🐾') : '', foe: !!(q.foe || q.hostile), boss: !!q.boss, lore: !!q.lore, met: !!q.met, withYou: !!q.temp, goal: !!questFor(q), job: q.job || '' }; }),
+      near: () => ({ npc: nearNpc ? nearNpc.id : '', tile: nearTile ? nearTile.id : '', portal: nearPortal }),
+      walkTo: (x, y) => { if (editing) return; closeCard(); walkTo = { x: Math.max(1.5, Math.min(98.5, x)), y: Math.max(2, Math.min(98, y)) }; walkVia = null; startWalking(); },
+      go: () => startWalking(), tick: () => { if (walking) step(); }, // (the 3D view walks you every frame, by the clock)
+      tapNpc: (id) => { const q = peopleNow.find((x) => x.id === id); const b = [...board.querySelectorAll('.nai-il-map-npc')].find((x) => x.dataset.id === id); if (q && b && !editing) openCard(q, b); },
+      tapTile: (id) => { const t = shown.find((x) => x.id === id); if (t && !editing) { const at = doorOf(t); closeCard(); walkTo = { x: at.x, y: at.y }; walkVia = null; startWalking(); } },
+      closeCard: () => closeCard(), hasCard: () => !!card,
+      repaint: () => queuePaint(), setSolids: (list) => { solids3 = Array.isArray(list) ? list : []; },
+    };
     // the window was closed by hand, or another story was opened
     S.mapUi.watch = setInterval(() => {
       if (!S.mapUi) return;
@@ -5750,6 +5779,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.7.1';
+  S.parts.map = '1.8.0';
   }
 })();
