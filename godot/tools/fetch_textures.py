@@ -20,21 +20,33 @@ SLOTS = {
     "concrete_b": (["concrete", "wall"], ["floor", "brick", "tiles"]),
     "plaster_a": (["plaster", "wall"], ["brick", "damaged", "broken", "floor", "peeling"]),
     "plaster_b": (["plaster", "wall"], ["brick", "floor"]),
-    "wood_a": (["wood", "planks"], ["floor", "painted", "parquet"]),
-    "stone_a": (["stone", "wall"], ["floor", "brick", "pavement"]),
+    "wood_a": (["wood", "planks"], ["floor", "painted", "parquet", "table"]),
+    "wood_b": (["wood", "planks"], ["floor", "parquet", "table"]),
+    "stone_a": (["rock", "wall"], ["floor", "brick", "pavement"]),
+    "stone_b": (["blocks"], ["floor", "pavement"]),
     "roof_a": (["roofing", "tiles"], ["metal", "corrugated"]),
-    "roof_b": (["roofing"], ["tiles"]),
-    "asphalt_a": (["asphalt"], ["snow", "damaged", "cracked", "pothole"]),
+    "roof_b": (["roofing", "slates"], []),
+    "asphalt_a": (["asphalt"], ["snow", "damaged", "cracked", "pothole", "aerial"]),
     "pave_a": (["pavement"], ["snow", "asphalt", "grass"]),
     "cobble_a": (["cobblestone"], ["snow", "grass", "moss"]),
-    "grass_a": (["grass", "terrain"], ["rock", "snow", "path", "leaves", "dry"]),
-    "dirt_a": (["dirt"], ["snow", "grass", "rock", "leaves"]),
-    "sand_a": (["sand"], ["rock", "snow", "stone", "grass"]),
-    "snow_a": (["snow"], ["rock", "grass", "asphalt"]),
+    "grass_a": (["grass"], ["rock", "snow", "path", "cobblestone", "aerial"]),
+    "dirt_a": (["dirt"], ["snow", "grass", "rock", "leaves", "concrete", "carpet"]),
+    "gravel_a": (["gravel"], ["concrete", "snow"]),
+    "sand_a": (["sand", "terrain"], ["rock", "snow", "stone", "grass", "aerial", "gravel"]),
+    "snow_a": (["snow"], ["rock", "grass", "asphalt", "aerial"]),
     "bark_a": (["bark"], []),
 }
-# a slot can be pinned to one texture by its Poly Haven id (the last part of its page address)
-PINS = {}
+# a slot can be pinned to one texture by its Poly Haven id (the last part of its page address); chosen by looking at them
+PINS = {
+    "brick_a": "red_brick_03", "brick_b": "brick_wall_001",
+    "concrete_a": "concrete_wall_003", "concrete_b": "concrete_wall_007",
+    "plaster_a": "beige_wall_001", "plaster_b": "white_rough_plaster",
+    "wood_a": "brown_planks_03", "wood_b": "weathered_brown_planks",
+    "stone_a": "rustic_stone_wall_02", "stone_b": "medieval_blocks_03",
+    "roof_a": "clay_roof_tiles_02", "roof_b": "roof_slates_03",
+    "asphalt_a": "asphalt_02", "pave_a": "pavement_02", "cobble_a": "cobblestone_floor_08",
+    "grass_a": "leafy_grass", "dirt_a": "dirt_floor", "gravel_a": "sandy_gravel_02", "sand_a": "sand_01", "snow_a": "snow_02", "bark_a": "bark_brown_02",
+}
 
 
 def get(url):
