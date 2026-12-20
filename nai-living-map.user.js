@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.7.0
+// @version      1.7.1
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -1435,6 +1435,23 @@
     if (lv >= 5) {
       g.fillStyle = '#ffd43b'; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? 2.5 : 6; g.lineTo(cx + Math.cos(a) * rr, roof - 9 + Math.sin(a) * rr); } g.closePath(); g.fill();
       g.fillStyle = '#fff8d0'; for (const [sx, sy] of [[x + 4, roof + 2], [x + w - 5, roof + 6], [cx - 13, roof - 14], [cx + 14, roof - 10]]) { g.fillRect(sx - 1, sy, 3, 1); g.fillRect(sx, sy - 1, 1, 3); }
+    }
+    if (lv >= 6) { // a carpet to the door
+      g.fillStyle = '#9b2335'; g.fillRect(cx - 3, base - 1, 7, 7); g.fillStyle = '#ffd43b'; g.fillRect(cx - 3, base - 1, 1, 7); g.fillRect(cx + 3, base - 1, 1, 7);
+    }
+    if (lv >= 7) { // golden trim along the roof
+      g.fillStyle = '#ffd43b'; g.fillRect(x + Math.round(w * 0.1), roof + Math.round(h * 0.2), Math.round(w * 0.8), 1);
+      g.fillStyle = '#fff3b0'; for (let i = 0; i < 5; i++) g.fillRect(x + Math.round(w * (0.14 + i * 0.18)), roof + Math.round(h * 0.2) - 1, 2, 1);
+    }
+    if (lv >= 8) { // two tall standards by the door
+      for (const sx of [cx - Math.round(w * 0.34), cx + Math.round(w * 0.34)]) { g.fillStyle = '#3a3f4a'; g.fillRect(sx, base - 22, 1, 22); g.fillStyle = '#7a55a6'; g.fillRect(sx + 1, base - 22, 4, 9); g.fillStyle = '#ffd43b'; g.fillRect(sx + 1, base - 14, 4, 1); }
+    }
+    if (lv >= 9) { // a crown of stars
+      g.fillStyle = '#ffd43b'; for (const dx of [-12, 12]) { g.fillRect(cx + dx - 1, roof - 9, 3, 1); g.fillRect(cx + dx, roof - 10, 1, 3); }
+    }
+    if (lv >= 10) { // the light of a legend
+      g.fillStyle = 'rgba(255,225,120,.28)'; g.beginPath(); g.arc(cx, roof - 9, 13, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#fffbe0'; g.fillRect(cx - 1, roof - 19, 3, 1); g.fillRect(cx, roof - 20, 1, 3);
     }
   }
   // 🧱 Depth. A building, a tower or a rock stands up from the ground: its foot (a part of its square, as fractions) cannot be
@@ -5733,6 +5750,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.7.0';
+  S.parts.map = '1.7.1';
   }
 })();

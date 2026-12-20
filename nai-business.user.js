@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Business
 // @namespace    https://novelai.net/
-// @version      1.5.0
+// @version      1.6.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-business.user.js
@@ -56,7 +56,7 @@
     talkDays: 3, // an unhappy member waits this long for you to talk to them
     maxDays: 60, // one passage of time counts at most this much
     pay: 2, // 💰 members pay this many times their fee (a faster start)
-    walkIn: [0, 8, 11, 14, 18, 22], // 💰 a day from passers-by who are no members, by ⭐ level
+    walkIn: [0, 8, 11, 14, 18, 22, 27, 32, 38, 45, 55], // 💰 a day from passers-by who are no members, by ⭐ level
   };
   const BIZ_APPROACH = {
     str: (n, b, k) => 'impress ' + n + ' with a show of strength so they join ' + b.name + ' as a ' + k.who,
@@ -116,12 +116,37 @@
     fx.calm ? 'calmer ' + Math.round((1 - fx.calm) * 100) + '% × ' + (BIZ_PRICE.calm / 100) : '', fx.train ? fx.train + ' training × ' + BIZ_PRICE.train : ''].filter(Boolean).join(' + ') + ' (at least ' + BIZ_PRICE.min + ')';
   const facUpkeep = (cost) => Math.max(1, Math.round(cost / 60)); // 💰 a day for what it costs to run
   const fxText = (fx) => [fx.cap ? '+' + fx.cap + ' room' : '', fx.fee ? '+' + fx.fee + '% income' : '', fx.rec ? '+' + fx.rec + ' recruiting' : '', fx.calm ? (fx.calm <= 0.55 ? 'much happier members' : fx.calm <= 0.75 ? 'happier members' : 'slightly happier members') : '', fx.train ? '+' + fx.train + ' training' : ''].filter(Boolean).join(', ');
-  function bizFx(b) {
-    const o = { cap: 0, fee: 0, rec: 0, calm: 1, train: 0, upkeep: 0 };
-    for (const f of b.fac || []) { const x = f.fx || {}; o.cap += x.cap || 0; o.fee += x.fee || 0; o.rec += x.rec || 0; o.train += x.train || 0; if (x.calm) o.calm *= x.calm; o.upkeep += facUpkeep(f.cost || 60); }
+  // ⬆ A facility can be made better twice (II from ⭐ level 5, III from level 8): each step adds half of what it does
+  // (and of its upkeep) and costs about what it cost to build.
+  const FAC_UP = { step: 0.5, cost: [0, 0.8, 1.2], mark: ['', ' II', ' III'], rep: 2 };
+  const facTier = (f) => Math.max(0, Math.min(2, (f && f.up) || 0));
+  function facFx(f) { // what it does at its tier
+    const x = (f && f.fx) || {}, m = 1 + FAC_UP.step * facTier(f), o = {};
+    if (x.cap) o.cap = Math.round(x.cap * m);
+    if (x.fee) o.fee = Math.round(x.fee * m);
+    if (x.rec) o.rec = Math.round(x.rec * m);
+    if (x.train) o.train = Math.round(x.train * m);
+    if (x.calm) o.calm = Math.round(Math.pow(x.calm, m) * 100) / 100;
     return o;
   }
-  const bizCap = (b) => BIZ.size[b.size || 1] + bizFx(b).cap + REP.cap[repLv(b)]; // ⭐ each level makes room for more
+  const facRun = (f) => Math.max(1, Math.round(facUpkeep(f.cost || 60) * (1 + FAC_UP.step * facTier(f)))); // 💰 a day
+  const facUpCost = (f) => Math.round(((f.cost || 60) * FAC_UP.cost[facTier(f) + 1]) / 5) * 5;
+  function bizFx(b) {
+    const o = { cap: 0, fee: 0, rec: 0, calm: 1, train: 0, upkeep: 0 };
+    for (const f of b.fac || []) { const x = facFx(f); o.cap += x.cap || 0; o.fee += x.fee || 0; o.rec += x.rec || 0; o.train += x.train || 0; if (x.calm) o.calm *= x.calm; o.upkeep += facRun(f); }
+    return o;
+  }
+  // 🎓 A specialty (from ⭐ level 7): what the place is known for – one of three, changed only for a price.
+  const SPEC = { quality: ['💎', 'Quality', 'the best there is: income +20%'], community: ['🫶', 'Community', 'a second home: everyone is happier (+8) and there is room for 4 more'],
+    prestige: ['👑', 'Prestige', 'a name that opens doors: reputation comes 25% faster, and ★★★ people come more often'] };
+  const SPEC_FX = { fee: 0.2, mood: 8, cap: 4, rep: 0.25, top: 0.35, change: 300 };
+  // 🏬 Branches (the first at ⭐ level 6, then 8 and 10): a second house under your name somewhere else in town. Each brings a
+  // share of what the main house makes, costs its own upkeep and spreads your name a little every day – half as much
+  // without one of your senior people (Lv 3+) running it.
+  const BRANCH = { cost: [500, 900, 1400], share: 0.25, noMgr: 0.5, upkeep: 10, rep: 0.4, mgrLv: 3, names: ['East side', 'Riverside', 'Old town'] };
+  const branchMax = (b) => REP.branchLv.filter((L) => repLv(b) >= L).length;
+  const branchMgr = (b, br) => (br.mgr ? (b.members || []).find((m) => m.n === br.mgr && lvlOf(b, m) >= BRANCH.mgrLv) || null : null);
+  const bizCap = (b) => BIZ.size[b.size || 1] + bizFx(b).cap + REP.cap[repLv(b)] + (b.spec === 'community' ? SPEC_FX.cap : 0); // ⭐ each level makes room for more
   // a new place on a map record, at a free spot near the middle
   function bizPlaceTile(rec, name, ic, d, size) {
     rec.tiles = rec.tiles || [];
@@ -229,6 +254,39 @@
   }
   const bizWatch = new Set();
   S.bizWatch = bizWatch;
+  function facUpgrade(b, name) { // → '' or why not
+    const f = (b.fac || []).find((x) => x.n === name);
+    if (!f) return 'No such facility.';
+    const t = facTier(f);
+    if (t >= 2) return f.n + ' is the best there is already.';
+    if (repLv(b) < REP.upLv[t + 1]) return '🔒 ' + f.n + FAC_UP.mark[t + 1] + ' needs ' + b.name + ' at ⭐ level ' + REP.upLv[t + 1] + '.';
+    const cost = facUpCost(f), v = S.rpgGet();
+    if (v.money < cost) return 'Making ' + f.n + ' better costs ' + cost + ' 💰 – you have ' + v.money + '.';
+    S.rpgSet({ ...v, money: v.money - cost });
+    f.up = t + 1;
+    bizLog(b, '⬆ ' + f.ic + ' ' + f.n + FAC_UP.mark[f.up] + ' (−' + cost + ' 💰): ' + fxText(facFx(f)));
+    repAdd(b, FAC_UP.rep, f.n + FAC_UP.mark[f.up]);
+    return '';
+  }
+  function branchOpen(b, name) { // → '' or why not
+    const n = (b.branches || []).length;
+    if (n >= branchMax(b)) return n >= REP.branchLv.length ? 'Three branches is as far as it goes.' : '🔒 ' + (n ? 'Another' : 'A') + ' branch needs ' + b.name + ' at ⭐ level ' + REP.branchLv[n] + '.';
+    const cost = BRANCH.cost[n], v = S.rpgGet();
+    if (v.money < cost) return 'Opening a branch costs ' + cost + ' 💰 – you have ' + v.money + '.';
+    name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40) || b.name + ' – ' + BRANCH.names[n];
+    if ((b.branches || []).some((x) => x.n.toLowerCase() === name.toLowerCase()) || name.toLowerCase() === b.name.toLowerCase()) return 'That name is taken.';
+    S.rpgSet({ ...v, money: v.money - cost });
+    const br = { id: 'br' + Date.now().toString(36), n: name, since: bizDay(b), mgr: '' };
+    b.branches = (b.branches || []).concat(br);
+    try { // it stands on the town's map too
+      const st = S.mapStore();
+      const rec = b.at ? st.list.find((r) => r.id === b.at.map) : null;
+      if (rec && !(rec.tiles || []).some((t) => t.n.toLowerCase() === name.toLowerCase())) { const t = bizPlaceTile(rec, name, bizKind(b).icon, 'a branch of ' + b.name, 'm'); if (t) { t.k = BIZ_HOUSE_KIND[b.kind] || 'house'; t.dz = 0; br.tile = t.id; S.GM_setValue('maps', st); } }
+    } catch (e) { /* no room on the map: it is there all the same */ }
+    bizLog(b, '🏬 ' + name + ' opens (−' + cost + ' 💰) – a branch of ' + b.name);
+    repAdd(b, 6, 'a branch opened');
+    return '';
+  }
   const bizGet = () => { const v = S.GM_getValue(S.ownSlot('biz'), null); return v && v.name ? v : null; };
   S.bizGet = bizGet;
   const bizKind = (b) => { const k = BIZ_KINDS[b.kind] || BIZ_KINDS.other; return { ...k, icon: b.icon || k.icon, who: b.who || k.who, whos: b.whos || k.whos, n: b.kindName || k.n }; };
@@ -241,10 +299,13 @@
     const fx = bizFx(b);
     const gross = Math.round(((b.members || []).reduce((a, m) => a + memberFee(b, m) * moodPay(moodOf(m)), 0) * BIZ.pay * fee.x + BIZ.walkIn[repLv(b)]) * (1 + fx.fee / 100) * 10) / 10; // 😊 happy ones pay more; 🚶 passers-by
     const boss = staffOf(b, 'boss');
-    const run = boss ? 1 + STAFF.boss * staffWork(boss) : bizAway(b) ? STAFF.away : 1; // 🧑‍🏫 run well, or nobody runs it
-    const upkeep = bizKind(b).upkeep * (b.size || 1) + fx.upkeep + bizWages(b);
-    const g = Math.round(gross * run * 10) / 10;
-    return { gross: g, upkeep, net: Math.round((g - upkeep) * 10) / 10 };
+    const run = (boss ? 1 + STAFF.boss * staffWork(boss) : bizAway(b) ? STAFF.away : 1) // 🧑‍🏫 run well, or nobody runs it
+      * (1 + STAFF.master * staffWork(staffOf(b, 'master'))) * (b.spec === 'quality' ? 1 + SPEC_FX.fee : 1); // 🎖 a master of the trade; 💎 known for quality
+    const main = Math.round(gross * run * 10) / 10;
+    const branches = Math.round((b.branches || []).reduce((a, br) => a + main * BRANCH.share * (branchMgr(b, br) ? 1 : BRANCH.noMgr), 0) * 10) / 10; // 🏬
+    const upkeep = Math.round(((bizKind(b).upkeep * (b.size || 1) + fx.upkeep) * (1 - STAFF.book * staffWork(staffOf(b, 'book'))) + bizWages(b) + (b.branches || []).length * BRANCH.upkeep) * 10) / 10; // 🧮 the books kept well
+    const g = Math.round((main + branches) * 10) / 10;
+    return { gross: g, upkeep, net: Math.round((g - upkeep) * 10) / 10, branches };
   };
   S.bizDaily = bizDaily;
   const bizDay = (b) => Math.floor(b.day || 0) + 1;
@@ -278,9 +339,13 @@
     boss: { icon: '🧑‍🏫', does: 'runs the place while you are away', names: { dojo: 'Instructor', shop: 'Shopkeeper', convenience: 'Store manager', tavern: 'Barkeep', smithy: 'Journeyman smith', inn: 'Innkeeper', guild: 'Steward', other: 'Manager' }, wage: [0, 4, 6, 9] },
     care: { icon: '🧹', does: 'keeps the members happy', names: { convenience: 'Cashier', other: 'Caretaker' }, wage: [0, 2, 3, 5] },
     crier: { icon: '📣', does: 'brings in new people', names: { convenience: 'Night-shift clerk', other: 'Crier' }, wage: [0, 2, 3, 5] },
+    // ⭐ from level 5, 6 and 7:
+    book: { icon: '🧮', does: 'keeps the books: the upkeep costs less', names: { dojo: 'Treasurer', convenience: 'Stock clerk', other: 'Bookkeeper' }, wage: [0, 3, 5, 7] },
+    master: { icon: '🎖', does: 'a master of the trade: the place earns more', names: { dojo: 'Master-at-arms', shop: 'Master merchant', convenience: 'Head buyer', tavern: 'Master brewer', smithy: 'Master smith', inn: 'Head cook', guild: 'Quartermaster', other: 'Master' }, wage: [0, 5, 8, 11] },
+    guard: { icon: '🛡', does: 'keeps trouble away: fewer bad days, and the rival gains less', names: { convenience: 'Security guard', tavern: 'Bouncer', inn: 'Doorman', other: 'Guard' }, wage: [0, 3, 5, 7] },
   };
   const STAFF_TRAIT = { steady: 'steady', loyal: 'loyal – content more easily', lazy: 'lazy – does a bit less', ambitious: 'ambitious – wants a raise now and then' };
-  const STAFF = { neglect: 3, away: 0.5, boss: 0.05, care: 6, crier: 0.05, quit: 15, low: 30, raiseEvery: 21 };
+  const STAFF = { neglect: 3, away: 0.5, boss: 0.05, care: 6, crier: 0.05, quit: 15, low: 30, raiseEvery: 21, book: 0.06, master: 0.05, guard: 0.1, guardDip: 0.15 };
   const aAn = (w) => (/^[aeiou]/i.test(String(w)) ? 'an ' : 'a ') + w;
   const staffName = (b, r) => BIZ_STAFF[r].names[b.kind] || BIZ_STAFF[r].names.other;
   const staffOf = (b, r) => (b.staff || []).find((s) => s.role === r) || null;
@@ -580,27 +645,37 @@
   // painting of the place by NovelAI (kept in the 🖼 gallery), and the story tells the day it happens.
   // The pace, in story time: level 2 in about a week, 3 in three weeks, 4 in six, 5 in ten.
   const REP = {
-    need: [0, 0, 20, 70, 150, 260], // points to reach each level
+    top: 10, // the last level
+    need: [0, 0, 20, 70, 150, 260, 380, 520, 680, 860, 1060], // points to reach each level
     day: { good: 1.5, fair: 0.6 }, // a day with the members happy (mood 60+) / content (35+); nothing with nobody or an unhappy place
     join: 3, joinTop: 6, leave: -4, unpaid: -3, promoStep: 4, promoAll: 6, evWin: 3, evLose: -2, evOk: 1, fac: 2, hire: 2, champ: 5,
-    cap: [0, 0, 2, 6, 10, 14], // more room for members with each level (on top of the facilities)
-    facMax: [0, 100, 150, 1e9, 1e9, 1e9], // the dearest facility each level can build; level 1 builds no rooms for more members
-    staffLv: { boss: 1, care: 2, crier: 2 }, // the level each job opens at
+    cap: [0, 0, 2, 6, 10, 14, 18, 22, 26, 30, 36], // more room for members with each level (on top of the facilities)
+    facMax: [0, 100, 150, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9], // the dearest facility each level can build; level 1 builds no rooms for more members
+    staffLv: { boss: 1, care: 2, crier: 2, book: 5, master: 6, guard: 7 }, // the level each job opens at
+    upLv: [0, 5, 8], // ⬆ facilities can be made II from level 5, III from level 8
+    champLv: 5, // 🤝 one of your people comes along with you (the party)
+    branchLv: [6, 8, 10], // 🏬 a branch at each of these
+    specLv: 7, // 🎓 a specialty
     promoLv: { publicity: 2 }, // the level each promotion opens at (the rest: 3)
     topLv: 4, // ★★★ members and ★★★ staff
   };
   const REP_NAMES = {
-    dojo: ['Backstreet dojo', 'Neighborhood dojo', 'Respected dojo', 'Renowned dojo', 'Legendary dojo'],
-    convenience: ['Corner store', 'Neighborhood store', 'Busy store', 'Town favorite', 'Famous chain'],
-    other: ['Humble {k}', 'Local {k}', 'Respected {k}', 'Renowned {k}', 'Legendary {k}'],
+    dojo: ['Backstreet dojo', 'Neighborhood dojo', 'Respected dojo', 'Renowned dojo', 'Famous dojo', 'Great school', 'Grand academy', 'School of masters', 'Legendary academy', 'Dojo of legend'],
+    convenience: ['Corner store', 'Neighborhood store', 'Busy store', 'Town favorite', 'Famous store', 'Small chain', 'City chain', 'Household name', 'Regional chain', 'Retail empire'],
+    other: ['Humble {k}', 'Local {k}', 'Respected {k}', 'Renowned {k}', 'Famous {k}', 'Great {k}', 'Grand {k}', 'Celebrated {k}', 'Legendary {k}', 'The {k} of legend'],
   };
-  const repLv = (b) => Math.max(1, Math.min(5, (b && b.rlv) || 1));
-  const repName = (b, lv) => (REP_NAMES[b.kind] || REP_NAMES.other)[Math.max(1, Math.min(5, lv)) - 1].replace('{k}', bizKind(b).n.toLowerCase());
+  const repLv = (b) => Math.max(1, Math.min(REP.top, (b && b.rlv) || 1));
+  const repName = (b, lv) => (REP_NAMES[b.kind] || REP_NAMES.other)[Math.max(1, Math.min(REP.top, lv)) - 1].replace('{k}', bizKind(b).n.toLowerCase());
   const REP_UNLOCK = {
     2: (b) => 'the ' + staffName(b, 'care').toLowerCase() + ' and the ' + staffName(b, 'crier').toLowerCase() + ', the 📣 publicity day, facilities up to ' + REP.facMax[2] + ' 💰 (rooms too), room for ' + REP.cap[2] + ' more',
     3: () => 'the big promotions, the expensive facilities, room for ' + (REP.cap[3] - REP.cap[2]) + ' more',
     4: (b) => '★★★ ' + bizKind(b).whos + ' and ★★★ staff, a bigger building, room for ' + (REP.cap[4] - REP.cap[3]) + ' more',
-    5: () => 'the top of the town, room for ' + (REP.cap[5] - REP.cap[4]) + ' more',
+    5: (b) => '⬆ facilities can be made better (II), the ' + staffName(b, 'book').toLowerCase() + ', 🤝 one of your ' + bizKind(b).whos + ' can come along with you, room for ' + (REP.cap[5] - REP.cap[4]) + ' more',
+    6: (b) => '🏬 a first branch, the ' + staffName(b, 'master').toLowerCase() + ', room for ' + (REP.cap[6] - REP.cap[5]) + ' more',
+    7: (b) => '🎓 a specialty (quality, community or prestige), the ' + staffName(b, 'guard').toLowerCase() + ', room for ' + (REP.cap[7] - REP.cap[6]) + ' more',
+    8: () => '⬆ facilities can be made the best there is (III), 🏬 a second branch, room for ' + (REP.cap[8] - REP.cap[7]) + ' more',
+    9: () => '🥊 the final showdown with your rival, room for ' + (REP.cap[9] - REP.cap[8]) + ' more',
+    10: () => '🏬 a third branch – the top: a name people will still know in a hundred years, room for ' + (REP.cap[10] - REP.cap[9]) + ' more',
   };
   // the two fixed goals for reaching each level; the third comes from the story (REP_LOCAL when the AI cannot)
   const REP_GOALS = {
@@ -608,8 +683,13 @@
     3: [{ k: 'members', n: 8 }, { k: 'boss' }],
     4: [{ k: 'perfect', n: 1 }, { k: 'fac', n: 4 }],
     5: [{ k: 'top', n: 1 }, { k: 'members', n: 14 }],
+    6: [{ k: 'staff', n: 3 }, { k: 'up', n: 1 }],
+    7: [{ k: 'branch', n: 1 }, { k: 'earned', n: 3000 }],
+    8: [{ k: 'spec' }, { k: 'mlv', n: 7 }],
+    9: [{ k: 'top', n: 3 }, { k: 'up3', n: 2 }],
+    10: [{ k: 'rival' }, { k: 'branch', n: 2 }],
   };
-  const REP_LOCAL = { 2: { k: 'evwin', n: 1 }, 3: { k: 'mood', n: 75 }, 4: { k: 'earned', n: 1000 }, 5: { k: 'mlv', n: 5 } };
+  const REP_LOCAL = { 2: { k: 'evwin', n: 1 }, 3: { k: 'mood', n: 75 }, 4: { k: 'earned', n: 1000 }, 5: { k: 'mlv', n: 5 }, 6: { k: 'evwin', n: 4 }, 7: { k: 'mood', n: 80 }, 8: { k: 'perfect', n: 2 }, 9: { k: 'earned', n: 8000 }, 10: { k: 'mood', n: 85 } };
   // what a goal says, and how far along it is: → { t, have, need }
   function goalNow(b, g) {
     const k = bizKind(b);
@@ -624,6 +704,12 @@
       case 'mood': return { t: 'Make the ' + k.whos + ' happy (mood ' + g.n + '+ on average)', have: (b.members || []).length ? moodAvg(b) : 0, need: g.n };
       case 'earned': return { t: 'Earn ' + g.n + ' 💰 in all', have: Math.max(0, b.earned || 0), need: g.n };
       case 'mlv': return { t: 'One of the ' + k.whos + ' reaches Lv ' + g.n, have: mx, need: g.n };
+      case 'staff': return { t: 'Have ' + g.n + ' people on the staff', have: (b.staff || []).length, need: g.n };
+      case 'up': return { t: 'Make ' + g.n + ' facilit' + (g.n > 1 ? 'ies' : 'y') + ' better (⬆ II)', have: (b.fac || []).filter((f) => facTier(f) >= 1).length, need: g.n };
+      case 'up3': return { t: 'Make ' + g.n + ' facilities the best there is (⬆ III)', have: (b.fac || []).filter((f) => facTier(f) >= 2).length, need: g.n };
+      case 'branch': return { t: 'Have ' + g.n + ' branch' + (g.n > 1 ? 'es' : ''), have: (b.branches || []).length, need: g.n };
+      case 'spec': return { t: 'Choose a 🎓 specialty', have: b.spec ? 1 : 0, need: 1 };
+      case 'rival': return { t: b.rival ? 'Win the final showdown with ' + b.rival.place : 'Stand above every rival', have: !b.rival || b.rival.beaten ? 1 : 0, need: 1 };
       case 'story': return { t: g.t || '✨ The AI is finding a goal in the story…', have: g.ok ? 1 : 0, need: 1 };
       default: return { t: String(g.t || g.k), have: g.ok ? 1 : 0, need: 1 };
     }
@@ -631,7 +717,7 @@
   const storyGoal = (b) => (b.goals || []).find((g) => g.k === 'story') || null;
   function repGoals(b) { // the goals for the next level
     const next = repLv(b) + 1;
-    b.goals = next > 5 ? [] : REP_GOALS[next].map((g) => ({ ...g })).concat(S.scriptAtLeast(3, 67) ? { k: 'story', t: '' } : { ...REP_LOCAL[next] });
+    b.goals = next > REP.top ? [] : REP_GOALS[next].map((g) => ({ ...g })).concat(S.scriptAtLeast(3, 67) ? { k: 'story', t: '' } : { ...REP_LOCAL[next] });
     b.goalFor = next;
   }
   // an older business (or a new one): the level it has earned already, from what it has – nothing is taken away
@@ -646,6 +732,7 @@
   function repAdd(b, v, why) {
     if (!b || !v) return;
     repInit(b);
+    if (v > 0 && b.spec === 'prestige') v *= 1 + SPEC_FX.rep; // 👑
     b.rep = Math.max(0, Math.round(((b.rep || 0) + v) * 10) / 10);
     if (why) b.repLog = (b.repLog || []).concat({ v: Math.round(v * 10) / 10, why: String(why).slice(0, 60), day: bizDay(b) }).slice(-5);
   }
@@ -653,9 +740,10 @@
   // goals reached stay reached; all of them and the points → the next level
   function repTick(b) {
     repInit(b);
-    for (const g of b.goals || []) if (!g.ok && g.k !== 'story') { const x = goalNow(b, g); if (x.have >= x.need) g.ok = 1; }
     const lv = repLv(b);
-    if (lv >= 5 || (b.goals || []).some((g) => !g.ok) || (b.rep || 0) < REP.need[lv + 1]) return;
+    if (lv < REP.top && (b.goalFor !== lv + 1 || !(b.goals || []).length)) repGoals(b); // (a place that stood at the old top: the road goes on)
+    for (const g of b.goals || []) if (!g.ok && g.k !== 'story') { const x = goalNow(b, g); if (x.have >= x.need) g.ok = 1; }
+    if (lv >= REP.top || (b.goals || []).some((g) => !g.ok) || (b.rep || 0) < REP.need[lv + 1]) return;
     b.rlv = lv + 1;
     b.lvDays = { ...(b.lvDays || {}), [lv + 1]: bizDay(b) };
     bizLog(b, '⭐ ' + b.name + ' is level ' + (lv + 1) + ' – ' + repName(b, lv + 1) + '! Unlocked: ' + REP_UNLOCK[lv + 1](b));
@@ -725,7 +813,12 @@
     'tidy {k}, fresh new sign, potted plants and lanterns by the door',
     'bigger well-kept {k}, colorful banners, freshly painted, busy street',
     'large handsome {k}, two stories, fine materials, glowing windows, decorated entrance',
-    'grand famous {k}, landmark building, golden ornaments, festive banners, flags, grand entrance',
+    'famous {k}, landmark building, golden ornaments, festive banners, flags, grand entrance',
+    'great {k} with a new wing, courtyard, lanterns along the street, people coming and going',
+    'grand {k} complex of several buildings, tiled roofs, gardens, a gate with guards',
+    'celebrated {k}, towering main hall, statues at the entrance, crowds of visitors, banners in the wind',
+    'legendary {k}, vast estate, golden roofs, pilgrims and travelers from far away, festival day',
+    'the {k} of legend at sunset, monumental, radiant, the heart of the city, fireworks above',
   ];
   let repPainting = 0;
   async function repPaint(lv, say) {
@@ -772,13 +865,13 @@
     if (!b) return;
     const k = bizKind(b);
     bizSay('⭐ ' + k.icon + ' ' + b.name + ' is level ' + lv + ' – ' + repName(b, lv) + '! Unlocked: ' + REP_UNLOCK[lv](b) + '.');
-    bizTell(b.name + ' has become ' + aAn(repName(b, lv).toLowerCase()) + '.', { event: 'see ' + b.name + ' become ' + aAn(repName(b, lv).toLowerCase()) + ' – its name is known around town now (level ' + lv + ' of 5)',
+    bizTell(b.name + ' has become ' + aAn(repName(b, lv).toLowerCase()) + '.', { event: 'see ' + b.name + ' become ' + aAn(repName(b, lv).toLowerCase()) + ' – its name is known around town now (level ' + lv + ' of ' + REP.top + ')',
       about: 'a moment worth remembering at the place, with ' + ((b.members || []).map((m) => m.n).slice(0, 4).join(', ') || 'the first ' + k.whos) + (b.staff && b.staff.length ? ' and ' + b.staff.map((s) => s.n).join(', ') : '') + '; what changed: ' + REP_UNLOCK[lv](b) }, () => {});
     setTimeout(() => repPaint(lv), 1500);
     if (repQueue.length) setTimeout(repAnnounce, 8000);
   }
   // 🔒 what the level allows
-  const facLvNeed = (cost, fx) => { let L = 1; while (L < 5 && (cost > REP.facMax[L] || (L < 2 && fx && fx.cap))) L++; return L; };
+  const facLvNeed = (cost, fx) => { let L = 1; while (L < REP.top && (cost > REP.facMax[L] || (L < 2 && fx && fx.cap))) L++; return L; };
   const promoLvNeed = (id) => REP.promoLv[id] || 3;
 
   // 🎬 Scenes the story tells by itself (pictured like any scene): one after another, a little apart, never twice
@@ -874,8 +967,8 @@
   // Lorebook Builder can write its owner's entry). It appears at ⭐ level 2, keeps pace with you, and acts through the ⚡
   // events; from level 4 it challenges you for real (more of its events, more at stake). ⚔️ Showdowns at levels 3 and 5 –
   // the last one settles it.
-  const RIVAL = { from: 2, pace: 1.3, crisisPace: 2, evShare: 0.35, evShareHard: 0.6, hard: 4, showdown: [3, 5], retry: 7, win: { 3: 12, 5: 20 }, lose: -5, evPts: 3, showPts: 15, days: 7 };
-  const rivalLv = (r) => { let L = 1; while (L < 5 && (r.pts || 0) >= REP.need[L + 1]) L++; return L; };
+  const RIVAL = { from: 2, pace: 1.3, crisisPace: 2, evShare: 0.35, evShareHard: 0.6, hard: 5, showdown: [3, 6, 9], final: 9, retry: 7, win: { 3: 12, 6: 16, 9: 24 }, guard: 1, lose: -5, evPts: 3, showPts: 15, days: 7 };
+  const rivalLv = (r) => { let L = 1; while (L < REP.top && (r.pts || 0) >= REP.need[L + 1]) L++; return L; };
   const rivalMembers = (r) => 3 + rivalLv(r) * 3 + Math.floor((r.pts || 0) % 3);
   const rivalHard = (b) => !!(b.rival && !b.rival.beaten && repLv(b) >= RIVAL.hard);
   const rivalLine = (b) => (b.rival ? b.rival.owner + ' of ' + b.rival.place + (b.rival.about ? ' – ' + b.rival.about : '') : '');
@@ -938,14 +1031,14 @@
     const fight = b.kind === 'dojo' || b.kind === 'guild';
     const steps = fight ? [{ n: 'call out ' + r.owner + ' in front of the town', kind: 'try', stat: 'cha', d: 2 }, { n: 'the bouts: your best ' + k.whos + ' against ' + r.place, kind: 'bouts' }, { n: 'the final: coach your best ' + k.who + ' against ' + r.place + '\'s champion', kind: 'final', stat: 'cha', d: 3 }]
       : [{ n: 'call out ' + r.owner + ' in front of the town', kind: 'try', stat: 'cha', d: 2 }, { n: 'show side by side what ' + b.name + ' can do', kind: 'try', stat: 'own', d: 2 }, { n: 'win over the judges', kind: 'try', stat: 'int', d: 3 }];
-    if (L >= 5) steps.splice(steps.length - 1, 0, { n: 'the last stand: everything ' + b.name + ' has become', kind: 'try', stat: 'own', d: 3 });
+    if (L >= RIVAL.final) steps.splice(steps.length - 1, 0, { n: 'the last stand: everything ' + b.name + ' has become', kind: 'try', stat: 'own', d: 3 });
     return steps;
   }
   function showdownGo(b) {
     const L = showdownLv(b);
     if (!L || b.promo || bizDay(b) < (b.rival.next || 0)) return false;
     const steps = showdownSteps(b, L);
-    b.promo = { id: 'showdown', lv: L, name: (L >= 5 ? 'The final showdown with ' : 'Showdown with ') + b.rival.place, icon: '🥊', at: 0, until: bizDay(b) + RIVAL.days, steps };
+    b.promo = { id: 'showdown', lv: L, name: (L >= RIVAL.final ? 'The final showdown with ' : 'Showdown with ') + b.rival.place, icon: '🥊', at: 0, until: bizDay(b) + RIVAL.days, steps };
     bizLog(b, '🥊 ' + b.promo.name + ': ' + steps.map((s) => s.n).join(' → '));
     return true;
   }
@@ -959,11 +1052,11 @@
       repAdd(b, RIVAL.win[L] || 12, 'beat ' + r.place);
       for (const m of b.members || []) moodSet(m, moodOf(m) + 10);
       const names = [];
-      for (let i = 0; i < (L >= 5 ? 2 : 1) && (b.friends || []).length < 8; i++) { const fn = bizNewName(b); if (!fn) break; b.friends = (b.friends || []).concat({ n: fn, d: 'came over from ' + r.place, by: r.place, tier: L >= 5 && repLv(b) >= REP.topLv ? 3 : 2 }); names.push(fn); }
-      if (L >= 5) r.beaten = 1;
-      const line = '🥊 ' + b.name + ' won the ' + (L >= 5 ? 'final showdown' : 'showdown') + ' with ' + r.place + ' (' + won + ' of ' + all + ')! ⭐ +' + (RIVAL.win[L] || 12) + (names.length ? ' – ' + names.join(', ') + ' want to switch to ' + b.name : '') + (L >= 5 ? ' – the rivalry is settled.' : '.');
+      for (let i = 0; i < (L >= RIVAL.final ? 2 : 1) && (b.friends || []).length < 8; i++) { const fn = bizNewName(b); if (!fn) break; b.friends = (b.friends || []).concat({ n: fn, d: 'came over from ' + r.place, by: r.place, tier: L >= RIVAL.final && repLv(b) >= REP.topLv ? 3 : 2 }); names.push(fn); }
+      if (L >= RIVAL.final) r.beaten = 1;
+      const line = '🥊 ' + b.name + ' won the ' + (L >= RIVAL.final ? 'final showdown' : 'showdown') + ' with ' + r.place + ' (' + won + ' of ' + all + ')! ⭐ +' + (RIVAL.win[L] || 12) + (names.length ? ' – ' + names.join(', ') + ' want to switch to ' + b.name : '') + (L >= RIVAL.final ? ' – the rivalry is settled.' : '.');
       bizLog(b, line);
-      bizScene(b.name + ' wins the ' + (L >= 5 ? 'final showdown' : 'showdown') + ' with ' + r.place + '.', { event: 'see ' + b.name + ' beat ' + r.place + ' and ' + r.owner + ' in ' + (L >= 5 ? 'the final showdown – the rivalry is settled for good' : 'a showdown the whole town watched'), about: 'the ' + k.whos + ' celebrate; ' + r.owner + ' takes it in their own way' + (names.length ? '; ' + names.join(' and ') + ' want to switch over' : '') });
+      bizScene(b.name + ' wins the ' + (L >= RIVAL.final ? 'final showdown' : 'showdown') + ' with ' + r.place + '.', { event: 'see ' + b.name + ' beat ' + r.place + ' and ' + r.owner + ' in ' + (L >= RIVAL.final ? 'the final showdown – the rivalry is settled for good' : 'a showdown the whole town watched'), about: 'the ' + k.whos + ' celebrate; ' + r.owner + ' takes it in their own way' + (names.length ? '; ' + names.join(' and ') + ' want to switch over' : '') });
       return line;
     }
     r.show[L] = 'lost'; r.losses = (r.losses || 0) + 1; r.next = bizDay(b) + RIVAL.retry; r.pts = (r.pts || 0) + RIVAL.evPts;
@@ -979,7 +1072,7 @@
     const r = b.rival;
     if (!r || r.beaten || !days) return;
     const was = rivalLv(r);
-    r.pts = Math.round(((r.pts || 0) + days * (b.crisis ? RIVAL.crisisPace : RIVAL.pace)) * 10) / 10;
+    r.pts = Math.round(((r.pts || 0) + days * (b.crisis ? RIVAL.crisisPace : RIVAL.pace) * Math.max(0.5, 1 - STAFF.guard * staffWork(staffOf(b, 'guard')))) * 10) / 10; // 🛡 a guard keeps their hands off your place
     if (rivalLv(r) > was) bizLog(b, '🥊 ' + r.place + ' grows – level ' + rivalLv(r));
   }
 
@@ -1084,7 +1177,7 @@
     const lv = b.feeLv === 0 || b.feeLv === 2 ? b.feeLv : 1;
     const parts = [[MOOD.fee[lv], lv === 2 ? 'the fee feels too high' : lv === 0 ? 'the fee is cheap' : ''], [(1 - fx.calm) * MOOD.calm, 'the facilities'],
       [b.unpaid ? MOOD.unpaid : 0, 'the place looks short of money'], [(b.members || []).length > bizCap(b) * 0.85 ? MOOD.crowd : 0, 'it is crowded'], [m.bias || 0, m.bias < 0 ? 'it is their nature to grumble' : ''], [-(lvlOf(b, m) - 1) * SENIOR.mood, 'after so long they expect more'],
-      [staffOf(b, 'care') ? STAFF.care * staffWork(staffOf(b, 'care')) : 0, 'the caretaker'], [bizAway(b) ? -10 : 0, 'nobody runs the place while you are away']];
+      [staffOf(b, 'care') ? STAFF.care * staffWork(staffOf(b, 'care')) : 0, 'the caretaker'], [b.spec === 'community' ? SPEC_FX.mood : 0, ''], [bizAway(b) ? -10 : 0, 'nobody runs the place while you are away']];
     const t = Math.max(5, Math.min(95, MOOD.base + parts.reduce((a, p) => a + p[0], 0)));
     const worst = parts.filter((p) => p[0] < 0 && p[1]).sort((a, c) => a[0] - c[0])[0];
     return { t: Math.round(t), why: worst ? worst[1] : '' };
@@ -1225,7 +1318,7 @@
         const was = moodOf(m);
         let mood = was + (tg.t - was) * (1 - Math.pow(1 - MOOD.pace, days));
         let why = tg.t < was ? tg.why : '';
-        if (Math.random() < 1 - Math.pow(1 - MOOD.dip * (1 + SENIOR.dip * (lvlOf(b, m) - 1)), days)) { mood -= MOOD.dipBy; why = MOOD_DIPS[Math.floor(Math.random() * MOOD_DIPS.length)]; }
+        if (Math.random() < 1 - Math.pow(1 - MOOD.dip * (1 + SENIOR.dip * (lvlOf(b, m) - 1)) * Math.max(0.4, 1 - STAFF.guardDip * staffWork(staffOf(b, 'guard'))), days)) { mood -= MOOD.dipBy; why = MOOD_DIPS[Math.floor(Math.random() * MOOD_DIPS.length)]; }
         moodSet(m, mood, why || m.why);
         if (m.mood >= MOOD.happy) m.why = '';
         const L = lvlOf(b, m); // 📈 seniority
@@ -1233,7 +1326,7 @@
       }
       { // ⭐ days with the members happy make the name
         const avg = (b.members || []).length ? moodAvg(b) : 0;
-        const rate = !(b.members || []).length ? 0 : avg >= 60 ? REP.day.good : avg >= MOOD.unhappy ? REP.day.fair : 0;
+        const rate = (!(b.members || []).length ? 0 : avg >= 60 ? REP.day.good : avg >= MOOD.unhappy ? REP.day.fair : 0) + (b.branches || []).length * BRANCH.rep; // 🏬 each branch spreads the name
         if (rate) repAdd(b, rate * days, days >= 1 ? (avg >= 60 ? 'good days' : 'quiet days') : '');
       }
       rivalTime(b, days); // 🥊
@@ -1474,7 +1567,7 @@
         const got = [];
         for (let i = 0; i < n && (b.friends || []).length < 8; i++) {
           const fn = bizNewName(b); if (!fn) break;
-          const tier = repLv(b) >= REP.topLv && Math.random() < 0.2 ? 3 : Math.random() < 0.5 ? 2 : 1;
+          const tier = repLv(b) >= REP.topLv && Math.random() < (b.spec === 'prestige' ? SPEC_FX.top : 0.2) ? 3 : Math.random() < 0.5 ? 2 : 1;
           b.friends = (b.friends || []).concat({ n: fn, d: 'met you around town', by: 'you', tier }); got.push(fn);
         }
         bizLog(b, '🤝 A day finding people: ' + (got.join(', ') || 'nobody') + ' – 🤝 Recruit');
@@ -1741,6 +1834,85 @@
         box.appendChild(row(S.fightBtn(d, '← Back', '', () => { hireRole = ''; paint(); }), S.fightBtn(d, 'Close', '', close)));
         return;
       }
+      // ── 🏬 branches
+      if (view === 'branch') {
+        h.textContent = '🏬 Branches of ' + b.name;
+        const v = S.rpgGet();
+        const dlb = bizDaily(b);
+        box.append(h, line('A second house under your name, somewhere else in town. Each brings ' + Math.round(BRANCH.share * 100) + '% of what the main house makes, costs ' + BRANCH.upkeep + ' 💰 a day and spreads your name (⭐ +' + BRANCH.rep + ' a day) – half as much income without one of your senior ' + k.whos + ' (Lv ' + BRANCH.mgrLv + '+) running it. 💰 ' + v.money + (err ? '  ⚠️ ' + err : '')));
+        const listB = d.createElement('div');
+        listB.className = 'members';
+        const busy = new Set((b.branches || []).map((x) => (branchMgr(b, x) ? x.mgr : '')).filter(Boolean));
+        for (const br of b.branches || []) {
+          const mg = branchMgr(b, br);
+          const r = d.createElement('div'); r.className = 'gear on';
+          const a = d.createElement('div');
+          const share = Math.round(((dlb.gross - dlb.branches) * BRANCH.share * (mg ? 1 : BRANCH.noMgr)) * 10) / 10;
+          a.append(Object.assign(d.createElement('strong'), { textContent: '🏬 ' + br.n }), Object.assign(d.createElement('small'), { textContent: (mg ? 'run by ' + mg.n + ' (Lv ' + lvlOf(b, mg) + ')' : '⚠️ nobody runs it – half the income') + ' · +' + share + ' 💰/day · since day ' + br.since }));
+          const can = (b.members || []).filter((m) => lvlOf(b, m) >= BRANCH.mgrLv && (!busy.has(m.n) || m.n === br.mgr));
+          const mb = S.fightBtn(d, '👤 ' + (mg ? 'Change' : 'Put someone in charge'), can.length ? 'Who runs ' + br.n + ': ' + can.map((m) => m.n + ' (Lv ' + lvlOf(b, m) + ')').join(', ') + ' – click to go through them' : 'None of your ' + k.whos + ' is Lv ' + BRANCH.mgrLv + ' yet (they grow with the days they stay)', () => {
+            const nb = bizGet(); const x = (nb.branches || []).find((y) => y.id === br.id); if (!x || !can.length) return;
+            const i = can.findIndex((m) => m.n === x.mgr);
+            const nx = can[(i + 1) % can.length];
+            x.mgr = nx.n; bizLog(nb, '🏬 ' + nx.n + ' runs ' + x.n + ' now'); bizSet(nb);
+            bizTell(nx.n + ' takes charge of ' + x.n + '.', { event: 'put ' + nx.n + ' in charge of ' + x.n + ', the branch of ' + nb.name, about: nx.n + ' has been with ' + nb.name + ' for a long time' }, host.say);
+            paint();
+          });
+          mb.disabled = !can.length;
+          r.append(a, mb);
+          listB.appendChild(r);
+        }
+        box.appendChild(listB);
+        const nB = (b.branches || []).length;
+        if (nB < REP.branchLv.length) {
+          const needB = REP.branchLv[nB], cost = BRANCH.cost[nB];
+          const inp = d.createElement('input');
+          inp.type = 'text'; inp.maxLength = 40; inp.value = b.name + ' – ' + BRANCH.names[nB]; inp.placeholder = 'The name of the branch';
+          inp.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0 4px;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.25);color:inherit';
+          for (const ev of ['keydown', 'keyup', 'keypress']) inp.addEventListener(ev, (e) => e.stopPropagation());
+          const ob = S.fightBtn(d, needB > repLv(b) ? '🔒 Level ' + needB : '🏬 Open it · ' + cost + ' 💰', needB > repLv(b) ? (nB ? 'Another' : 'A') + ' branch needs ⭐ level ' + needB + ' (' + repName(b, needB) + ')' : 'Open a branch under this name – it appears on the town\'s map, and the story tells it', () => {
+            const nb = bizGet(); err = branchOpen(nb, inp.value);
+            if (!err) { const br = nb.branches[nb.branches.length - 1]; bizSet(nb); bizTell('You open ' + br.n + '.', { event: 'open ' + br.n + ', a new branch of ' + nb.name + ', somewhere else in town', about: nb.name + ' is ' + aAn(repName(nb, repLv(nb)).toLowerCase()) + ' now' }, host.say); }
+            paint();
+          });
+          ob.disabled = needB > repLv(b) || v.money < cost; if (!ob.disabled) ob.className = 'rps';
+          box.append(inp, row(ob));
+        } else box.appendChild(line('Three branches – as far as it goes.'));
+        box.appendChild(row(S.fightBtn(d, '← Back', '', () => { view = ''; err = ''; paint(); }), S.fightBtn(d, 'Close', '', close)));
+        return;
+      }
+      // ── 🎓 specialty
+      if (view === 'spec') {
+        h.textContent = '🎓 What ' + b.name + ' is known for';
+        const v = S.rpgGet();
+        box.append(h, line((b.spec ? 'Known for ' + SPEC[b.spec][1].toLowerCase() + '. Changing it costs ' + SPEC_FX.change + ' 💰 – a name is not remade in a day.' : 'Choose one – it shapes the place from here on.') + ' 💰 ' + v.money + (err ? '  ⚠️ ' + err : '')));
+        for (const id of Object.keys(SPEC)) {
+          const sp = SPEC[id];
+          const r = d.createElement('div'); r.className = 'gear' + (b.spec === id ? ' on' : '');
+          const a = d.createElement('div');
+          a.append(Object.assign(d.createElement('strong'), { textContent: sp[0] + ' ' + sp[1] + (b.spec === id ? ' ✓' : '') }), Object.assign(d.createElement('small'), { textContent: sp[2] }));
+          r.appendChild(a);
+          if (b.spec !== id) {
+            const cost = b.spec ? SPEC_FX.change : 0;
+            const cb = S.fightBtn(d, cost ? 'Change · ' + cost + ' 💰' : 'Choose', sp[2], () => {
+              const nb = bizGet(); const w = S.rpgGet();
+              if (repLv(nb) < REP.specLv) { err = 'A specialty needs ⭐ level ' + REP.specLv + '.'; paint(); return; }
+              if (w.money < cost) { err = 'Changing it costs ' + cost + ' 💰.'; paint(); return; }
+              if (cost) S.rpgSet({ ...w, money: w.money - cost });
+              nb.spec = id; err = '';
+              bizLog(nb, '🎓 ' + nb.name + ' is known for ' + sp[1].toLowerCase() + ' now' + (cost ? ' (−' + cost + ' 💰)' : ''));
+              bizSet(nb);
+              bizTell(nb.name + ' is known for ' + sp[1].toLowerCase() + ' now.', { event: 'decide what ' + nb.name + ' stands for from now on: ' + sp[1].toLowerCase(), about: sp[2] }, host.say);
+              paint();
+            });
+            cb.disabled = v.money < cost; if (!cb.disabled) cb.className = 'rps';
+            r.appendChild(cb);
+          }
+          box.appendChild(r);
+        }
+        box.appendChild(row(S.fightBtn(d, '← Back', '', () => { view = ''; err = ''; paint(); }), S.fightBtn(d, 'Close', '', close)));
+        return;
+      }
       // ── 🏗 facilities
       if (view === 'fac') {
         h.textContent = '🏗 Facilities of ' + b.name;
@@ -1752,8 +1924,16 @@
         for (const f of b.fac || []) {
           const r = d.createElement('div'); r.className = 'gear on';
           const a = d.createElement('div');
-          a.append(Object.assign(d.createElement('strong'), { textContent: f.ic + ' ' + f.n + ' ✓' }), Object.assign(d.createElement('small'), { textContent: fxText(f.fx || {}) + ' · upkeep ' + facUpkeep(f.cost) + ' 💰/day' }));
-          r.appendChild(a); listF.appendChild(r);
+          a.append(Object.assign(d.createElement('strong'), { textContent: f.ic + ' ' + f.n + FAC_UP.mark[facTier(f)] + ' ✓' }), Object.assign(d.createElement('small'), { textContent: fxText(facFx(f)) + ' · upkeep ' + facRun(f) + ' 💰/day' }));
+          r.appendChild(a);
+          if (facTier(f) < 2) { // ⬆ better
+            const t1 = facTier(f) + 1, needU = REP.upLv[t1], cost = facUpCost(f);
+            const nxt = facFx({ ...f, up: t1 });
+            const ub = S.fightBtn(d, needU > repLv(b) ? '🔒 ' + FAC_UP.mark[t1].trim() + ' · Level ' + needU : '⬆' + FAC_UP.mark[t1] + ' · ' + cost + ' 💰', needU > repLv(b) ? 'Making it better (' + FAC_UP.mark[t1].trim() + ') needs ⭐ level ' + needU + ' (' + repName(b, needU) + ')' : 'Make it better: ' + fxText(nxt) + ' (now ' + fxText(facFx(f)) + '), upkeep ' + facRun({ ...f, up: t1 }) + ' 💰/day', () => { const nb = bizGet(); err = facUpgrade(nb, f.n); if (!err) bizSet(nb); paint(); });
+            ub.disabled = needU > repLv(b) || v.money < cost; if (!ub.disabled) ub.className = 'rps';
+            r.appendChild(ub);
+          }
+          listF.appendChild(r);
         }
         for (const [n, ic, cost, fxx] of BIZ_FAC[b.kind] || BIZ_FAC.other) {
           if (have.has(n.toLowerCase())) continue;
@@ -1877,7 +2057,7 @@
       box.append(h, line(k.n + (pl ? ' at ' + pl : ' (not on the map)') + ' · day ' + bizDay(b) + ' · ' + (b.members || []).length + '/' + cap + ' ' + k.whos +
         (bizAway(b) ? ' · ⚠️ nobody runs it while you are away (half the income) – work a day there or hire ' + aAn(staffName(b, 'boss').toLowerCase()) : '') +
         ((b.members || []).length ? ' ' + moodFace(moodAvg(b)) + ' ' + moodWord(moodAvg(b)) + (moodRec(b) ? ' (word of mouth ' + (moodRec(b) > 0 ? '+1' : '−1') + ' on recruiting)' : '') : '') +
-        ' · a day: +' + dl.gross + ' − ' + dl.upkeep + ' upkeep = ' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰 · earned so far ' + (b.earned || 0) + ' 💰' +
+        ' · a day: +' + dl.gross + (dl.branches ? ' (🏬 ' + dl.branches + ')' : '') + ' − ' + dl.upkeep + ' upkeep = ' + (dl.net >= 0 ? '+' : '−') + Math.abs(dl.net) + ' 💰 · earned so far ' + (b.earned || 0) + ' 💰' +
         (S.scriptAtLeast(3, 51) ? '' : '  ⚠️ Import Story Illustrator 3.51+ so time is read from the story.')));
       { // ⭐ reputation: the level, the points, the goals for the next one
         const lv = repLv(b);
@@ -1885,18 +2065,18 @@
         r.style.cssText = 'outline:1px solid #ffd43b;text-align:left;flex-wrap:wrap';
         const tx = d.createElement('div');
         tx.style.cssText = 'flex:1 1 100%';
-        const lo = REP.need[lv], hi = lv < 5 ? REP.need[lv + 1] : lo;
+        const lo = REP.need[lv], hi = lv < REP.top ? REP.need[lv + 1] : lo;
         const pts = Math.floor(b.rep || 0);
-        tx.appendChild(Object.assign(d.createElement('strong'), { textContent: '⭐ Level ' + lv + '/5 – ' + repName(b, lv) + (lv < 5 ? '  ·  ' + pts + '/' + hi + ' reputation' : '  ·  ' + pts + ' reputation – the top') }));
+        tx.appendChild(Object.assign(d.createElement('strong'), { textContent: '⭐ Level ' + lv + '/' + REP.top + ' – ' + repName(b, lv) + (lv < REP.top ? '  ·  ' + pts + '/' + hi + ' reputation' : '  ·  ' + pts + ' reputation – the top') }));
         const bar = d.createElement('span');
         bar.className = 'moodbar repbar';
         bar.style.cssText = 'display:block;height:6px;border-radius:3px;margin:3px 0';
-        const pc = lv < 5 ? Math.max(0, Math.min(100, Math.round(((pts - lo) / (hi - lo)) * 100))) : 100;
+        const pc = lv < REP.top ? Math.max(0, Math.min(100, Math.round(((pts - lo) / (hi - lo)) * 100))) : 100;
         bar.style.background = 'linear-gradient(90deg,#ffd43b ' + pc + '%,rgba(255,255,255,.15) ' + pc + '%)';
         bar.title = 'Reputation comes from good days, new ' + k.whos + ', promotions, events handled well, facilities and staff; it falls when ' + k.whos + ' leave unhappy, the till runs dry or an event goes wrong. A level reached stays.';
         tx.appendChild(bar);
         const small = (t, css) => { const e = d.createElement('small'); e.textContent = t; e.style.cssText = 'display:block;' + (css || ''); return e; };
-        if (lv < 5) {
+        if (lv < REP.top) {
           tx.appendChild(small('Goals for level ' + (lv + 1) + ' – ' + repName(b, lv + 1) + ':', 'margin-top:2px;opacity:.85'));
           for (const g of b.goals || []) {
             const x = goalNow(b, g);
@@ -1960,10 +2140,10 @@
           if (bizDay(b) < (rv.next || 0)) r.appendChild(Object.assign(d.createElement('small'), { textContent: '🥊 A rematch from day ' + rv.next + '.' }));
           else if (b.promo) r.appendChild(Object.assign(d.createElement('small'), { textContent: '🥊 A showdown is due – finish the ' + b.promo.name.toLowerCase() + ' first.' }));
           else {
-            const go = S.fightBtn(d, '🥊 ' + (L >= 5 ? 'The final showdown' : 'Showdown') + ' with ' + rv.place, (L >= 5 ? 'Settle the rivalry for good' : 'The town watches') + ' – ' + showdownSteps(b, L).length + ' steps in ' + RIVAL.days + ' days; won: ⭐ +' + (RIVAL.win[L] || 12) + ' and some of their people switch over; lost: a rematch a week later', () => {
+            const go = S.fightBtn(d, '🥊 ' + (L >= RIVAL.final ? 'The final showdown' : 'Showdown') + ' with ' + rv.place, (L >= RIVAL.final ? 'Settle the rivalry for good' : 'The town watches') + ' – ' + showdownSteps(b, L).length + ' steps in ' + RIVAL.days + ' days; won: ⭐ +' + (RIVAL.win[L] || 12) + ' and some of their people switch over; lost: a rematch a week later', () => {
               const nb = bizGet(); if (!nb || !showdownGo(nb)) return;
               bizSet(nb);
-              bizTell('You challenge ' + rv.owner + ' and ' + rv.place + '.', { event: 'challenge ' + rv.owner + ' of ' + rv.place + ' to a ' + (L >= 5 ? 'final showdown that will settle the rivalry' : 'showdown the whole town will watch'), about: 'what comes next: ' + nb.promo.steps.map((x) => x.n).join(', then ') }, host.say);
+              bizTell('You challenge ' + rv.owner + ' and ' + rv.place + '.', { event: 'challenge ' + rv.owner + ' of ' + rv.place + ' to a ' + (L >= RIVAL.final ? 'final showdown that will settle the rivalry' : 'showdown the whole town will watch'), about: 'what comes next: ' + nb.promo.steps.map((x) => x.n).join(', then ') }, host.say);
               paint();
             });
             go.className = 'rps';
@@ -2192,6 +2372,22 @@
           paint();
         });
         tb.disabled = talked;
+        if (S.partyJoin && S.partyHas) { // 🤝 one of your people at your side (from ⭐ level 5)
+          const withYou = S.partyHas(m.n), lock = repLv(b) < REP.champLv;
+          const pb = S.fightBtn(d, withYou ? '👋' : lock ? '🔒🤝' : '🤝', withYou ? m.n + ' goes back to ' + b.name + ' (leaves your party)' : lock ? 'From ⭐ level ' + REP.champLv + ' (' + repName(b, REP.champLv) + ') one of your ' + k.whos + ' can come along with you' : 'Take ' + m.n + ' along: they walk with you on the map and fight at your side (your party, up to ' + ((S.PARTY || {}).max || 3) + ')', () => {
+            if (withYou) { S.partyLeave(m.n); host.say('👋 ' + m.n + ' goes back to ' + b.name + '.'); paint(); return; }
+            if (lock) return;
+            const st = bizKind(b).stat;
+            if (!S.partyJoin(m.n, { cls: st === 'str' ? 'warrior' : st === 'int' ? 'mage' : st === 'dex' ? 'ranger' : 'bard' })) { host.say('🛡 Your party is full – part ways with someone first.'); return; }
+            const nb = bizGet(); const mm = (nb.members || []).find((y) => y.n === m.n); if (mm) { moodSet(mm, moodOf(mm) + 6); bizLog(nb, '🤝 ' + m.n + ' comes along with you'); bizSet(nb); }
+            bizTell(m.n + ' comes along with you.', { event: 'ask ' + m.n + ' of ' + b.name + ' to come along and stand at your side', about: m.n + ' is proud to be asked' + (m.d ? '; ' + m.d : '') }, host.say);
+            paint();
+          });
+          pb.disabled = lock && !withYou;
+          r.append(a, tb, pb, S.fightBtn(d, '✖', 'Let ' + m.n + ' go', () => { const nb = bizGet(); bizLeave(nb, m.n, 'you let them go'); bizSet(nb); paint(); }));
+          list.appendChild(r);
+          continue;
+        }
         r.append(a, tb, S.fightBtn(d, '✖', 'Let ' + m.n + ' go', () => { const nb = bizGet(); bizLeave(nb, m.n, 'you let them go'); bizSet(nb); paint(); }));
         list.appendChild(r);
       }
@@ -2229,6 +2425,8 @@
         S.fightBtn(d, '🏗 Facilities (' + (b.fac || []).length + ')', 'Buy rooms and equipment – each one appears on the map inside ' + b.name, () => { view = 'fac'; err = ''; paint(); }),
         S.fightBtn(d, '🎉 Promotions', 'Hold a publicity day or a ' + promoName(b, promoFor(b).includes('championship') ? 'championship' : 'contest').toLowerCase() + ' to bring new people in – a quest in steps', () => { view = 'promo'; err = ''; paint(); }),
         S.fightBtn(d, '👔 Staff (' + (b.staff || []).length + ')', 'Hire ' + aAn(staffName(b, 'boss').toLowerCase()) + ' to run it while you are away, a caretaker, a crier', () => { view = 'hire'; hireRole = ''; err = ''; paint(); }),
+        S.fightBtn(d, (repLv(b) < REP.branchLv[0] ? '🔒 ' : '') + '🏬 Branches (' + (b.branches || []).length + ')', repLv(b) < REP.branchLv[0] ? 'A second house under your name – from ⭐ level ' + REP.branchLv[0] + ' (' + repName(b, REP.branchLv[0]) + ')' : 'Open and run branches elsewhere in town: more income, your name spread wider', () => { view = 'branch'; err = ''; paint(); }),
+        S.fightBtn(d, (repLv(b) < REP.specLv ? '🔒 ' : '') + '🎓 ' + (b.spec ? SPEC[b.spec][1] : 'Specialty'), repLv(b) < REP.specLv ? 'What the place is known for – from ⭐ level ' + REP.specLv + ' (' + repName(b, REP.specLv) + ')' : 'What the place is known for: quality, community or prestige', () => { if (repLv(b) < REP.specLv) { host.say('🔒 A specialty needs ⭐ level ' + REP.specLv + ' (' + repName(b, REP.specLv) + ').'); return; } view = 'spec'; err = ''; paint(); }),
         S.fightBtn(d, '🖼 Gallery (' + (b.art || []).length + ')', 'A painting of ' + b.name + ' for each ⭐ level', () => { view = 'gallery'; err = ''; paint(); }));
       box.appendChild(acts);
       const log = d.createElement('div');
@@ -2250,6 +2448,6 @@
     host.parent.appendChild(box);
     S.gearBox = { el: box, parent: host.parent, kind: 'biz' };
   }
-  S.parts.biz = '1.5.0';
+  S.parts.biz = '1.6.0';
   }
 })();

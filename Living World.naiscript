@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: c130e94b-be14-4856-8569-72192c7b34df
 name: Living World
 createdAt: 1797480000000
-updatedAt: 1797735764030
-version: 1.9.0
+updatedAt: 1797768322029
+version: 1.10.0
 author: Story Illustrator
 description: The AI side of the living map, the fights and the business (the NovelAI Living Map, Battle and Business Violentmonkey add-ons). Reads the story and the Lorebook for them and keeps the saved game in the story. Needs the Story Illustrator.
 memoryLimit: 8
@@ -300,7 +300,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.9.0';
+const SCRIPT_VERSION = '1.10.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -1737,7 +1737,7 @@ async function bizGoal(raw: any) {
         { role: 'user', content:
           (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
           (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ' – now "' + bizClean(raw.now, 40) + '". ' +
-          'To become "' + bizClean(raw.next, 40) + '" (level ' + (Number(raw.lv) || 2) + ' of 5) it needs one goal from the story.\n' +
+          'To become "' + bizClean(raw.next, 40) + '" (level ' + (Number(raw.lv) || 2) + ' of 10) it needs one goal from the story.\n' +
           'Its ' + whos + ': ' + (list('members', 20).join(', ') || 'none yet') + '. Staff: ' + (list('staff', 6).join(', ') || 'none') + '.\n' +
           (skip.length ? 'Not one of these again: ' + skip.join('; ') + '.\n' : '') + '\n' +
           'Set ONE goal that grows out of the story now: something the protagonist can make happen in the story within a few days of story time, tied to the business and its people – win the trust of a certain person, settle a quarrel between two ' + whos + ', get a well-known visitor to praise the place, prepare something special for an event… Not a number to reach. Use people from the story where it fits; a new person gets a unique proper name. A bigger level asks for a bigger goal.\n' +
@@ -1865,7 +1865,7 @@ async function bizQuest(raw: any) {
         { role: 'system', content: 'You are the game master of a story game where the protagonist runs a business. You make something happen that the player plays out on the map. You answer in the exact format asked, nothing else.' },
         { role: 'user', content:
           (sum ? 'The story so far, in short:\n' + q + '\n' + sum + '\n' + q + '\n\n' : '') + 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' +
-          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ' (level ' + (Number(raw.lv) || 1) + ' of 5). Its ' + whos + ': ' + (list('members', 20).join(', ') || 'none yet') + '.\n' +
+          (hero || 'The protagonist') + ' runs ' + bizClean(raw.name, 40) + ', a ' + bizClean(raw.kind, 30).toLowerCase() + ' (level ' + (Number(raw.lv) || 1) + ' of 10). Its ' + whos + ': ' + (list('members', 20).join(', ') || 'none yet') + '.\n' +
           (raw.rival ? 'The rival: ' + bizClean(raw.rival, 160) + '.\n' : '') +
           '\nMake ONE thing happen that grows out of the story, of one of these kinds:\n' +
           '- visitors: 2 or 3 people who are not ' + whos + ' come to see the place (an open day, a promotion, word of mouth…); the protagonist shows them around to win them over\n' +
