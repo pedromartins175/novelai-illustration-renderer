@@ -165,8 +165,52 @@ func _wall_mat(wall: Color, kind: int, h: float, base_h: float, lit: float, shop
 	m.set_shader_parameter("floor_h", floor_h)
 	m.set_shader_parameter("beams", 1.0 if beams else 0.0)
 	m.set_shader_parameter("snow", 1.0 if th.get("snowy", false) else 0.0)
+	# a photographed surface for this kind of wall, when the game was built with one (res://tex/)
+	var tx: Array = [["concrete", 4.0], ["brick", 2.4], ["concrete", 5.0], ["wood", 1.6], ["stone", 3.2], ["concrete", 5.0]][clampi(kind, 0, 5)]
+	var alb := _tex(str(tx[0]) + "_albedo")
+	if alb:
+		m.set_shader_parameter("wall_tex", alb)
+		m.set_shader_parameter("tex_on", 1.0)
+		m.set_shader_parameter("tex_size", tx[1])
+		m.set_shader_parameter("tex_tint", Color.WHITE.lerp(Color(wall.r * 2.2, wall.g * 2.2, wall.b * 2.2), 0.55 if kind in [0, 2, 5] else 0.3))
+		var nrm := _tex(str(tx[0]) + "_normal")
+		if nrm:
+			m.set_shader_parameter("wall_nrm", nrm)
+			m.set_shader_parameter("nrm_on", 1.0)
 	glow_mats.append(m)
 	return m
+
+
+var _tex_cache := {}
+
+
+## A plain material with a photographed surface laid over it (by where the thing stands, so it needs no unwrapping).
+func _photo(base: String, tint: Color, size: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _tex(base + "_albedo")
+	m.albedo_color = tint
+	var n := _tex(base + "_normal")
+	if n:
+		m.normal_enabled = true
+		m.normal_texture = n
+	m.roughness = 0.85
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3.ONE / size
+	return m
+
+
+func _tex(base: String) -> Texture2D:
+	if _tex_cache.has(base):
+		return _tex_cache[base]
+	var found: Texture2D = null
+	for ext in ["jpg", "png", "webp"]:
+		var path := "res://tex/%s.%s" % [base, ext]
+		if ResourceLoader.exists(path):
+			found = load(path)
+			break
+	_tex_cache[base] = found
+	return found
 
 
 func _gable(w: float, d: float, rise: float, over: float) -> ArrayMesh:
@@ -286,7 +330,7 @@ func _place(t: Dictionary) -> void:
 		_post(g, t, st.sign, Vector3(-t.w * K * 0.32, 0, t.h * KZ * 0.36))
 		match str(t.get("kind", "")):
 			"plaza":
-				_mesh(g, _unit_cyl, _std(Color("4f4f4a"), 0.8), Vector3(0, 0.02, 0), Vector3(t.w * K * 0.46, 0.05, t.h * KZ * 0.42)) # the paved square
+				_mesh(g, _unit_cyl, _photo("stone", Color("b9b6ad"), 2.6) if _tex("stone_albedo") else _std(Color("4f4f4a"), 0.8), Vector3(0, 0.02, 0), Vector3(t.w * K * 0.46, 0.05, t.h * KZ * 0.42)) # the paved square
 				_mesh(g, _unit_cyl, _std(Color("8d9299"), 0.8), Vector3(0, 0.35, 0), Vector3(1.5, 0.7, 1.5))
 				_mesh(g, _unit_cyl, _std(Color("2a5f8a"), 0.05), Vector3(0, 0.66, 0), Vector3(1.35, 0.1, 1.35))
 				_mesh(g, _unit_cyl, _std(Color("8d9299"), 0.8), Vector3(0, 0.9, 0), Vector3(0.18, 1.8, 0.18))
@@ -549,6 +593,14 @@ func _build_ground(roads: Array, W0: float, D0: float) -> void:
 	ground_mat.set_shader_parameter("ground_b", Color(str(gc[2])).darkened(0.52))
 	ground_mat.set_shader_parameter("road_kind", int(ROAD_KIND.get(str(th.get("road", "dirt")), 3)))
 	ground_mat.set_shader_parameter("urban", 1.0 if urban else 0.0)
+	var grass := _tex("grass_albedo")
+	if grass and not urban and str(th.get("road", "")) not in ["sand", "snow"]:
+		ground_mat.set_shader_parameter("grass_tex", grass)
+		ground_mat.set_shader_parameter("grass_on", 1.0)
+	var pave := _tex("concrete_albedo")
+	if pave:
+		ground_mat.set_shader_parameter("pave_tex", pave)
+		ground_mat.set_shader_parameter("pave_on", 1.0)
 	# the ground in pieces: each is lit by the lamps near it
 	var nx := 6
 	var nz := 5

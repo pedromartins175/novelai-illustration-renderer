@@ -16,6 +16,13 @@ uniform float floor_h = 3.1;
 uniform float col_w = 2.4;
 uniform float beams = 0.0;
 uniform float snow = 0.0;
+// a photographed surface for the wall, when the game has one for this kind of wall (else the wall is worked out)
+uniform sampler2D wall_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D wall_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float tex_on = 0.0;
+uniform float nrm_on = 0.0;
+uniform float tex_size = 2.4;
+uniform vec3 tex_tint : source_color = vec3(1.0);
 
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -45,6 +52,13 @@ void fragment() {
 	} else {
 		c = wall * (0.86 + 0.16 * n1 + 0.1 * n2) * (0.8 + 0.2 * vnoise(vec2(p.x * 1.4, p.y * 0.35)));
 	}
+	float is_wall = 1.0;
+	vec3 tnrm = vec3(0.5, 0.5, 1.0);
+	if (tex_on > 0.5) {
+		vec2 tuv = p / tex_size;
+		c = texture(wall_tex, tuv).rgb * tex_tint * (0.86 + 0.2 * n1) * (0.78 + 0.22 * vnoise(vec2(p.x * 1.9, p.y * 0.3)));
+		tnrm = texture(wall_nrm, tuv).rgb; bump = vec2(0.0);
+	}
 	if (beams > 0.5) { // timber frame
 		float bx = abs(fract(p.x / 2.6) - 0.5), by = abs(fract((p.y - 0.1) / floor_h) - 0.5);
 		float beam = clamp(step(0.465, bx) + step(0.47, by), 0.0, 1.0);
@@ -60,6 +74,7 @@ void fragment() {
 		vec2 lo = vec2(0.2, 0.3), hi = vec2(0.8, 0.8);
 		vec2 q = (f - lo) / (hi - lo);
 		if (q.x > -0.06 && q.x < 1.06 && q.y > -0.08 && q.y < 1.08) {
+			is_wall = 0.0;
 			if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || abs(q.x - 0.5) < 0.025) { c = trim; rough = 0.6; bump = vec2(0.5); }
 			else {
 				float r = h21(cell + seed);
@@ -76,6 +91,7 @@ void fragment() {
 	}
 	// the shop front
 	if (front > 0.5 && base_h > 1.5 && p.y < base_h - 0.75) {
+		is_wall = 0.0;
 		float px = fract(p.x / 3.4);
 		if (p.y < 0.45 || px < 0.07 || px > 0.93) { c = trim * 1.3; rough = 0.5; }
 		else {
@@ -90,5 +106,6 @@ void fragment() {
 	ROUGHNESS = rough;
 	SPECULAR = 0.5;
 	EMISSION = em;
-	NORMAL_MAP = vec3(0.5 + bump.x * 0.25, 0.5 + bump.y * 0.25, 1.0);
+	NORMAL_MAP = mix(vec3(0.5 + bump.x * 0.25, 0.5 + bump.y * 0.25, 1.0), tnrm, is_wall * nrm_on * tex_on);
+	NORMAL_MAP_DEPTH = 1.0 + 0.8 * is_wall * nrm_on * tex_on;
 }

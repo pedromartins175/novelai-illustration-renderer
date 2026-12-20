@@ -12,6 +12,10 @@ uniform float urban = 0.0;
 uniform float wet = 0.0;
 uniform float rain = 0.0;
 uniform float snow = 0.0;
+uniform sampler2D pave_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float pave_on = 0.0;
+uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float grass_on = 0.0;
 varying vec3 wp;
 
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -27,18 +31,24 @@ void fragment() {
 	vec4 m = texture(mask, clamp(uv, 0.001, 0.999)) * inside;
 	float n1 = vnoise(wp.xz * 2.5), n2 = vnoise(wp.xz * 11.0), n3 = vnoise(wp.xz * 37.0), big = fbm(wp.xz * 0.12);
 	vec3 col = mix(ground_a, ground_b, smoothstep(0.3, 0.7, big)) * (0.72 + 0.3 * n1 + 0.26 * n2);
+	if (grass_on > 0.5) { // a photographed ground, in the colour of the map (two sizes over each other, so it does not repeat to the eye)
+		vec3 g1 = texture(grass_tex, wp.xz / 3.1).rgb, g2 = texture(grass_tex, wp.zx / 11.7 + 0.37).rgb;
+		col = mix(g1, g2, 0.45) * mix(ground_a, ground_b, smoothstep(0.3, 0.7, big)) * 2.1 * (0.85 + 0.3 * n1);
+	}
 	float rough = 0.95;
 	vec2 bump = vec2(n2 - 0.5, n3 - 0.5) * 0.25;
 	if (urban > 0.5) { // bare lots between the houses: concrete slabs
 		vec2 t = fract(wp.xz / 2.4);
 		float seam = clamp(step(t.x, 0.012) + step(t.y, 0.012), 0.0, 1.0);
 		col = vec3(0.19, 0.2, 0.22) * (0.75 + 0.3 * n1 + 0.2 * n3) * (1.0 - 0.5 * seam);
+		if (pave_on > 0.5) col = texture(pave_tex, wp.xz / 4.0).rgb * 0.42 * (0.8 + 0.3 * n1) * (1.0 - 0.5 * seam);
 		rough = 0.85;
 	}
 	if (m.g > 0.01) { // the pavement: small slabs
 		vec2 t = fract(wp.xz / 0.62);
 		float seam = clamp(step(t.x, 0.035) + step(t.y, 0.035), 0.0, 1.0);
 		vec3 pc = vec3(0.27, 0.28, 0.3) * (0.82 + 0.22 * h21(floor(wp.xz / 0.62)) + 0.12 * n3) * (1.0 - 0.5 * seam);
+		if (pave_on > 0.5) pc = texture(pave_tex, wp.xz / 2.5).rgb * 0.62 * (0.85 + 0.2 * h21(floor(wp.xz / 0.62))) * (1.0 - 0.5 * seam);
 		col = mix(col, pc, m.g); rough = mix(rough, 0.78, m.g); bump = mix(bump, vec2(seam * 0.5), m.g);
 	}
 	if (m.r > 0.01) {
