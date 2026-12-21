@@ -183,6 +183,8 @@ func adopt(model: Dictionary) -> bool:
 			var kind := ""
 			if low.begins_with("sit") or "_sit" in low or "seated" in low: kind = "sit"
 			elif "vault" in low: kind = "vault"
+			elif "shimmy" in low: kind = "shimmy_l" if (low.ends_with("_l") or "left" in low) else "shimmy_r"
+			elif low.begins_with("slide") or "_slide" in low: kind = "slide"
 			elif "tumble" in low or low == "roll" or "roll_forward" in low: kind = "roll"
 			elif "skydive" in low or "lying" in low or "knocked" in low: kind = "down"
 			elif ("kneel" in low and "stand" in low) or "get_up" in low or "getup" in low or low.begins_with("stand_up"): kind = "rise"
@@ -201,7 +203,7 @@ func adopt(model: Dictionary) -> bool:
 			var score := 100.0 - low.length() * 0.5
 			if "inplace" in low or "in_place" in low or "in place" in low: score += 30.0
 			if "forward" in low: score += 20.0
-			if kind in ["vault", "hang", "climb", "roll", "down", "rise"]: score += 200.0 # (named for it: nothing to weigh)
+			if kind in ["vault", "hang", "climb", "roll", "down", "rise", "slide", "shimmy_l", "shimmy_r"]: score += 200.0 # (named for it: nothing to weigh)
 			for bad in ["back", "left", "right", "gun", "sword", "turn", "jump", "stop", "start", "kneel", "injur", "drunk", "sad", "and_", "flip", "over", "wall", "attack", "kick"]:
 				if bad in low and not (bad == "jump" and kind == "jump"): score -= 60.0
 			if kind == "idle" and low.begins_with("idle"): score += 30.0
@@ -216,7 +218,7 @@ func adopt(model: Dictionary) -> bool:
 				var made := _made_for(_ap.get_animation(an))
 				_pace[kind] = made if made > 0.3 else {"walk": 1.4, "run": 4.6, "sprint": 7.0, "sneak": 1.4}[kind]
 			var a := _ap.get_animation(an)
-			a.loop_mode = Animation.LOOP_NONE if kind in ["jump", "vault", "hang", "climb", "roll", "rise"] else Animation.LOOP_LINEAR
+			a.loop_mode = Animation.LOOP_NONE if kind in ["jump", "vault", "hang", "climb", "roll", "rise", "slide"] else Animation.LOOP_LINEAR
 			if kind == "jump":
 				_jump_win = _air_part(a, hips_name)
 			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
@@ -236,7 +238,7 @@ func adopt(model: Dictionary) -> bool:
 						if hi - lo > 0.3:
 							for i in 33:
 								_climb_y.append(clampf((a.position_track_interpolate(t, a.length * i / 32.0).y - lo) / (hi - lo), 0.0, 1.0))
-					if kind in ["vault", "hang", "climb"]: # (the game moves the figure itself: the hips stay where they rest)
+					if kind in ["vault", "hang", "climb", "shimmy_l", "shimmy_r"]: # (the game moves the figure itself: the hips stay where they rest)
 						first = _sk.get_bone_rest(_bones["hips"]).origin
 						for kf2 in a.track_get_key_count(t):
 							a.track_set_key_value(t, kf2, first)
@@ -499,6 +501,17 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	if _ap != null and act == "rise" and not _clips.has("rise"):
 		act = ""
+	if _ap != null and act == "hang" and absf(shimmy) > 0.1 and _clips.has("shimmy_l" if shimmy < 0.0 else "shimmy_r"):
+		# (along the edge, hand over hand: the file's own animation for that side, running)
+		var sa: String = _clips["shimmy_l" if shimmy < 0.0 else "shimmy_r"]
+		if _now != sa:
+			_ap.play(sa, 0.15)
+			_now = sa
+		_ap.speed_scale = 1.3
+		_proc = false
+		return
+	if act == "" and slide >= 0.0:
+		act = "slide"
 	_hold = maxf(0.0, _hold - dt)
 	if _clips.has("down"): # (lying: the hips come down to the ground)
 		position.y -= maxf(0.0, _down_h - 0.17) * _dn
@@ -515,6 +528,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		elif act == "roll": at = ln * lerpf(0.2, 0.85, clampf(roll, 0.0, 1.0))
 		elif act == "down": at = _ap.current_animation_position if _now == an else ln * 0.3 # (lying where the fall left it)
 		elif act == "rise": at = ln * lerpf(0.08, 0.95, clampf(rise_up, 0.0, 1.0))
+		elif act == "slide": at = ln * lerpf(0.34, 0.62, clampf(slide, 0.0, 1.0))
 		# (the change into it is blended only while the animation runs: so it runs for a moment, then it is held and placed)
 		if _now != an:
 			var blend := 0.5 if act == "rise" else (0.3 if act == "down" else 0.12)
@@ -599,7 +613,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_turn("leftLowerArm", Basis(Vector3.UP, -bend - maxf(0.0, -s) * swing))
 	_turn("rightLowerArm", Basis(Vector3.UP, bend + maxf(0.0, s) * swing))
 	# the body: leans into a run, breathes, the head keeps level
-	var lean := (0.2 if fast else 0.05) * _move + 0.22 * _cr + 0.45 * _da + 0.7 * over
+	var lean := (0.2 if fast else 0.05) * _move + 0.22 * _cr + 0.45 * _da + 0.7 * over - (1.1 if slide >= 0.0 else 0.0)
 	# the head looks where it is going first, the shoulders follow, and it leans into a turn taken at a walk
 	_turn("spine", Basis(Vector3.BACK, -_tsm * 0.12 * _move) * Basis(Vector3.RIGHT, lean + breath))
 	_turn("chest", Basis(Vector3.UP, s * 0.07 * _move + _tsm * 0.22))

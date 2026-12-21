@@ -100,6 +100,15 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+SLIDING, AND ALONG AN EDGE (0.17.0)
+  - C at a run or a sprint: a slide, low along the ground for about 3.5 m, under what you cannot get over. It ends
+    in a crouch (C again stands you up – where there is room over your head). Standing or walking, C is still
+    sneaking. Two ducts are there to try it on: across the alley by Nami Sushi, and across the roof of Mimasu Mart.
+  - You are as tall as what you do: 1.7 m standing, 1.15 m crouching, 0.9 m sliding.
+  - Hanging from an edge: A and D move you along it, hand over hand, as far as it goes.
+  - Out of doors the camera is now stopped only by houses, not by every rail, grating and duct.
+Models: animations named Slide, Ledge_Shimmy_L and Ledge_Shimmy_R are used for these.
+
 THE WHOLE TOWN CAN BE CLIMBED (0.16.0)
   - Up from the street: every house of two floors has thin steel gratings up its front, near its north corner,
     zigzag, the first 2.45 m up (Kumo Ramen, Hoshi Tailor, Taka Grill, Nami Sushi; Momo Bakery has its scaffold).

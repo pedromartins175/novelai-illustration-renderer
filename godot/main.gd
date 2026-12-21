@@ -113,6 +113,14 @@ var down_t := 0.0
 var roll_t := -1.0
 var roll_buf := 0.0            # C in the air: roll out of the landing
 var roll_held := false
+# a slide (C at a run): low along the ground, under what is in the way
+var slide_t := -1.0
+var slide_dir := Vector3.ZERO
+var slide_v := 0.0
+const SLIDE_TIME := 0.75
+var hero_shape: CollisionShape3D
+var body_h := 1.7
+var pk_side := 0.0             # (for tests: along the edge, -1 left / 1 right of her)
 var last_land := ""            # what the last landing was like ("", "heavy", "roll", "bad"): for tests
 # the roofs: which one you stand on, and which you have been up on before (told to the story the first time only)
 var roof_now := ""
@@ -193,6 +201,10 @@ func _ready() -> void:
 		if args.has("jump"): # (for trying it out: jump after so many seconds, key held)
 			jump_hold = true
 			get_tree().create_timer(float(args.jump)).timeout.connect(func(): jump_buf = JUMP_BUFFER)
+		if args.has("slide"): # (for trying it out: C at a run after so many seconds)
+			get_tree().create_timer(float(args.slide)).timeout.connect(func(): _slide_begin())
+		if args.has("side"):
+			pk_side = float(args.side)
 		if args.has("up"): # (for trying it out: W on an edge after so many seconds)
 			get_tree().create_timer(float(args.up)).timeout.connect(func(): pk_up = true)
 		if args.has("then"): # (for trying it out: --then=x,z,seconds – a second place to walk to, after a while)
@@ -292,6 +304,7 @@ func _setup_world() -> void:
 	shape.shape = cap
 	shape.position.y = 0.85
 	hero.add_child(shape)
+	hero_shape = shape
 	hero.collision_layer = 4
 	hero.floor_max_angle = deg_to_rad(50.0) # (the roofs of the old houses are steep)
 	hero.collision_mask = 1
@@ -391,7 +404,7 @@ func _setup_hud() -> void:
 	(hud.help as Label).grow_horizontal = Control.GROW_DIRECTION_END
 	(hud.help as Label).position += Vector2(12, -12)
 	(hud.help as Label).autowrap_mode = TextServer.AUTOWRAP_OFF
-	(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E use · click a person, a door or the ground · N night look · F11 full screen"
+	(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak / slide · drag to look · wheel zoom · E use · click a person, a door or the ground · N night look · F11 full screen"
 	(hud.help as Label).visible = true
 	# 📖 the story, as NovelAI writes it, and a line to answer in
 	story_panel = PanelContainer.new()
@@ -481,7 +494,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · - = 0 sound · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · - = 0 sound · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -841,6 +854,34 @@ func _roof_moment(dt: float) -> void:
 		"She climbed up here herself, from outside, where nobody is meant to be. Below: %s. What she sees from up here, what is on this roof and whether anyone notices her is for the story to say.%s" % [str(lot.get("about", "one of the houses of the street")), sky])
 
 
+## How tall you are just now: standing, crouching (sneaking) or sliding. (What you fit under.)
+func _body_height(h: float) -> void:
+	if hero_shape == null or is_equal_approx(h, body_h):
+		return
+	body_h = h
+	(hero_shape.shape as CapsuleShape3D).height = h
+	hero_shape.position.y = h / 2.0
+
+
+## Is there room over your head to be so tall here?
+func _headroom(h: float) -> bool:
+	var space := hero.get_world_3d().direct_space_state
+	for off in [Vector3.ZERO, Vector3(0.25, 0, 0), Vector3(-0.25, 0, 0), Vector3(0, 0, 0.25), Vector3(0, 0, -0.25)]:
+		var from: Vector3 = hero.position + off + Vector3(0, 0.45, 0)
+		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, hero.position + off + Vector3(0, h + 0.05, 0), 1)).is_empty():
+			return false
+	return true
+
+
+func _slide_begin() -> void:
+	slide_t = 0.0
+	slide_dir = go_dir.normalized() if go_dir.length() > 0.1 else Vector3(sin(heading), 0, cos(heading))
+	slide_v = maxf(go_speed, 6.5)
+	walk_to = null
+	follow = null
+	if sound: sound.dash()
+
+
 ## Parkour is for out of doors (the street, the roofs): in a room the furniture is furniture.
 func _pk_ok() -> bool:
 	return native and str(zones.get(zone, {}).get("kind", "out")) != "in" and seated.is_empty()
@@ -972,14 +1013,34 @@ func _pk_let_go() -> void:
 	pk_cool = 0.5
 
 
-func _pk_step(dt: float, f: float, typing: bool) -> void:
+func _pk_step(dt: float, f: float, r: float, typing: bool) -> void:
 	hero.velocity = Vector3.ZERO
 	var fig_hang := 0.0
+	var fig_side := 0.0
 	var fig_climb := -1.0
 	var fig_vault := -1.0
 	match pk:
 		"hang":
 			fig_hang = 1.0
+			# along the edge, hand over hand (A / D, as you see her: from behind, D is to her right)
+			var face := Vector3(sin(heading), 0, cos(heading))
+			var right := Vector3(-face.z, 0, face.x)
+			var want := pk_side
+			if not typing and absf(r) > 0.1:
+				want = signf((Vector3(cos(yaw), 0, sin(yaw)) * r).dot(right))
+			fig_side = 0.0
+			if absf(want) > 0.1:
+				var nxt := pk_to + right * want * 1.15 * dt
+				var probe := nxt + right * want * 0.3 - pk_n * 0.52
+				var sp := hero.get_world_3d().direct_space_state
+				var top := sp.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(probe.x, pk_top + 0.3, probe.z), Vector3(probe.x, pk_top - 0.25, probe.z), 1))
+				var body_from := pk_to + Vector3(0, 1.0, 0)
+				var blocked := not sp.intersect_ray(PhysicsRayQueryParameters3D.create(body_from, body_from + right * want * 0.55, 1)).is_empty()
+				var above := not sp.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(probe.x, pk_top + 0.3, probe.z), Vector3(probe.x, pk_top + 1.2, probe.z), 1)).is_empty()
+				if not top.is_empty() and absf(float(top.position.y) - pk_top) < 0.08 and not blocked and not above:
+					pk_to = nxt
+					pk_edge += right * want * 1.15 * dt
+					fig_side = want
 			hero.position = hero.position.lerp(pk_to, minf(1.0, dt * 16.0))
 			jump_buf = 0.0
 			if not typing and (f > 0.0 or pk_up):
@@ -1022,6 +1083,7 @@ func _pk_step(dt: float, f: float, typing: bool) -> void:
 	pk_up = false
 	if hero_fig:
 		hero_fig.hang = fig_hang
+		hero_fig.shimmy = fig_side
 		hero_fig.climb = fig_climb
 		hero_fig.vault = fig_vault
 		hero_fig.air = 0.0
@@ -1271,6 +1333,10 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("jump"):
 			jump_buf = JUMP_BUFFER
 			jump_hold = bool(d.dbg.jump)
+		if d.dbg.has("side"): # (for tests: along the edge)
+			pk_side = float(d.dbg.side)
+		if d.dbg.has("slidekey") and on_ground and go_speed > 4.0 and slide_t < 0.0 and pk == "" and not sneaking:
+			_slide_begin()
 		if d.dbg.has("rollkey"): # (for tests: C held)
 			roll_held = bool(d.dbg.rollkey)
 		if d.dbg.has("up"):
@@ -1282,7 +1348,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1555,6 +1621,19 @@ func _physics_process(dt: float) -> void:
 		if roll_t >= 1.0:
 			roll_t = -1.0
 	_roof_moment(dt)
+	if slide_t >= 0.0:
+		slide_t += dt / SLIDE_TIME
+		f = 0.0
+		r = 0.0
+		jump_buf = 0.0
+		if slide_t >= 1.0 or not on_ground or not native:
+			if on_ground and native and not _headroom(1.2): # (still under it: on you slide)
+				slide_t = 0.98
+			else:
+				slide_t = -1.0
+				sneaking = on_ground # (it ends in a crouch)
+				go_speed = 1.5
+	_body_height(0.9 if slide_t >= 0.0 else (1.15 if sneaking and on_ground else 1.7))
 	if pk != "hang": # (W and C on an edge mean something only while you hang from it)
 		pk_up = false
 		pk_drop = false
@@ -1562,12 +1641,13 @@ func _physics_process(dt: float) -> void:
 	if pk != "" and not _pk_ok():
 		pk = ""
 	if pk != "":
-		_pk_step(dt, f, typing)
+		_pk_step(dt, f, r, typing)
 		return
 	if hero_fig:
 		hero_fig.hang = 0.0
 		hero_fig.climb = -1.0
 		hero_fig.vault = -1.0
+		hero_fig.shimmy = 0.0
 	var vel := Vector3.ZERO
 	if f != 0.0 or r != 0.0:
 		walk_to = null
@@ -1616,6 +1696,9 @@ func _physics_process(dt: float) -> void:
 	bank = lerpf(bank, clampf(-turn_rate * vel.length() * 0.011, -0.3, 0.3), minf(1.0, dt * 7.0))
 	if roll_t >= 0.0 and native:
 		vel = Vector3(sin(heading), 0, cos(heading)) * maxf(go_speed, 5.0)
+	if slide_t >= 0.0 and native:
+		vel = slide_dir * lerpf(slide_v, 3.5, clampf(slide_t, 0.0, 1.0))
+		heading = atan2(slide_dir.x, slide_dir.z)
 	if dash_left > 0.0: # a dash: straight on, whatever the keys say
 		if dash_dir == Vector3.ZERO:
 			dash_dir = vel.normalized() if vel.length() > 0.1 else Vector3(sin(heading), 0, cos(heading))
@@ -1748,6 +1831,7 @@ func _physics_process(dt: float) -> void:
 		hero_fig.rise_up = 1.0 - down_t / DOWN_RISE if down_t > 0.0 and down_t <= DOWN_RISE else -1.0
 		hero_fig.plunge = 1.0 if not on_ground and native and fall_top - hero.position.y > 4.0 and roll_buf <= 0.0 else 0.0
 		hero_fig.roll = roll_t
+		hero_fig.slide = slide_t
 		hero_fig.crouch = 1.0 if low and dash_left <= 0.0 and on_ground else 0.0
 		hero_fig.dash = 1.0 if dash_left > 0.0 else 0.0
 		hero_fig.speed = moved.length()
@@ -1770,6 +1854,7 @@ func _process(dt: float) -> void:
 	cam_extra = lerpf(cam_extra, 1.0 if high else 0.0, minf(1.0, dt * 2.5))
 	pivot.rotation = Vector3(-pitch - 0.1 * cam_extra, -yaw, 0)
 	arm.spring_length = dist + 1.8 * cam_extra
+	arm.collision_mask = 16 if zone == "street" and native else 1 # (out of doors only the houses stop the camera, not every rail and duct)
 	rain.position = cam.global_position + Vector3(0, 13, 0)
 	# everyone else
 	for id in people:
@@ -1850,7 +1935,7 @@ func _process_native(now: float) -> void:
 	elif near_kind == "seat":
 		text = "E · Stand up" if not seated.is_empty() else "E · Sit down"
 	if pk == "hang":
-		text = "W · Climb up     C · Let go"
+		text = "W · Climb up     A D · Along it     C · Let go"
 	elif near_kind == "spot":
 		text = str(near_spot.label)
 	var night: bool = mood_now.time in ["night", "dusk"]
@@ -1926,6 +2011,10 @@ func _unhandled_input(e: InputEvent) -> void:
 					pk_drop = true
 				elif native and not on_ground and not (story_input and story_input.has_focus()):
 					roll_buf = 0.4
+				elif native and on_ground and go_speed > 4.0 and slide_t < 0.0 and pk == "" and not sneaking and not (story_input and story_input.has_focus()):
+					_slide_begin()
+				elif native and sneaking and not _headroom(1.7):
+					pass # (no room to stand up here)
 				elif level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
 					sneaking = not sneaking
 					_flash("Sneaking: crouched and slow. C again (or running) stands you up." if sneaking else "Standing again.", 2.5)

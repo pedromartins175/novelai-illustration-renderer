@@ -82,6 +82,7 @@ func _slopes(x0: float, x1: float, z0: float, z1: float, eave_y: float, ridge_y:
 	cv.points = pts
 	shape.shape = cv
 	body.add_child(shape)
+	body.collision_layer = 17
 	add_child(body)
 
 
@@ -179,6 +180,14 @@ func _parkour_home() -> void:
 				_k.box(Vector3((sx0 + sx1) / 2, y + 1.0, pz), Vector3(sx1 - sx0, 0.04, 0.04), steel)
 	for lv in 4: # cross braces on the street side
 		_k.box(Vector3(sx0, 1.2 + lv * 2.4, 74.5), Vector3(0.03, 0.03, 5.6), steel, 0.0, false, 0.0)
+	# things to slide under (C at a run): a duct across the alley by Nami Sushi, and one across the roof of Mimasu Mart
+	_step(Vector3(90.0, 1.25, 48.8), Vector3(0.5, 0.5, 2.6), Color("9aa0a8"), 0)
+	_k.box(Vector3(89.74, 1.02, 48.8), Vector3(0.012, 0.06, 2.6), Color("f2c21b"))
+	_step(Vector3(84.9, 13.875 + 1.25, 33.0), Vector3(9.2, 0.5, 0.5), Color("9aa0a8"), 0)
+	_k.box(Vector3(84.9, 13.875 + 1.02, 32.74), Vector3(9.2, 0.06, 0.012), Color("f2c21b"))
+	_k.box(Vector3(84.9, 13.875 + 1.02, 33.26), Vector3(9.2, 0.06, 0.012), Color("f2c21b"))
+	for px in [81.0, 84.9, 88.8]:
+		_k.box(Vector3(px, 13.875 + 0.5, 33.0), Vector3(0.08, 1.0, 0.08), Color("6b7078"))
 	# things to go over on the pavement: a rail by the road, a few crates
 	_k.box(Vector3(78.15, 1.0, 56.5), Vector3(0.06, 0.06, 4.0), steel)
 	for pz in [54.5, 56.5, 58.5]:

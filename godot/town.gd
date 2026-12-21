@@ -106,6 +106,7 @@ func _solid(x1: float, x2: float, z1: float, z2: float, h: float, tile := "") ->
 	shape.shape = bs
 	body.position = Vector3((x1 + x2) / 2.0, h / 2.0, (z1 + z2) / 2.0)
 	body.add_child(shape)
+	body.collision_layer = 17 # (1: solid; 16: something big, which the camera does not pass through either)
 	if tile != "":
 		body.set_meta("tile", tile)
 	add_child(body)

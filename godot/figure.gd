@@ -40,6 +40,8 @@ var _dn := 0.0
 var plunge := 0.0 # 1: falling a long way (face down, arms out)
 var rise_up := -1.0 # 0 → 1: getting up after a bad fall; -1: not
 var _pl := 0.0
+var slide := -1.0 # 0 → 1: sliding along the ground, feet first; -1: not
+var shimmy := 0.0 # hanging from an edge and moving along it: -1 to its left, 1 to its right
 
 
 ## How much of the way up it has got at a point (0 → 1) of pulling itself up over an edge.
@@ -361,6 +363,20 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_knee_l.rotation.x = lerpf(_knee_l.rotation.x, knee, _hg)
 		_knee_r.rotation.x = lerpf(_knee_r.rotation.x, knee * 0.5 + 0.2, _hg)
 		_body.rotation.x = lerpf(_body.rotation.x, lean, _hg)
+	# a slide: leaning far back, one leg out in front
+	if slide >= 0.0:
+		_body.rotation.x = -1.05
+		_body.position.y = 0.42
+		_hip_l.rotation.x = -0.55
+		_hip_r.rotation.x = -1.0
+		_knee_l.rotation.x = 0.15
+		_knee_r.rotation.x = 1.5
+		_arm_l.rotation.x = 0.6
+		_arm_r.rotation.x = -0.4
+	if absf(shimmy) > 0.1 and hang > 0.5: # (hand over hand)
+		_arm_l.rotation.z = sin(_t * 9.0) * 0.22
+		_arm_r.rotation.z = sin(_t * 9.0) * 0.22
+		_hip_l.rotation.z = sin(_t * 9.0) * 0.12
 	# a long fall: the body tips forward, arms and legs spread
 	_pl = lerpf(_pl, plunge, minf(1.0, dt * 4.0))
 	if _pl > 0.001:
