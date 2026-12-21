@@ -12,7 +12,12 @@ const SNEAK := 1.5
 const TURN := 8.5         # how fast the way you go can turn (radians a second) – slower when sprinting or in the air
 const DASH := 27.0        # a dash: this fast for DASH_TIME, then not again for DASH_WAIT
 const DASH_TIME := 0.2
-const DASH_WAIT := 0.9
+const DASH_WAIT := 1.0
+const DASH_CARRY := 11.0  # what is left of a dash when it is over (m/s): it runs out over a few steps, and not at all in the air
+const CARRY_FROM := 8.5   # (faster than any running: momentum)
+const CARRY_DROP := 26.0  # how fast momentum runs out on the ground (m/s²)
+const KICK_V := 10.5      # a step up a wall: the jump that takes you 2.5 m up instead of 1.3
+const WR_TIME := 1.0      # a wall run lasts so long at most
 const JUMP_V := 7.6         # a jump: this fast upward at the start (about 1.3 m high) …
 const GRAVITY := 22.0       # … pulled down by this; falling is a little faster than rising
 const JUMP_CUT := 0.6       # let go of the key early: a short hop
@@ -121,6 +126,14 @@ const SLIDE_TIME := 0.75
 var hero_shape: CollisionShape3D
 var body_h := 1.7
 var pk_side := 0.0             # (for tests: along the edge, -1 left / 1 right of her)
+# along a wall (jump beside it and hold Space), and up it (Space running at it)
+var wr_t := 0.0
+var wr_dir := Vector3.ZERO
+var wr_n := Vector3.ZERO
+var wr_side := 0.0
+var wr_speed := 0.0
+var wr_cool := 0.0
+var kick_air := false          # in the air after a step up a wall: the hands catch an edge on the way up as well
 var last_land := ""            # what the last landing was like ("", "heavy", "roll", "bad"): for tests
 # the roofs: which one you stand on, and which you have been up on before (told to the story the first time only)
 var roof_now := ""
@@ -1042,6 +1055,18 @@ func _pk_step(dt: float, f: float, r: float, typing: bool) -> void:
 					pk_edge += right * want * 1.15 * dt
 					fig_side = want
 			hero.position = hero.position.lerp(pk_to, minf(1.0, dt * 16.0))
+			if jump_buf > 0.0 and not typing: # Space: off the wall, backwards, the way it faces
+				jump_buf = 0.0
+				pk = ""
+				heading = atan2(pk_n.x, pk_n.z)
+				go_dir = pk_n
+				go_speed = 5.5
+				vy = 6.8
+				on_ground = false
+				jumped = true
+				pk_cool = 0.45
+				fall_top = hero.position.y
+				if sound: sound.jump()
 			jump_buf = 0.0
 			if not typing and (f > 0.0 or pk_up):
 				_pk_climb({})
@@ -1063,6 +1088,31 @@ func _pk_step(dt: float, f: float, r: float, typing: bool) -> void:
 				coyote = COYOTE
 				pk_cool = 0.15
 				if sound: sound.land(3.0)
+		"wallrun":
+			wr_t += dt
+			var sp3 := hero.get_world_3d().direct_space_state
+			var mid := hero.position + Vector3(0, 1.0, 0)
+			var wall3 := sp3.intersect_ray(PhysicsRayQueryParameters3D.create(mid, mid - wr_n * 1.3, 16))
+			var ahead := sp3.intersect_ray(PhysicsRayQueryParameters3D.create(mid, mid + wr_dir * 0.7, 1))
+			var held := Input.is_physical_key_pressed(KEY_SPACE) or jump_hold
+			if wr_t >= WR_TIME or not held or wall3.is_empty() or not ahead.is_empty():
+				# off it: on the way you were going, a little away from the wall, with a last push of the foot
+				pk = ""
+				on_ground = false
+				jumped = false
+				go_dir = (wr_dir + wr_n * 0.35).normalized()
+				go_speed = wr_speed
+				heading = atan2(go_dir.x, go_dir.z)
+				vy = 0.0 if wall3.is_empty() and held else 3.4
+				wr_cool = 0.4
+				fall_top = hero.position.y
+			else:
+				var rise := 2.6 - 6.0 * wr_t # (up a little at first, then sinking)
+				var p3 := hero.position + wr_dir * wr_speed * dt + Vector3(0, rise * dt, 0)
+				var keep: Vector3 = (wall3.position as Vector3) + wr_n * 0.38
+				p3 += wr_n * (Vector3(keep.x - p3.x, 0, keep.z - p3.z).dot(wr_n)) * minf(1.0, dt * 12.0) # (drawn to the wall, not snapped onto it)
+				hero.position = p3
+				heading = atan2(wr_dir.x, wr_dir.z)
 		"vault":
 			pk_t += dt / pk_dur
 			var t := clampf(pk_t, 0.0, 1.0)
@@ -1090,10 +1140,14 @@ func _pk_step(dt: float, f: float, r: float, typing: bool) -> void:
 		hero_fig.crouch = 0.0
 		hero_fig.dash = 0.0
 		hero_fig.sit = 0.0
-		hero_fig.speed = 0.0
-		hero_fig.bank = 0.0
+		var on_wall := pk == "wallrun"
+		hero_fig.wallrun = wr_side if on_wall else 0.0
+		hero_fig.speed = wr_speed if on_wall else 0.0
+		hero_fig.bank = (-0.42 * wr_side) if on_wall else 0.0 # (leaning away from the wall, feet on it)
 		hero_fig.turn_to(heading, dt, 4.0)
-		hero_fig.tick(dt, false, false)
+		hero_fig.tick(dt, on_wall, on_wall)
+		if on_wall and sound:
+			sound.walked(wr_speed * dt, wr_speed, false)
 	if sound:
 		sound.around(zone, str(mood_now.time), str(mood_now.sky) in ["rain", "storm"], dt)
 	Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
@@ -1330,9 +1384,14 @@ func _on_got(d: Dictionary) -> void:
 			force_run = bool(d.dbg.fast)
 		if d.dbg.has("to"):
 			walk_to = Vector3(float(d.dbg.to[0]), 0, float(d.dbg.to[1]))
-		if d.dbg.has("jump"):
-			jump_buf = JUMP_BUFFER
-			jump_hold = bool(d.dbg.jump)
+		if d.dbg.has("jump"): # (pressed when it turns true, held while it stays true; "tap": pressed and let go at once)
+			if typeof(d.dbg.jump) == TYPE_STRING:
+				jump_buf = JUMP_BUFFER
+				jump_hold = false
+			else:
+				if bool(d.dbg.jump) and not jump_hold:
+					jump_buf = JUMP_BUFFER
+				jump_hold = bool(d.dbg.jump)
 		if d.dbg.has("side"): # (for tests: along the edge)
 			pk_side = float(d.dbg.side)
 		if d.dbg.has("slidekey") and on_ground and go_speed > 4.0 and slide_t < 0.0 and pk == "" and not sneaking:
@@ -1648,6 +1707,7 @@ func _physics_process(dt: float) -> void:
 		hero_fig.climb = -1.0
 		hero_fig.vault = -1.0
 		hero_fig.shimmy = 0.0
+		hero_fig.wallrun = 0.0
 	var vel := Vector3.ZERO
 	if f != 0.0 or r != 0.0:
 		walk_to = null
@@ -1673,8 +1733,11 @@ func _physics_process(dt: float) -> void:
 	var turn_rate := 0.0
 	if native and follow == null:
 		var want := vel.length()
+		# (momentum – what a dash leaves – runs out gently on the ground and not at all in the air)
+		var carried := go_speed > CARRY_FROM
 		if want < 0.05:
-			go_speed = move_toward(go_speed, 0.0, 45.0 * dt)
+			# (in the air nothing stops you: what speed you left the ground with you keep, but for a little drag)
+			go_speed = move_toward(go_speed, 0.0, ((45.0 if not carried else CARRY_DROP) if on_ground else (0.0 if carried else 3.0)) * dt)
 			if go_speed <= 0.01:
 				go_dir = Vector3.ZERO
 		else:
@@ -1687,7 +1750,7 @@ func _physics_process(dt: float) -> void:
 			go_dir = go_dir.rotated(Vector3.UP, step).normalized()
 			turn_rate = step / maxf(dt, 0.001)
 			var brake := clampf(1.0 - (absf(ang) - 0.9) / 1.4, 0.12, 1.0) if on_ground else 1.0
-			go_speed = move_toward(go_speed, want * brake, (30.0 if want * brake > go_speed else 42.0) * dt)
+			go_speed = move_toward(go_speed, want * brake, (30.0 if want * brake > go_speed else (42.0 if not carried else (CARRY_DROP if on_ground else 0.0))) * dt)
 			heading = atan2(go_dir.x, go_dir.z) # (also while swinging round nearly on the spot)
 		vel = go_dir * go_speed
 	if test_mode:
@@ -1705,6 +1768,10 @@ func _physics_process(dt: float) -> void:
 			walk_to = null
 		dash_left -= dt
 		vel = dash_dir * DASH
+		if dash_left <= 0.0 and native: # (over: what is left of it carries you on)
+			go_dir = dash_dir
+			go_speed = DASH_CARRY
+			heading = atan2(go_dir.x, go_dir.z)
 	# a jump (in the game's own town): up with the key, higher while it is held, and down again – onto the ground,
 	# or onto whatever is under you (a bench, a crate, a low wall)
 	jump_buf = maxf(0.0, jump_buf - dt)
@@ -1720,6 +1787,22 @@ func _physics_process(dt: float) -> void:
 				elif jump_buf > 0.0:
 					_pk_climb(lg)
 					return
+		# running at a wall with nothing in reach of a jump: a step up it, and you reach what is 1.2 m higher
+		if jump_buf > 0.0 and on_ground and not typing and _pk_ok() and go_speed > 3.0 and dash_left <= 0.0:
+			var fwd := Vector3(sin(heading), 0, cos(heading))
+			var at_wall := hero.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(hero.position + Vector3(0, 1.0, 0), hero.position + Vector3(0, 1.0, 0) + fwd * 0.95, 16))
+			if not at_wall.is_empty() and Vector3(at_wall.normal.x, 0, at_wall.normal.z).normalized().dot(fwd) < -0.7:
+				var lg3 := _ledge(0.9)
+				if lg3.is_empty() or float(lg3.rel) > 2.7:
+					vy = KICK_V
+					on_ground = false
+					jumped = true
+					kick_air = true
+					coyote = 0.0
+					jump_buf = 0.0
+					go_speed = 1.2
+					fall_top = hero.position.y
+					if sound: sound.jump()
 		if jump_buf > 0.0 and (on_ground or coyote > 0.0) and not typing:
 			vy = JUMP_V
 			on_ground = false
@@ -1805,8 +1888,36 @@ func _physics_process(dt: float) -> void:
 			on_ground = false
 			fall_top = maxf(fall_top, hero.position.y)
 			coyote = maxf(0.0, coyote - dt)
+	if on_ground:
+		kick_air = false
+	wr_cool = maxf(0.0, wr_cool - dt)
+	# in the air beside a wall, at a run, Space held: along the wall
+	# (at a sprint or with momentum – at an ordinary run a jump by a wall is a jump; and not where there is an edge to catch)
+	if _pk_ok() and pk == "" and not on_ground and wr_cool <= 0.0 and go_speed > 6.0 and vy > -5.0 and not kick_air and dash_left <= 0.0 \
+			and (Input.is_physical_key_pressed(KEY_SPACE) or jump_hold) and go_dir.length() > 0.5 and _ledge(1.2, true).is_empty():
+		var dir := go_dir.normalized()
+		var sp2 := hero.get_world_3d().direct_space_state
+		for side in [-1.0, 1.0]:
+			var out_dir: Vector3 = Vector3(-dir.z, 0, dir.x) * side
+			var wall := sp2.intersect_ray(PhysicsRayQueryParameters3D.create(hero.position + Vector3(0, 1.0, 0), hero.position + Vector3(0, 1.0, 0) + out_dir * 1.1, 16))
+			var low_wall := sp2.intersect_ray(PhysicsRayQueryParameters3D.create(hero.position + Vector3(0, 0.25, 0), hero.position + Vector3(0, 0.25, 0) + out_dir * 1.1, 16))
+			if wall.is_empty() or low_wall.is_empty() or absf((wall.normal as Vector3).y) > 0.3:
+				continue
+			var wn := Vector3(wall.normal.x, 0, wall.normal.z).normalized()
+			if absf(wn.dot(dir)) > 0.55:
+				continue
+			pk = "wallrun"
+			wr_n = wn
+			wr_dir = (dir - wn * dir.dot(wn)).normalized()
+			wr_side = side
+			wr_t = 0.0
+			wr_speed = maxf(go_speed, 6.5)
+			walk_to = null
+			follow = null
+			if sound: sound.jump()
+			break
 	# in the air at an edge within reach of the hands: they catch it
-	if _pk_ok() and not on_ground and vy < 3.0 and pk_cool <= 0.0 and dash_left <= 0.0:
+	if _pk_ok() and pk == "" and not on_ground and (vy < 3.0 or kick_air) and pk_cool <= 0.0 and dash_left <= 0.0:
 		var lg2 := _ledge(0.6, true)
 		if not lg2.is_empty() and float(lg2.rel) >= 0.9 and float(lg2.rel) <= 1.5:
 			_pk_grab(lg2)
@@ -1935,7 +2046,7 @@ func _process_native(now: float) -> void:
 	elif near_kind == "seat":
 		text = "E · Stand up" if not seated.is_empty() else "E · Sit down"
 	if pk == "hang":
-		text = "W · Climb up     A D · Along it     C · Let go"
+		text = "W · Climb up     A D · Along it     Space · Jump off     C · Let go"
 	elif near_kind == "spot":
 		text = str(near_spot.label)
 	var night: bool = mood_now.time in ["night", "dusk"]

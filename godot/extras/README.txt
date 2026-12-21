@@ -100,6 +100,17 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+WALLS, AND MOMENTUM (0.18.0)
+  - Momentum: a dash no longer ends dead. What is left of it (11 m/s) runs out over about half a second on the
+    ground – and not at all in the air: jump out of a dash and you keep that speed until you land (about 11 m
+    in one go). In the air nothing stops you any more but a little drag. A dash can be made once a second.
+  - Along a wall: at a sprint (or with momentum), jump beside a wall and hold Space – she runs along it for up
+    to a second (6 to 8 m), rising a little and then sinking, and pushes off at the end or when you let go.
+    Only the walls of houses count. At an ordinary run a jump by a wall is just a jump.
+  - Up a wall: running straight at a wall with nothing in reach of a jump, Space takes a step up it: 2.5 m high
+    instead of 1.3, so an edge up to about 3.9 m can be caught.
+  - Hanging from an edge, Space jumps off backwards, away from the wall.
+
 SLIDING, AND ALONG AN EDGE (0.17.0)
   - C at a run or a sprint: a slide, low along the ground for about 3.5 m, under what you cannot get over. It ends
     in a crouch (C again stands you up – where there is room over your head). Standing or walking, C is still

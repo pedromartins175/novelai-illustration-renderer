@@ -41,6 +41,7 @@ var plunge := 0.0 # 1: falling a long way (face down, arms out)
 var rise_up := -1.0 # 0 → 1: getting up after a bad fall; -1: not
 var _pl := 0.0
 var slide := -1.0 # 0 → 1: sliding along the ground, feet first; -1: not
+var wallrun := 0.0 # running along a wall: -1 it is on the left, 1 on the right
 var shimmy := 0.0 # hanging from an edge and moving along it: -1 to its left, 1 to its right
 
 
