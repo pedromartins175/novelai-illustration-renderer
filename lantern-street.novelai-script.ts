@@ -8,7 +8,7 @@
 // Install: NovelAI → User Scripts (Alt+X) → New script → paste this.
 // --------------------------------------------------------------
 
-const SCRIPT_VERSION = '1.0.0';
+const SCRIPT_VERSION = '1.1.0';
 const PANEL_ID = 'lantern-street-builder';
 const MODEL = 'glm-4-6';
 const TOKEN_LIMIT = 2048;
@@ -298,6 +298,64 @@ async function build(mode: 'missing' | 'all' | 'one'): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// ✨ AI help for the three boxes of the panel. What is already in a box is taken as your idea and written out;
+// an empty box is invented to fit the other two.
+// ---------------------------------------------------------------------------
+type Box = 'hero' | 'heroAbout' | 'mood';
+let boxBusy = false;
+async function aiBox(box: Box): Promise<void> {
+  if (boxBusy || busy) { await setStatus('The AI is busy – wait for it to finish.'); return; }
+  boxBusy = true;
+  try {
+    const hero = await getText(K.hero), about = await getText(K.heroAbout), mood = await getText(K.mood);
+    const mine = box === 'hero' ? hero : box === 'heroAbout' ? about : mood;
+    const what: Record<Box, { name: string; ask: string; tokens: number }> = {
+      hero: { name: 'the protagonist\'s name', tokens: 30,
+        ask: 'Give ONE fitting, memorable first name for the protagonist. It must not be the name of anyone of the street. Answer with the name only.' },
+      heroAbout: { name: 'who the protagonist is', tokens: 130,
+        ask: 'Write who the protagonist is and how they look, in 2 sentences, at most 45 words: first what they do on the street (their job or reason to be here, which may be at one of the places of the street), ' +
+          'then age, build, hair, eyes and usual clothes. Do not start with the name. Answer with the text only.' },
+      mood: { name: 'the premise', tokens: 170,
+        ask: 'Write the premise and mood of the story in 2 or 3 sentences, at most 60 words: the situation the protagonist starts in, what kind of story it is (its genre and tone), ' +
+          'and how the people of the street stand toward the protagonist. Answer with the text only.' },
+    };
+    const left = await allowedOutput();
+    if (left !== null && left < what[box].tokens) { await setStatus('⏳ Out of AI tokens for now (' + left + ' of ' + TOKEN_LIMIT + ' left). They come back about 4 minutes after they were used.'); return; }
+    await setStatus('✨ Writing ' + what[box].name + '…');
+    const user = [
+      'SETTING: ' + WORLD_TEXT,
+      'PLACES OF THE STREET: ' + PLACES.slice(1).map((p) => p.name).join(', ') + '.',
+      'PEOPLE OF THE STREET (all men; their names are taken): ' + PEOPLE.map((p) => bare(p.name) + ' (' + p.role + ')').join('; ') + '.',
+      box !== 'hero' && hero ? 'PROTAGONIST\'S NAME: ' + hero : '',
+      box !== 'heroAbout' && about ? 'WHO THE PROTAGONIST IS: ' + squash(about) : '',
+      box !== 'mood' && mood ? 'PREMISE AND MOOD OF THE STORY: ' + squash(mood) : '',
+      mine ? 'THE AUTHOR\'S OWN IDEA FOR THIS (keep what it says, write it out and complete it): ' + squash(mine) : '',
+      what[box].ask,
+    ].filter(Boolean).join('\n\n');
+    const response: any = await api.v1.generate(
+      [
+        { role: 'system' as const, content: 'You help an author set up an interactive story. You answer with the asked text only: no title, no quotes, no comments.' },
+        { role: 'user' as const, content: user + '\n/nothink' },
+      ] as any,
+      { model: MODEL, temperature: 0.9, max_tokens: what[box].tokens } as any,
+      undefined,
+      'background'
+    );
+    let out = String((response && response.choices && response.choices[0] && response.choices[0].text) || '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '');
+    out = squash(out).replace(/^["'“”*]+|["'“”*]+$/g, '').trim();
+    if (box === 'hero') out = ((out.replace(/^(name|answer)\s*:\s*/i, '').match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*/) || [''])[0]);
+    if (!out || (box === 'hero' && (out.length > 24 || PEOPLE.some((p) => p.keys.some((k) => same(k, out)))))) { await setStatus('The AI gave nothing usable – press the button again.'); return; }
+    await api.v1.storage.set(K[box], out);
+    statusText = '✨ Wrote ' + what[box].name + '. Change anything you like; the button writes another one.';
+    await renderPanel();
+  } catch (err: any) {
+    api.v1.error('Lantern Street Builder AI error:', err);
+    await setStatus('The AI call failed: ' + (err && err.message || err));
+  } finally { boxBusy = false; }
+}
+
 // 📋 Who is written already
 async function showList(known?: any[]): Promise<void> {
   let entries: any[] = known || [];
@@ -314,6 +372,7 @@ async function showList(known?: any[]): Promise<void> {
 // ---------------------------------------------------------------------------
 const label = (t: string) => ({ type: 'text', text: t, noTemplate: true, style: { fontSize: '13px', marginTop: '8px' } } as any);
 const small = (t: string) => ({ type: 'text', text: t, noTemplate: true, style: { fontSize: '12px', opacity: '0.75', marginBottom: '6px' } } as any);
+const aiButton = (box: Box, text: string) => ({ type: 'button', text, callback: () => { aiBox(box); }, style: { alignSelf: 'flex-end', marginTop: '4px', fontSize: '12px' } } as any);
 async function renderPanel(): Promise<void> {
   const content: any[] = [
     { type: 'text', text: '🏮 **Lantern Street Builder** ' + SCRIPT_VERSION, markdown: true, noTemplate: true },
@@ -321,10 +380,14 @@ async function renderPanel(): Promise<void> {
       ' people who work there. Who they are and where they work is fixed by the game; the AI writes each one\'s Personality and Look to fit your premise.'),
     label('Protagonist\'s name'),
     { type: 'textInput', storageKey: K.hero, placeholder: 'Selka', style: { width: '100%' } },
+    aiButton('hero', '✨ Suggest a name'),
     label('Who the protagonist is, and how they look'),
     { type: 'multilineTextInput', storageKey: K.heroAbout, placeholder: 'e.g. the new night clerk of the convenience store; a young cat-woman with long blue hair, slim, in a cream dress', style: { width: '100%', minHeight: '60px' } },
+    aiButton('heroAbout', '✨ Write the protagonist with AI'),
     label('Premise and mood of the story'),
     { type: 'multilineTextInput', storageKey: K.mood, placeholder: 'e.g. She has just been hired at Mimasu Mart and knows nobody. Cozy slice of life with a slow romance; the men of the street are curious about the newcomer.', style: { width: '100%', minHeight: '90px' } },
+    aiButton('mood', '✨ Write the premise with AI'),
+    small('The ✨ buttons take what is already in a box as your idea and write it out; an empty box is invented to fit the other two.'),
     { type: 'button', text: '✨ Build (fills in what is missing)', callback: () => { build('missing'); }, style: { marginTop: '8px' } },
     { type: 'button', text: '🔁 Rewrite everyone for this premise', callback: () => { build('all'); } },
     small('While it is working, either button stops it. Everyone takes about 2,000 AI tokens – the script\'s whole allowance for 4 minutes – so it may pause and go on by itself.'),
