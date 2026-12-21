@@ -43,7 +43,7 @@ var heading := PI
 var people := {}
 var people_root := Node3D.new()
 var strolling := false
-var sound_cfg := {"volume": 0.8, "muted": false, "voice": true}
+var sound_cfg := {"volume": 0.8, "muted": false}
 var sound: Sound
 var go_dir := Vector3.ZERO         # the way you are going now (it turns toward where you steer, it does not jump there)
 var go_speed := 0.0
@@ -140,7 +140,7 @@ func _ready() -> void:
 				models_dir = str(cfg.get_value("models", "dir", ""))
 			use_vrm = use_vrm or bool(cfg.get_value("models", "vrm", false))
 			use_hero = bool(cfg.get_value("models", "hero", true))
-			sound_cfg = {"volume": float(cfg.get_value("sound", "volume", 0.8)), "muted": bool(cfg.get_value("sound", "muted", false)), "voice": bool(cfg.get_value("sound", "voice", true))}
+			sound_cfg = {"volume": float(cfg.get_value("sound", "volume", 0.8)), "muted": bool(cfg.get_value("sound", "muted", false))}
 		if args.has("nohero"):
 			use_hero = false
 		if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
@@ -151,7 +151,6 @@ func _ready() -> void:
 		add_child(sound)
 		sound.volume = float(sound_cfg.volume)
 		sound.muted = bool(sound_cfg.muted) or args.has("quiet")
-		sound.voice_on = bool(sound_cfg.voice)
 		sound.setup([models_dir.path_join("sounds") if models_dir != "" else "", OS.get_executable_path().get_base_dir().path_join("sounds"), str(args.get("sounds", ""))])
 		_start_native()
 		if args.has("pic") and FileAccess.file_exists(str(args.pic)): # (for trying it out: a picture from a file)
@@ -1432,25 +1431,20 @@ func _unhandled_input(e: InputEvent) -> void:
 					jump_buf = JUMP_BUFFER
 				elif level == "town" and map_open:
 					_dash()
-			KEY_MINUS, KEY_EQUAL, KEY_0, KEY_9:
+			KEY_MINUS, KEY_EQUAL, KEY_0:
 				if native and sound and not (story_input and story_input.has_focus()):
 					match e.physical_keycode:
 						KEY_MINUS: sound.volume = maxf(0.0, snappedf(sound.volume - 0.1, 0.1))
 						KEY_EQUAL: sound.volume = minf(1.0, snappedf(sound.volume + 0.1, 0.1))
 						KEY_0: sound.muted = not sound.muted
-						KEY_9: sound.voice_on = not sound.voice_on
 					if e.physical_keycode in [KEY_MINUS, KEY_EQUAL]:
 						sound.muted = false
 					var cfg := ConfigFile.new()
 					cfg.load("user://lantern_street.cfg")
 					cfg.set_value("sound", "volume", sound.volume)
 					cfg.set_value("sound", "muted", sound.muted)
-					cfg.set_value("sound", "voice", sound.voice_on)
 					cfg.save("user://lantern_street.cfg")
-					if e.physical_keycode == KEY_9:
-						_flash("Her voice: on (the little sounds of effort when she jumps and lands)." if sound.voice_on else "Her voice: off.", 2.5)
-					else:
-						_flash("Sound: off." if sound.muted else "Sound: %d %%" % int(round(sound.volume * 100.0)), 1.8)
+					_flash("Sound: off." if sound.muted else "Sound: %d %%" % int(round(sound.volume * 100.0)), 1.8)
 			KEY_ALT:
 				if native and not (story_input and story_input.has_focus()):
 					strolling = not strolling

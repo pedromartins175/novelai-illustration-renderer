@@ -103,37 +103,6 @@ def thud(weight):
     return body + slap + grit
 
 
-# ---------------------------------------------------------------- her voice: breath pushed through a throat
-VOWEL = {  # the first four resonances of a woman's mouth for each vowel (Hz)
-    'a': (850, 1220, 2810, 3900), 'uh': (760, 1400, 2780, 3900), 'u': (380, 950, 2670, 3800), 'o': (520, 920, 2800, 3800),
-    'e': (610, 2330, 2990, 4000), 'er': (600, 1500, 2700, 3800), 'm': (300, 1000, 2300, 3400)}
-
-def resonate(x, formants, wide=1.0):
-    y = np.zeros(len(x))
-    for f, bw, g in zip(formants, (90, 110, 170, 250), (1.0, 0.7, 0.35, 0.18)):
-        b, a = signal.iirpeak(f, f / (bw * wide), fs=SR); y += g * signal.lfilter(b, a, x)
-    return y
-
-def breath_out(dur, vowel='er'):
-    n = int(dur * SR); return resonate(hp(white(n), 500, 1), VOWEL[vowel], 2.5) * env(n, 0.03, dur * 0.6) ** 1.3
-
-def effort(dur, vowel, sharp=1.0, vowel_to=None, chest=0.0):
-    """a sound of effort made of breath alone – a quick "hh!" – with no sung note in it (a made-up voice with a
-    pitch sounds like a machine; breath does not). sharp: how sudden the push is; chest: a little thump under it."""
-    n = int(dur * SR); k = np.arange(n)
-    air = hp(white(n), 350, 1) + 0.5 * bp(white(n), 900, 3200)
-    push = np.minimum(1.0, k / (0.012 / sharp * SR)) * np.exp(-k / (dur * 0.28 * SR))        # out at once, then dying away
-    push += 0.25 * np.exp(-((k - 0.55 * n) / (0.22 * n)) ** 2)                                # the rest of the breath
-    if vowel_to is None:
-        out = resonate(air, VOWEL[vowel], 2.2)
-    else:
-        a, b = resonate(air, VOWEL[vowel], 2.2), resonate(air, VOWEL[vowel_to], 2.2); w = np.clip((k / n - 0.15) / 0.5, 0, 1); out = a * (1 - w) + b * w
-    out = out * push
-    if chest > 0:
-        out = out / (np.abs(out).max() + 1e-9) + chest * np.sin(2 * np.pi * 150 * k / SR * (1 - 0.6 * k / n)) * np.exp(-k / (0.03 * SR))
-    return lp(out, 7000) * env(n, 0.004, dur * 0.35)
-
-
 def main():
     os.makedirs(OUT, exist_ok=True)
     save('amb_city_day', city(9.0, False), 0.5)
@@ -145,17 +114,6 @@ def main():
     save('jump', whoosh(0.2, 350, 1500, 900), 0.4)
     save('dash', whoosh(0.3, 450, 2600, 500), 0.6)
     save('land1', thud(0.25), 0.7); save('land2', thud(0.4), 0.7); save('land_hard', thud(1.0), 0.9)
-    # her voice is breath only: jumping – a quick push of air, four ways; landing softly – a little breath out;
-    # landing hard – a longer, heavier one; a dash – a sharp one
-    save('voice_jump1', effort(0.17, 'uh', sharp=1.3), 0.5)
-    save('voice_jump2', effort(0.21, 'a', sharp=1.0), 0.5)
-    save('voice_jump3', effort(0.15, 'e', sharp=1.5, vowel_to='uh'), 0.45)
-    save('voice_jump4', effort(0.19, 'er', sharp=1.1, vowel_to='a'), 0.5)
-    save('voice_land1', breath_out(0.22), 0.3)
-    save('voice_land2', breath_out(0.17, 'uh'), 0.3)
-    save('voice_hard1', effort(0.36, 'o', sharp=0.9, vowel_to='u', chest=0.5), 0.6)
-    save('voice_hard2', effort(0.31, 'uh', sharp=1.0, vowel_to='er', chest=0.4), 0.6)
-    save('voice_dash1', effort(0.14, 'e', sharp=1.8), 0.45)
     for f in sorted(os.listdir(OUT)):
         if f.endswith('.wav'): print('%-22s %6.1f KB' % (f, os.path.getsize(os.path.join(OUT, f)) / 1024))
 

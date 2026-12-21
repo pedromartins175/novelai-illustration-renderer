@@ -1,20 +1,21 @@
 class_name Sound
 extends Node
-## What you hear: the street and the rooms around you, your steps, jumps and landings, and the little sounds of
-## effort your character makes. The built-in sounds are made by tools/make_sounds.py (arithmetic, no recordings).
+## What you hear: the street and the rooms around you, your steps, jumps and landings. The built-in sounds are
+## made by tools/make_sounds.py (arithmetic, no recordings).
 ## Your own files replace them: put a folder "sounds" next to the game or in your models folder, with files named
-## like the built-in ones (voice_jump1.wav, voice_jump2.ogg, land_hard.mp3, amb_city_night.ogg …). All the files
-## that begin with a name replace all the built-in ones of that name.
+## like the built-in ones (land_hard.mp3, amb_city_night.ogg …). All the files that begin with a name replace all
+## the built-in ones of that name.
+## Your character has no voice of its own. Files named voice_jump…, voice_land…, voice_hard… or voice_dash… in that
+## folder give her one: they are played when she jumps, lands softly, lands hard or dashes.
 
 ## name → how many built-in variants there are
 const SETS := {"amb_city_day": 0, "amb_city_night": 0, "amb_rain": 0, "amb_room": 0, "amb_wind": 0,
 	"step": 4, "jump": 0, "dash": 0, "land_hard": 0, "land": 2,
-	"voice_jump": 4, "voice_land": 2, "voice_hard": 2, "voice_dash": 1}
+	"voice_jump": -1, "voice_land": -1, "voice_hard": -1, "voice_dash": -1} # (-1: none built in, only your own files)
 const AMB := ["amb_city_day", "amb_city_night", "amb_rain", "amb_room", "amb_wind"]
 
 var volume := 0.8          # 0 … 1 (keys - and =)
 var muted := false         # key 0
-var voice_on := true       # key 9
 var sets := {}             # name → Array of streams
 var own := 0               # how many files of your own were found
 var counts := {}           # (tests: what was played)
@@ -49,7 +50,7 @@ func setup(folders: Array) -> void:
 	for name in SETS:
 		var list: Array = []
 		var n: int = SETS[name]
-		for i in range(1, maxi(n, 1) + 1):
+		for i in range(1, maxi(n, 1) + 1 if n >= 0 else 0):
 			var path := "res://sfx/%s%s.wav" % [name, str(i) if n > 0 else ""]
 			if ResourceLoader.exists(path):
 				list.append(load(path))
@@ -167,7 +168,7 @@ func _play(name: String, loud: float, pitch := 1.0, spread := 0.06) -> void:
 
 
 func _say(name: String, loud: float, chance := 1.0) -> void:
-	if voice_on and _rng.randf() < chance:
+	if not (sets.get(name, []) as Array).is_empty() and _rng.randf() < chance:
 		_play(name, loud, 1.0, 0.04)
 
 
