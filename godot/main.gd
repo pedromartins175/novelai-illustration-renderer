@@ -35,6 +35,7 @@ var dist := 7.5
 var heading := PI
 var people := {}
 var people_root := Node3D.new()
+var force_run := false            # (for trying it out: --fast)
 var sneaking := false             # C: crouched and slow (it changes nothing else yet)
 var dash_left := 0.0
 var dash_wait := 0.0
@@ -117,6 +118,9 @@ func _ready() -> void:
 				models_dir = str(cfg.get_value("models", "dir", ""))
 			use_vrm = use_vrm or bool(cfg.get_value("models", "vrm", false))
 			use_hero = bool(cfg.get_value("models", "hero", true))
+			VrmFigure.sway = bool(cfg.get_value("models", "hair", true))
+		if args.has("nohair"):
+			VrmFigure.sway = false
 		if args.has("nohero"):
 			use_hero = false
 		if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
@@ -128,6 +132,7 @@ func _ready() -> void:
 			_on_picture({"image": {"id": "file", "jpg": Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(str(args.pic)))}, "pic": {"drawing": args.has("drawing")}})
 			pic_mode = int(args.get("picmode", "1"))
 			_pic_show()
+		force_run = args.has("fast")
 		sneaking = args.has("sneak")
 		if args.has("mood"):
 			var mm0: PackedStringArray = str(args.mood).split(",")
@@ -400,7 +405,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · H hair · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -1093,7 +1098,7 @@ func _physics_process(dt: float) -> void:
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
 	var typing: bool = story_input != null and story_input.has_focus() # (you are writing: the keys are letters)
-	var running := Input.is_physical_key_pressed(KEY_SHIFT) and not typing
+	var running := (Input.is_physical_key_pressed(KEY_SHIFT) or force_run) and not typing
 	if running and (f != 0.0 or r != 0.0):
 		sneaking = false # (running stands you up)
 	var low := (sneaking or Input.is_physical_key_pressed(KEY_CTRL)) and not typing
@@ -1118,7 +1123,7 @@ func _physics_process(dt: float) -> void:
 				if follow != null: follow = null
 				else: walk_to = null
 			else:
-				vel = to.normalized() * (clampf(to.length() * 3.0, WALK, 16.0) if follow != null else (SNEAK if low else WALK))
+				vel = to.normalized() * (clampf(to.length() * 3.0, WALK, 16.0) if follow != null else (SNEAK if low else (RUN if running else WALK)))
 			if follow != null and Time.get_ticks_msec() / 1000.0 - follow_since > 2.5: # (something of this window is in the way: stand where the map says)
 				hero.position = follow
 				follow = null
@@ -1313,6 +1318,14 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_P:
 				if native and not story_input.has_focus():
 					_pic_cycle()
+			KEY_H:
+				if native and not story_input.has_focus(): # hair that swings, on the models that have bones for it
+					VrmFigure.sway = not VrmFigure.sway
+					var cfg := ConfigFile.new()
+					cfg.load("user://lantern_street.cfg")
+					cfg.set_value("models", "hair", VrmFigure.sway)
+					cfg.save("user://lantern_street.cfg")
+					_flash("Hair: it swings as you move." if VrmFigure.sway else "Hair: stiff, as it was modelled.", 3.0)
 			KEY_V:
 				if native and not story_input.has_focus(): # the simple people, or the .vrm models of the folder
 					# three ways round: your model only → everyone's models → the simple figures for all

@@ -14,6 +14,10 @@ var _still: Node3D    # a model without a skeleton: it cannot move its limbs, it
 var _ap: AnimationPlayer
 var _clips := {}      # idle / walk / run / sneak / dash → the name of the file's own animation, if it has one
 var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
+var _spring: SpringBoneSimulator3D # hair that swings: the chains of bones hanging from the head
+var _last_at := Vector3.ZERO
+var hair_chains := 0
+static var sway := true # (key H in the game)
 
 ## Bone names of the usual skeletons (Mixamo – also Meshy's –, Rigify, Unreal, Unity), without prefix, case, "_", "." or spaces.
 const BONE_NAMES := {
@@ -156,11 +160,14 @@ func adopt(model: Dictionary) -> bool:
 			var need := clampf(1.22 - asin(clampf(-dir.y, -1.0, 1.0)), 0.0, 1.4)
 			if side == "left": _down_l = need
 			else: _down_r = need
+	_hair()
 	# the file's own animations, if it brings any: they are used instead of moving the limbs by hand
 	var players := root.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
 		_ap = players[0]
 		var hips_name := _sk.get_bone_name(_bones["hips"]) if _bones.has("hips") else ""
+		# (of several that fit, the plainest wins: forward and on the spot, not backward, sideways or holding something)
+		var best := {}
 		for an in _ap.get_animation_list():
 			var low := str(an).to_lower()
 			var kind := ""
@@ -169,9 +176,20 @@ func adopt(model: Dictionary) -> bool:
 			elif "run" in low or "sprint" in low or "jog" in low: kind = "run"
 			elif "walk" in low: kind = "walk"
 			elif "idle" in low or "stand" in low or "breath" in low: kind = "idle"
-			if kind == "" or _clips.has(kind):
+			if kind == "":
 				continue
-			_clips[kind] = an
+			var score := 100.0 - low.length() * 0.5
+			if "inplace" in low or "in_place" in low or "in place" in low: score += 30.0
+			if "forward" in low: score += 20.0
+			for bad in ["back", "left", "right", "gun", "sword", "turn", "jump", "stop", "start", "kneel", "injur", "drunk", "sad", "and_"]:
+				if bad in low: score -= 60.0
+			if kind == "idle" and low.begins_with("idle"): score += 30.0
+			if kind == "idle": score -= _yaw_range(_ap.get_animation(an), hips_name) * 0.8 # (standing still means not turning about)
+			if not best.has(kind) or score > float(best[kind]):
+				best[kind] = score
+				_clips[kind] = an
+		for kind in _clips:
+			var an: String = _clips[kind]
 			var a := _ap.get_animation(an)
 			a.loop_mode = Animation.LOOP_LINEAR
 			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
@@ -187,6 +205,67 @@ func adopt(model: Dictionary) -> bool:
 	return true
 
 
+## Hair that swings. Every chain of two or more bones that hangs from the head (and is not part of the face) is
+## given to Godot's spring-bone simulator: it lags behind when the figure moves or turns and swings back to how it
+## was modelled. Long chains are softer than short ones; a few shapes on the body keep it from going through the back.
+func _hair() -> void:
+	if not _bones.has("head"):
+		return
+	var chains: Array = []
+	for c in _sk.get_bone_children(_bones["head"]):
+		var nm := _plain(_sk.get_bone_name(c))
+		var face := false
+		for part in ["eye", "jaw", "top", "end", "tongue", "teeth", "tooth", "brow", "lid", "ear", "face", "adj", "nose", "mouth", "lip", "cheek"]:
+			if part in nm:
+				face = true
+		if face:
+			continue
+		var chain: Array = [c]
+		var at: int = c
+		while not _sk.get_bone_children(at).is_empty():
+			at = _sk.get_bone_children(at)[0]
+			chain.append(at)
+		if chain.size() >= 2:
+			chains.append(chain)
+	if chains.is_empty():
+		return
+	_spring = SpringBoneSimulator3D.new()
+	_spring.name = "Hair"
+	_sk.add_child(_spring)
+	_spring.set_setting_count(chains.size())
+	for i in chains.size():
+		var chain: Array = chains[i]
+		var tip: int = chain[chain.size() - 1]
+		var last_len := (_sk.get_bone_global_rest(tip).origin - _sk.get_bone_global_rest(chain[chain.size() - 2]).origin).length()
+		var total := 0.0
+		for k in range(1, chain.size()):
+			total += (_sk.get_bone_global_rest(chain[k]).origin - _sk.get_bone_global_rest(chain[k - 1]).origin).length()
+		var long := clampf((total - 0.15) / 0.8, 0.0, 1.0) # 0: a fringe … 1: hair down the back
+		_spring.set_root_bone(i, chain[0])
+		_spring.set_end_bone(i, tip)
+		_spring.set_extend_end_bone(i, true)
+		_spring.set_end_bone_direction(i, SpringBoneSimulator3D.BONE_DIRECTION_FROM_PARENT)
+		_spring.set_end_bone_length(i, maxf(last_len, 0.02))
+		_spring.set_radius(i, lerpf(0.015, 0.05, long))
+		_spring.set_stiffness(i, lerpf(3.0, 1.5, long))
+		_spring.set_drag(i, lerpf(0.5, 0.2, long))
+		_spring.set_gravity(i, lerpf(0.0, 0.4, long))
+		_spring.set_gravity_direction(i, Vector3.DOWN)
+		_spring.set_enable_all_child_collisions(i, true)
+	# what the hair must not go through: the chest and the hips
+	for part in [["chest", 0.135, 0.42], ["hips", 0.15, 0.36], ["spine", 0.125, 0.34]]:
+		if not _bones.has(part[0]):
+			continue
+		var col := SpringBoneCollisionCapsule3D.new()
+		col.bone = _bones[part[0]]
+		col.radius = part[1]
+		col.height = part[2]
+		_spring.add_child(col)
+	hair_chains = chains.size()
+	_spring.active = sway
+	_last_at = Vector3(1e9, 0, 0)
+
+
 ## A model that is not a VRM comes in any size and place: it is made "height" metres tall, with its feet on the ground.
 func _fit(root: Node3D, height: float) -> void:
 	var box := Assets.bounds(root)
@@ -195,6 +274,23 @@ func _fit(root: Node3D, height: float) -> void:
 	var s := height / box.size.y
 	root.scale *= s
 	root.position -= Vector3(box.get_center().x, box.position.y, box.get_center().z) * s
+
+
+## How far (in degrees) an animation turns the hips left and right.
+func _yaw_range(a: Animation, hips_name: String) -> float:
+	if a == null or hips_name == "":
+		return 0.0
+	for t in a.get_track_count():
+		if a.track_get_type(t) == Animation.TYPE_ROTATION_3D and str(a.track_get_path(t)).ends_with(":" + hips_name):
+			var lo := 1e9
+			var hi := -1e9
+			for k in a.track_get_key_count(t):
+				var q: Quaternion = a.track_get_key_value(t, k)
+				var y := rad_to_deg(Basis(q).get_euler(EULER_ORDER_YXZ).y)
+				lo = minf(lo, y)
+				hi = maxf(hi, y)
+			return hi - lo if hi >= lo else 0.0
+	return 0.0
 
 
 ## Which of the file's own animations fits what the figure is doing ("" when it has none for it).
@@ -229,6 +325,15 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	if _sk == null:
 		return
+	if _spring != null:
+		if _spring.active != sway:
+			_spring.active = sway
+			_spring.reset()
+		if is_inside_tree():
+			var here := global_position
+			if here.distance_to(_last_at) > 2.5: # (through a door, or put somewhere: the hair comes along, it does not whip)
+				_spring.reset()
+			_last_at = here
 	if _ap != null:
 		var clip := _clip_for(moving, fast)
 		if clip != "":

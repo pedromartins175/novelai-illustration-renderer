@@ -82,3 +82,8 @@ Key V goes round: only your model - everyone's models - simple figures for all.
 A .glb with a humanoid skeleton (Mixamo names, as Meshy exports them) walks, runs, sneaks and dashes. If the file
 brings its own animations named like idle / walk / run / sneak or crouch / dash, roll or dodge, those are used.
 A .glb without a skeleton is shown too, but it cannot move its limbs.
+
+HAIR THAT SWINGS (0.10.1)
+A model whose hair has its own bones (chains hanging from the head, as Meshy's rig and VRoid make them) gets hair
+that lags and swings as you move. Key H switches it off and on. Of several animations of a kind in your file the
+plainest is used (forward and on the spot; for standing still, the one that turns about least).
