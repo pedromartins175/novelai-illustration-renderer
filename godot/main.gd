@@ -104,6 +104,7 @@ var pk_speed := 0.0
 var pk_cool := 0.0             # a moment after letting go in which you do not grab again
 var pk_drop := false
 var pk_up := false
+var pk_start := 0.0            # where in the pull-up a climb begins (a low edge: partway through)
 var cam_extra := 0.0
 # falls: from how high, and what the landing does (a heavy landing stops you a moment; a bad one lays you out)
 var fall_top := 0.0
@@ -887,7 +888,9 @@ func _pk_climb(lg: Dictionary) -> void:
 	pk_t = 0.0
 	pk_from = hero.position
 	pk_to = Vector3(pk_edge.x - pk_n.x * 0.5, pk_top, pk_edge.z - pk_n.z * 0.5)
-	pk_dur = clampf(0.35 + (pk_top - hero.position.y) * 0.3, 0.45, 0.95)
+	var reach: float = hero_fig.hang_reach() if hero_fig else 1.9
+	pk_start = clampf(1.0 - (pk_top - hero.position.y) / reach, 0.0, 0.6)
+	pk_dur = clampf(0.45 + (pk_top - hero.position.y) * 0.45, 0.6, 1.35)
 
 
 ## Over something low and thin, a hand on it, without losing the run.
@@ -928,9 +931,10 @@ func _pk_step(dt: float, f: float, typing: bool) -> void:
 				_pk_let_go()
 		"climb":
 			pk_t += dt / pk_dur
-			fig_climb = clampf(pk_t, 0.0, 1.0)
-			var up_t := smoothstep(0.0, 0.64, pk_t)
-			var in_t := smoothstep(0.5, 1.0, pk_t)
+			fig_climb = lerpf(pk_start, 1.0, clampf(pk_t, 0.0, 1.0))
+			var r0: float = hero_fig.climb_rise(pk_start) if hero_fig else 0.0
+			var up_t: float = clampf(((hero_fig.climb_rise(fig_climb) if hero_fig else smoothstep(0.0, 0.64, pk_t)) - r0) / maxf(0.05, 1.0 - r0), 0.0, 1.0)
+			var in_t := smoothstep(0.45, 1.0, pk_t)
 			hero.position = Vector3(lerpf(pk_from.x, pk_to.x, in_t), lerpf(pk_from.y, pk_top, up_t), lerpf(pk_from.z, pk_to.z, in_t))
 			if pk_t >= 1.0:
 				hero.position = pk_to

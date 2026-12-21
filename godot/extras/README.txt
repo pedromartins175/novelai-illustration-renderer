@@ -100,6 +100,11 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+CLIMBING BY THE ANIMATION'S OWN RISE (0.15.3)
+Pulling up over an edge now follows the model's own climbing animation: the game lifts the figure the way the
+animation itself rises (not at an even pace), takes 0.6 to 1.35 s by the height, and for a low edge begins partway
+through the animation. (Models: an animation named Ledge_Climb, Climb_Up or Mantle that ends standing.)
+
 A FALL THAT FLOWS (0.15.2)
 A long fall is no longer a held jump that ends flat on the ground at once: after about 4 m of falling she tips
 forward and falls with arms and legs spread; a bad landing lies where that leaves off; and she gets up over one knee

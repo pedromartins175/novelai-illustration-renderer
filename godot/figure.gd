@@ -42,6 +42,11 @@ var rise_up := -1.0 # 0 → 1: getting up after a bad fall; -1: not
 var _pl := 0.0
 
 
+## How much of the way up it has got at a point (0 → 1) of pulling itself up over an edge.
+func climb_rise(p: float) -> float:
+	return smoothstep(0.0, 0.64, p)
+
+
 ## How high above its feet the hands are when it hangs from an edge (metres).
 func hang_reach() -> float:
 	return 1.9

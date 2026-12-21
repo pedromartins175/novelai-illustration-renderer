@@ -16,6 +16,7 @@ var _clips := {}      # idle / walk / run / sneak / dash → the name of the fil
 var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
 var _hips_h := 0.9       # how high the hips are when it stands (metres of the game)
 var _sit_h := -1.0       # …and in the file's own sitting animation, if it has one
+var _climb_y: PackedFloat32Array = [] # how the file's own climbing animation rises (0 → 1), in 33 steps
 var _down_h := -1.0      # how high the hips are in the file's own lying pose
 var _hold := 0.0         # a moment in which a newly chosen animation still runs, so that the change into it is blended
 var _reach := -1.0       # how high the hands are in the file's own hanging pose (-1: it has none)
@@ -228,6 +229,13 @@ func adopt(model: Dictionary) -> bool:
 						first = Vector3(home.x, first.y, home.z)
 					if kind == "down":
 						_down_h = (_to_fig() * first).y
+					if kind == "climb": # (how it rises is kept: the game lifts the figure by it)
+						var lo := first.y
+						var hi := (a.track_get_key_value(t, a.track_get_key_count(t) - 1) as Vector3).y
+						_climb_y = PackedFloat32Array()
+						if hi - lo > 0.3:
+							for i in 33:
+								_climb_y.append(clampf((a.position_track_interpolate(t, a.length * i / 32.0).y - lo) / (hi - lo), 0.0, 1.0))
 					if kind in ["vault", "hang", "climb"]: # (the game moves the figure itself: the hips stay where they rest)
 						first = _sk.get_bone_rest(_bones["hips"]).origin
 						for kf2 in a.track_get_key_count(t):
@@ -261,6 +269,14 @@ func _fit(root: Node3D, height: float) -> void:
 	var s := height / box.size.y
 	root.scale *= s
 	root.position -= Vector3(box.get_center().x, box.position.y, box.get_center().z) * s
+
+
+func climb_rise(p: float) -> float:
+	if _climb_y.size() < 33:
+		return super.climb_rise(p)
+	var x := clampf(p, 0.0, 1.0) * 32.0
+	var i := mini(int(x), 31)
+	return lerpf(_climb_y[i], _climb_y[i + 1], x - i)
 
 
 ## How high above its feet the hands are when it hangs from an edge.
@@ -471,7 +487,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_si = lerpf(_si, sit, minf(1.0, dt * 9.0))
 	position.y = (seat + 0.09 - (_sit_h if _sit_h > 0.0 else _hips_h)) * _si
 	var act := "hang" if hang > 0.5 else ("climb" if climb >= 0.0 else ("vault" if vault >= 0.0 else ("roll" if roll >= 0.0 else ("down" if down > 0.5 else ("rise" if rise_up >= 0.0 else ("plunge" if plunge > 0.5 else ""))))))
-	_dn = lerpf(_dn, down, minf(1.0, dt * (14.0 if down > 0.5 else 3.0)))
+	_dn = lerpf(_dn, down, minf(1.0, dt * (14.0 if down > 0.5 or (rise_up >= 0.0 and _clips.has("rise")) else 3.0)))
 	if _ap != null and act == "plunge" and _clips.has("down"):
 		# (a long fall: the file's falling animation, running; a bad landing then lies where it leaves off)
 		var fa: String = _clips["down"]
@@ -494,7 +510,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		var an: String = _clips[act]
 		var ln: float = _ap.get_animation(an).length
 		var at := ln * 0.93
-		if act == "climb": at = ln * clampf(climb, 0.0, 1.0) * 0.95
+		if act == "climb": at = ln * clampf(climb, 0.0, 1.0) * 0.98
 		elif act == "vault": at = ln * lerpf(0.17, 0.56, clampf(vault, 0.0, 1.0))
 		elif act == "roll": at = ln * lerpf(0.2, 0.85, clampf(roll, 0.0, 1.0))
 		elif act == "down": at = _ap.current_animation_position if _now == an else ln * 0.3 # (lying where the fall left it)
