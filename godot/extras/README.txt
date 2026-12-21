@@ -100,6 +100,12 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+A FALL THAT FLOWS (0.15.2)
+A long fall is no longer a held jump that ends flat on the ground at once: after about 4 m of falling she tips
+forward and falls with arms and legs spread; a bad landing lies where that leaves off; and she gets up over one knee
+instead of snapping upright. (Models: the animations named Skydive and Kneel_on_One_Knee_and_Stand, or any named
+like "get_up" / "stand_up".)
+
 FALLS, AND THE ANIMATIONS OF THE EDGE (0.15.1)
 Fixed: a model's own animations for hanging, climbing and going over did not show (a held animation was never
 blended in), nor did the crouch of sneaking on the spot.

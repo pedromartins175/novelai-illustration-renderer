@@ -114,6 +114,7 @@ var roll_buf := 0.0            # C in the air: roll out of the landing
 var roll_held := false
 const FALL_HEAVY := 3.0
 const FALL_BAD := 7.0
+const DOWN_RISE := 1.6          # getting up after a bad fall takes so long (after 1.3 s lying)
 var folk := {}                 # the people of the town, by id
 var street: Street
 var rooms: Interiors
@@ -1622,7 +1623,7 @@ func _physics_process(dt: float) -> void:
 			if not on_ground and native:
 				var drop := fall_top - hero.position.y
 				if drop > FALL_BAD and roll_buf <= 0.0:
-					down_t = 2.4
+					down_t = 1.3 + DOWN_RISE
 					go_speed = 0.0
 					_turn("do", "Fall hard.", "fall from about %d metres up (%s) and hit the ground hard" % [int(round(drop)), _where_now()],
 						"She came down from a height nobody should jump from, with nothing to break the fall. How badly she is hurt, who saw it and what happens next is for the story to say.")
@@ -1672,7 +1673,9 @@ func _physics_process(dt: float) -> void:
 		hero_fig.air = 0.0 if on_ground or not native else 1.0
 		hero_fig.rise = clampf(vy / JUMP_V, -1.0, 1.0) if not on_ground else 0.0
 		hero_fig.land = 1.0 if heavy_t > 0.0 else clampf(land_t / 0.2, 0.0, 1.0)
-		hero_fig.down = 1.0 if down_t > 0.9 else 0.0
+		hero_fig.down = 1.0 if down_t > DOWN_RISE else 0.0
+		hero_fig.rise_up = 1.0 - down_t / DOWN_RISE if down_t > 0.0 and down_t <= DOWN_RISE else -1.0
+		hero_fig.plunge = 1.0 if not on_ground and native and fall_top - hero.position.y > 4.0 and roll_buf <= 0.0 else 0.0
 		hero_fig.roll = roll_t
 		hero_fig.crouch = 1.0 if low and dash_left <= 0.0 and on_ground else 0.0
 		hero_fig.dash = 1.0 if dash_left > 0.0 else 0.0

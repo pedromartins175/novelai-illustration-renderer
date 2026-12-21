@@ -184,6 +184,7 @@ func adopt(model: Dictionary) -> bool:
 			elif "vault" in low: kind = "vault"
 			elif "tumble" in low or low == "roll" or "roll_forward" in low: kind = "roll"
 			elif "skydive" in low or "lying" in low or "knocked" in low: kind = "down"
+			elif ("kneel" in low and "stand" in low) or "get_up" in low or "getup" in low or low.begins_with("stand_up"): kind = "rise"
 			elif "ledge_hang" in low or ("hang" in low and "idle" in low): kind = "hang"
 			elif "ledge_climb" in low or "climbing_up" in low or "climb_up" in low or "mantle" in low: kind = "climb"
 			elif "sneak" in low or "crouch" in low or "stealth" in low: kind = "sneak"
@@ -199,7 +200,7 @@ func adopt(model: Dictionary) -> bool:
 			var score := 100.0 - low.length() * 0.5
 			if "inplace" in low or "in_place" in low or "in place" in low: score += 30.0
 			if "forward" in low: score += 20.0
-			if kind in ["vault", "hang", "climb", "roll", "down"]: score += 200.0 # (named for it: nothing to weigh)
+			if kind in ["vault", "hang", "climb", "roll", "down", "rise"]: score += 200.0 # (named for it: nothing to weigh)
 			for bad in ["back", "left", "right", "gun", "sword", "turn", "jump", "stop", "start", "kneel", "injur", "drunk", "sad", "and_", "flip", "over", "wall", "attack", "kick"]:
 				if bad in low and not (bad == "jump" and kind == "jump"): score -= 60.0
 			if kind == "idle" and low.begins_with("idle"): score += 30.0
@@ -214,7 +215,7 @@ func adopt(model: Dictionary) -> bool:
 				var made := _made_for(_ap.get_animation(an))
 				_pace[kind] = made if made > 0.3 else {"walk": 1.4, "run": 4.6, "sprint": 7.0, "sneak": 1.4}[kind]
 			var a := _ap.get_animation(an)
-			a.loop_mode = Animation.LOOP_NONE if kind in ["jump", "vault", "hang", "climb", "roll", "down"] else Animation.LOOP_LINEAR
+			a.loop_mode = Animation.LOOP_NONE if kind in ["jump", "vault", "hang", "climb", "roll", "rise"] else Animation.LOOP_LINEAR
 			if kind == "jump":
 				_jump_win = _air_part(a, hips_name)
 			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
@@ -469,8 +470,19 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	# sitting: the hips come down onto the seat (wherever the pose itself has them)
 	_si = lerpf(_si, sit, minf(1.0, dt * 9.0))
 	position.y = (seat + 0.09 - (_sit_h if _sit_h > 0.0 else _hips_h)) * _si
-	var act := "hang" if hang > 0.5 else ("climb" if climb >= 0.0 else ("vault" if vault >= 0.0 else ("roll" if roll >= 0.0 else ("down" if down > 0.5 else ""))))
-	_dn = lerpf(_dn, down, minf(1.0, dt * (14.0 if down > 0.5 else 5.0)))
+	var act := "hang" if hang > 0.5 else ("climb" if climb >= 0.0 else ("vault" if vault >= 0.0 else ("roll" if roll >= 0.0 else ("down" if down > 0.5 else ("rise" if rise_up >= 0.0 else ("plunge" if plunge > 0.5 else ""))))))
+	_dn = lerpf(_dn, down, minf(1.0, dt * (14.0 if down > 0.5 else 3.0)))
+	if _ap != null and act == "plunge" and _clips.has("down"):
+		# (a long fall: the file's falling animation, running; a bad landing then lies where it leaves off)
+		var fa: String = _clips["down"]
+		if _now != fa:
+			_ap.play(fa, 0.4)
+			_now = fa
+		_ap.speed_scale = 1.0
+		_proc = false
+		return
+	if _ap != null and act == "rise" and not _clips.has("rise"):
+		act = ""
 	_hold = maxf(0.0, _hold - dt)
 	if _clips.has("down"): # (lying: the hips come down to the ground)
 		position.y -= maxf(0.0, _down_h - 0.17) * _dn
@@ -485,13 +497,15 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		if act == "climb": at = ln * clampf(climb, 0.0, 1.0) * 0.95
 		elif act == "vault": at = ln * lerpf(0.17, 0.56, clampf(vault, 0.0, 1.0))
 		elif act == "roll": at = ln * lerpf(0.2, 0.85, clampf(roll, 0.0, 1.0))
-		elif act == "down": at = ln * 0.3
+		elif act == "down": at = _ap.current_animation_position if _now == an else ln * 0.3 # (lying where the fall left it)
+		elif act == "rise": at = ln * lerpf(0.08, 0.95, clampf(rise_up, 0.0, 1.0))
 		# (the change into it is blended only while the animation runs: so it runs for a moment, then it is held and placed)
 		if _now != an:
-			_ap.play(an, 0.12)
+			var blend := 0.5 if act == "rise" else (0.3 if act == "down" else 0.12)
+			_ap.play(an, blend)
 			_ap.seek(at, true)
 			_now = an
-			_hold = 0.14
+			_hold = blend + 0.03
 		if _hold > 0.0:
 			_ap.speed_scale = 1.0
 		else:

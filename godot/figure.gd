@@ -37,6 +37,9 @@ var _hg := 0.0
 var roll := -1.0  # 0 → 1: rolling out of a fall; -1: not
 var down := 0.0   # 1: lying where a bad fall left it
 var _dn := 0.0
+var plunge := 0.0 # 1: falling a long way (face down, arms out)
+var rise_up := -1.0 # 0 → 1: getting up after a bad fall; -1: not
+var _pl := 0.0
 
 
 ## How high above its feet the hands are when it hangs from an edge (metres).
@@ -353,8 +356,21 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_knee_l.rotation.x = lerpf(_knee_l.rotation.x, knee, _hg)
 		_knee_r.rotation.x = lerpf(_knee_r.rotation.x, knee * 0.5 + 0.2, _hg)
 		_body.rotation.x = lerpf(_body.rotation.x, lean, _hg)
-	# a bad fall: lying face down; a roll: once round, knees pulled in
-	_dn = lerpf(_dn, down, minf(1.0, dt * (14.0 if down > 0.5 else 4.0)))
+	# a long fall: the body tips forward, arms and legs spread
+	_pl = lerpf(_pl, plunge, minf(1.0, dt * 4.0))
+	if _pl > 0.001:
+		_body.rotation.x = lerpf(_body.rotation.x, 1.25, _pl)
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -2.4 + sin(_t * 9.0) * 0.3, _pl)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.2 - sin(_t * 9.0) * 0.3, _pl)
+		_hip_l.rotation.x = lerpf(_hip_l.rotation.x, 0.3 + sin(_t * 8.0) * 0.2, _pl)
+		_hip_r.rotation.x = lerpf(_hip_r.rotation.x, 0.2 - sin(_t * 8.0) * 0.2, _pl)
+	# a bad fall: lying face down, then up again over the knees; a roll: once round, knees pulled in
+	_dn = lerpf(_dn, down if rise_up < 0.0 else 1.0 - smoothstep(0.0, 0.8, rise_up), minf(1.0, dt * (14.0 if down > 0.5 else 6.0)))
+	if rise_up >= 0.0:
+		var kn := sin(clampf(rise_up, 0.0, 1.0) * PI)
+		_hip_l.rotation.x -= 1.1 * kn
+		_knee_l.rotation.x += 1.6 * kn
+		_knee_r.rotation.x += 1.3 * kn
 	if _dn > 0.001:
 		_body.rotation.x = lerpf(_body.rotation.x, 1.5, _dn)
 		_body.position.y = lerpf(_body.position.y, 0.12, _dn)
