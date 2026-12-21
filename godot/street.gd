@@ -10,6 +10,7 @@ var town: Town
 var zones := {}
 var spots: Array = []
 var people: Array = []
+var seats: Array = []         # where you can sit down (see Interiors.seats)
 var walk: Array = []          # more of the street to walk on (rectangles, in metres)
 var night_only: Array = []    # things that are only there after dark
 var _k: Kit
@@ -490,6 +491,8 @@ func _park() -> void:
 		for sx in [-0.75, 0.75]:
 			_k.box(bp + Vector3(sx, 0.22, 0).rotated(Vector3.UP, b[1]), Vector3(0.06, 0.44, 0.4), Color("26282e"), b[1])
 		_k.solid(bp + Vector3(0, 0.4, 0), Vector3(0.6, 0.8, 1.8) if absf(sin(b[1])) > 0.7 else Vector3(1.8, 0.8, 0.6))
+		for along in [-0.5, 0.5]:
+			seats.append({"zone": "street", "pos": bp + Vector3(along, 0, 0.03).rotated(Vector3.UP, b[1]), "h": 0.47, "rot": float(b[1]), "out": 0.62, "what": "bench"})
 	_k.box(Vector3(92.42, 0.62, 104.9), Vector3(0.14, 0.34, 0.9), Color("7a4a2a"), 0.3)            # a guitar case against the bench
 	_k.cyl(Vector3(98.8, 2.0, 103.0), 0.06, 4.0, Color("2a2d33"))
 	_k.cyl(Vector3(98.8, 4.1, 103.0), 0.26, 0.34, Color("fff0d0"), true, Basis(), 10)

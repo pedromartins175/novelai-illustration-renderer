@@ -88,6 +88,9 @@ var near_spot := {}
 var zone := "street"           # where you are: the street, a room (by its place's id) or the roof
 var zones := {}
 var spots: Array = []          # what E can do, and where
+var seats: Array = []          # the chairs, stools and benches you can sit on
+var near_seat := {}
+var seated := {}               # the seat you are sitting on, if any
 var folk := {}                 # the people of the town, by id
 var street: Street
 var rooms: Interiors
@@ -165,6 +168,10 @@ func _ready() -> void:
 			get_tree().create_timer(float(th[2])).timeout.connect(func(): walk_to = Vector3(float(th[0]), 0, float(th[1])))
 		force_run = args.has("fast")
 		sneaking = args.has("sneak")
+		if args.has("sit"): # (for trying it out: sit down on the seat next to you after a moment)
+			get_tree().create_timer(float(args.sit)).timeout.connect(func():
+				_near()
+				if near_kind == "seat": _act())
 		if args.has("mood"):
 			var mm0: PackedStringArray = str(args.mood).split(",")
 			force_night = false
@@ -475,6 +482,21 @@ func _near() -> void:
 			near_kind = "spot"
 			near_id = str(sp.id)
 			near_spot = sp
+	near_seat = {}
+	if not seated.is_empty(): # (sitting: E gets you up again)
+		near_kind = "seat"
+		near_seat = seated
+		return
+	for st in seats:
+		if st.zone != zone:
+			continue
+		var d3: float = Vector2(st.pos.x - hero.position.x, st.pos.z - hero.position.z).length() / 0.95
+		# (right at a seat, sitting down comes before whatever else the place offers – but not before a person)
+		if (d3 < best or (d3 < 0.6 and near_kind == "spot")) and on_ground:
+			best = d3
+			near_kind = "seat"
+			near_id = ""
+			near_seat = st
 
 
 func _start_native() -> void:
@@ -505,6 +527,7 @@ func _start_native() -> void:
 			"about": ("It is %s." % l.about) if home else ("%s is %s." % [nm.capitalize() if l.id == "koban" else nm, l.about])})
 	spots.append_array(street.spots)
 	spots.append_array(rooms.spots)
+	seats = street.seats + rooms.seats
 	# who is where
 	folk = {}
 	for p in City.PEOPLE:
@@ -728,12 +751,40 @@ func _where_now() -> String:
 	return ("inside " if z.get("kind", "out") == "in" else "on ") + str(z.get("name", City.STREET))
 
 
+## Sitting down on a chair, a stool or a bench (E next to it), and getting up again (E, or just walk or jump).
+func _sit_down(st: Dictionary) -> void:
+	if not on_ground:
+		return
+	seated = st
+	walk_to = null
+	follow = null
+	sneaking = false
+	go_speed = 0.0
+	go_dir = Vector3.ZERO
+	dash_left = 0.0
+	if not is_nan(float(st.rot)):
+		heading = float(st.rot)
+	hero.position = Vector3(st.pos.x, hero.position.y, st.pos.z)
+
+
+func _stand_up() -> void:
+	if seated.is_empty():
+		return
+	var out := float(seated.get("out", 0.0))
+	if out > 0.0: # (a seat you cannot stand in: get up in front of it)
+		hero.position += Vector3(sin(heading), 0, cos(heading)) * out
+	seated = {}
+
+
 func _act() -> void:
 	var outdoors: bool = zones.get(zone, {}).get("kind", "out") != "in"
 	var sky := (" " + _weather_line()) if outdoors else ""
 	if near_kind == "npc" and folk.has(near_id):
 		var p: Dictionary = folk[near_id]
 		_turn("do", "Talk to %s." % p.n, "walk up to %s, %s, and start talking with them" % [p.n, p.where], "%s is %s.%s" % [p.n, p.about, sky])
+	elif near_kind == "seat":
+		if seated.is_empty(): _sit_down(near_seat)
+		else: _stand_up()
 	elif near_kind == "spot":
 		var sp := near_spot
 		match str(sp.kind):
@@ -745,6 +796,16 @@ func _act() -> void:
 					_turn("do", sp.text, sp.event, str(sp.about) + sky)
 			_:
 				_turn("do", sp.text, "%s (%s)" % [sp.event, _where_now()] if not outdoors else str(sp.event), str(sp.about) + sky)
+				if "Sit " in str(sp.label): # (what you do there is sitting down: take the nearest seat, if there is one)
+					var pick := {}
+					var off := 2.6
+					for st in seats:
+						var d4: float = Vector2(st.pos.x - hero.position.x, st.pos.z - hero.position.z).length()
+						if st.zone == zone and d4 < off:
+							off = d4
+							pick = st
+					if not pick.is_empty():
+						_sit_down(pick)
 
 
 func _on_story(d: Dictionary) -> void:
@@ -926,13 +987,14 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
 		_on_picture(d)
 		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
 			if d.dbg.has("goto"): # (for tests: stand there and press E; in a room, counted from its corner)
+				seated = {}
 				var o1: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
 				hero.position = Vector3(o1.x + float(d.dbg.goto[0]), 0, o1.z + float(d.dbg.goto[1]))
 				hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
@@ -1151,6 +1213,28 @@ func _physics_process(dt: float) -> void:
 		f = 0.0
 		r = 0.0
 	dash_wait = maxf(0.0, dash_wait - dt)
+	if native and not seated.is_empty():
+		if f != 0.0 or r != 0.0 or jump_buf > 0.0 or walk_to != null or seated.zone != zone: # (walking or jumping gets you up)
+			jump_buf = 0.0
+			_stand_up()
+		else:
+			hero.velocity = Vector3.ZERO
+			if hero_fig:
+				hero_fig.air = 0.0
+				hero_fig.crouch = 0.0
+				hero_fig.dash = 0.0
+				hero_fig.speed = 0.0
+				hero_fig.bank = 0.0
+				hero_fig.sit = 1.0
+				hero_fig.seat = float(seated.h)
+				hero_fig.turn_to(heading, dt, 3.0)
+				hero_fig.tick(dt, false, false)
+			if sound:
+				sound.around(zone, str(mood_now.time), str(mood_now.sky) in ["rain", "storm"], dt)
+			Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
+			return
+	if hero_fig:
+		hero_fig.sit = 0.0
 	var vel := Vector3.ZERO
 	if f != 0.0 or r != 0.0:
 		walk_to = null
@@ -1382,6 +1466,8 @@ func _process_native(now: float) -> void:
 	var text := ""
 	if near_kind == "npc" and people.has(near_id):
 		text = "E · Talk to " + str(people[near_id].q.get("n", ""))
+	elif near_kind == "seat":
+		text = "E · Stand up" if not seated.is_empty() else "E · Sit down"
 	elif near_kind == "spot":
 		text = str(near_spot.label)
 	var night: bool = mood_now.time in ["night", "dusk"]

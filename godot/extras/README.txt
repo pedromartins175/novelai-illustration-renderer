@@ -100,6 +100,14 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+SITTING DOWN (0.14.0)
+Next to a chair, a stool or a park bench the game offers "E · Sit down": you sit on it, facing the way the seat
+faces (a stool at a counter: the counter). E again, walking or jumping gets you up. It is only a pose: nothing is
+sent to the story. Where the place itself offers sitting ("E · Sit at the counter"), E does that as before and
+seats you on the nearest seat as well; standing right at a seat, the plain "Sit down" comes first.
+A model file with an animation whose name begins with "sit" (Sit, Sitting_Idle) is shown with it; otherwise the game
+bends the legs itself (thighs on the seat, lower legs down, hands forward).
+
 THE MODEL'S OWN JUMP AND SPRINT (0.13.3)
 A jump animation of the model file usually begins with bending the knees and ends with getting up again. The game
 now reads from it where the feet leave the ground and where they come down, starts it there the moment you press

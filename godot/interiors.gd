@@ -11,6 +11,7 @@ var town: Town
 var zones := {}
 var spots: Array = []
 var people: Array = []
+var seats: Array = []   # where you can sit down: {zone, pos, h (the top of the seat), rot (the way you face; NAN: as you came), out}
 var rooms := {}
 var _k: Kit
 var _o := Vector3.ZERO
@@ -165,6 +166,7 @@ func _table(x: float, z: float, w: float, d: float, h: float, col: Color, rot :=
 
 func _chair(x: float, z: float, rot: float, col: Color) -> void:
 	_pen(x, z, rot)
+	seats.append({"zone": _id, "pos": _o + Vector3(x, 0, z) + Vector3(0, 0, 0.04).rotated(Vector3.UP, rot), "h": 0.465, "rot": rot, "out": 0.0, "what": "chair"})
 	_b(Vector3(0, 0.44, 0), Vector3(0.42, 0.05, 0.42), col)
 	_b(Vector3(0, 0.72, -0.19), Vector3(0.42, 0.5, 0.05), col)
 	for sx in [-1.0, 1.0]:
@@ -172,8 +174,10 @@ func _chair(x: float, z: float, rot: float, col: Color) -> void:
 			_b(Vector3(sx * 0.17, 0.21, sz * 0.17), Vector3(0.04, 0.42, 0.04), col.darkened(0.4))
 
 
-func _stool(x: float, z: float, col: Color, h := 0.62) -> void:
+## (face: the way someone sitting on it looks, when the stool stands at something – a counter; otherwise the way they came)
+func _stool(x: float, z: float, col: Color, h := 0.62, face := NAN) -> void:
 	_pen(x, z)
+	seats.append({"zone": _id, "pos": _o + Vector3(x, 0, z), "h": h + 0.035, "rot": face, "out": 0.0, "what": "stool"})
 	_c(Vector3(0, h, 0), 0.19, 0.07, col)
 	_c(Vector3(0, h / 2, 0), 0.035, h, Color("2b2d33"))
 	_c(Vector3(0, 0.02, 0), 0.17, 0.04, Color("2b2d33"))
@@ -364,7 +368,7 @@ func _room_bar(_h: String) -> void:
 	# the counter with its stools, the bottles behind it in their own light
 	_counter(4.2, 1.95, 6.4, 0.0, Color("3a2618"), Color("1b120c"), 1.08, 0.7)
 	for i in 6:
-		_stool(1.5 + i * 1.08, 2.75, Color("7a2a22"), 0.74)
+		_stool(1.5 + i * 1.08, 2.75, Color("7a2a22"), 0.74, PI)
 	_pen(4.2, 0.2)
 	_b(Vector3(0, 1.5, 0), Vector3(6.4, 1.9, 0.3), Color("24170f"))
 	for row in 3:
@@ -463,7 +467,7 @@ func _room_ramen(_h: String) -> void:
 	# the counter around the kitchen, stools, bowls
 	_counter(3.4, 2.5, 5.6, 0.0, Color("5a3d28"), Color("c9a878"), 1.02, 0.6)
 	for i in 6:
-		_stool(1.1 + i * 0.92, 3.3, Color("c8332b"), 0.68)
+		_stool(1.1 + i * 0.92, 3.3, Color("c8332b"), 0.68, PI)
 	for i in 3:
 		_k.cyl(Vector3(1.6 + i * 1.8, 1.08, 2.55), 0.13, 0.1, Color("f4f1e8"), false, Basis(), 10, 0.6)
 	# the kitchen: pots that steam, the back shelf

@@ -27,6 +27,9 @@ var bank := 0.0    # leaning into a curve (radians; set by the game)
 var air := 0.0    # 1: off the ground (a jump or a fall)
 var rise := 0.0   # in the air: 1 going up fast … -1 coming down fast
 var land := 0.0   # 1 → 0: just landed (the knees give)
+var sit := 0.0    # 1: sitting (thighs forward, lower legs down) on something "seat" metres high
+var seat := 0.45
+var _si := 0.0
 var _ai := 0.0
 var _ri := 0.0
 var _cr := 0.0
@@ -298,5 +301,18 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_el_l.rotation.x = lerpf(_el_l.rotation.x, -0.5, _ai)
 		_el_r.rotation.x = lerpf(_el_r.rotation.x, -0.5, _ai)
 		_body.rotation.x += 0.12 * up - 0.06 * dn
+	# sitting: the thighs lie on the seat, the lower legs hang, the hands rest on the knees
+	_si = lerpf(_si, sit, minf(1.0, dt * 9.0))
+	if _si > 0.001:
+		_hip_l.rotation.x = lerpf(_hip_l.rotation.x, -1.5, _si)
+		_hip_r.rotation.x = lerpf(_hip_r.rotation.x, -1.5, _si)
+		_knee_l.rotation.x = lerpf(_knee_l.rotation.x, 1.5 if seat < 0.56 else 1.25, _si)
+		_knee_r.rotation.x = lerpf(_knee_r.rotation.x, 1.5 if seat < 0.56 else 1.25, _si)
+		_body.position.y += (seat + 0.07 - 0.9) * _si
+		_body.rotation.x = lerpf(_body.rotation.x, 0.04, _si)
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -0.55 + br, _si)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -0.55 - br, _si)
+		_el_l.rotation.x = lerpf(_el_l.rotation.x, -0.75, _si)
+		_el_r.rotation.x = lerpf(_el_r.rotation.x, -0.75, _si)
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03

@@ -14,6 +14,8 @@ var _still: Node3D    # a model without a skeleton: it cannot move its limbs, it
 var _ap: AnimationPlayer
 var _clips := {}      # idle / walk / run / sneak / dash → the name of the file's own animation, if it has one
 var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
+var _hips_h := 0.9       # how high the hips are when it stands (metres of the game)
+var _sit_h := -1.0       # …and in the file's own sitting animation, if it has one
 var _jump_win: Array = [] # the part of the file's jump animation that is in the air: [from, to] in seconds
 const JUMP_AIR := 0.64   # how long a full jump of the game is in the air (seconds)
 const SPRINT_FROM := 6.5 # from this speed (m/s) a sprint animation is used, if the file has one
@@ -163,6 +165,8 @@ func adopt(model: Dictionary) -> bool:
 			var need := clampf(1.22 - asin(clampf(-dir.y, -1.0, 1.0)), 0.0, 1.4)
 			if side == "left": _down_l = need
 			else: _down_r = need
+	if _bones.has("hips"):
+		_hips_h = (_to_fig() * _sk.get_bone_global_rest(_bones["hips"]).origin).y
 	# the file's own animations, if it brings any: they are used instead of moving the limbs by hand
 	var players := root.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
@@ -173,7 +177,8 @@ func adopt(model: Dictionary) -> bool:
 		for an in _ap.get_animation_list():
 			var low := str(an).to_lower()
 			var kind := ""
-			if "sneak" in low or "crouch" in low or "stealth" in low: kind = "sneak"
+			if low.begins_with("sit") or "_sit" in low or "seated" in low: kind = "sit"
+			elif "sneak" in low or "crouch" in low or "stealth" in low: kind = "sneak"
 			elif "dash" in low or "roll" in low or "dodge" in low: kind = "dash"
 			elif "jump" in low or "leap" in low or "hop" in low: kind = "jump"
 			elif "fall" in low and not "down" in low: kind = "fall"
@@ -189,6 +194,7 @@ func adopt(model: Dictionary) -> bool:
 			for bad in ["back", "left", "right", "gun", "sword", "turn", "jump", "stop", "start", "kneel", "injur", "drunk", "sad", "and_", "flip", "over", "wall", "attack", "kick"]:
 				if bad in low and not (bad == "jump" and kind == "jump"): score -= 60.0
 			if kind == "idle" and low.begins_with("idle"): score += 30.0
+			if kind == "sit" and ("down" in low or "up" in low or "stand" in low or "floor" in low or "ground" in low): score -= 60.0 # (sitting, not getting there)
 			if kind == "idle": score -= _yaw_range(_ap.get_animation(an), hips_name) * 0.8 # (standing still means not turning about)
 			if not best.has(kind) or score > float(best[kind]):
 				best[kind] = score
@@ -206,6 +212,8 @@ func adopt(model: Dictionary) -> bool:
 			for t in a.get_track_count():
 				if a.track_get_type(t) == Animation.TYPE_POSITION_3D and hips_name != "" and str(a.track_get_path(t)).ends_with(":" + hips_name) and a.track_get_key_count(t) > 0:
 					var first: Vector3 = a.track_get_key_value(t, 0)
+					if kind == "sit":
+						_sit_h = (_to_fig() * first).y
 					for kf in a.track_get_key_count(t):
 						var v: Vector3 = a.track_get_key_value(t, kf)
 						# (a jump of the file must not lift the hips as well: the game does the rising)
@@ -224,6 +232,16 @@ func _fit(root: Node3D, height: float) -> void:
 	var s := height / box.size.y
 	root.scale *= s
 	root.position -= Vector3(box.get_center().x, box.position.y, box.get_center().z) * s
+
+
+## The skeleton's place in the figure (its size above all).
+func _to_fig() -> Transform3D:
+	var to_fig := Transform3D.IDENTITY
+	var node: Node3D = _sk
+	while node != null and node != self:
+		to_fig = node.transform * to_fig
+		node = node.get_parent() as Node3D
+	return to_fig
 
 
 ## The speed a walking or running animation was made for: how fast a foot goes backward while it is on the ground
@@ -249,11 +267,7 @@ func _made_for(a: Animation) -> float:
 			continue
 		if a.track_get_type(t) == Animation.TYPE_ROTATION_3D: rot_of[b] = t
 		elif a.track_get_type(t) == Animation.TYPE_POSITION_3D: pos_of[b] = t
-	var to_fig := Transform3D.IDENTITY # the skeleton's place in the figure (its size above all)
-	var node: Node3D = _sk
-	while node != null and node != self:
-		to_fig = node.transform * to_fig
-		node = node.get_parent() as Node3D
+	var to_fig := _to_fig()
 	# an animation that goes away from the spot: its pace is how far the hips get
 	for hb in _sk.get_bone_count():
 		if _plain(_sk.get_bone_name(hb)) in ["hips", "pelvis"] and pos_of.has(hb) and a.track_get_key_count(pos_of[hb]) > 1:
@@ -337,6 +351,8 @@ func _yaw_range(a: Animation, hips_name: String) -> float:
 
 ## Which of the file's own animations fits what the figure is doing ("" when it has none for it).
 func _clip_for(moving: bool, fast: bool) -> String:
+	if sit > 0.5:
+		return _clips.get("sit", "")
 	if air > 0.5:
 		if rise < -0.2 and _clips.has("fall"): return _clips["fall"]
 		return _clips.get("jump", _clips.get("fall", ""))
@@ -395,6 +411,9 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	if _sk == null:
 		return
 	rotation.z = lerpf(rotation.z, bank, minf(1.0, dt * 10.0))
+	# sitting: the hips come down onto the seat (wherever the pose itself has them)
+	_si = lerpf(_si, sit, minf(1.0, dt * 9.0))
+	position.y = (seat + 0.09 - (_sit_h if _sit_h > 0.0 else _hips_h)) * _si
 	if _ap != null:
 		var clip := _clip_for(moving, fast)
 		if clip != "":
@@ -436,16 +455,18 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	var up := clampf(_ri, 0.0, 1.0) * _ai   # in the air, going up: knees pulled in, arms thrown up
 	var dn := clampf(-_ri, 0.0, 1.0) * _ai  # coming down: the legs reach for the ground
 	var hang := _ai - up - dn
-	# the legs: thighs swing, knees bend on the way forward
-	_turn("leftUpperLeg", Basis(Vector3.RIGHT, -s * stride - 0.75 * _cr - 1.05 * up - 0.55 * hang - 0.3 * dn))
-	_turn("rightUpperLeg", Basis(Vector3.RIGHT, s * stride - 0.75 * _cr - 0.6 * up - 0.2 * hang + 0.15 * dn))
-	_turn("leftLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, c) * stride * 1.5 + 0.03 + 1.25 * _cr + 1.5 * up + 0.9 * hang + 0.35 * dn))
-	_turn("rightLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, -c) * stride * 1.5 + 0.03 + 1.25 * _cr + 1.2 * up + 0.6 * hang + 0.5 * dn))
+	stride *= 1.0 - _si
+	var knee_sit := (1.5 if seat < 0.56 else 1.25) * _si
+	# the legs: thighs swing, knees bend on the way forward (sitting: thighs on the seat, lower legs down)
+	_turn("leftUpperLeg", Basis(Vector3.RIGHT, -s * stride - 0.75 * _cr - 1.05 * up - 0.55 * hang - 0.3 * dn - 1.5 * _si))
+	_turn("rightUpperLeg", Basis(Vector3.RIGHT, s * stride - 0.75 * _cr - 0.6 * up - 0.2 * hang + 0.15 * dn - 1.5 * _si))
+	_turn("leftLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, c) * stride * 1.5 + 0.03 + 1.25 * _cr + 1.5 * up + 0.9 * hang + 0.35 * dn + knee_sit))
+	_turn("rightLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, -c) * stride * 1.5 + 0.03 + 1.25 * _cr + 1.2 * up + 0.6 * hang + 0.5 * dn + knee_sit))
 	# the arms: down from the "T" they are modelled in, swinging against the legs, elbows a little bent
 	var swing := (0.5 if fast else 0.3) * _move
-	_turn("leftUpperArm", Basis(Vector3.RIGHT, s * swing) * Basis(Vector3.BACK, -_down_l * (1.0 - 1.5 * up - 0.75 * hang - 0.55 * dn) + breath))
-	_turn("rightUpperArm", Basis(Vector3.RIGHT, -s * swing) * Basis(Vector3.BACK, _down_r * (1.0 - 1.4 * up - 0.65 * hang - 0.6 * dn) - breath))
-	var bend := 0.16 + (0.75 if fast else 0.22) * _move
+	_turn("leftUpperArm", Basis(Vector3.RIGHT, s * swing - 0.5 * _si) * Basis(Vector3.BACK, -_down_l * (1.0 - 1.5 * up - 0.75 * hang - 0.55 * dn) + breath))
+	_turn("rightUpperArm", Basis(Vector3.RIGHT, -s * swing - 0.5 * _si) * Basis(Vector3.BACK, _down_r * (1.0 - 1.4 * up - 0.65 * hang - 0.6 * dn) - breath))
+	var bend := 0.16 + (0.75 if fast else 0.22) * _move + 0.5 * _si
 	_turn("leftLowerArm", Basis(Vector3.UP, -bend - maxf(0.0, -s) * swing))
 	_turn("rightLowerArm", Basis(Vector3.UP, bend + maxf(0.0, s) * swing))
 	# the body: leans into a run, breathes, the head keeps level
