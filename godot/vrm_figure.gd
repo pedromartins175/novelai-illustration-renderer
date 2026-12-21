@@ -129,11 +129,14 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	var c := cos(_ph)
 	var stride := (0.62 if fast else 0.44) * _move + 0.14 * spot
 	var breath := sin(_t * 1.7) * 0.012
+	_cr = lerpf(_cr, crouch, minf(1.0, dt * 9.0))
+	_da = lerpf(_da, dash, minf(1.0, dt * 18.0))
+	stride *= 1.0 - 0.45 * _cr
 	# the legs: thighs swing, knees bend on the way forward
-	_turn("leftUpperLeg", Basis(Vector3.RIGHT, -s * stride))
-	_turn("rightUpperLeg", Basis(Vector3.RIGHT, s * stride))
-	_turn("leftLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, c) * stride * 1.5 + 0.03))
-	_turn("rightLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, -c) * stride * 1.5 + 0.03))
+	_turn("leftUpperLeg", Basis(Vector3.RIGHT, -s * stride - 0.75 * _cr))
+	_turn("rightUpperLeg", Basis(Vector3.RIGHT, s * stride - 0.75 * _cr))
+	_turn("leftLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, c) * stride * 1.5 + 0.03 + 1.25 * _cr))
+	_turn("rightLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, -c) * stride * 1.5 + 0.03 + 1.25 * _cr))
 	# the arms: down from the "T" they are modelled in, swinging against the legs, elbows a little bent
 	var down := 1.22
 	var swing := (0.5 if fast else 0.3) * _move
@@ -143,7 +146,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_turn("leftLowerArm", Basis(Vector3.UP, -bend - maxf(0.0, -s) * swing))
 	_turn("rightLowerArm", Basis(Vector3.UP, bend + maxf(0.0, s) * swing))
 	# the body: leans into a run, breathes, the head keeps level
-	var lean := (0.2 if fast else 0.05) * _move
+	var lean := (0.2 if fast else 0.05) * _move + 0.22 * _cr + 0.45 * _da
 	# the head looks where it is going first, the shoulders follow, and it leans into a turn taken at a walk
 	_turn("spine", Basis(Vector3.BACK, -_tsm * 0.12 * _move) * Basis(Vector3.RIGHT, lean + breath))
 	_turn("chest", Basis(Vector3.UP, s * 0.07 * _move + _tsm * 0.22))
@@ -152,4 +155,4 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	if _bones.has("hips"):
 		var hb: int = _bones["hips"]
 		var p := _sk.get_bone_rest(hb).origin
-		_sk.set_bone_pose_position(hb, p + Vector3(0, absf(c) * 0.025 * _move - 0.012 * _move, 0))
+		_sk.set_bone_pose_position(hb, p + Vector3(0, absf(c) * 0.025 * _move - 0.012 * _move - p.y * 0.19 * _cr, 0))

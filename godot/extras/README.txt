@@ -70,3 +70,7 @@ THE LOREBOOK OF THE STREET (0.8.0)
 All the people of the street are men now (Rin is Riku Okabe, Mariko is Marcus Vance, and so on).
 The game only knows who they are and where they work. Their Personality and Look are written into the story's
 Lorebook by the NovelAI script "Lantern Street Builder": you give the premise there, the AI writes the people.
+
+MOVING (0.9.0)
+Shift: run. Space: dash - a short burst the way you are going (about 5 m, once a second).
+C: sneak on and off (crouched and slow; holding Ctrl does the same while it is held). Sneaking changes nothing else yet.

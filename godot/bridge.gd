@@ -6,7 +6,7 @@ extends Node
 signal got(d: Dictionary)
 
 const PORT := 47811
-const VERSION := "0.8.0"
+const VERSION := "0.9.0"
 
 var _server := TCPServer.new()
 var _peers: Array = []
@@ -20,6 +20,7 @@ var requests := 0
 var mode := "map"             # "native": the game's own town (the story comes from NovelAI); "map": the town of the browser's map
 var where := ""                 # native: where you are (the street, a room…)
 var pic := ""                   # native: the scene's picture the window has (so the browser sends each one once)
+var dbg_state := {}             # (tests only: where you stand)
 var shown := -1                 # native: how much of the story the window has shown (its length)
 
 
@@ -102,6 +103,8 @@ func _answer(c: Dictionary) -> bool:
 		out["where"] = where
 		out["pic"] = pic
 	events.clear()
+	if not dbg_state.is_empty():
+		out["dbg"] = dbg_state
 	if need_world:
 		out["need"] = "world"
 	if report_pos:

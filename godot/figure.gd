@@ -20,6 +20,14 @@ var _t := 0.0
 var _move := 0.0
 var turn := 0.0   # how far it still has to turn to face where it is going (radians; + to its left): set by turn_to()
 var _tsm := 0.0
+var crouch := 0.0 # 1: sneaking (knees bent, low, small steps) – set by the game
+var dash := 0.0   # 1: in a dash (thrown forward, arms back)
+var _cr := 0.0
+var _da := 0.0
+
+
+func crouch_now() -> float:
+	return _cr
 
 
 ## Turns the figure towards a heading, quickly when it is far off and gently at the end (no snapping round).
@@ -226,9 +234,11 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	_move = lerpf(_move, 1.0 if moving else 0.0, minf(1.0, dt * 9.0))
 	var m := _move
-	var amp := 0.95 if fast else 0.62
+	_cr = lerpf(_cr, crouch, minf(1.0, dt * 9.0))
+	_da = lerpf(_da, dash, minf(1.0, dt * 18.0))
+	var amp := (0.95 if fast else 0.62) * (1.0 - 0.45 * _cr)
 	_t += dt
-	_ph += dt * (12.5 if fast else 8.2) * m
+	_ph += dt * (12.5 if fast else 8.2) * m * (1.0 - 0.2 * _cr)
 	var s := sin(_ph)
 	var c := cos(_ph)
 	var br := sin(_t * 1.6) * 0.03
@@ -246,5 +256,20 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_tsm = lerpf(_tsm, clampf(turn, -1.2, 1.2), minf(1.0, dt * 7.0))
 	_head.rotation.y = -s * 0.04 * m + _tsm * 0.55
 	_body.rotation.z = -_tsm * 0.1 * m
+	# sneaking: thighs forward, knees bent, the whole body lower and a little bowed, hands up in front
+	if _cr > 0.001 or _da > 0.001:
+		_hip_l.rotation.x -= 0.75 * _cr
+		_hip_r.rotation.x -= 0.75 * _cr
+		_knee_l.rotation.x += 1.25 * _cr
+		_knee_r.rotation.x += 1.25 * _cr
+		_body.position.y -= 0.165 * _cr
+		_body.rotation.x += 0.1 * _cr + 0.5 * _da
+		_el_l.rotation.x -= 0.9 * _cr
+		_el_r.rotation.x -= 0.9 * _cr
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, 1.1, _da)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, 1.1, _da)
+		_head.rotation.x = -0.1 * _cr - 0.4 * _da
+	else:
+		_head.rotation.x = 0.0
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03

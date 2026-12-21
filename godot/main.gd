@@ -7,6 +7,10 @@ const K := 1.5
 const KZ := 1.25
 const WALK := 6.0
 const RUN := 11.0
+const SNEAK := 2.6
+const DASH := 27.0        # a dash: this fast for DASH_TIME, then not again for DASH_WAIT
+const DASH_TIME := 0.2
+const DASH_WAIT := 0.9
 const MOODS := {
 	"night": {"top": Color("03040a"), "hor": Color("0a0f1e"), "amb": Color("2a3554"), "amb_e": 0.85, "sun": Color("8fa3d8"), "sun_e": 0.14, "fog": Color("070a14"), "dens": 0.011, "glow": 1.0, "expo": 1.05},
 	"dusk": {"top": Color("1c1730"), "hor": Color("c46a3a"), "amb": Color("7a5a6a"), "amb_e": 0.55, "sun": Color("ff9a5a"), "sun_e": 0.7, "fog": Color("3a2638"), "dens": 0.006, "glow": 0.8, "expo": 1.0},
@@ -31,6 +35,10 @@ var dist := 7.5
 var heading := PI
 var people := {}
 var people_root := Node3D.new()
+var sneaking := false             # C: crouched and slow (it changes nothing else yet)
+var dash_left := 0.0
+var dash_wait := 0.0
+var dash_dir := Vector3.ZERO
 var walk_to: Variant = null       # a spot you clicked
 var follow: Variant = null        # the map walked you (in the browser): come along
 var follow_since := 0.0
@@ -116,6 +124,7 @@ func _ready() -> void:
 			_on_picture({"image": {"id": "file", "jpg": Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(str(args.pic)))}, "pic": {"drawing": args.has("drawing")}})
 			pic_mode = int(args.get("picmode", "1"))
 			_pic_show()
+		sneaking = args.has("sneak")
 		if args.has("mood"):
 			var mm0: PackedStringArray = str(args.mood).split(",")
 			force_night = false
@@ -297,7 +306,7 @@ func _setup_hud() -> void:
 	(hud.help as Label).grow_horizontal = Control.GROW_DIRECTION_END
 	(hud.help as Label).position += Vector2(12, -12)
 	(hud.help as Label).autowrap_mode = TextServer.AUTOWRAP_OFF
-	(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E use · click a person, a door or the ground · N night look · F11 full screen"
+	(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E use · click a person, a door or the ground · N night look · F11 full screen"
 	(hud.help as Label).visible = true
 	# 📖 the story, as NovelAI writes it, and a line to answer in
 	story_panel = PanelContainer.new()
@@ -387,7 +396,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V simple / VRM people · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V simple / VRM people · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -848,7 +857,23 @@ func _on_picture(d: Dictionary) -> void:
 	_pic_show()
 
 
+## A short burst the way you are going (or facing, when you stand still).
+func _dash() -> void:
+	if dash_wait > 0.0 or dash_left > 0.0:
+		return
+	dash_left = DASH_TIME
+	dash_wait = DASH_WAIT
+	dash_dir = Vector3.ZERO # (taken from the keys at the next step)
+
+
 func _on_got(d: Dictionary) -> void:
+	if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
+		if d.dbg.has("dash"):
+			_dash()
+		if d.dbg.has("sneak"):
+			sneaking = bool(d.dbg.sneak)
+	if test_mode and hero:
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	if native:
 		_on_picture(d)
 		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
@@ -1060,10 +1085,16 @@ func _physics_process(dt: float) -> void:
 		return
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
-	var speed := RUN if Input.is_physical_key_pressed(KEY_SHIFT) else WALK
-	if story_input and story_input.has_focus(): # (you are writing: the keys are letters)
+	var typing: bool = story_input != null and story_input.has_focus() # (you are writing: the keys are letters)
+	var running := Input.is_physical_key_pressed(KEY_SHIFT) and not typing
+	if running and (f != 0.0 or r != 0.0):
+		sneaking = false # (running stands you up)
+	var low := (sneaking or Input.is_physical_key_pressed(KEY_CTRL)) and not typing
+	var speed := SNEAK if low else (RUN if running else WALK)
+	if typing:
 		f = 0.0
 		r = 0.0
+	dash_wait = maxf(0.0, dash_wait - dt)
 	var vel := Vector3.ZERO
 	if f != 0.0 or r != 0.0:
 		walk_to = null
@@ -1080,10 +1111,16 @@ func _physics_process(dt: float) -> void:
 				if follow != null: follow = null
 				else: walk_to = null
 			else:
-				vel = to.normalized() * (clampf(to.length() * 3.0, WALK, 16.0) if follow != null else WALK)
+				vel = to.normalized() * (clampf(to.length() * 3.0, WALK, 16.0) if follow != null else (SNEAK if low else WALK))
 			if follow != null and Time.get_ticks_msec() / 1000.0 - follow_since > 2.5: # (something of this window is in the way: stand where the map says)
 				hero.position = follow
 				follow = null
+	if dash_left > 0.0: # a dash: straight on, whatever the keys say
+		if dash_dir == Vector3.ZERO:
+			dash_dir = vel.normalized() if vel.length() > 0.1 else Vector3(sin(heading), 0, cos(heading))
+			walk_to = null
+		dash_left -= dt
+		vel = dash_dir * DASH
 	hero.velocity = vel
 	var before := hero.position
 	hero.move_and_slide()
@@ -1116,7 +1153,9 @@ func _physics_process(dt: float) -> void:
 	elif walk_to != null and vel.length() > 0.1:
 		walk_to = null # (a wall: stop pushing)
 	if hero_fig:
-		hero_fig.turn_to(heading, dt)
+		hero_fig.crouch = 1.0 if low and dash_left <= 0.0 else 0.0
+		hero_fig.dash = 1.0 if dash_left > 0.0 else 0.0
+		hero_fig.turn_to(heading, dt, 3.0 if dash_left > 0.0 else 1.0)
 		hero_fig.tick(dt, moving, moved.length() > 8.5)
 	Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
 	Bridge.report_pos = follow == null and not native
@@ -1249,6 +1288,13 @@ func _unhandled_input(e: InputEvent) -> void:
 					_act()
 				elif level == "town" and map_open:
 					Bridge.push({"t": "use"})
+			KEY_SPACE:
+				if level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
+					_dash()
+			KEY_C:
+				if level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
+					sneaking = not sneaking
+					_flash("Sneaking: crouched and slow. C again (or running) stands you up." if sneaking else "Standing again.", 2.5)
 			KEY_T:
 				if native:
 					_story_open()
