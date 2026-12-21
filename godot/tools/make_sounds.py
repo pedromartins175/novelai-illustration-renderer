@@ -114,26 +114,24 @@ def resonate(x, formants, wide=1.0):
         b, a = signal.iirpeak(f, f / (bw * wide), fs=SR); y += g * signal.lfilter(b, a, x)
     return y
 
-def voice(dur, f_from, f_to, vowel, breath=0.25, h=0.05, stop=False, vowel_to=None, bend=1.0):
-    """a short sound of effort: an 'h' of air, then the voice on a vowel, its pitch sliding from f_from to f_to"""
-    n = int(dur * SR); k = np.arange(n); p = (k / n) ** bend
-    f0 = (f_from + (f_to - f_from) * p) * (1 + 0.012 * np.sin(2 * np.pi * 5.5 * k / SR) + 0.006 * lp(white(n), 30) * 8)
-    phase = np.cumsum(f0) / SR
-    pulses = (2 * (phase % 1.0) - 1)                                       # the cords: a saw wave, then dulled
-    pulses = lp(np.diff(pulses, prepend=pulses[0]) * 6 + pulses * 0.6, 2400, 1); pulses = lp(pulses, 4200, 1)
-    air = hp(white(n), 900, 1)
-    voiced = env(n, 0.02, 0.02 if stop else 0.07)
-    voiced[:int(h * SR)] *= np.linspace(0, 1, int(h * SR)) ** 3            # the voice comes in after the 'h'
-    hiss = np.exp(-k / (max(h, 0.02) * SR * 1.2))                          # the 'h' itself
-    src = pulses * voiced * (1 - 0.3 * breath) + air * (0.5 * hiss + breath * 0.22 * voiced * (0.6 + 0.4 * np.abs(pulses)))
-    if vowel_to is None:
-        out = resonate(src, VOWEL[vowel])
-    else:                                                                  # the mouth moves from one vowel to another
-        a, b = resonate(src, VOWEL[vowel]), resonate(src, VOWEL[vowel_to]); w = np.clip((k / n - 0.25) / 0.5, 0, 1); out = a * (1 - w) + b * w
-    return hp(out, 120) * env(n, 0.006, 0.012 if stop else 0.05)
-
 def breath_out(dur, vowel='er'):
     n = int(dur * SR); return resonate(hp(white(n), 500, 1), VOWEL[vowel], 2.5) * env(n, 0.03, dur * 0.6) ** 1.3
+
+def effort(dur, vowel, sharp=1.0, vowel_to=None, chest=0.0):
+    """a sound of effort made of breath alone – a quick "hh!" – with no sung note in it (a made-up voice with a
+    pitch sounds like a machine; breath does not). sharp: how sudden the push is; chest: a little thump under it."""
+    n = int(dur * SR); k = np.arange(n)
+    air = hp(white(n), 350, 1) + 0.5 * bp(white(n), 900, 3200)
+    push = np.minimum(1.0, k / (0.012 / sharp * SR)) * np.exp(-k / (dur * 0.28 * SR))        # out at once, then dying away
+    push += 0.25 * np.exp(-((k - 0.55 * n) / (0.22 * n)) ** 2)                                # the rest of the breath
+    if vowel_to is None:
+        out = resonate(air, VOWEL[vowel], 2.2)
+    else:
+        a, b = resonate(air, VOWEL[vowel], 2.2), resonate(air, VOWEL[vowel_to], 2.2); w = np.clip((k / n - 0.15) / 0.5, 0, 1); out = a * (1 - w) + b * w
+    out = out * push
+    if chest > 0:
+        out = out / (np.abs(out).max() + 1e-9) + chest * np.sin(2 * np.pi * 150 * k / SR * (1 - 0.6 * k / n)) * np.exp(-k / (0.03 * SR))
+    return lp(out, 7000) * env(n, 0.004, dur * 0.35)
 
 
 def main():
@@ -147,16 +145,17 @@ def main():
     save('jump', whoosh(0.2, 350, 1500, 900), 0.4)
     save('dash', whoosh(0.3, 450, 2600, 500), 0.6)
     save('land1', thud(0.25), 0.7); save('land2', thud(0.4), 0.7); save('land_hard', thud(1.0), 0.9)
-    # jumping: "hup!", "hah!", "ha!" – landing softly: a little breath – landing hard: "oof", "ungh" – a dash: "ts-ha"
-    save('voice_jump1', voice(0.2, 300, 395, 'uh', breath=0.25, h=0.045, stop=True), 0.6)
-    save('voice_jump2', voice(0.26, 370, 290, 'a', breath=0.4, h=0.06), 0.6)
-    save('voice_jump3', voice(0.17, 330, 420, 'a', breath=0.2, h=0.035, stop=True, bend=0.6), 0.6)
-    save('voice_jump4', voice(0.22, 310, 360, 'e', breath=0.3, h=0.05, stop=True, vowel_to='a'), 0.55)
+    # her voice is breath only: jumping – a quick push of air, four ways; landing softly – a little breath out;
+    # landing hard – a longer, heavier one; a dash – a sharp one
+    save('voice_jump1', effort(0.17, 'uh', sharp=1.3), 0.5)
+    save('voice_jump2', effort(0.21, 'a', sharp=1.0), 0.5)
+    save('voice_jump3', effort(0.15, 'e', sharp=1.5, vowel_to='uh'), 0.45)
+    save('voice_jump4', effort(0.19, 'er', sharp=1.1, vowel_to='a'), 0.5)
     save('voice_land1', breath_out(0.22), 0.3)
-    save('voice_land2', np.concatenate([voice(0.13, 250, 215, 'm', breath=0.3, h=0.01), np.zeros(200)]), 0.35)
-    save('voice_hard1', voice(0.34, 300, 195, 'u', breath=0.45, h=0.05, vowel_to='o', bend=0.7), 0.65)
-    save('voice_hard2', voice(0.3, 270, 185, 'uh', breath=0.5, h=0.02, bend=0.8), 0.65)
-    save('voice_dash1', voice(0.19, 340, 300, 'a', breath=0.55, h=0.07, stop=True), 0.5)
+    save('voice_land2', breath_out(0.17, 'uh'), 0.3)
+    save('voice_hard1', effort(0.36, 'o', sharp=0.9, vowel_to='u', chest=0.5), 0.6)
+    save('voice_hard2', effort(0.31, 'uh', sharp=1.0, vowel_to='er', chest=0.4), 0.6)
+    save('voice_dash1', effort(0.14, 'e', sharp=1.8), 0.45)
     for f in sorted(os.listdir(OUT)):
         if f.endswith('.wav'): print('%-22s %6.1f KB' % (f, os.path.getsize(os.path.join(OUT, f)) / 1024))
 
