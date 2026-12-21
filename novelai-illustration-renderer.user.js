@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.4.0
+// @version      6.5.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -3018,10 +3018,25 @@
     info.style.cssText = 'display:block;margin:0 0 8px;opacity:.8';
     info.textContent = 'How a character looks, set before they appear: when the story brings them into a scene, this appearance is used.';
     card.append(h, info);
-    const pickRow = d.createElement('div');
-    pickRow.className = 'nai-il-wardrobe-row';
-    pickRow.style.flexWrap = 'wrap';
-    card.appendChild(pickRow);
+    // 📖 everyone to choose from: the protagonist first, then the lorebook's characters, then others already saved
+    const pick = d.createElement('select');
+    pick.className = 'nai-il-saved-pick';
+    pick.style.cssText = 'width:100%;margin:0 0 8px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.35);color:inherit;border:1px solid rgba(255,255,255,.25);font:inherit';
+    card.appendChild(pick);
+    const low = (n) => String(n || '').trim().toLowerCase();
+    const cd = () => (S.lb && S.lb.castData) || {};
+    const everyone = () => { // [{ n, hero, lore, saved, scene, extra }]
+      const data = cd(), hero = String(data.hero || '').trim(), out = [], seen = new Set();
+      const sv = new Set((data.saved || []).map(low)), sc = new Set(((S.lb && S.lb.castList) || []).map((c) => low(c.n)));
+      const ex = new Map((data.sx || []).map((x) => [low(x[0]), String(x[1] || '')]));
+      const add = (n, lore) => { n = String(n || '').trim(); if (!n || seen.has(low(n))) return; seen.add(low(n));
+        out.push({ n, hero: !!hero && low(n) === low(hero), lore, saved: sv.has(low(n)), scene: sc.has(low(n)), extra: ex.get(low(n)) || '' }); };
+      if (hero) add(hero, (data.lc || []).some((x) => low(x) === low(hero)));
+      for (const n of data.lc || []) add(n, true);
+      for (const n of data.saved || []) add(n, false);
+      for (const c of (S.lb && S.lb.castList) || []) add(c.n, false);
+      return out;
+    };
     const field = (label, multi, hint) => {
       const l = d.createElement('label');
       l.textContent = label;
@@ -3052,20 +3067,103 @@
       fLook.placeholder = isSaved() && known === undefined ? 'already saved – type here to replace it' : 'e.g. 1girl, tall woman, long blue hair, cat ears, green eyes';
     };
     const load = (n) => { fName.value = n; fLook.value = looks.get(n.trim().toLowerCase()) || ''; fOutfit.value = ''; msg.textContent = ''; upd(); fLook.focus(); };
+    const chosen = new Set(); // ➕ the names ticked in the list below
+    let lastTick = -1;
     const fillPicks = () => {
-      pickRow.textContent = '';
-      const inScene = new Set(((S.lb && S.lb.castList) || []).map((c) => String(c.n || '').trim().toLowerCase()));
-      for (const n of names()) {
+      const all = everyone();
+      pick.textContent = '';
+      const first = d.createElement('option');
+      first.value = '';
+      first.textContent = all.length ? '📖 Choose a character… (' + all.length + ')' : '📖 No characters yet – type a name below';
+      pick.appendChild(first);
+      const group = (title, items) => {
+        if (!items.length) return;
+        const g = d.createElement('optgroup');
+        g.label = title;
+        for (const c of items) { const o = d.createElement('option'); o.value = c.n; o.textContent = c.n + (c.saved ? ' ✓ saved' : '') + (c.scene ? ' • in the scene' : ''); g.appendChild(o); }
+        pick.appendChild(g);
+      };
+      group('⭐ Protagonist', all.filter((c) => c.hero));
+      group('Lorebook characters', all.filter((c) => !c.hero && c.lore));
+      group('Others', all.filter((c) => !c.hero && !c.lore));
+      // the list for several at once
+      listBox.textContent = '';
+      all.forEach((c, k) => {
         const b = d.createElement('button');
         b.type = 'button';
-        b.textContent = n + (inScene.has(n.trim().toLowerCase()) ? ' •' : '');
-        b.title = inScene.has(n.trim().toLowerCase()) ? n + ' (in the scene now)' : n;
-        b.addEventListener('click', (e) => { e.stopPropagation(); load(n); });
-        pickRow.appendChild(b);
-      }
-      if (!names().length) { const t = d.createElement('span'); t.className = 'nai-il-cedit-msg'; t.textContent = 'Nobody saved in this story yet.'; pickRow.appendChild(t); }
+        b.dataset.name = c.n;
+        b.textContent = (c.hero ? '⭐ ' : '') + c.n + (c.saved ? ' ✓' : '') + (c.extra ? ' +' : '');
+        b.title = c.n + (c.saved ? '\nHas a saved appearance' : '\nNo saved appearance yet: tags wait until the script makes one') + (c.extra ? '\nWaiting tags: ' + c.extra : '');
+        const on = chosen.has(low(c.n));
+        b.style.cssText = 'padding:3px 9px;border-radius:999px;cursor:pointer;font:inherit;font-size:12px;border:1px solid ' + (on ? '#f5f3c2' : 'rgba(255,255,255,.25)') + ';background:' + (on ? 'rgba(245,243,194,.22)' : 'rgba(255,255,255,.06)') + ';color:inherit';
+        if (on) b.classList.add('nai-il-on');
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (e.shiftKey && lastTick >= 0) { const a = Math.min(lastTick, k), z = Math.max(lastTick, k); for (let i = a; i <= z; i++) chosen.add(low(all[i].n)); } // Shift: everyone in between
+          else if (chosen.has(low(c.n))) chosen.delete(low(c.n)); else chosen.add(low(c.n));
+          lastTick = k;
+          fillPicks();
+        });
+        listBox.appendChild(b);
+      });
+      for (const n of [...chosen]) if (!all.some((c) => low(c.n) === n)) chosen.delete(n);
+      addBtn.textContent = '➕ Add to ' + chosen.size + ' selected';
+      remBtn.textContent = '➖ Remove';
+      addBtn.disabled = remBtn.disabled = !chosen.size;
     };
-    fillPicks();
+    // ➕ several at once
+    const bTitle = d.createElement('label');
+    bTitle.textContent = 'Several at once – click names (Shift+click: everyone in between), then add tags to all of them';
+    bTitle.style.marginTop = '12px';
+    const listBox = d.createElement('div');
+    listBox.className = 'nai-il-saved-list';
+    listBox.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;max-height:132px;overflow:auto;margin:4px 0 6px';
+    const bRow = d.createElement('div');
+    bRow.className = 'nai-il-wardrobe-row';
+    const bTags = d.createElement('input');
+    bTags.type = 'text';
+    bTags.placeholder = 'tags, e.g. muscular, fitness';
+    const addBtn = d.createElement('button');
+    addBtn.type = 'button';
+    const remBtn = d.createElement('button');
+    remBtn.type = 'button';
+    remBtn.title = 'Take these tags off the selected characters again';
+    const allBtn = d.createElement('button');
+    allBtn.type = 'button';
+    allBtn.textContent = 'All / none';
+    allBtn.addEventListener('click', (e) => { e.stopPropagation(); const all = everyone(); if (chosen.size >= all.length) chosen.clear(); else for (const c of all) chosen.add(low(c.n)); fillPicks(); });
+    const bMsg = d.createElement('div');
+    bMsg.className = 'nai-il-cedit-msg';
+    bMsg.style.cssText = 'display:block;margin:4px 0 0;min-height:1.2em';
+    const batch = (mode) => (e) => {
+      e.stopPropagation();
+      const tags = bTags.value.split(',').map((x) => x.trim()).filter(Boolean).join(', ');
+      const who = everyone().filter((c) => chosen.has(low(c.n)));
+      if (!who.length) { bMsg.textContent = 'Click the names first.'; return; }
+      if (!tags) { bMsg.textContent = 'Type the tags first, e.g. muscular, fitness.'; return; }
+      const req = { batch: { names: who.map((c) => c.n) } };
+      req.batch[mode] = tags;
+      if (!sendCastRequest(req)) { bMsg.textContent = CAST_MISSING; return; }
+      const withLook = who.filter((c) => c.saved).length, waiting = who.length - withLook;
+      bMsg.textContent = (mode === 'add' ? '➕ "' + tags + '" added to ' : '➖ "' + tags + '" removed from ') + who.length + ' character' + (who.length === 1 ? '' : 's') + '.' +
+        (mode === 'add' && waiting ? ' ' + waiting + ' ha' + (waiting === 1 ? 's' : 've') + ' no saved appearance yet: the tags are put on when the script makes it.' : '');
+      const started = Date.now(), before = JSON.stringify([cd().sl, cd().sx]);
+      const poll = setInterval(() => {
+        if (!S.lb || S.lb.editor !== card) { clearInterval(poll); return; }
+        const now = readCastData();
+        if (now && JSON.stringify([now.sl, now.sx]) !== before || Date.now() - started > 8000) {
+          clearInterval(poll);
+          if (now) { S.lb.castData = now; for (const x of now.sl || []) looks.set(low(x[0]), String(x[1] || '')); }
+          const cur = looks.get(low(fName.value)); if (cur !== undefined && low(fName.value) && who.some((c) => low(c.n) === low(fName.value))) fLook.value = cur;
+          fillPicks();
+        }
+      }, 500);
+    };
+    addBtn.addEventListener('click', batch('add'));
+    remBtn.addEventListener('click', batch('remove'));
+    bTags.style.cssText = 'width:100%;box-sizing:border-box;margin:0 0 6px';
+    bRow.append(addBtn, remBtn, allBtn);
+    pick.addEventListener('change', () => { if (pick.value) load(pick.value); pick.value = ''; });
     fName.addEventListener('input', upd);
     fName.addEventListener('change', () => { const known = looks.get(fName.value.trim().toLowerCase()); if (known !== undefined && !fLook.value.trim()) fLook.value = known; });
     // after a request: wait until the script's list shows it, then say so
@@ -3112,6 +3210,8 @@
     row.className = 'nai-il-cedit-row';
     row.append(del, msg, close, save);
     card.appendChild(row);
+    card.append(bTitle, listBox, bTags, bRow, bMsg);
+    fillPicks();
     showCard(card, { saved: true });
     if (preName) load(preName); else { upd(); fName.focus(); }
   }
@@ -5736,5 +5836,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.4.0';
+  S.parts.base = '6.5.0';
 })();

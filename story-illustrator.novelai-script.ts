@@ -954,7 +954,9 @@ async function storyTag(): Promise<string> {
     return t;
   } catch (_) { return ''; }
 }
+let loreAskedAt = 0;
 async function castLine(): Promise<string> {
+  if (!loreChars.length && Date.now() - loreAskedAt > 15000) { loreAskedAt = Date.now(); try { loreChars = await listLoreCharacters(); } catch (_) { /* no lorebook */ } }
   const n = await slotCount();
   const list: any[] = [];
   for (let i = 0; i < n; i++) {
@@ -969,6 +971,8 @@ async function castLine(): Promise<string> {
     c: list,
     w: (await getWardrobe()).map((w) => ({ n: w.name, o: w.outfit, who: w.owner, def: w.def })),
     saved: (await getCharacterPresets()).map((p) => p.name),
+    lc: loreChars.slice(0, 80).map((c) => c.name), // 📖 the lorebook's characters, for the 📂 Saved appearances card
+    sx: await lookExtrasForCast(), // ➕ tags waiting for characters without a saved appearance: [name, tags]
     sl: await savedLooksForCast(), // 📂 their saved appearances, for the 📂 Saved appearances card (as many as fit: this line must stay short)
     hero: await protagonist(), // 🎯 "You are" in the visual novel's Your turn box
     sv: SCRIPT_VERSION,
@@ -992,6 +996,70 @@ async function savedLooksForCast(): Promise<string[][]> {
   }
   return out;
 }
+// ➕ Tags added to several characters at once (📂 Saved appearances → the list). For a character with a saved appearance
+// they go straight into it. For one without, they wait here by name and are put behind whatever appearance the script
+// makes for them later (from the lorebook entry or the story).
+const plainTags = (t: any): string[] => String(t || '').split(',').map((x) => x.trim()).filter(Boolean);
+function addTags(look: string, tags: string[]): string {
+  const have = plainTags(look);
+  const low = new Set(have.map((x) => x.toLowerCase()));
+  for (const t of tags) if (!low.has(t.toLowerCase())) { have.push(t); low.add(t.toLowerCase()); }
+  return have.join(', ');
+}
+function dropTags(look: string, tags: string[]): string {
+  const gone = new Set(tags.map((x) => x.toLowerCase()));
+  return plainTags(look).filter((x) => !gone.has(x.toLowerCase())).join(', ');
+}
+async function getLookExtras(): Promise<Record<string, { n: string; t: string }>> {
+  const v = await presetGetValue('il-lookExtras', {});
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+async function withLookExtras(name: string, look: string): Promise<string> {
+  const x = (await getLookExtras())[String(name || '').trim().toLowerCase()];
+  return x && x.t ? addTags(look, plainTags(x.t)) : look;
+}
+async function lookExtrasForCast(): Promise<string[][]> {
+  const out: string[][] = [];
+  let room = 1200;
+  for (const x of Object.values(await getLookExtras())) { if (!x || !x.t || x.n.length + x.t.length + 8 > room) continue; room -= x.n.length + x.t.length + 8; out.push([x.n, x.t]); }
+  return out;
+}
+async function batchTags(r: any) {
+  const names: string[] = (Array.isArray(r.names) ? r.names : []).map((n: any) => String(n || '').trim()).filter(Boolean).slice(0, 80);
+  const add = plainTags(r.add), remove = plainTags(r.remove);
+  if (!names.length) { await status('➕ Choose at least one character in the list first.'); return; }
+  if (!add.length && !remove.length) { await status('➕ Type the tags first (for example: muscular, fitness).'); return; }
+  const change = (look: string) => dropTags(addTags(look, add), remove);
+  const list = await getCharacterPresets();
+  const extras = await getLookExtras();
+  const n = await slotCount();
+  let saved = 0, waiting = 0, inScene = false;
+  for (const name of names) {
+    const key = name.toLowerCase();
+    const at = list.findIndex((p) => sameName(p.name, name));
+    if (at >= 0) { list[at] = { ...list[at], look: change(list[at].look) }; saved++; }
+    else {
+      const t = change(extras[key] ? extras[key].t : '');
+      if (t) extras[key] = { n: name, t }; else delete extras[key];
+      waiting++;
+    }
+    for (let i = 0; i < n; i++) {
+      const m = await readSlot(i);
+      if (!sameName(m.name, name) || !m.prompt) continue;
+      await writeSlot(i, { ...m, prompt: change(m.prompt), auto: false });
+      inScene = true;
+    }
+  }
+  await presetSet('il-characterPresets', list);
+  await presetSetValue('il-lookExtras', extras);
+  const what = (add.length ? 'added "' + add.join(', ') + '"' : '') + (add.length && remove.length ? ', ' : '') + (remove.length ? 'removed "' + remove.join(', ') + '"' : '');
+  await status('➕ ' + names.length + ' character' + (names.length === 1 ? '' : 's') + ': ' + what + '.' +
+    (saved ? ' ' + saved + ' saved appearance' + (saved === 1 ? '' : 's') + ' changed.' : '') +
+    (waiting ? ' ' + waiting + ' without a saved appearance: the tags are put on when the script makes their appearance.' : ''));
+  if (inScene) await composeFinalPrompt();
+  await refreshCast();
+}
+
 // 📂 Save (or delete) the appearance of a character by name – also one who has not been in a scene yet. When the story
 // brings them in, this appearance is used; with an outfit, it becomes their ⭐ default outfit in the 👗 wardrobe.
 async function savePresetByName(r: any) {
@@ -1007,7 +1075,9 @@ async function savePresetByName(r: any) {
     await refreshCast();
     return;
   }
-  const look = String(r.l || '').trim(), outfit = String(r.o || '').trim();
+  let look = String(r.l || '').trim();
+  const outfit = String(r.o || '').trim();
+  if (look) look = await withLookExtras(name, look); // (tags waiting for this character go in too)
   if (!look && at < 0) { await status('📂 Type an appearance for "' + name + '" first.'); return; }
   if (look) {
     const preset: CharacterPreset = { name, look, outfit: '', uc: at >= 0 ? list[at].uc : '' };
@@ -1092,6 +1162,7 @@ async function applyCastEdit() {
     }
     // 👗 Save an outfit to the wardrobe
     if (req.preset && typeof req.preset === 'object') { await savePresetByName(req.preset); return; }
+    if (req.batch && typeof req.batch === 'object') { await batchTags(req.batch); return; }
     if (req.wsave) {
       const r = await addToWardrobe(String(req.wsave.who || ''), String(req.wsave.n || ''), String(req.wsave.o || ''), !!req.wsave.def);
       await status(r ? '👗 Outfit ' + r + ' in the wardrobe.' : 'Type an outfit first.');
@@ -2272,8 +2343,9 @@ async function detectCast(story: string, ready: DetectResult | null = null): Pro
     if (kept.length + added.length >= max) break;
     if (keptNames.has(d.name.toLowerCase())) continue;
     const preset = await findCharacterPreset(d.name);
-    const prompt = preset ? preset.look : (d.lore ? await cachedAppearance(d.lore) : d.prompt);
-    if (!prompt) continue;
+    const made = preset ? preset.look : (d.lore ? await cachedAppearance(d.lore) : d.prompt);
+    if (!made) continue;
+    const prompt = preset ? made : await withLookExtras(d.name, made); // ➕ tags given to this character beforehand
     added.push({
       name: d.name,
       prompt,
@@ -2359,7 +2431,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.71.0';
+const SCRIPT_VERSION = '3.72.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -2529,7 +2601,7 @@ async function importLorebookPresets() {
       try {
         const look = await cachedAppearance(c); // also finds their outfit in the description
         if (!look) continue;
-        list.push({ name: c.name, look, outfit: '', uc: '' });
+        list.push({ name: c.name, look: await withLookExtras(c.name, look), outfit: '', uc: '' });
         added.push(c.name);
         await presetSet('il-characterPresets', list); // save as we go
         const usual = usualOutfit(c);
