@@ -1,6 +1,6 @@
 class_name VrmFigure
 extends Figure
-## A person as a VRM model (as VRoid Studio exports them), read from a file while the game runs. It stands and walks
+## A person as a VRM model (as VRoid Studio exports them) or a GLB model (Meshy, Mixamo, Blender), read from a file while the game runs. It stands and walks
 ## like the small figures do: the bones are turned by hand (hips, knees, shoulders, elbows), whatever way they were
 ## laid out in the file.
 
@@ -8,6 +8,38 @@ var _sk: Skeleton3D
 var _bones := {}      # humanoid name → bone index
 var _rest := {}       # bone index → rest rotation (local)
 var _frame := {}      # bone index → the bone's rest frame in the model (to turn it around the model's own axes)
+var _down_l := 1.22   # how far the arms come down from how they rest (a "T" needs it all, an "A" less)
+var _down_r := 1.22
+var _still: Node3D    # a model without a skeleton: it cannot move its limbs, it only sways
+var _ap: AnimationPlayer
+var _clips := {}      # idle / walk / run / sneak / dash → the name of the file's own animation, if it has one
+var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
+
+## Bone names of the usual skeletons (Mixamo – also Meshy's –, Rigify, Unreal, Unity), without prefix, case, "_", "." or spaces.
+const BONE_NAMES := {
+	"hips": ["hips", "pelvis", "hip", "root"],
+	"spine": ["spine", "spine01", "spine1"],
+	"chest": ["spine2", "spine02", "chest", "spine1", "upperchest", "spine3"],
+	"neck": ["neck", "neck01"],
+	"head": ["head"],
+	"leftUpperLeg": ["leftupleg", "leftthigh", "thighl", "upperlegl", "leftupperleg", "lthigh"],
+	"rightUpperLeg": ["rightupleg", "rightthigh", "thighr", "upperlegr", "rightupperleg", "rthigh"],
+	"leftLowerLeg": ["leftleg", "leftshin", "calfl", "lowerlegl", "leftlowerleg", "shinl", "lcalf"],
+	"rightLowerLeg": ["rightleg", "rightshin", "calfr", "lowerlegr", "rightlowerleg", "shinr", "rcalf"],
+	"leftUpperArm": ["leftarm", "upperarml", "leftupperarm", "lupperarm"],
+	"rightUpperArm": ["rightarm", "upperarmr", "rightupperarm", "rupperarm"],
+	"leftLowerArm": ["leftforearm", "lowerarml", "forearml", "leftlowerarm", "lforearm"],
+	"rightLowerArm": ["rightforearm", "lowerarmr", "forearmr", "rightlowerarm", "rforearm"],
+}
+
+
+static func _plain(n: String) -> String:
+	var t := n.to_lower()
+	for cut in ["mixamorig:", "mixamorig", "def-", "bip001", "bip01", "armature|"]:
+		t = t.replace(cut, "")
+	for ch in ["_", ".", " ", ":", "-"]:
+		t = t.replace(ch, "")
+	return t
 
 
 ## Reads a .vrm file into a scene (this may run on another thread: nothing here touches the scene tree).
@@ -25,6 +57,7 @@ static func read(path: String, max_tex := 512) -> Dictionary:
 		return {}
 	var out := {"root": root, "bones": {}}
 	var j: Dictionary = st.json
+	out["vrm"] = j.get("extensions", {}).has("VRMC_vrm") or j.get("extensions", {}).has("VRM")
 	var human: Dictionary = j.get("extensions", {}).get("VRMC_vrm", {}).get("humanoid", {}).get("humanBones", {})
 	if human.is_empty(): # (an older VRM 0.x file lists them another way)
 		for hb in j.get("extensions", {}).get("VRM", {}).get("humanoid", {}).get("humanBones", []):
@@ -91,20 +124,87 @@ func adopt(model: Dictionary) -> bool:
 	if root == null:
 		return false
 	add_child(root)
+	if not model.get("vrm", true):
+		_fit(root, float(model.get("height", 1.62)))
 	var found := root.find_children("*", "Skeleton3D", true, false)
 	if found.is_empty():
-		return true # (it can stand there, at least)
+		_still = root # (it can stand there, at least)
+		return true
 	_sk = found[0]
-	for k in model.bones:
-		var b := _sk.find_bone(str(model.bones[k]))
+	var names: Dictionary = model.bones
+	if names.is_empty(): # (not a VRM: find the bones by their names)
+		var plain := {}
+		for b in _sk.get_bone_count():
+			var key := _plain(_sk.get_bone_name(b))
+			if not plain.has(key):
+				plain[key] = _sk.get_bone_name(b)
+		for k in BONE_NAMES:
+			for cand in BONE_NAMES[k]:
+				if plain.has(cand) and not names.values().has(plain[cand]):
+					names[k] = plain[cand]
+					break
+	for k in names:
+		var b := _sk.find_bone(str(names[k]))
 		if b >= 0:
 			_bones[k] = b
 			_rest[b] = _sk.get_bone_rest(b).basis.get_rotation_quaternion()
 			_frame[b] = _sk.get_bone_global_rest(b).basis.orthonormalized()
+	# how far the arms hang already in the pose the model rests in
+	for side in ["left", "right"]:
+		if _bones.has(side + "UpperArm") and _bones.has(side + "LowerArm"):
+			var dir := (_sk.get_bone_global_rest(_bones[side + "LowerArm"]).origin - _sk.get_bone_global_rest(_bones[side + "UpperArm"]).origin).normalized()
+			var need := clampf(1.22 - asin(clampf(-dir.y, -1.0, 1.0)), 0.0, 1.4)
+			if side == "left": _down_l = need
+			else: _down_r = need
+	# the file's own animations, if it brings any: they are used instead of moving the limbs by hand
+	var players := root.find_children("*", "AnimationPlayer", true, false)
+	if not players.is_empty():
+		_ap = players[0]
+		var hips_name := _sk.get_bone_name(_bones["hips"]) if _bones.has("hips") else ""
+		for an in _ap.get_animation_list():
+			var low := str(an).to_lower()
+			var kind := ""
+			if "sneak" in low or "crouch" in low or "stealth" in low: kind = "sneak"
+			elif "dash" in low or "roll" in low or "dodge" in low: kind = "dash"
+			elif "run" in low or "sprint" in low or "jog" in low: kind = "run"
+			elif "walk" in low: kind = "walk"
+			elif "idle" in low or "stand" in low or "breath" in low: kind = "idle"
+			if kind == "" or _clips.has(kind):
+				continue
+			_clips[kind] = an
+			var a := _ap.get_animation(an)
+			a.loop_mode = Animation.LOOP_LINEAR
+			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
+			for t in a.get_track_count():
+				if a.track_get_type(t) == Animation.TYPE_POSITION_3D and hips_name != "" and str(a.track_get_path(t)).ends_with(":" + hips_name) and a.track_get_key_count(t) > 0:
+					var first: Vector3 = a.track_get_key_value(t, 0)
+					for kf in a.track_get_key_count(t):
+						var v: Vector3 = a.track_get_key_value(t, kf)
+						a.track_set_key_value(t, kf, Vector3(first.x, v.y, first.z))
 	_ph = randf() * 6.0
 	_t = randf() * 9.0
 	tick(0.0, false, false)
 	return true
+
+
+## A model that is not a VRM comes in any size and place: it is made "height" metres tall, with its feet on the ground.
+func _fit(root: Node3D, height: float) -> void:
+	var box := Assets.bounds(root)
+	if box.size.y < 0.001:
+		return
+	var s := height / box.size.y
+	root.scale *= s
+	root.position -= Vector3(box.get_center().x, box.position.y, box.get_center().z) * s
+
+
+## Which of the file's own animations fits what the figure is doing ("" when it has none for it).
+func _clip_for(moving: bool, fast: bool) -> String:
+	if dash > 0.5 and _clips.has("dash"): return _clips["dash"]
+	if crouch > 0.5:
+		return _clips.get("sneak", "")
+	if moving:
+		return _clips.get("run", _clips.get("walk", "")) if fast else _clips.get("walk", "")
+	return _clips.get("idle", "")
 
 
 ## Turns a bone around one of the model's own axes (x: to its left, y: up, z: the way it faces), from how it rests.
@@ -117,8 +217,30 @@ func _turn(bone: String, rot: Basis) -> void:
 
 
 func tick(dt: float, moving: bool, fast: bool) -> void:
+	if _still != null: # no skeleton: it leans into the way it goes and sways a little
+		_t += dt
+		_move = move_toward(_move, 1.0 if moving else 0.0, dt * 6.0)
+		_cr = lerpf(_cr, crouch, minf(1.0, dt * 9.0))
+		_da = lerpf(_da, dash, minf(1.0, dt * 18.0))
+		_ph += dt * (11.5 if fast else 7.6) * _move
+		rotation.x = (0.16 if fast else 0.06) * _move + 0.2 * _cr + 0.4 * _da
+		rotation.z = sin(_ph) * 0.035 * _move
+		position.y = absf(sin(_ph)) * 0.035 * _move
+		return
 	if _sk == null:
 		return
+	if _ap != null:
+		var clip := _clip_for(moving, fast)
+		if clip != "":
+			if _ap.current_animation != clip or not _ap.is_playing():
+				_ap.play(clip, 0.18)
+			_ap.speed_scale = 1.0 if moving or crouch < 0.5 else 0.0 # (sneaking on the spot: frozen in the crouch)
+			_proc = false
+			return
+		if not _proc:
+			_ap.stop()
+			_sk.reset_bone_poses()
+			_proc = true
 	_t += dt
 	_move = move_toward(_move, 1.0 if moving else 0.0, dt * 6.0)
 	_tsm = lerpf(_tsm, clampf(turn, -1.3, 1.3), minf(1.0, dt * 7.0))
@@ -138,10 +260,9 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_turn("leftLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, c) * stride * 1.5 + 0.03 + 1.25 * _cr))
 	_turn("rightLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, -c) * stride * 1.5 + 0.03 + 1.25 * _cr))
 	# the arms: down from the "T" they are modelled in, swinging against the legs, elbows a little bent
-	var down := 1.22
 	var swing := (0.5 if fast else 0.3) * _move
-	_turn("leftUpperArm", Basis(Vector3.RIGHT, s * swing) * Basis(Vector3.BACK, -down + breath))
-	_turn("rightUpperArm", Basis(Vector3.RIGHT, -s * swing) * Basis(Vector3.BACK, down - breath))
+	_turn("leftUpperArm", Basis(Vector3.RIGHT, s * swing) * Basis(Vector3.BACK, -_down_l + breath))
+	_turn("rightUpperArm", Basis(Vector3.RIGHT, -s * swing) * Basis(Vector3.BACK, _down_r - breath))
 	var bend := 0.16 + (0.75 if fast else 0.22) * _move
 	_turn("leftLowerArm", Basis(Vector3.UP, -bend - maxf(0.0, -s) * swing))
 	_turn("rightLowerArm", Basis(Vector3.UP, bend + maxf(0.0, s) * swing))

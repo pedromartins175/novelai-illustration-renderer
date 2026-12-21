@@ -74,3 +74,11 @@ Lorebook by the NovelAI script "Lantern Street Builder": you give the premise th
 MOVING (0.9.0)
 Shift: run. Space: dash - a short burst the way you are going (about 5 m, once a second).
 C: sneak on and off (crouched and slow; holding Ctrl does the same while it is held). Sneaking changes nothing else yet.
+
+YOUR OWN 3D MODEL (0.10.0)
+Put a file named Hero.glb or Protagonist.glb (or with your character's name; .vrm works too) in the models
+folder (key M). It is used for you at once; the people of the street stay simple figures.
+Key V goes round: only your model - everyone's models - simple figures for all.
+A .glb with a humanoid skeleton (Mixamo names, as Meshy exports them) walks, runs, sneaks and dashes. If the file
+brings its own animations named like idle / walk / run / sneak or crouch / dash, roll or dodge, those are used.
+A .glb without a skeleton is shown too, but it cannot move its limbs.

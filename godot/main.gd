@@ -71,7 +71,8 @@ var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
 var came_from := {}
 # the people as VRM models (made in VRoid Studio), read from a folder on this computer while the game runs
-var use_vrm := false
+var use_vrm := false               # the people of the street use the models of the folder
+var use_hero := true               # you use your model of the folder (Hero / Protagonist / your name, .glb or .vrm)
 var models_dir := ""
 var model_queue: Array = []    # [who ("hero" or a person's id), file]
 var model_next := 0.0
@@ -115,6 +116,9 @@ func _ready() -> void:
 			if models_dir == "":
 				models_dir = str(cfg.get_value("models", "dir", ""))
 			use_vrm = use_vrm or bool(cfg.get_value("models", "vrm", false))
+			use_hero = bool(cfg.get_value("models", "hero", true))
+		if args.has("nohero"):
+			use_hero = false
 		if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
 			var beside := OS.get_executable_path().get_base_dir().path_join("models")
 			models_dir = beside if DirAccess.dir_exists_absolute(beside) else ""
@@ -396,7 +400,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V simple / VRM people · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -503,17 +507,21 @@ func _start_native() -> void:
 func _models_begin() -> void:
 	model_queue.clear()
 	model_count = 0
-	if not use_vrm or models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
+	if not (use_vrm or use_hero) or models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
 		return
 	var files := {}
-	for f in DirAccess.get_files_at(models_dir):
-		if f.get_extension().to_lower() == "vrm":
-			files[f.get_basename().to_lower()] = models_dir.path_join(f)
-	for nm in [hero_name, "Hero", "Protagonist"]:
-		if nm != "" and files.has(nm.to_lower()):
-			model_queue.append(["hero", files[nm.to_lower()]])
-			break
+	for ext in ["vrm", "glb"]: # (a .glb wins over a .vrm of the same name)
+		for f in DirAccess.get_files_at(models_dir):
+			if f.get_extension().to_lower() == ext:
+				files[f.get_basename().to_lower()] = models_dir.path_join(f)
+	if use_hero:
+		for nm in [hero_name, "Hero", "Protagonist"]:
+			if nm != "" and files.has(nm.to_lower()):
+				model_queue.append(["hero", files[nm.to_lower()]])
+				break
 	for id in folk:
+		if not use_vrm:
+			break
 		var n := str(folk[id].n)
 		for title in ["Dr. ", "Officer "]:
 			n = n.trim_prefix(title)
@@ -576,7 +584,7 @@ func _pick_models() -> void:
 	fd.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	fd.access = FileDialog.ACCESS_FILESYSTEM
 	fd.use_native_dialog = true
-	fd.title = "The folder with the .vrm models (one file per person, named like them)"
+	fd.title = "The folder with the models (.glb or .vrm; yours is Hero or Protagonist, the others are named like the person)"
 	if models_dir != "":
 		fd.current_dir = models_dir
 	fd.dir_selected.connect(func(dir: String):
@@ -586,14 +594,13 @@ func _pick_models() -> void:
 		var cfg := ConfigFile.new()
 		cfg.set_value("models", "dir", dir)
 		cfg.set_value("models", "vrm", use_vrm)
+		cfg.set_value("models", "hero", use_hero)
 		cfg.save("user://lantern_street.cfg")
 		var keep := hero.position
 		_start_native()
 		hero.position = keep
-		if not use_vrm:
-			_flash("Folder set. The people stay the simple ones (V switches to the .vrm models).", 5.0)
-		elif model_count == 0:
-			_flash("No .vrm file there has the name of someone of the street (for example \"Riku Okabe.vrm\").", 7.0)
+		if model_count == 0:
+			_flash("Folder set. No model there is named Hero, Protagonist or like someone of the street (.glb or .vrm). V chooses who uses models.", 7.0)
 		fd.queue_free())
 	fd.canceled.connect(fd.queue_free)
 	add_child(fd)
@@ -1308,9 +1315,15 @@ func _unhandled_input(e: InputEvent) -> void:
 					_pic_cycle()
 			KEY_V:
 				if native and not story_input.has_focus(): # the simple people, or the .vrm models of the folder
-					use_vrm = not use_vrm
+					# three ways round: your model only → everyone's models → the simple figures for all
+					if use_hero and not use_vrm: use_vrm = true
+					elif use_vrm:
+						use_vrm = false
+						use_hero = false
+					else: use_hero = true
 					var cfg := ConfigFile.new()
 					cfg.set_value("models", "dir", models_dir)
+					cfg.set_value("models", "hero", use_hero)
 					cfg.set_value("models", "vrm", use_vrm)
 					cfg.save("user://lantern_street.cfg")
 					var keep := hero.position
@@ -1320,7 +1333,7 @@ func _unhandled_input(e: InputEvent) -> void:
 					if z != zone:
 						zone = z
 						_zone_changed()
-					_flash("People: the .vrm models of your folder." if use_vrm else "People: the simple ones.", 3.0)
+					_flash("Models: everyone who has a file in your folder." if use_vrm else ("Models: only yours (Hero.glb / Protagonist.glb / your name); the people stay simple." if use_hero else "Models: none, everyone is a simple figure."), 4.0)
 			KEY_TAB:
 				if native:
 					story_panel.visible = not story_panel.visible
