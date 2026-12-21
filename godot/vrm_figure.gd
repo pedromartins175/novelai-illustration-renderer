@@ -212,8 +212,10 @@ func adopt(model: Dictionary) -> bool:
 			for t in a.get_track_count():
 				if a.track_get_type(t) == Animation.TYPE_POSITION_3D and hips_name != "" and str(a.track_get_path(t)).ends_with(":" + hips_name) and a.track_get_key_count(t) > 0:
 					var first: Vector3 = a.track_get_key_value(t, 0)
-					if kind == "sit":
+					if kind == "sit": # (it may sit somewhere beside where it stood: the hips go over the feet's place)
 						_sit_h = (_to_fig() * first).y
+						var home := _sk.get_bone_rest(_bones["hips"]).origin
+						first = Vector3(home.x, first.y, home.z)
 					for kf in a.track_get_key_count(t):
 						var v: Vector3 = a.track_get_key_value(t, kf)
 						# (a jump of the file must not lift the hips as well: the game does the rising)
