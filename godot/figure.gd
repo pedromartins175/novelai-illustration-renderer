@@ -22,6 +22,8 @@ var turn := 0.0   # how far it still has to turn to face where it is going (radi
 var _tsm := 0.0
 var crouch := 0.0 # 1: sneaking (knees bent, low, small steps) – set by the game
 var dash := 0.0   # 1: in a dash (thrown forward, arms back)
+var speed := -1.0  # how fast it is moving (m/s), when the game says so: the steps keep time with it
+var bank := 0.0    # leaning into a curve (radians; set by the game)
 var air := 0.0    # 1: off the ground (a jump or a fall)
 var rise := 0.0   # in the air: 1 going up fast … -1 coming down fast
 var land := 0.0   # 1 → 0: just landed (the knees give)
@@ -246,7 +248,10 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	m *= 1.0 - _ai
 	var amp := (0.95 if fast else 0.62) * (1.0 - 0.45 * _cr)
 	_t += dt
-	_ph += dt * (12.5 if fast else 8.2) * m * (1.0 - 0.2 * _cr)
+	rotation.z = lerpf(rotation.z, bank, minf(1.0, dt * 10.0))
+	# (one round of the legs covers about 1.9 m walking and 3.3 m running: at that pace the feet do not slide)
+	var cadence := (12.5 if fast else 8.2) * (1.0 - 0.2 * _cr) if speed < 0.0 else TAU * clampf(speed, 0.5, 12.0) / (3.3 if fast else 1.9 - 0.5 * _cr)
+	_ph += dt * cadence * m
 	var s := sin(_ph)
 	var c := cos(_ph)
 	var br := sin(_t * 1.6) * 0.03

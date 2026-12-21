@@ -5,9 +5,11 @@ extends Node3D
 
 const K := 1.5
 const KZ := 1.25
-const WALK := 6.0
-const RUN := 11.0
-const SNEAK := 2.6
+const WALK := 5.0         # how you move by default: an easy run (the speed a running animation is usually made for)
+const RUN := 8.0          # Shift: a sprint
+const STROLL := 1.5       # Alt switches to walking pace and back
+const SNEAK := 1.5
+const TURN := 8.5         # how fast the way you go can turn (radians a second) – slower when sprinting or in the air
 const DASH := 27.0        # a dash: this fast for DASH_TIME, then not again for DASH_WAIT
 const DASH_TIME := 0.2
 const DASH_WAIT := 0.9
@@ -40,6 +42,12 @@ var dist := 7.5
 var heading := PI
 var people := {}
 var people_root := Node3D.new()
+var strolling := false
+var go_dir := Vector3.ZERO         # the way you are going now (it turns toward where you steer, it does not jump there)
+var go_speed := 0.0
+var bank := 0.0
+var seen_turn := 0.0               # (tests: the fastest turn and the slowest pace since the last look)
+var seen_slow := 99.0
 var force_run := false            # (for trying it out: --fast)
 var sneaking := false             # C: crouched and slow (it changes nothing else yet)
 var vy := 0.0                     # jumping and falling
@@ -144,6 +152,9 @@ func _ready() -> void:
 		if args.has("jump"): # (for trying it out: jump after so many seconds, key held)
 			jump_hold = true
 			get_tree().create_timer(float(args.jump)).timeout.connect(func(): jump_buf = JUMP_BUFFER)
+		if args.has("then"): # (for trying it out: --then=x,z,seconds – a second place to walk to, after a while)
+			var th: PackedStringArray = str(args.then).split(",")
+			get_tree().create_timer(float(th[2])).timeout.connect(func(): walk_to = Vector3(float(th[0]), 0, float(th[1])))
 		force_run = args.has("fast")
 		sneaking = args.has("sneak")
 		if args.has("mood"):
@@ -417,7 +428,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · Space jump · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -894,6 +905,10 @@ func _on_got(d: Dictionary) -> void:
 	if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
 		if d.dbg.has("dash"):
 			_dash()
+		if d.dbg.has("stroll"):
+			strolling = bool(d.dbg.stroll)
+		if d.dbg.has("fast"):
+			force_run = bool(d.dbg.fast)
 		if d.dbg.has("to"):
 			walk_to = Vector3(float(d.dbg.to[0]), 0, float(d.dbg.to[1]))
 		if d.dbg.has("jump"):
@@ -902,7 +917,9 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "ground": on_ground, "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+	seen_turn = 0.0
+	seen_slow = 99.0
 	if native:
 		_on_picture(d)
 		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
@@ -1118,8 +1135,9 @@ func _physics_process(dt: float) -> void:
 	var running := (Input.is_physical_key_pressed(KEY_SHIFT) or force_run) and not typing
 	if running and (f != 0.0 or r != 0.0):
 		sneaking = false # (running stands you up)
+		strolling = false
 	var low := (sneaking or Input.is_physical_key_pressed(KEY_CTRL)) and not typing
-	var speed := SNEAK if low else (RUN if running else WALK)
+	var speed := SNEAK if low else (RUN if running else (STROLL if strolling else WALK))
 	if typing:
 		f = 0.0
 		r = 0.0
@@ -1140,10 +1158,36 @@ func _physics_process(dt: float) -> void:
 				if follow != null: follow = null
 				else: walk_to = null
 			else:
-				vel = to.normalized() * (clampf(to.length() * 3.0, WALK, 16.0) if follow != null else (SNEAK if low else (RUN if running else WALK)))
+				vel = to.normalized() * (clampf(to.length() * 3.0, 6.0, 16.0) if follow != null else speed)
 			if follow != null and Time.get_ticks_msec() / 1000.0 - follow_since > 2.5: # (something of this window is in the way: stand where the map says)
 				hero.position = follow
 				follow = null
+	# steering: the way you go turns toward where you steer at a limited rate, so a curve is run as a curve and the
+	# body can face the way it moves. Turning right round, you brake and swing about on the spot first.
+	var turn_rate := 0.0
+	if native and follow == null:
+		var want := vel.length()
+		if want < 0.05:
+			go_speed = move_toward(go_speed, 0.0, 45.0 * dt)
+			if go_speed <= 0.01:
+				go_dir = Vector3.ZERO
+		else:
+			var to_dir := vel / want
+			if go_dir == Vector3.ZERO:
+				go_dir = Vector3(sin(heading), 0, cos(heading)) # (from standing: start from the way you face)
+			var ang := go_dir.signed_angle_to(to_dir, Vector3.UP)
+			var rate := TURN * (0.6 if not on_ground else (0.75 if want > 6.5 else 1.0)) * (1.8 if absf(ang) > 2.0 else 1.0)
+			var step := signf(ang) * minf(absf(ang), rate * dt)
+			go_dir = go_dir.rotated(Vector3.UP, step).normalized()
+			turn_rate = step / maxf(dt, 0.001)
+			var brake := clampf(1.0 - (absf(ang) - 0.9) / 1.4, 0.12, 1.0) if on_ground else 1.0
+			go_speed = move_toward(go_speed, want * brake, (30.0 if want * brake > go_speed else 42.0) * dt)
+			heading = atan2(go_dir.x, go_dir.z) # (also while swinging round nearly on the spot)
+		vel = go_dir * go_speed
+	if test_mode:
+		seen_turn = maxf(seen_turn, absf(turn_rate))
+		seen_slow = minf(seen_slow, go_speed)
+	bank = lerpf(bank, clampf(-turn_rate * vel.length() * 0.011, -0.3, 0.3), minf(1.0, dt * 7.0))
 	if dash_left > 0.0: # a dash: straight on, whatever the keys say
 		if dash_dir == Vector3.ZERO:
 			dash_dir = vel.normalized() if vel.length() > 0.1 else Vector3(sin(heading), 0, cos(heading))
@@ -1219,8 +1263,8 @@ func _physics_process(dt: float) -> void:
 	if moving:
 		heading = atan2(moved.x, moved.z)
 		if drag.is_empty() or not drag.get("moved", false):
-			yaw += sin(angle_difference(yaw, atan2(moved.x, -moved.z))) * 1.4 * dt
-	elif walk_to != null and vel.length() > 0.1:
+			yaw += sin(angle_difference(yaw, atan2(moved.x, -moved.z))) * (1.2 if absf(r) < 0.1 else 0.3) * dt # (steering sideways, the camera hardly follows: you would run in circles)
+	elif walk_to != null and Vector2(vel.x, vel.z).length() > 1.2 and absf(turn_rate) < 0.5:
 		walk_to = null # (a wall: stop pushing)
 	if hero_fig:
 		hero_fig.air = 0.0 if on_ground or not native else 1.0
@@ -1228,8 +1272,10 @@ func _physics_process(dt: float) -> void:
 		hero_fig.land = clampf(land_t / 0.2, 0.0, 1.0)
 		hero_fig.crouch = 1.0 if low and dash_left <= 0.0 and on_ground else 0.0
 		hero_fig.dash = 1.0 if dash_left > 0.0 else 0.0
-		hero_fig.turn_to(heading, dt, 3.0 if dash_left > 0.0 else 1.0)
-		hero_fig.tick(dt, moving and on_ground, moved.length() > 8.5)
+		hero_fig.speed = moved.length()
+		hero_fig.bank = bank if on_ground else 0.0
+		hero_fig.turn_to(heading, dt, 3.0)
+		hero_fig.tick(dt, moving and on_ground, moved.length() > 3.4)
 	Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
 	Bridge.report_pos = follow == null and not native
 
@@ -1369,6 +1415,10 @@ func _unhandled_input(e: InputEvent) -> void:
 					jump_buf = JUMP_BUFFER
 				elif level == "town" and map_open:
 					_dash()
+			KEY_ALT:
+				if native and not (story_input and story_input.has_focus()):
+					strolling = not strolling
+					_flash("Walking pace. Alt again (or Shift) runs." if strolling else "Running pace again.", 2.5)
 			KEY_Q:
 				if level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
 					_dash()

@@ -92,3 +92,10 @@ Space: jump (about 1.3 m; hold it for the full height, tap it for a hop). You ca
 what is under you - benches, crates, low walls. Q: dash (it was Space before).
 A model file that brings an animation named like jump (or fall) is shown with it in the air; otherwise the game
 poses the limbs itself.
+
+PACE AND CURVES (0.12.0)
+You run by default (5 m/s); Shift sprints (8 m/s); Alt switches to walking pace (1.5 m/s) and back; sneaking is 1.5 m/s.
+The animations of your model file are measured when it is read and played at the pace you move, so the feet do
+not slide (add one named "sprint" and it is used for sprinting).
+A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
+round, you brake and swing about first.

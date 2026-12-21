@@ -14,6 +14,7 @@ var _still: Node3D    # a model without a skeleton: it cannot move its limbs, it
 var _ap: AnimationPlayer
 var _clips := {}      # idle / walk / run / sneak / dash → the name of the file's own animation, if it has one
 var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
+var _pace := {}       # the speed (m/s) each of the file's walking animations was made for
 var _now := ""        # the file's animation that is playing
 var _ease := 0.0      # just left an animation of the file: the limbs go over to the poses made by hand, not at once
 var _k := 1.0
@@ -173,7 +174,8 @@ func adopt(model: Dictionary) -> bool:
 			elif "dash" in low or "roll" in low or "dodge" in low: kind = "dash"
 			elif "jump" in low or "leap" in low or "hop" in low: kind = "jump"
 			elif "fall" in low and not "down" in low: kind = "fall"
-			elif "run" in low or "sprint" in low or "jog" in low: kind = "run"
+			elif "sprint" in low: kind = "sprint"
+			elif "run" in low or "jog" in low: kind = "run"
 			elif "walk" in low: kind = "walk"
 			elif "idle" in low or "stand" in low or "breath" in low: kind = "idle"
 			if kind == "":
@@ -190,6 +192,9 @@ func adopt(model: Dictionary) -> bool:
 				_clips[kind] = an
 		for kind in _clips:
 			var an: String = _clips[kind]
+			if kind in ["walk", "run", "sprint", "sneak"]:
+				var made := _made_for(_ap.get_animation(an))
+				_pace[kind] = made if made > 0.3 else {"walk": 1.4, "run": 4.6, "sprint": 7.0, "sneak": 1.4}[kind]
 			var a := _ap.get_animation(an)
 			a.loop_mode = Animation.LOOP_NONE if kind == "jump" else Animation.LOOP_LINEAR
 			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
@@ -214,6 +219,62 @@ func _fit(root: Node3D, height: float) -> void:
 	var s := height / box.size.y
 	root.scale *= s
 	root.position -= Vector3(box.get_center().x, box.position.y, box.get_center().z) * s
+
+
+## The speed a walking or running animation was made for: how fast a foot goes backward while it is on the ground
+## (in metres a second of the game). 0 when it cannot be told.
+func _made_for(a: Animation) -> float:
+	var foot := -1
+	for b in _sk.get_bone_count():
+		if _plain(_sk.get_bone_name(b)) in ["leftfoot", "footl", "lfoot"]:
+			foot = b
+	if foot < 0 or a == null or a.length < 0.1:
+		return 0.0
+	var chain: Array = []
+	var at := foot
+	while at >= 0:
+		chain.push_front(at)
+		at = _sk.get_bone_parent(at)
+	var rot_of := {}
+	var pos_of := {}
+	for t in a.get_track_count():
+		var path := str(a.track_get_path(t))
+		var b := _sk.find_bone(path.get_slice(":", path.get_slice_count(":") - 1))
+		if b < 0:
+			continue
+		if a.track_get_type(t) == Animation.TYPE_ROTATION_3D: rot_of[b] = t
+		elif a.track_get_type(t) == Animation.TYPE_POSITION_3D: pos_of[b] = t
+	var to_fig := Transform3D.IDENTITY # the skeleton's place in the figure (its size above all)
+	var node: Node3D = _sk
+	while node != null and node != self:
+		to_fig = node.transform * to_fig
+		node = node.get_parent() as Node3D
+	var n := 48
+	var pts: Array = []
+	for i in n:
+		var time := a.length * i / n
+		var g := Transform3D.IDENTITY
+		for b in chain:
+			var rest := _sk.get_bone_rest(b)
+			var q: Quaternion = a.rotation_track_interpolate(rot_of[b], time) if rot_of.has(b) else rest.basis.get_rotation_quaternion()
+			var o: Vector3 = a.position_track_interpolate(pos_of[b], time) if pos_of.has(b) else rest.origin
+			g = g * Transform3D(Basis(q), o)
+		pts.append(to_fig * g.origin)
+	var low := 1e9
+	var high := -1e9
+	for p in pts:
+		low = minf(low, (p as Vector3).y)
+		high = maxf(high, (p as Vector3).y)
+	var speeds: Array = []
+	for i in n:
+		var p: Vector3 = pts[i]
+		var q2: Vector3 = pts[(i + 1) % n]
+		if p.y < low + 0.03 and q2.y < low + 0.03:
+			speeds.append(Vector2(p.x - q2.x, p.z - q2.z).length() / (a.length / n))
+	if speeds.size() < 3:
+		return 0.0
+	speeds.sort()
+	return float(speeds[speeds.size() / 2])
 
 
 ## How far (in degrees) an animation turns the hips left and right.
@@ -242,8 +303,29 @@ func _clip_for(moving: bool, fast: bool) -> String:
 	if crouch > 0.5:
 		return _clips.get("sneak", "")
 	if moving:
+		# (by the speed, when the game tells it: the animation whose own pace is nearest – sped up or slowed a little to fit)
+		if speed >= 0.0:
+			var pick := ""
+			var off := 1e9
+			for kind in ["walk", "run", "sprint"]:
+				if _clips.has(kind):
+					var d := absf(log(maxf(speed, 0.2) / float(_pace.get(kind, 1.0))))
+					if d < off:
+						off = d
+						pick = kind
+			return _clips.get(pick, "")
 		return _clips.get("run", _clips.get("walk", "")) if fast else _clips.get("walk", "")
 	return _clips.get("idle", "")
+
+
+## How fast the file's animation has to play for the feet to keep up with the ground.
+func _rate_for(clip: String, moving: bool) -> float:
+	if not moving or speed < 0.0:
+		return 1.0
+	for kind in _pace:
+		if _clips.get(kind, "") == clip:
+			return clampf(speed / float(_pace[kind]), 0.5, 2.0)
+	return 1.0
 
 
 ## Turns a bone around one of the model's own axes (x: to its left, y: up, z: the way it faces), from how it rests.
@@ -269,6 +351,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	if _sk == null:
 		return
+	rotation.z = lerpf(rotation.z, bank, minf(1.0, dt * 10.0))
 	if _ap != null:
 		var clip := _clip_for(moving, fast)
 		if clip != "":
@@ -276,7 +359,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 			if _now != clip or (not once and not _ap.is_playing()):
 				_ap.play(clip, 0.1 if once else 0.18)
 				_now = clip
-			_ap.speed_scale = 1.0 if moving or crouch < 0.5 or air > 0.5 else 0.0 # (sneaking on the spot: frozen in the crouch)
+			_ap.speed_scale = _rate_for(clip, moving) if moving or crouch < 0.5 or air > 0.5 else 0.0 # (sneaking on the spot: frozen in the crouch)
 			_proc = false
 			return
 		if not _proc:
@@ -291,7 +374,8 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_tsm = lerpf(_tsm, clampf(turn, -1.3, 1.3), minf(1.0, dt * 7.0))
 	# turning on the spot: small steps, so the feet do not slide round
 	var spot := clampf(absf(_tsm) / 0.9, 0.0, 1.0) * (1.0 - _move)
-	_ph += dt * ((11.5 if fast else 7.6) * _move + 9.0 * spot)
+	var cadence := (11.5 if fast else 7.6) if speed < 0.0 else TAU * clampf(speed, 0.5, 12.0) / (3.1 if fast else 1.7)
+	_ph += dt * (cadence * _move + 9.0 * spot)
 	var s := sin(_ph)
 	var c := cos(_ph)
 	var stride := (0.62 if fast else 0.44) * _move + 0.14 * spot
