@@ -62,6 +62,13 @@ var street: Street
 var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
 var came_from := {}
+# the people as VRM models (made in VRoid Studio), read from a folder on this computer while the game runs
+var models_dir := ""
+var model_queue: Array = []    # [who ("hero" or a person's id), file]
+var model_next := 0.0
+var model_count := 0
+var flash_text := ""
+var flash_until := 0.0
 var story := {"shown": -1, "waiting": false, "ready": false, "since": 0.0}
 var story_panel: PanelContainer
 var story_log: RichTextLabel
@@ -84,6 +91,14 @@ func _ready() -> void:
 	Bridge.mode = "native" if native else "map"
 	if native:
 		force_night = false
+		models_dir = str(args.get("models", ""))
+		if models_dir == "":
+			var cfg := ConfigFile.new()
+			if cfg.load("user://lantern_street.cfg") == OK:
+				models_dir = str(cfg.get_value("models", "dir", ""))
+		if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
+			var beside := OS.get_executable_path().get_base_dir().path_join("models")
+			models_dir = beside if DirAccess.dir_exists_absolute(beside) else ""
 		_start_native()
 		if args.has("mood"):
 			var mm0: PackedStringArray = str(args.mood).split(",")
@@ -97,6 +112,9 @@ func _ready() -> void:
 			var o0: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
 			hero.position = Vector3(o0.x + float(pp0[0]), 0, o0.z + float(pp0[1]))
 			hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
+		if args.has("walkto"): # (for pictures: walk there while the picture waits)
+			var ww: PackedStringArray = str(args.walkto).split(",")
+			walk_to = Vector3(float(ww[0]), 0, float(ww[1]))
 		if args.has("look"):
 			var ll0: PackedStringArray = str(args.look).split(",")
 			yaw = float(ll0[0]); pitch = float(ll0[1]); dist = float(ll0[2])
@@ -319,7 +337,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · F11 full screen"
+		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -419,6 +437,103 @@ func _start_native() -> void:
 	mood_key = ""
 	_apply_mood({"mood": mood_now})
 	last = {"open": true, "people": ppl}
+	_models_begin()
+
+
+## Looks in the models folder for a .vrm file with each person's name (and yours), and lines them up to be read.
+func _models_begin() -> void:
+	model_queue.clear()
+	model_count = 0
+	if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
+		return
+	var files := {}
+	for f in DirAccess.get_files_at(models_dir):
+		if f.get_extension().to_lower() == "vrm":
+			files[f.get_basename().to_lower()] = models_dir.path_join(f)
+	for nm in [hero_name, "Hero", "Protagonist"]:
+		if nm != "" and files.has(nm.to_lower()):
+			model_queue.append(["hero", files[nm.to_lower()]])
+			break
+	for id in folk:
+		var n := str(folk[id].n)
+		for title in ["Dr. ", "Officer "]:
+			n = n.trim_prefix(title)
+		if files.has(n.to_lower()):
+			model_queue.append([str(id), files[n.to_lower()]])
+	model_count = model_queue.size()
+	if model_count > 0:
+		_flash("Reading %d models from %s …" % [model_count, models_dir], 6.0)
+
+
+func _flash(text: String, secs := 4.0) -> void:
+	flash_text = text
+	flash_until = Time.get_ticks_msec() / 1000.0 + secs
+
+
+## One model at a time is read (about a second each, nearest people first) and takes the small figure's place.
+## It is read on the main thread: the graphics do not allow it from another one on every computer.
+func _models_step() -> void:
+	if model_queue.is_empty():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now < model_next:
+		return
+	model_next = now + 0.35
+	var best := 0
+	var best_d := 1e12
+	for i in model_queue.size():
+		var who := str(model_queue[i][0])
+		var d := 0.0 if who == "hero" else (((people[who].node as Node3D).position - hero.position).length() if people.has(who) else 1e9)
+		if d < best_d:
+			best_d = d
+			best = i
+	var next: Array = model_queue[best]
+	model_queue.remove_at(best)
+	var m := VrmFigure.read(str(next[1]), 1024 if next[0] == "hero" else 512)
+	if not m.is_empty():
+		var fig := VrmFigure.new()
+		if next[0] == "hero":
+			if fig.adopt(m):
+				if hero_fig:
+					hero_fig.queue_free()
+				hero_fig = fig
+				hero.add_child(fig)
+				fig.rotation.y = heading
+		elif people.has(next[0]) and fig.adopt(m):
+			var a: Dictionary = people[next[0]]
+			if a.fig:
+				fig.rotation.y = (a.fig as Node3D).rotation.y
+				(a.fig as Node3D).queue_free()
+			a.fig = fig
+			(a.node as Node3D).add_child(fig)
+	if model_queue.is_empty():
+		_flash("The models are in.", 2.5)
+	else:
+		_flash("Reading the models: %d of %d …" % [model_count - model_queue.size(), model_count], 3.0)
+
+
+func _pick_models() -> void:
+	var fd := FileDialog.new()
+	fd.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	fd.access = FileDialog.ACCESS_FILESYSTEM
+	fd.use_native_dialog = true
+	fd.title = "The folder with the .vrm models (one file per person, named like them)"
+	if models_dir != "":
+		fd.current_dir = models_dir
+	fd.dir_selected.connect(func(dir: String):
+		models_dir = dir
+		var cfg := ConfigFile.new()
+		cfg.set_value("models", "dir", dir)
+		cfg.save("user://lantern_street.cfg")
+		var keep := hero.position
+		_start_native()
+		hero.position = keep
+		if model_count == 0:
+			_flash("No .vrm file there has the name of someone of the street (for example \"Rin Okabe.vrm\").", 7.0)
+		fd.queue_free())
+	fd.canceled.connect(fd.queue_free)
+	add_child(fd)
+	fd.popup_centered_ratio(0.6)
 
 
 ## Into a room (or up to the roof): you stand inside its door, and the light is the room's own.
@@ -964,6 +1079,7 @@ func _process(dt: float) -> void:
 
 
 func _process_native(now: float) -> void:
+	_models_step()
 	_near()
 	var pr := hud.prompt as Label
 	var text := ""
@@ -983,8 +1099,10 @@ func _process_native(now: float) -> void:
 		pr.position.x = (get_viewport().get_visible_rect().size.x - 560.0) / 2.0 - pr.size.x / 2.0
 	var hl := hud.hint as Label
 	var linked := Bridge.is_linked()
-	hl.visible = not linked or not story.ready
-	if not Bridge.listening:
+	hl.visible = not linked or not story.ready or now < flash_until
+	if now < flash_until:
+		hl.text = flash_text
+	elif not Bridge.listening:
 		hl.text = "This window is already open somewhere else (or another program uses its door, port 47811)."
 	elif not linked:
 		hl.text = "Not connected to NovelAI yet – open your story there. (The \"NovelAI Living Map – Godot bridge\" script in Violentmonkey connects by itself.)"
@@ -1015,6 +1133,9 @@ func _unhandled_input(e: InputEvent) -> void:
 					_story_open()
 					story_input.grab_focus()
 					get_viewport().set_input_as_handled()
+			KEY_M:
+				if native:
+					_pick_models()
 			KEY_TAB:
 				if native:
 					story_panel.visible = not story_panel.visible

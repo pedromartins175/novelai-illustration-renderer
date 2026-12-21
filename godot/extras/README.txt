@@ -35,6 +35,15 @@ How to use it
 
   N changes the hour and the weather. F11 is full screen. Esc leaves the text line.
 
+Your own people (VRM models)
+  The people of the street are small plain figures until you give the game models for them.
+  Make them in VRoid Studio (free) and export each as VRM, named like the person:
+    "Rin Okabe.vrm", "Mariko Vance.vrm", "Saeko Mizuno.vrm", "Daigo Hara.vrm" ...
+  For yourself: a file named like your story's protagonist, or "Hero.vrm".
+  Press M in the game and choose the folder that holds them (it is remembered), or put them in a
+  folder named "models" next to LivingMap3D.exe. They are read one by one, nearest people first
+  (about a second each; the game stutters while it reads). Anyone without a file stays a small figure.
+
 The town of the browser's map instead (the older way)
   Start the program with:  LivingMap3D.exe -- --map-town
   Then it shows the town of the Living Map, as before.
