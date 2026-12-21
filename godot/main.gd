@@ -43,6 +43,8 @@ var heading := PI
 var people := {}
 var people_root := Node3D.new()
 var strolling := false
+var sound_cfg := {"volume": 0.8, "muted": false, "voice": true}
+var sound: Sound
 var go_dir := Vector3.ZERO         # the way you are going now (it turns toward where you steer, it does not jump there)
 var go_speed := 0.0
 var bank := 0.0
@@ -138,12 +140,19 @@ func _ready() -> void:
 				models_dir = str(cfg.get_value("models", "dir", ""))
 			use_vrm = use_vrm or bool(cfg.get_value("models", "vrm", false))
 			use_hero = bool(cfg.get_value("models", "hero", true))
+			sound_cfg = {"volume": float(cfg.get_value("sound", "volume", 0.8)), "muted": bool(cfg.get_value("sound", "muted", false)), "voice": bool(cfg.get_value("sound", "voice", true))}
 		if args.has("nohero"):
 			use_hero = false
 		if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
 			var beside := OS.get_executable_path().get_base_dir().path_join("models")
 			models_dir = beside if DirAccess.dir_exists_absolute(beside) else ""
 		Assets.open([str(args.get("pack", "")), models_dir, OS.get_executable_path().get_base_dir(), OS.get_executable_path().get_base_dir().path_join("models")])
+		sound = Sound.new()
+		add_child(sound)
+		sound.volume = float(sound_cfg.volume)
+		sound.muted = bool(sound_cfg.muted) or args.has("quiet")
+		sound.voice_on = bool(sound_cfg.voice)
+		sound.setup([models_dir.path_join("sounds") if models_dir != "" else "", OS.get_executable_path().get_base_dir().path_join("sounds"), str(args.get("sounds", ""))])
 		_start_native()
 		if args.has("pic") and FileAccess.file_exists(str(args.pic)): # (for trying it out: a picture from a file)
 			_on_picture({"image": {"id": "file", "jpg": Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(str(args.pic)))}, "pic": {"drawing": args.has("drawing")}})
@@ -428,7 +437,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · - = 0 sound · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -898,6 +907,7 @@ func _dash() -> void:
 		return
 	dash_left = DASH_TIME
 	dash_wait = DASH_WAIT
+	if sound: sound.dash()
 	dash_dir = Vector3.ZERO # (taken from the keys at the next step)
 
 
@@ -917,7 +927,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1203,6 +1213,7 @@ func _physics_process(dt: float) -> void:
 			vy = JUMP_V
 			on_ground = false
 			jumped = true
+			if sound: sound.jump()
 			jump_buf = 0.0
 			coyote = 0.0
 			sneaking = false
@@ -1247,6 +1258,8 @@ func _physics_process(dt: float) -> void:
 		elif down and hero.is_on_floor():
 			landed = true
 		if landed:
+			if not on_ground and sound and vy < -2.5:
+				sound.land(-vy)
 			if not on_ground and vy < -5.0:
 				land_t = 0.2
 			on_ground = true
@@ -1266,6 +1279,10 @@ func _physics_process(dt: float) -> void:
 			yaw += sin(angle_difference(yaw, atan2(moved.x, -moved.z))) * (1.2 if absf(r) < 0.1 else 0.3) * dt # (steering sideways, the camera hardly follows: you would run in circles)
 	elif walk_to != null and Vector2(vel.x, vel.z).length() > 1.2 and absf(turn_rate) < 0.5:
 		walk_to = null # (a wall: stop pushing)
+	if sound:
+		if moving and on_ground and dash_left <= 0.0:
+			sound.walked(moved.length() * dt, moved.length(), low)
+		sound.around(zone, str(mood_now.time), str(mood_now.sky) in ["rain", "storm"], dt)
 	if hero_fig:
 		hero_fig.air = 0.0 if on_ground or not native else 1.0
 		hero_fig.rise = clampf(vy / JUMP_V, -1.0, 1.0) if not on_ground else 0.0
@@ -1415,6 +1432,25 @@ func _unhandled_input(e: InputEvent) -> void:
 					jump_buf = JUMP_BUFFER
 				elif level == "town" and map_open:
 					_dash()
+			KEY_MINUS, KEY_EQUAL, KEY_0, KEY_9:
+				if native and sound and not (story_input and story_input.has_focus()):
+					match e.physical_keycode:
+						KEY_MINUS: sound.volume = maxf(0.0, snappedf(sound.volume - 0.1, 0.1))
+						KEY_EQUAL: sound.volume = minf(1.0, snappedf(sound.volume + 0.1, 0.1))
+						KEY_0: sound.muted = not sound.muted
+						KEY_9: sound.voice_on = not sound.voice_on
+					if e.physical_keycode in [KEY_MINUS, KEY_EQUAL]:
+						sound.muted = false
+					var cfg := ConfigFile.new()
+					cfg.load("user://lantern_street.cfg")
+					cfg.set_value("sound", "volume", sound.volume)
+					cfg.set_value("sound", "muted", sound.muted)
+					cfg.set_value("sound", "voice", sound.voice_on)
+					cfg.save("user://lantern_street.cfg")
+					if e.physical_keycode == KEY_9:
+						_flash("Her voice: on (the little sounds of effort when she jumps and lands)." if sound.voice_on else "Her voice: off.", 2.5)
+					else:
+						_flash("Sound: off." if sound.muted else "Sound: %d %%" % int(round(sound.volume * 100.0)), 1.8)
 			KEY_ALT:
 				if native and not (story_input and story_input.has_focus()):
 					strolling = not strolling

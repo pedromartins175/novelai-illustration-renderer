@@ -99,3 +99,14 @@ The animations of your model file are measured when it is read and played at the
 not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
+
+SOUND (0.13.0)
+You hear the street (by day and by night, rain when it rains, wind on the roof) and the rooms, your steps, jumps
+and landings, and the little sounds of effort your character makes when she jumps, lands or dashes.
+Keys: - and = quieter / louder, 0 sound off / on, 9 her voice off / on.
+YOUR OWN SOUNDS: make a folder "sounds" next to LivingMap3D.exe or inside your models folder and put .wav, .ogg or
+.mp3 files there whose names begin like the built-in ones. All your files of a name replace all built-in ones of it:
+  voice_jump…  voice_land…  voice_hard…  voice_dash…      her voice: jumping, landing softly, landing hard, dashing
+  step…  jump…  land…  land_hard…  dash…                   steps, leaving the ground, landing, the dash
+  amb_city_day  amb_city_night  amb_rain  amb_room  amb_wind   what is around you (played in a loop)
+For example sounds/voice_jump1.wav, sounds/voice_jump2.wav, sounds/voice_hard_oof.mp3.
