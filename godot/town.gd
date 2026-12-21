@@ -560,7 +560,7 @@ func _place(t: Dictionary) -> void:
 		for sx in [-1.0, 1.0]:
 			var bh2 := minf(3.2, wall_h * 0.3)
 			_box(g, Vector3(0.7, bh2, 0.04), Vector3(sx * (w / 2 - 0.9), wall_h - bh2 / 2 - 0.6, dp / 2 + 0.06), _std(tc, 0.9))
-	_solid(x1, x2, z1, z2, wall_h, str(t.id))
+	_solid(x1, x2, z1, z2, wall_h + (0.275 if is_urban else 0.0), str(t.id)) # (in a city: up to the top of the slab of the roof)
 
 
 ## What stands out from the front of a house, so that it is not a flat box: ledges under each floor, balconies with

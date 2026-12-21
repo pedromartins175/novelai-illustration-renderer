@@ -30,6 +30,15 @@ var land := 0.0   # 1 → 0: just landed (the knees give)
 var sit := 0.0    # 1: sitting (thighs forward, lower legs down) on something "seat" metres high
 var seat := 0.45
 var _si := 0.0
+var hang := 0.0   # 1: hanging from an edge by the hands (set by the game)
+var climb := -1.0 # 0 → 1: pulling itself up over an edge; -1: not
+var vault := -1.0 # 0 → 1: going over something low, hands on it; -1: not
+var _hg := 0.0
+
+
+## How high above its feet the hands are when it hangs from an edge (metres).
+func hang_reach() -> float:
+	return 1.9
 var _ai := 0.0
 var _ri := 0.0
 var _cr := 0.0
@@ -314,5 +323,32 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -0.55 - br, _si)
 		_el_l.rotation.x = lerpf(_el_l.rotation.x, -0.75, _si)
 		_el_r.rotation.x = lerpf(_el_r.rotation.x, -0.75, _si)
+	# on an edge: hanging (arms straight up), pulling up (the arms come down, a knee comes up), going over (thrown forward)
+	_hg = lerpf(_hg, 1.0 if hang > 0.5 or climb >= 0.0 or vault >= 0.0 else 0.0, minf(1.0, dt * 14.0))
+	if _hg > 0.001:
+		var up_arm := -3.0
+		var knee := 0.25
+		var thigh := 0.1
+		var lean := 0.0
+		if climb >= 0.0:
+			up_arm = lerpf(-3.0, -0.35, smoothstep(0.15, 0.8, climb))
+			thigh = -1.3 * sin(clampf(climb, 0.0, 1.0) * PI)
+			knee = 1.5 * sin(clampf(climb, 0.0, 1.0) * PI)
+			lean = 0.35 * sin(clampf(climb, 0.0, 1.0) * PI)
+		elif vault >= 0.0:
+			var v := sin(clampf(vault, 0.0, 1.0) * PI)
+			up_arm = -1.25
+			thigh = -1.2 * v
+			knee = 1.5 * v
+			lean = 0.75 * v
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, up_arm, _hg)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, up_arm, _hg)
+		_el_l.rotation.x = lerpf(_el_l.rotation.x, -0.08, _hg)
+		_el_r.rotation.x = lerpf(_el_r.rotation.x, -0.08, _hg)
+		_hip_l.rotation.x = lerpf(_hip_l.rotation.x, thigh, _hg)
+		_hip_r.rotation.x = lerpf(_hip_r.rotation.x, thigh * 0.35, _hg)
+		_knee_l.rotation.x = lerpf(_knee_l.rotation.x, knee, _hg)
+		_knee_r.rotation.x = lerpf(_knee_r.rotation.x, knee * 0.5 + 0.2, _hg)
+		_body.rotation.x = lerpf(_body.rotation.x, lean, _hg)
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03

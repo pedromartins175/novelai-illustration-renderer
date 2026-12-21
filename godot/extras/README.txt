@@ -100,6 +100,22 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+PARKOUR, FIRST PART (0.15.0)
+Out of doors the town can be climbed. Space does what fits what is in front of you:
+  - something low (up to about 1.1 m): running, you go over it with a hand on it if it is thin (a rail, a low
+    wall), or get up onto it; at a sprint (Shift) you go over thin things without pressing anything;
+  - an edge higher up (to about 2.7 m): jump, and in the air the hands catch it by themselves. Hanging:
+    W climbs up, C or S lets go.
+Any solid edge can be caught, not only marked ones. Ways up carry a strip of yellow tape.
+For now the first stretch is built: the houses round your own. A scaffold stands in front of Momo Bakery (four
+floors of planks, each reached from the one below), from its top you get onto the bakery's roof, from there onto
+the roof of your own house (you can walk its slopes), and from its ridge two air conditioners lead up the wall
+of Pixel Den to its roof. In front: the low wall of your house, a rail by the road and crates to go over.
+Up on things the camera stands back a little. In rooms nothing changes (furniture is furniture).
+A model file with animations named Ledge_Hang, Ledge_Climb and Vault is shown with them; otherwise the game moves
+the arms and legs itself.
+Still to come: the rest of the town, sliding, rolling out of a fall, moving sideways along an edge, wall runs.
+
 SITTING DOWN (0.14.0)
 Next to a chair, a stool or a park bench the game offers "E · Sit down": you sit on it, facing the way the seat
 faces (a stool at a counter: the counter). E again, walking or jumping gets you up. It is only a pose: nothing is

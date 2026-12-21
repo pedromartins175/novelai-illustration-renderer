@@ -91,6 +91,20 @@ var spots: Array = []          # what E can do, and where
 var seats: Array = []          # the chairs, stools and benches you can sit on
 var near_seat := {}
 var seated := {}               # the seat you are sitting on, if any
+# parkour: hanging from an edge, pulling up over it, going over something low
+var pk := ""                   # "", "hang", "climb" or "vault"
+var pk_t := 0.0
+var pk_dur := 0.6
+var pk_from := Vector3.ZERO
+var pk_to := Vector3.ZERO
+var pk_top := 0.0
+var pk_n := Vector3.ZERO       # the way the wall faces (toward you)
+var pk_edge := Vector3.ZERO
+var pk_speed := 0.0
+var pk_cool := 0.0             # a moment after letting go in which you do not grab again
+var pk_drop := false
+var pk_up := false
+var cam_extra := 0.0
 var folk := {}                 # the people of the town, by id
 var street: Street
 var rooms: Interiors
@@ -163,6 +177,8 @@ func _ready() -> void:
 		if args.has("jump"): # (for trying it out: jump after so many seconds, key held)
 			jump_hold = true
 			get_tree().create_timer(float(args.jump)).timeout.connect(func(): jump_buf = JUMP_BUFFER)
+		if args.has("up"): # (for trying it out: W on an edge after so many seconds)
+			get_tree().create_timer(float(args.up)).timeout.connect(func(): pk_up = true)
 		if args.has("then"): # (for trying it out: --then=x,z,seconds – a second place to walk to, after a while)
 			var th: PackedStringArray = str(args.then).split(",")
 			get_tree().create_timer(float(th[2])).timeout.connect(func(): walk_to = Vector3(float(th[0]), 0, float(th[1])))
@@ -256,6 +272,7 @@ func _setup_world() -> void:
 	shape.position.y = 0.85
 	hero.add_child(shape)
 	hero.collision_layer = 4
+	hero.floor_max_angle = deg_to_rad(50.0) # (the roofs of the old houses are steep)
 	hero.collision_mask = 1
 	hero.position = Vector3(50 * K, 0, 85 * KZ)
 	add_child(hero)
@@ -443,7 +460,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · - = 0 sound · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · - = 0 sound · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -751,6 +768,197 @@ func _where_now() -> String:
 	return ("inside " if z.get("kind", "out") == "in" else "on ") + str(z.get("name", City.STREET))
 
 
+## Parkour is for out of doors (the street, the roofs): in a room the furniture is furniture.
+func _pk_ok() -> bool:
+	return native and str(zones.get(zone, {}).get("kind", "out")) != "in" and seated.is_empty()
+
+
+## What is in front of you to get on or over: the edge of something solid within "reach" metres the way you face.
+## {top, rel (how far above your feet), n (the way its side faces), edge, thin (it ends within a good metre: you can go
+## over it), land (the height of the ground behind it), far (where you would come down)} – or {} when there is none.
+func _ledge(reach: float, passed := false) -> Dictionary:
+	var space := hero.get_world_3d().direct_space_state
+	var d := Vector3(sin(heading), 0, cos(heading))
+	var y_hi := hero.position.y + 3.3
+	var y_lo := hero.position.y + 0.15
+	# what is over your own head already is no edge ahead (you are under it)
+	var own := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(hero.position.x, y_hi, hero.position.z), Vector3(hero.position.x, y_lo, hero.position.z), 1))
+	var own_y: float = own.position.y if not own.is_empty() else -1e9
+	var ty := -1e9
+	var fd := 0.3
+	var found := -1.0
+	while fd <= reach + 0.36: # (in small steps: a rail is a hand wide)
+		var c := hero.position + d * fd
+		var top := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(c.x, y_hi, c.z), Vector3(c.x, y_lo, c.z), 1))
+		if not top.is_empty() and (top.normal as Vector3).y > 0.68 and absf(float(top.position.y) - own_y) > 0.12:
+			ty = top.position.y
+			found = fd
+			break
+		fd += 0.07
+	var back := 0.0
+	if found < 0.0 and passed and own_y > hero.position.y + 0.3:
+		# (in the air you may be just past the edge already, under what it is the edge of: the hands still find it)
+		var bd := 0.07
+		while bd <= 0.62:
+			var c2 := hero.position - d * bd
+			var t2 := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(c2.x, y_hi, c2.z), Vector3(c2.x, y_lo, c2.z), 1))
+			if t2.is_empty() or absf(float(t2.position.y) - own_y) > 0.12:
+				ty = own_y
+				found = 0.3
+				back = bd + 0.2
+				break
+			bd += 0.07
+	if found < 0.0:
+		return {}
+	# its side, just under the top: where exactly the edge is and which way it faces
+	var from := Vector3(hero.position.x, ty - 0.03, hero.position.z) - d * back
+	var side := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + d * (found + 0.12), 1))
+	var edge := hero.position + d * (found - 0.04) - d * back
+	var n := -d
+	if not side.is_empty():
+		edge = side.position
+		var flat := Vector3(side.normal.x, 0, side.normal.z)
+		if flat.length() > 0.2:
+			n = flat.normalized()
+	if n.dot(d) > -0.45: # (running along it, not at it)
+		return {}
+	edge.y = ty
+	# (room to stand on it: nothing just above the edge)
+	if back <= 0.0 and not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(hero.position.x, ty + 0.35, hero.position.z), Vector3(edge.x, ty + 0.35, edge.z) - n * 0.45, 1)).is_empty():
+		return {}
+	var far: Vector3 = edge - n * 1.3
+	var fh := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(far.x, ty + 0.5, far.z), Vector3(far.x, hero.position.y - 0.45, far.z), 1))
+	var land: float = fh.position.y if not fh.is_empty() else hero.position.y
+	return {"top": ty, "rel": ty - hero.position.y, "n": n, "edge": edge, "thin": land < ty - 0.3, "land": land, "far": Vector3(far.x, land, far.z)}
+
+
+func _pk_begin(lg: Dictionary) -> void:
+	pk_n = lg.n
+	pk_top = float(lg.top)
+	pk_edge = lg.edge
+	pk_t = 0.0
+	pk_speed = go_speed
+	heading = atan2(-pk_n.x, -pk_n.z)
+	go_speed = 0.0
+	go_dir = Vector3.ZERO
+	vy = 0.0
+	dash_left = 0.0
+	sneaking = false
+	walk_to = null
+	follow = null
+	jump_buf = 0.0
+
+
+## In the air at an edge: the hands catch it. (An edge too low to hang from is climbed at once.)
+func _pk_grab(lg: Dictionary) -> void:
+	var reach: float = hero_fig.hang_reach() if hero_fig else 1.9
+	var under := hero.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(hero.position + Vector3(0, 0.3, 0), hero.position - Vector3(0, 4.0, 0), 1))
+	var floor_y: float = under.position.y if not under.is_empty() else (Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y))
+	floor_y = maxf(floor_y, Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y))
+	if float(lg.top) - reach < floor_y + 0.25:
+		_pk_climb(lg)
+		return
+	_pk_begin(lg)
+	pk = "hang"
+	pk_to = Vector3(pk_edge.x + pk_n.x * 0.36, pk_top - reach, pk_edge.z + pk_n.z * 0.36)
+	if sound: sound.land(3.0)
+
+
+## Up over the edge, onto what it is the edge of.
+func _pk_climb(lg: Dictionary) -> void:
+	if not lg.is_empty():
+		_pk_begin(lg)
+	pk = "climb"
+	pk_t = 0.0
+	pk_from = hero.position
+	pk_to = Vector3(pk_edge.x - pk_n.x * 0.5, pk_top, pk_edge.z - pk_n.z * 0.5)
+	pk_dur = clampf(0.35 + (pk_top - hero.position.y) * 0.3, 0.45, 0.95)
+
+
+## Over something low and thin, a hand on it, without losing the run.
+func _pk_vault(lg: Dictionary) -> void:
+	var was := go_speed
+	_pk_begin(lg)
+	pk_speed = maxf(was, 4.5)
+	pk = "vault"
+	pk_from = hero.position
+	pk_to = lg.far
+	pk_dur = clampf(Vector2(pk_to.x - pk_from.x, pk_to.z - pk_from.z).length() / pk_speed, 0.32, 0.6)
+	if sound: sound.jump()
+
+
+func _pk_let_go() -> void:
+	pk = ""
+	hero.position += pk_n * 0.14
+	on_ground = false
+	jumped = false
+	vy = 0.0
+	pk_cool = 0.5
+
+
+func _pk_step(dt: float, f: float, typing: bool) -> void:
+	hero.velocity = Vector3.ZERO
+	var fig_hang := 0.0
+	var fig_climb := -1.0
+	var fig_vault := -1.0
+	match pk:
+		"hang":
+			fig_hang = 1.0
+			hero.position = hero.position.lerp(pk_to, minf(1.0, dt * 16.0))
+			jump_buf = 0.0
+			if not typing and (f > 0.0 or pk_up):
+				_pk_climb({})
+			elif (not typing and f < 0.0) or pk_drop:
+				_pk_let_go()
+		"climb":
+			pk_t += dt / pk_dur
+			fig_climb = clampf(pk_t, 0.0, 1.0)
+			var up_t := smoothstep(0.0, 0.64, pk_t)
+			var in_t := smoothstep(0.5, 1.0, pk_t)
+			hero.position = Vector3(lerpf(pk_from.x, pk_to.x, in_t), lerpf(pk_from.y, pk_top, up_t), lerpf(pk_from.z, pk_to.z, in_t))
+			if pk_t >= 1.0:
+				hero.position = pk_to
+				pk = ""
+				on_ground = true
+				jumped = false
+				vy = 0.0
+				coyote = COYOTE
+				pk_cool = 0.15
+				if sound: sound.land(3.0)
+		"vault":
+			pk_t += dt / pk_dur
+			var t := clampf(pk_t, 0.0, 1.0)
+			fig_vault = t
+			var p := pk_from.lerp(pk_to, t)
+			p.y += maxf(0.0, pk_top + 0.14 - minf(pk_from.y, pk_to.y)) * sin(t * PI) * (1.0 if pk_to.y >= pk_from.y - 0.05 else 1.0 - t * 0.4)
+			hero.position = p
+			if pk_t >= 1.0:
+				pk = ""
+				on_ground = false
+				jumped = false
+				vy = -1.0
+				go_dir = Vector3(sin(heading), 0, cos(heading))
+				go_speed = pk_speed
+				pk_cool = 0.2
+	pk_drop = false
+	pk_up = false
+	if hero_fig:
+		hero_fig.hang = fig_hang
+		hero_fig.climb = fig_climb
+		hero_fig.vault = fig_vault
+		hero_fig.air = 0.0
+		hero_fig.crouch = 0.0
+		hero_fig.dash = 0.0
+		hero_fig.sit = 0.0
+		hero_fig.speed = 0.0
+		hero_fig.bank = 0.0
+		hero_fig.turn_to(heading, dt, 4.0)
+		hero_fig.tick(dt, false, false)
+	if sound:
+		sound.around(zone, str(mood_now.time), str(mood_now.sky) in ["rain", "storm"], dt)
+	Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
+
+
 ## Sitting down on a chair, a stool or a bench (E next to it), and getting up again (E, or just walk or jump).
 func _sit_down(st: Dictionary) -> void:
 	if not on_ground:
@@ -984,10 +1192,16 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("jump"):
 			jump_buf = JUMP_BUFFER
 			jump_hold = bool(d.dbg.jump)
+		if d.dbg.has("up"):
+			pk_up = true
+		if d.dbg.has("drop"):
+			pk_drop = true
+		if d.dbg.has("face"):
+			heading = float(d.dbg.face)
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -998,6 +1212,12 @@ func _on_got(d: Dictionary) -> void:
 				var o1: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
 				hero.position = Vector3(o1.x + float(d.dbg.goto[0]), 0, o1.z + float(d.dbg.goto[1]))
 				hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
+				if (d.dbg.goto as Array).size() > 2: # (…or up on something)
+					hero.position.y = float(d.dbg.goto[2])
+				pk = ""
+				vy = 0.0
+				go_speed = 0.0
+				walk_to = null
 			if d.dbg.has("act"):
 				_near()
 				_act()
@@ -1235,6 +1455,16 @@ func _physics_process(dt: float) -> void:
 			return
 	if hero_fig:
 		hero_fig.sit = 0.0
+	pk_cool = maxf(0.0, pk_cool - dt)
+	if pk != "" and not _pk_ok():
+		pk = ""
+	if pk != "":
+		_pk_step(dt, f, typing)
+		return
+	if hero_fig:
+		hero_fig.hang = 0.0
+		hero_fig.climb = -1.0
+		hero_fig.vault = -1.0
 	var vel := Vector3.ZERO
 	if f != 0.0 or r != 0.0:
 		walk_to = null
@@ -1292,6 +1522,16 @@ func _physics_process(dt: float) -> void:
 	jump_buf = maxf(0.0, jump_buf - dt)
 	land_t = maxf(0.0, land_t - dt)
 	if native:
+		# something low in the way: Space goes over it (or up onto it); at a sprint you go over it without asking
+		if _pk_ok() and on_ground and not typing and pk_cool <= 0.0 and dash_left <= 0.0 and (jump_buf > 0.0 or go_speed > 6.5):
+			var lg := _ledge(0.6 + go_speed * 0.15) # (the faster, the sooner)
+			if not lg.is_empty() and float(lg.rel) > 0.3 and float(lg.rel) <= 1.25:
+				if bool(lg.thin) and go_speed > 2.5:
+					_pk_vault(lg)
+					return
+				elif jump_buf > 0.0:
+					_pk_climb(lg)
+					return
 		if jump_buf > 0.0 and (on_ground or coyote > 0.0) and not typing:
 			vy = JUMP_V
 			on_ground = false
@@ -1316,13 +1556,13 @@ func _physics_process(dt: float) -> void:
 		hero.position.x = clampf(hero.position.x, 1.5 * K, 98.5 * K)
 		hero.position.z = clampf(hero.position.z, 2.0 * KZ, 98.0 * KZ)
 	else: # the street ends where the game's town ends; a room, at its walls
-		var rects: Array = (City.WALK + street.walk) if zone == "street" else (zones[zone].rects as Array)
+		var rects: Array = (City.WALK + street.walk + street.climb) if zone == "street" else (zones[zone].rects as Array)
 		var inside := func(p: Vector3) -> bool:
 			for rc in rects:
 				if (rc as Rect2).has_point(Vector2(p.x, p.z)):
 					return true
 			return false
-		if not inside.call(hero.position):
+		if not inside.call(hero.position) and inside.call(before):
 			if inside.call(Vector3(hero.position.x, 0, before.z)):
 				hero.position.z = before.z
 			elif inside.call(Vector3(before.x, 0, hero.position.z)):
@@ -1353,6 +1593,11 @@ func _physics_process(dt: float) -> void:
 				vy = 0.0
 			on_ground = false
 			coyote = maxf(0.0, coyote - dt)
+	# in the air at an edge within reach of the hands: they catch it
+	if _pk_ok() and not on_ground and vy < 3.0 and pk_cool <= 0.0 and dash_left <= 0.0:
+		var lg2 := _ledge(0.6, true)
+		if not lg2.is_empty() and float(lg2.rel) >= 0.9 and float(lg2.rel) <= 1.5:
+			_pk_grab(lg2)
 	var moved := (hero.position - before) / maxf(dt, 0.001)
 	moved.y = 0.0
 	var moving := moved.length() > 0.6
@@ -1387,8 +1632,11 @@ func _process(dt: float) -> void:
 	var eye := hero.position.y + 1.55
 	var py := eye if absf(pivot.position.y - eye) > 6.0 or not native else lerpf(pivot.position.y, eye, minf(1.0, dt * 9.0))
 	pivot.position = Vector3(hero.position.x, py, hero.position.z)
-	pivot.rotation = Vector3(-pitch, -yaw, 0)
-	arm.spring_length = dist
+	# (up on things and hanging from them, it stands back and higher, to show the edge and the gap ahead)
+	var high := native and level == "town" and have_town and zone == "street" and (pk in ["hang", "climb"] or hero.position.y - Street.height(hero.position.x, hero.position.z) > 2.0)
+	cam_extra = lerpf(cam_extra, 1.0 if high else 0.0, minf(1.0, dt * 2.5))
+	pivot.rotation = Vector3(-pitch - 0.1 * cam_extra, -yaw, 0)
+	arm.spring_length = dist + 1.8 * cam_extra
 	rain.position = cam.global_position + Vector3(0, 13, 0)
 	# everyone else
 	for id in people:
@@ -1468,6 +1716,8 @@ func _process_native(now: float) -> void:
 		text = "E · Talk to " + str(people[near_id].q.get("n", ""))
 	elif near_kind == "seat":
 		text = "E · Stand up" if not seated.is_empty() else "E · Sit down"
+	if pk == "hang":
+		text = "W · Climb up     C · Let go"
 	elif near_kind == "spot":
 		text = str(near_spot.label)
 	var night: bool = mood_now.time in ["night", "dusk"]
@@ -1539,7 +1789,9 @@ func _unhandled_input(e: InputEvent) -> void:
 				if level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
 					_dash()
 			KEY_C:
-				if level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
+				if pk == "hang" and not (story_input and story_input.has_focus()):
+					pk_drop = true
+				elif level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
 					sneaking = not sneaking
 					_flash("Sneaking: crouched and slow. C again (or running) stands you up." if sneaking else "Standing again.", 2.5)
 			KEY_T:

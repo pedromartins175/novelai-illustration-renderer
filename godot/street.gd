@@ -11,6 +11,7 @@ var zones := {}
 var spots: Array = []
 var people: Array = []
 var seats: Array = []         # where you can sit down (see Interiors.seats)
+var climb: Array = []         # where you can be when you are up on things: the roofs (rectangles, in metres)
 var walk: Array = []          # more of the street to walk on (rectangles, in metres)
 var night_only: Array = []    # things that are only there after dark
 var _k: Kit
@@ -39,6 +40,7 @@ func build(t: Town) -> void:
 	_park()
 	_marks()
 	_roof()
+	_parkour_home()
 	_kits.append(_k)
 	_k.commit(self, 2.4)
 	_yatai()
@@ -48,6 +50,71 @@ func build(t: Town) -> void:
 	town._trees([{"x": 44.0 / 1.5, "y": 97.0 / 1.25, "s": 1.5, "type": "pine"}, {"x": 43.6 / 1.5, "y": 102.5 / 1.25, "s": 1.3, "type": "pine"}, {"x": 58.4 / 1.5, "y": 97.5 / 1.25, "s": 1.5, "type": "pine"},
 		{"x": 58.6 / 1.5, "y": 103.5 / 1.25, "s": 1.2, "type": "sakura"}, {"x": 43.8 / 1.5, "y": 108.0 / 1.25, "s": 1.1, "type": "sakura"}, {"x": 51.0 / 1.5, "y": 94.0 / 1.25, "s": 1.7, "type": "pine"}, {"x": 47.0 / 1.5, "y": 94.4 / 1.25, "s": 1.4, "type": "pine"}, {"x": 55.0 / 1.5, "y": 94.2 / 1.25, "s": 1.5, "type": "pine"},
 		{"x": 92.6 / 1.5, "y": 99.2 / 1.25, "s": 1.0, "type": "oak"}, {"x": 104.6 / 1.5, "y": 104.6 / 1.25, "s": 0.9, "type": "sakura"}, {"x": 107.4 / 1.5, "y": 100.0 / 1.25, "s": 1.1, "type": "oak"}, {"x": 90.2 / 1.5, "y": 110.0 / 1.25, "s": 0.8, "type": "street"}])
+
+
+## A box you can stand on and get up onto, with a strip of yellow tape along the edge that faces "tape" (0 none,
+## 1 east, 2 south, 3 west, 4 north) – the mark of a way up.
+func _step(c: Vector3, s: Vector3, col: Color, tape := 0) -> void:
+	_k.box(c, s, col)
+	_k.solid(c, s)
+	var yel := Color("f2c21b")
+	match tape:
+		1: _k.box(c + Vector3(s.x / 2 + 0.006, s.y / 2 - 0.05, 0), Vector3(0.012, 0.08, s.z), yel)
+		2: _k.box(c + Vector3(0, s.y / 2 - 0.05, s.z / 2 + 0.006), Vector3(s.x, 0.08, 0.012), yel)
+		3: _k.box(c + Vector3(-s.x / 2 - 0.006, s.y / 2 - 0.05, 0), Vector3(0.012, 0.08, s.z), yel)
+		4: _k.box(c + Vector3(0, s.y / 2 - 0.05, -s.z / 2 - 0.006), Vector3(s.x, 0.08, 0.012), yel)
+
+
+## A roof of two slopes you can stand on (the ridge runs north–south over the middle).
+func _slopes(x0: float, x1: float, z0: float, z1: float, eave_y: float, ridge_y: float) -> void:
+	var body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var cv := ConvexPolygonShape3D.new()
+	var xm := (x0 + x1) / 2.0
+	cv.points = PackedVector3Array([Vector3(x0, eave_y, z0), Vector3(x1, eave_y, z0), Vector3(xm, ridge_y, z0), Vector3(x0, eave_y, z1), Vector3(x1, eave_y, z1), Vector3(xm, ridge_y, z1),
+		Vector3(x0, eave_y - 0.3, z0), Vector3(x1, eave_y - 0.3, z0), Vector3(x0, eave_y - 0.3, z1), Vector3(x1, eave_y - 0.3, z1)])
+	shape.shape = cv
+	body.add_child(shape)
+	add_child(body)
+
+
+## The first stretch you can climb: the houses round your own (Pixel Den, your house, Momo Bakery).
+## Ways up are marked with yellow tape. Nothing here is higher above the last step than a jump and a grab reach (2.7 m).
+func _parkour_home() -> void:
+	climb.append(Rect2(80.1, 50.5, 9.3, 28.0))
+	var steel := Color("8a8f96")
+	var plank := Color("b08a5a")
+	# your own house: the low wall in front (to go over), the little roof over the door, the roof itself
+	_k.solid(Vector3(78.9, 0.55, 62.4), Vector3(0.25, 1.1, 3.8))
+	_k.solid(Vector3(78.9, 0.55, 68.6), Vector3(0.25, 1.1, 3.8))
+	_k.solid(Vector3(79.98, 2.64, 65.5), Vector3(1.0, 0.12, 2.1))
+	_slopes(79.3, 90.5, 60.0, 71.0, 5.37, 10.6)
+	# a scaffold in front of the bakery (it is being done up): four floors of planks, each reached from the one below
+	var sx0 := 78.95
+	var sx1 := 80.3
+	for px in [sx0, sx1]:
+		for pz in [72.0, 74.5, 77.0]:
+			_k.cyl(Vector3(px, 5.0, pz), 0.04, 10.0, steel)
+	for lv in 4:
+		var y := 2.4 + lv * 2.4
+		var z0 := 72.0 if lv % 2 == 1 or lv == 0 else 74.0
+		var z1 := 77.0 if lv % 2 == 0 else 75.0
+		_step(Vector3((sx0 + sx1) / 2, y - 0.04, (z0 + z1) / 2), Vector3(sx1 - sx0 + 0.1, 0.08, z1 - z0), plank, 3 if lv == 0 else (2 if lv % 2 == 1 else 4))
+		for pz in [72.0, 77.0]: # the rails at the ends
+			if pz >= z0 - 0.01 and pz <= z1 + 0.01:
+				_k.box(Vector3((sx0 + sx1) / 2, y + 1.0, pz), Vector3(sx1 - sx0, 0.04, 0.04), steel)
+	for lv in 4: # cross braces on the street side
+		_k.box(Vector3(sx0, 1.2 + lv * 2.4, 74.5), Vector3(0.03, 0.03, 5.6), steel, 0.0, false, 0.0)
+	# from your roof up the side of Pixel Den: two air conditioners on its wall
+	_step(Vector3(84.3, 12.0, 60.35), Vector3(1.4, 0.8, 0.7), Color("c9ccd1"), 2)
+	_step(Vector3(85.9, 14.3, 60.35), Vector3(1.4, 0.8, 0.7), Color("c9ccd1"), 3)
+	# things to go over on the pavement: a rail by the road, a few crates
+	_k.box(Vector3(78.15, 1.0, 56.5), Vector3(0.06, 0.06, 4.0), steel)
+	for pz in [54.5, 56.5, 58.5]:
+		_k.box(Vector3(78.15, 0.5, pz), Vector3(0.06, 1.0, 0.06), steel)
+	_k.solid(Vector3(78.15, 0.52, 56.5), Vector3(0.1, 1.04, 4.0))
+	_step(Vector3(78.7, 0.45, 78.4), Vector3(0.9, 0.9, 0.9), Color("8a6a3c"), 0)
+	_step(Vector3(78.75, 0.3, 79.3), Vector3(0.6, 0.6, 0.6), Color("7a5a30"), 0)
 
 
 func set_mood(glow: float, time: String) -> void:
