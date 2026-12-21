@@ -83,7 +83,12 @@ A .glb with a humanoid skeleton (Mixamo names, as Meshy exports them) walks, run
 brings its own animations named like idle / walk / run / sneak or crouch / dash, roll or dodge, those are used.
 A .glb without a skeleton is shown too, but it cannot move its limbs.
 
-HAIR THAT SWINGS (0.10.1)
-A model whose hair has its own bones (chains hanging from the head, as Meshy's rig and VRoid make them) gets hair
-that lags and swings as you move. Key H switches it off and on. Of several animations of a kind in your file the
-plainest is used (forward and on the spot; for standing still, the one that turns about least).
+ANIMATIONS OF YOUR FILE (0.10.1)
+Of several animations of a kind in your file the plainest is used (forward and on the spot; for standing still,
+the one that turns about least).
+
+JUMPING (0.11.0)
+Space: jump (about 1.3 m; hold it for the full height, tap it for a hop). You can steer in the air and land on
+what is under you - benches, crates, low walls. Q: dash (it was Space before).
+A model file that brings an animation named like jump (or fall) is shown with it in the air; otherwise the game
+poses the limbs itself.

@@ -14,10 +14,9 @@ var _still: Node3D    # a model without a skeleton: it cannot move its limbs, it
 var _ap: AnimationPlayer
 var _clips := {}      # idle / walk / run / sneak / dash → the name of the file's own animation, if it has one
 var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
-var _spring: SpringBoneSimulator3D # hair that swings: the chains of bones hanging from the head
-var _last_at := Vector3.ZERO
-var hair_chains := 0
-static var sway := true # (key H in the game)
+var _now := ""        # the file's animation that is playing
+var _ease := 0.0      # just left an animation of the file: the limbs go over to the poses made by hand, not at once
+var _k := 1.0
 
 ## Bone names of the usual skeletons (Mixamo – also Meshy's –, Rigify, Unreal, Unity), without prefix, case, "_", "." or spaces.
 const BONE_NAMES := {
@@ -160,7 +159,6 @@ func adopt(model: Dictionary) -> bool:
 			var need := clampf(1.22 - asin(clampf(-dir.y, -1.0, 1.0)), 0.0, 1.4)
 			if side == "left": _down_l = need
 			else: _down_r = need
-	_hair()
 	# the file's own animations, if it brings any: they are used instead of moving the limbs by hand
 	var players := root.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
@@ -173,6 +171,8 @@ func adopt(model: Dictionary) -> bool:
 			var kind := ""
 			if "sneak" in low or "crouch" in low or "stealth" in low: kind = "sneak"
 			elif "dash" in low or "roll" in low or "dodge" in low: kind = "dash"
+			elif "jump" in low or "leap" in low or "hop" in low: kind = "jump"
+			elif "fall" in low and not "down" in low: kind = "fall"
 			elif "run" in low or "sprint" in low or "jog" in low: kind = "run"
 			elif "walk" in low: kind = "walk"
 			elif "idle" in low or "stand" in low or "breath" in low: kind = "idle"
@@ -181,8 +181,8 @@ func adopt(model: Dictionary) -> bool:
 			var score := 100.0 - low.length() * 0.5
 			if "inplace" in low or "in_place" in low or "in place" in low: score += 30.0
 			if "forward" in low: score += 20.0
-			for bad in ["back", "left", "right", "gun", "sword", "turn", "jump", "stop", "start", "kneel", "injur", "drunk", "sad", "and_"]:
-				if bad in low: score -= 60.0
+			for bad in ["back", "left", "right", "gun", "sword", "turn", "jump", "stop", "start", "kneel", "injur", "drunk", "sad", "and_", "flip", "over", "wall", "attack", "kick"]:
+				if bad in low and not (bad == "jump" and kind == "jump"): score -= 60.0
 			if kind == "idle" and low.begins_with("idle"): score += 30.0
 			if kind == "idle": score -= _yaw_range(_ap.get_animation(an), hips_name) * 0.8 # (standing still means not turning about)
 			if not best.has(kind) or score > float(best[kind]):
@@ -191,79 +191,19 @@ func adopt(model: Dictionary) -> bool:
 		for kind in _clips:
 			var an: String = _clips[kind]
 			var a := _ap.get_animation(an)
-			a.loop_mode = Animation.LOOP_LINEAR
+			a.loop_mode = Animation.LOOP_NONE if kind == "jump" else Animation.LOOP_LINEAR
 			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
 			for t in a.get_track_count():
 				if a.track_get_type(t) == Animation.TYPE_POSITION_3D and hips_name != "" and str(a.track_get_path(t)).ends_with(":" + hips_name) and a.track_get_key_count(t) > 0:
 					var first: Vector3 = a.track_get_key_value(t, 0)
 					for kf in a.track_get_key_count(t):
 						var v: Vector3 = a.track_get_key_value(t, kf)
-						a.track_set_key_value(t, kf, Vector3(first.x, v.y, first.z))
+						# (a jump of the file must not lift the hips as well: the game does the rising)
+						a.track_set_key_value(t, kf, Vector3(first.x, minf(v.y, first.y) if kind in ["jump", "fall"] else v.y, first.z))
 	_ph = randf() * 6.0
 	_t = randf() * 9.0
 	tick(0.0, false, false)
 	return true
-
-
-## Hair that swings. Every chain of two or more bones that hangs from the head (and is not part of the face) is
-## given to Godot's spring-bone simulator: it lags behind when the figure moves or turns and swings back to how it
-## was modelled. Long chains are softer than short ones; a few shapes on the body keep it from going through the back.
-func _hair() -> void:
-	if not _bones.has("head"):
-		return
-	var chains: Array = []
-	for c in _sk.get_bone_children(_bones["head"]):
-		var nm := _plain(_sk.get_bone_name(c))
-		var face := false
-		for part in ["eye", "jaw", "top", "end", "tongue", "teeth", "tooth", "brow", "lid", "ear", "face", "adj", "nose", "mouth", "lip", "cheek"]:
-			if part in nm:
-				face = true
-		if face:
-			continue
-		var chain: Array = [c]
-		var at: int = c
-		while not _sk.get_bone_children(at).is_empty():
-			at = _sk.get_bone_children(at)[0]
-			chain.append(at)
-		if chain.size() >= 2:
-			chains.append(chain)
-	if chains.is_empty():
-		return
-	_spring = SpringBoneSimulator3D.new()
-	_spring.name = "Hair"
-	_sk.add_child(_spring)
-	_spring.set_setting_count(chains.size())
-	for i in chains.size():
-		var chain: Array = chains[i]
-		var tip: int = chain[chain.size() - 1]
-		var last_len := (_sk.get_bone_global_rest(tip).origin - _sk.get_bone_global_rest(chain[chain.size() - 2]).origin).length()
-		var total := 0.0
-		for k in range(1, chain.size()):
-			total += (_sk.get_bone_global_rest(chain[k]).origin - _sk.get_bone_global_rest(chain[k - 1]).origin).length()
-		var long := clampf((total - 0.15) / 0.8, 0.0, 1.0) # 0: a fringe … 1: hair down the back
-		_spring.set_root_bone(i, chain[0])
-		_spring.set_end_bone(i, tip)
-		_spring.set_extend_end_bone(i, true)
-		_spring.set_end_bone_direction(i, SpringBoneSimulator3D.BONE_DIRECTION_FROM_PARENT)
-		_spring.set_end_bone_length(i, maxf(last_len, 0.02))
-		_spring.set_radius(i, lerpf(0.015, 0.05, long))
-		_spring.set_stiffness(i, lerpf(3.0, 1.5, long))
-		_spring.set_drag(i, lerpf(0.5, 0.2, long))
-		_spring.set_gravity(i, lerpf(0.0, 0.4, long))
-		_spring.set_gravity_direction(i, Vector3.DOWN)
-		_spring.set_enable_all_child_collisions(i, true)
-	# what the hair must not go through: the chest and the hips
-	for part in [["chest", 0.135, 0.42], ["hips", 0.15, 0.36], ["spine", 0.125, 0.34]]:
-		if not _bones.has(part[0]):
-			continue
-		var col := SpringBoneCollisionCapsule3D.new()
-		col.bone = _bones[part[0]]
-		col.radius = part[1]
-		col.height = part[2]
-		_spring.add_child(col)
-	hair_chains = chains.size()
-	_spring.active = sway
-	_last_at = Vector3(1e9, 0, 0)
 
 
 ## A model that is not a VRM comes in any size and place: it is made "height" metres tall, with its feet on the ground.
@@ -295,6 +235,9 @@ func _yaw_range(a: Animation, hips_name: String) -> float:
 
 ## Which of the file's own animations fits what the figure is doing ("" when it has none for it).
 func _clip_for(moving: bool, fast: bool) -> String:
+	if air > 0.5:
+		if rise < -0.2 and _clips.has("fall"): return _clips["fall"]
+		return _clips.get("jump", _clips.get("fall", ""))
 	if dash > 0.5 and _clips.has("dash"): return _clips["dash"]
 	if crouch > 0.5:
 		return _clips.get("sneak", "")
@@ -309,7 +252,8 @@ func _turn(bone: String, rot: Basis) -> void:
 		return
 	var b: int = _bones[bone]
 	var f: Basis = _frame[b]
-	_sk.set_bone_pose_rotation(b, (_rest[b] as Quaternion) * (f.inverse() * rot * f).get_rotation_quaternion())
+	var to := (_rest[b] as Quaternion) * (f.inverse() * rot * f).get_rotation_quaternion()
+	_sk.set_bone_pose_rotation(b, to if _k >= 1.0 else _sk.get_bone_pose_rotation(b).slerp(to, _k))
 
 
 func tick(dt: float, moving: bool, fast: bool) -> void:
@@ -325,27 +269,23 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	if _sk == null:
 		return
-	if _spring != null:
-		if _spring.active != sway:
-			_spring.active = sway
-			_spring.reset()
-		if is_inside_tree():
-			var here := global_position
-			if here.distance_to(_last_at) > 2.5: # (through a door, or put somewhere: the hair comes along, it does not whip)
-				_spring.reset()
-			_last_at = here
 	if _ap != null:
 		var clip := _clip_for(moving, fast)
 		if clip != "":
-			if _ap.current_animation != clip or not _ap.is_playing():
-				_ap.play(clip, 0.18)
-			_ap.speed_scale = 1.0 if moving or crouch < 0.5 else 0.0 # (sneaking on the spot: frozen in the crouch)
+			var once := clip == str(_clips.get("jump", "-"))
+			if _now != clip or (not once and not _ap.is_playing()):
+				_ap.play(clip, 0.1 if once else 0.18)
+				_now = clip
+			_ap.speed_scale = 1.0 if moving or crouch < 0.5 or air > 0.5 else 0.0 # (sneaking on the spot: frozen in the crouch)
 			_proc = false
 			return
 		if not _proc:
-			_ap.stop()
-			_sk.reset_bone_poses()
+			_ap.pause()
+			_now = ""
 			_proc = true
+			_ease = 0.22
+	_ease = maxf(0.0, _ease - dt)
+	_k = 1.0 if _ease <= 0.0 else minf(1.0, dt * 16.0)
 	_t += dt
 	_move = move_toward(_move, 1.0 if moving else 0.0, dt * 6.0)
 	_tsm = lerpf(_tsm, clampf(turn, -1.3, 1.3), minf(1.0, dt * 7.0))
@@ -356,18 +296,23 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	var c := cos(_ph)
 	var stride := (0.62 if fast else 0.44) * _move + 0.14 * spot
 	var breath := sin(_t * 1.7) * 0.012
-	_cr = lerpf(_cr, crouch, minf(1.0, dt * 9.0))
+	_cr = lerpf(_cr, maxf(crouch, land * 0.75), minf(1.0, dt * (9.0 if land <= 0.0 else 22.0)))
 	_da = lerpf(_da, dash, minf(1.0, dt * 18.0))
-	stride *= 1.0 - 0.45 * _cr
+	_ai = lerpf(_ai, air, minf(1.0, dt * 16.0))
+	_ri = lerpf(_ri, rise, minf(1.0, dt * 12.0))
+	stride *= (1.0 - 0.45 * _cr) * (1.0 - _ai)
+	var up := clampf(_ri, 0.0, 1.0) * _ai   # in the air, going up: knees pulled in, arms thrown up
+	var dn := clampf(-_ri, 0.0, 1.0) * _ai  # coming down: the legs reach for the ground
+	var hang := _ai - up - dn
 	# the legs: thighs swing, knees bend on the way forward
-	_turn("leftUpperLeg", Basis(Vector3.RIGHT, -s * stride - 0.75 * _cr))
-	_turn("rightUpperLeg", Basis(Vector3.RIGHT, s * stride - 0.75 * _cr))
-	_turn("leftLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, c) * stride * 1.5 + 0.03 + 1.25 * _cr))
-	_turn("rightLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, -c) * stride * 1.5 + 0.03 + 1.25 * _cr))
+	_turn("leftUpperLeg", Basis(Vector3.RIGHT, -s * stride - 0.75 * _cr - 1.05 * up - 0.55 * hang - 0.3 * dn))
+	_turn("rightUpperLeg", Basis(Vector3.RIGHT, s * stride - 0.75 * _cr - 0.6 * up - 0.2 * hang + 0.15 * dn))
+	_turn("leftLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, c) * stride * 1.5 + 0.03 + 1.25 * _cr + 1.5 * up + 0.9 * hang + 0.35 * dn))
+	_turn("rightLowerLeg", Basis(Vector3.RIGHT, maxf(0.0, -c) * stride * 1.5 + 0.03 + 1.25 * _cr + 1.2 * up + 0.6 * hang + 0.5 * dn))
 	# the arms: down from the "T" they are modelled in, swinging against the legs, elbows a little bent
 	var swing := (0.5 if fast else 0.3) * _move
-	_turn("leftUpperArm", Basis(Vector3.RIGHT, s * swing) * Basis(Vector3.BACK, -_down_l + breath))
-	_turn("rightUpperArm", Basis(Vector3.RIGHT, -s * swing) * Basis(Vector3.BACK, _down_r - breath))
+	_turn("leftUpperArm", Basis(Vector3.RIGHT, s * swing) * Basis(Vector3.BACK, -_down_l * (1.0 - 1.5 * up - 0.75 * hang - 0.55 * dn) + breath))
+	_turn("rightUpperArm", Basis(Vector3.RIGHT, -s * swing) * Basis(Vector3.BACK, _down_r * (1.0 - 1.4 * up - 0.65 * hang - 0.6 * dn) - breath))
 	var bend := 0.16 + (0.75 if fast else 0.22) * _move
 	_turn("leftLowerArm", Basis(Vector3.UP, -bend - maxf(0.0, -s) * swing))
 	_turn("rightLowerArm", Basis(Vector3.UP, bend + maxf(0.0, s) * swing))

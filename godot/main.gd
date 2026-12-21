@@ -11,6 +11,11 @@ const SNEAK := 2.6
 const DASH := 27.0        # a dash: this fast for DASH_TIME, then not again for DASH_WAIT
 const DASH_TIME := 0.2
 const DASH_WAIT := 0.9
+const JUMP_V := 7.6         # a jump: this fast upward at the start (about 1.3 m high) …
+const GRAVITY := 22.0       # … pulled down by this; falling is a little faster than rising
+const JUMP_CUT := 0.6       # let go of the key early: a short hop
+const COYOTE := 0.11        # you can still jump this long after walking off an edge
+const JUMP_BUFFER := 0.13   # a press this long before landing still counts
 const MOODS := {
 	"night": {"top": Color("03040a"), "hor": Color("0a0f1e"), "amb": Color("2a3554"), "amb_e": 0.85, "sun": Color("8fa3d8"), "sun_e": 0.14, "fog": Color("070a14"), "dens": 0.011, "glow": 1.0, "expo": 1.05},
 	"dusk": {"top": Color("1c1730"), "hor": Color("c46a3a"), "amb": Color("7a5a6a"), "amb_e": 0.55, "sun": Color("ff9a5a"), "sun_e": 0.7, "fog": Color("3a2638"), "dens": 0.006, "glow": 0.8, "expo": 1.0},
@@ -37,6 +42,13 @@ var people := {}
 var people_root := Node3D.new()
 var force_run := false            # (for trying it out: --fast)
 var sneaking := false             # C: crouched and slow (it changes nothing else yet)
+var vy := 0.0                     # jumping and falling
+var on_ground := true
+var jumped := false
+var jump_buf := 0.0
+var coyote := 0.0
+var land_t := 0.0
+var jump_hold := false             # (tests: as if the key were held)
 var dash_left := 0.0
 var dash_wait := 0.0
 var dash_dir := Vector3.ZERO
@@ -118,9 +130,6 @@ func _ready() -> void:
 				models_dir = str(cfg.get_value("models", "dir", ""))
 			use_vrm = use_vrm or bool(cfg.get_value("models", "vrm", false))
 			use_hero = bool(cfg.get_value("models", "hero", true))
-			VrmFigure.sway = bool(cfg.get_value("models", "hair", true))
-		if args.has("nohair"):
-			VrmFigure.sway = false
 		if args.has("nohero"):
 			use_hero = false
 		if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
@@ -132,6 +141,9 @@ func _ready() -> void:
 			_on_picture({"image": {"id": "file", "jpg": Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(str(args.pic)))}, "pic": {"drawing": args.has("drawing")}})
 			pic_mode = int(args.get("picmode", "1"))
 			_pic_show()
+		if args.has("jump"): # (for trying it out: jump after so many seconds, key held)
+			jump_hold = true
+			get_tree().create_timer(float(args.jump)).timeout.connect(func(): jump_buf = JUMP_BUFFER)
 		force_run = args.has("fast")
 		sneaking = args.has("sneak")
 		if args.has("mood"):
@@ -405,7 +417,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · Space dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · H hair · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D walk · Shift run · Space jump · Q dash · C sneak · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V models · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -882,10 +894,15 @@ func _on_got(d: Dictionary) -> void:
 	if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
 		if d.dbg.has("dash"):
 			_dash()
+		if d.dbg.has("to"):
+			walk_to = Vector3(float(d.dbg.to[0]), 0, float(d.dbg.to[1]))
+		if d.dbg.has("jump"):
+			jump_buf = JUMP_BUFFER
+			jump_hold = bool(d.dbg.jump)
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "ground": on_ground, "sneak": sneaking, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	if native:
 		_on_picture(d)
 		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
@@ -1133,6 +1150,26 @@ func _physics_process(dt: float) -> void:
 			walk_to = null
 		dash_left -= dt
 		vel = dash_dir * DASH
+	# a jump (in the game's own town): up with the key, higher while it is held, and down again – onto the ground,
+	# or onto whatever is under you (a bench, a crate, a low wall)
+	jump_buf = maxf(0.0, jump_buf - dt)
+	land_t = maxf(0.0, land_t - dt)
+	if native:
+		if jump_buf > 0.0 and (on_ground or coyote > 0.0) and not typing:
+			vy = JUMP_V
+			on_ground = false
+			jumped = true
+			jump_buf = 0.0
+			coyote = 0.0
+			sneaking = false
+		if on_ground:
+			vy = -2.0 # (pressed onto what you stand on, so that walking off an edge is noticed)
+		else:
+			if jumped and vy > JUMP_V * JUMP_CUT and not (Input.is_physical_key_pressed(KEY_SPACE) or jump_hold):
+				vy = JUMP_V * JUMP_CUT
+			vy -= GRAVITY * (1.0 if vy > 0.0 else 1.35) * dt
+			vy = maxf(vy, -40.0)
+		vel.y = vy
 	hero.velocity = vel
 	var before := hero.position
 	hero.move_and_slide()
@@ -1153,8 +1190,29 @@ func _physics_process(dt: float) -> void:
 			elif inside.call(Vector3(before.x, 0, hero.position.z)):
 				hero.position.x = before.x
 			else:
-				hero.position = before
-		hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
+				hero.position.x = before.x
+				hero.position.z = before.z
+		var ground: float = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
+		var down := vy <= 0.0
+		var landed := false
+		if hero.position.y <= ground + 0.001 and down:
+			hero.position.y = ground
+			landed = true
+		elif hero.position.y < ground: # (going up through a step of the ground: stay above it)
+			hero.position.y = ground
+		elif down and hero.is_on_floor():
+			landed = true
+		if landed:
+			if not on_ground and vy < -5.0:
+				land_t = 0.2
+			on_ground = true
+			jumped = false
+			coyote = COYOTE
+		else:
+			if on_ground: # (walked off an edge)
+				vy = 0.0
+			on_ground = false
+			coyote = maxf(0.0, coyote - dt)
 	var moved := (hero.position - before) / maxf(dt, 0.001)
 	moved.y = 0.0
 	var moving := moved.length() > 0.6
@@ -1165,10 +1223,13 @@ func _physics_process(dt: float) -> void:
 	elif walk_to != null and vel.length() > 0.1:
 		walk_to = null # (a wall: stop pushing)
 	if hero_fig:
-		hero_fig.crouch = 1.0 if low and dash_left <= 0.0 else 0.0
+		hero_fig.air = 0.0 if on_ground or not native else 1.0
+		hero_fig.rise = clampf(vy / JUMP_V, -1.0, 1.0) if not on_ground else 0.0
+		hero_fig.land = clampf(land_t / 0.2, 0.0, 1.0)
+		hero_fig.crouch = 1.0 if low and dash_left <= 0.0 and on_ground else 0.0
 		hero_fig.dash = 1.0 if dash_left > 0.0 else 0.0
 		hero_fig.turn_to(heading, dt, 3.0 if dash_left > 0.0 else 1.0)
-		hero_fig.tick(dt, moving, moved.length() > 8.5)
+		hero_fig.tick(dt, moving and on_ground, moved.length() > 8.5)
 	Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
 	Bridge.report_pos = follow == null and not native
 
@@ -1176,7 +1237,10 @@ func _physics_process(dt: float) -> void:
 func _process(dt: float) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	# the camera
-	pivot.position = hero.position + Vector3(0, 1.55, 0)
+	# (it follows a jump a little behind, so that the picture does not jolt)
+	var eye := hero.position.y + 1.55
+	var py := eye if absf(pivot.position.y - eye) > 6.0 or not native else lerpf(pivot.position.y, eye, minf(1.0, dt * 9.0))
+	pivot.position = Vector3(hero.position.x, py, hero.position.z)
 	pivot.rotation = Vector3(-pitch, -yaw, 0)
 	arm.spring_length = dist
 	rain.position = cam.global_position + Vector3(0, 13, 0)
@@ -1301,6 +1365,11 @@ func _unhandled_input(e: InputEvent) -> void:
 				elif level == "town" and map_open:
 					Bridge.push({"t": "use"})
 			KEY_SPACE:
+				if native and not (story_input and story_input.has_focus()):
+					jump_buf = JUMP_BUFFER
+				elif level == "town" and map_open:
+					_dash()
+			KEY_Q:
 				if level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
 					_dash()
 			KEY_C:
@@ -1318,14 +1387,6 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_P:
 				if native and not story_input.has_focus():
 					_pic_cycle()
-			KEY_H:
-				if native and not story_input.has_focus(): # hair that swings, on the models that have bones for it
-					VrmFigure.sway = not VrmFigure.sway
-					var cfg := ConfigFile.new()
-					cfg.load("user://lantern_street.cfg")
-					cfg.set_value("models", "hair", VrmFigure.sway)
-					cfg.save("user://lantern_street.cfg")
-					_flash("Hair: it swings as you move." if VrmFigure.sway else "Hair: stiff, as it was modelled.", 3.0)
 			KEY_V:
 				if native and not story_input.has_focus(): # the simple people, or the .vrm models of the folder
 					# three ways round: your model only → everyone's models → the simple figures for all

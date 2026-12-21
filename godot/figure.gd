@@ -22,6 +22,11 @@ var turn := 0.0   # how far it still has to turn to face where it is going (radi
 var _tsm := 0.0
 var crouch := 0.0 # 1: sneaking (knees bent, low, small steps) – set by the game
 var dash := 0.0   # 1: in a dash (thrown forward, arms back)
+var air := 0.0    # 1: off the ground (a jump or a fall)
+var rise := 0.0   # in the air: 1 going up fast … -1 coming down fast
+var land := 0.0   # 1 → 0: just landed (the knees give)
+var _ai := 0.0
+var _ri := 0.0
 var _cr := 0.0
 var _da := 0.0
 
@@ -234,8 +239,11 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	_move = lerpf(_move, 1.0 if moving else 0.0, minf(1.0, dt * 9.0))
 	var m := _move
-	_cr = lerpf(_cr, crouch, minf(1.0, dt * 9.0))
+	_cr = lerpf(_cr, maxf(crouch, land * 0.75), minf(1.0, dt * (9.0 if land <= 0.0 else 22.0)))
 	_da = lerpf(_da, dash, minf(1.0, dt * 18.0))
+	_ai = lerpf(_ai, air, minf(1.0, dt * 16.0))
+	_ri = lerpf(_ri, rise, minf(1.0, dt * 12.0))
+	m *= 1.0 - _ai
 	var amp := (0.95 if fast else 0.62) * (1.0 - 0.45 * _cr)
 	_t += dt
 	_ph += dt * (12.5 if fast else 8.2) * m * (1.0 - 0.2 * _cr)
@@ -271,5 +279,19 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_head.rotation.x = -0.1 * _cr - 0.4 * _da
 	else:
 		_head.rotation.x = 0.0
+	# in the air: going up the knees are pulled in and the arms thrown up; coming down the legs reach for the ground
+	if _ai > 0.001:
+		var up := clampf(_ri, 0.0, 1.0) * _ai
+		var dn := clampf(-_ri, 0.0, 1.0) * _ai
+		var hang := _ai - up - dn
+		_hip_l.rotation.x += -1.05 * up - 0.55 * hang - 0.3 * dn
+		_hip_r.rotation.x += -0.6 * up - 0.2 * hang + 0.15 * dn
+		_knee_l.rotation.x += 1.5 * up + 0.9 * hang + 0.35 * dn
+		_knee_r.rotation.x += 1.2 * up + 0.6 * hang + 0.5 * dn
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -2.3 * up - 1.2 * hang - 0.9 * dn, _ai)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.1 * up - 1.0 * hang - 1.1 * dn, _ai)
+		_el_l.rotation.x = lerpf(_el_l.rotation.x, -0.5, _ai)
+		_el_r.rotation.x = lerpf(_el_r.rotation.x, -0.5, _ai)
+		_body.rotation.x += 0.12 * up - 0.06 * dn
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03
