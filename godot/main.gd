@@ -105,6 +105,15 @@ var pk_cool := 0.0             # a moment after letting go in which you do not g
 var pk_drop := false
 var pk_up := false
 var cam_extra := 0.0
+# falls: from how high, and what the landing does (a heavy landing stops you a moment; a bad one lays you out)
+var fall_top := 0.0
+var heavy_t := 0.0
+var down_t := 0.0
+var roll_t := -1.0
+var roll_buf := 0.0            # C in the air: roll out of the landing
+var roll_held := false
+const FALL_HEAVY := 3.0
+const FALL_BAD := 7.0
 var folk := {}                 # the people of the town, by id
 var street: Street
 var rooms: Interiors
@@ -200,6 +209,11 @@ func _ready() -> void:
 			var o0: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
 			hero.position = Vector3(o0.x + float(pp0[0]), 0, o0.z + float(pp0[1]))
 			hero.position.y = Street.height(hero.position.x, hero.position.z) if zone == "street" else float(zones[zone].y)
+		if args.has("high"): # (for trying it out: start so many metres up in the air)
+			hero.position.y += float(args.high)
+			fall_top = hero.position.y
+			on_ground = false
+		roll_held = args.has("roll")
 		if args.has("walkto"): # (for pictures: walk there while the picture waits)
 			var ww: PackedStringArray = str(args.walkto).split(",")
 			walk_to = Vector3(float(ww[0]), 0, float(ww[1]))
@@ -889,6 +903,7 @@ func _pk_vault(lg: Dictionary) -> void:
 
 func _pk_let_go() -> void:
 	pk = ""
+	fall_top = hero.position.y
 	hero.position += pk_n * 0.14
 	on_ground = false
 	jumped = false
@@ -936,6 +951,7 @@ func _pk_step(dt: float, f: float, typing: bool) -> void:
 				pk = ""
 				on_ground = false
 				jumped = false
+				fall_top = hero.position.y
 				vy = -1.0
 				go_dir = Vector3(sin(heading), 0, cos(heading))
 				go_speed = pk_speed
@@ -1192,6 +1208,8 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("jump"):
 			jump_buf = JUMP_BUFFER
 			jump_hold = bool(d.dbg.jump)
+		if d.dbg.has("rollkey"): # (for tests: C held)
+			roll_held = bool(d.dbg.rollkey)
 		if d.dbg.has("up"):
 			pk_up = true
 		if d.dbg.has("drop"):
@@ -1201,7 +1219,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1218,6 +1236,9 @@ func _on_got(d: Dictionary) -> void:
 				vy = 0.0
 				go_speed = 0.0
 				walk_to = null
+				fall_top = hero.position.y
+				heavy_t = 0.0
+				down_t = 0.0
 			if d.dbg.has("act"):
 				_near()
 				_act()
@@ -1455,6 +1476,21 @@ func _physics_process(dt: float) -> void:
 			return
 	if hero_fig:
 		hero_fig.sit = 0.0
+	heavy_t = maxf(0.0, heavy_t - dt)
+	down_t = maxf(0.0, down_t - dt)
+	roll_buf = 0.4 if roll_held and not on_ground else maxf(0.0, roll_buf - dt)
+	if heavy_t > 0.0 or down_t > 0.0: # (getting over a landing: you do not move yet)
+		f = 0.0
+		r = 0.0
+		jump_buf = 0.0
+		walk_to = null
+	if roll_t >= 0.0: # (rolling out of it: on you go, the way you were going)
+		roll_t += dt / 0.6
+		f = 0.0
+		r = 0.0
+		jump_buf = 0.0
+		if roll_t >= 1.0:
+			roll_t = -1.0
 	pk_cool = maxf(0.0, pk_cool - dt)
 	if pk != "" and not _pk_ok():
 		pk = ""
@@ -1511,6 +1547,8 @@ func _physics_process(dt: float) -> void:
 		seen_turn = maxf(seen_turn, absf(turn_rate))
 		seen_slow = minf(seen_slow, go_speed)
 	bank = lerpf(bank, clampf(-turn_rate * vel.length() * 0.011, -0.3, 0.3), minf(1.0, dt * 7.0))
+	if roll_t >= 0.0 and native:
+		vel = Vector3(sin(heading), 0, cos(heading)) * maxf(go_speed, 5.0)
 	if dash_left > 0.0: # a dash: straight on, whatever the keys say
 		if dash_dir == Vector3.ZERO:
 			dash_dir = vel.normalized() if vel.length() > 0.1 else Vector3(sin(heading), 0, cos(heading))
@@ -1581,6 +1619,23 @@ func _physics_process(dt: float) -> void:
 		elif down and hero.is_on_floor():
 			landed = true
 		if landed:
+			if not on_ground and native:
+				var drop := fall_top - hero.position.y
+				if drop > FALL_BAD and roll_buf <= 0.0:
+					down_t = 2.4
+					go_speed = 0.0
+					_turn("do", "Fall hard.", "fall from about %d metres up (%s) and hit the ground hard" % [int(round(drop)), _where_now()],
+						"She came down from a height nobody should jump from, with nothing to break the fall. How badly she is hurt, who saw it and what happens next is for the story to say.")
+				elif drop > FALL_BAD:
+					heavy_t = 0.5
+					go_speed = 0.0
+				elif drop > FALL_HEAVY and roll_buf > 0.0:
+					roll_t = 0.0
+					go_dir = Vector3(sin(heading), 0, cos(heading))
+					go_speed = maxf(go_speed, 5.0)
+				elif drop > FALL_HEAVY:
+					heavy_t = 0.45
+					go_speed = 0.0
 			if not on_ground and sound and vy < -2.5:
 				sound.land(-vy)
 			if not on_ground and vy < -5.0:
@@ -1588,10 +1643,12 @@ func _physics_process(dt: float) -> void:
 			on_ground = true
 			jumped = false
 			coyote = COYOTE
+			fall_top = hero.position.y
 		else:
 			if on_ground: # (walked off an edge)
 				vy = 0.0
 			on_ground = false
+			fall_top = maxf(fall_top, hero.position.y)
 			coyote = maxf(0.0, coyote - dt)
 	# in the air at an edge within reach of the hands: they catch it
 	if _pk_ok() and not on_ground and vy < 3.0 and pk_cool <= 0.0 and dash_left <= 0.0:
@@ -1614,7 +1671,9 @@ func _physics_process(dt: float) -> void:
 	if hero_fig:
 		hero_fig.air = 0.0 if on_ground or not native else 1.0
 		hero_fig.rise = clampf(vy / JUMP_V, -1.0, 1.0) if not on_ground else 0.0
-		hero_fig.land = clampf(land_t / 0.2, 0.0, 1.0)
+		hero_fig.land = 1.0 if heavy_t > 0.0 else clampf(land_t / 0.2, 0.0, 1.0)
+		hero_fig.down = 1.0 if down_t > 0.9 else 0.0
+		hero_fig.roll = roll_t
 		hero_fig.crouch = 1.0 if low and dash_left <= 0.0 and on_ground else 0.0
 		hero_fig.dash = 1.0 if dash_left > 0.0 else 0.0
 		hero_fig.speed = moved.length()
@@ -1791,6 +1850,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_C:
 				if pk == "hang" and not (story_input and story_input.has_focus()):
 					pk_drop = true
+				elif native and not on_ground and not (story_input and story_input.has_focus()):
+					roll_buf = 0.4
 				elif level == "town" and (native or map_open) and not (story_input and story_input.has_focus()):
 					sneaking = not sneaking
 					_flash("Sneaking: crouched and slow. C again (or running) stands you up." if sneaking else "Standing again.", 2.5)

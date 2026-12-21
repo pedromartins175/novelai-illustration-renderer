@@ -34,6 +34,9 @@ var hang := 0.0   # 1: hanging from an edge by the hands (set by the game)
 var climb := -1.0 # 0 → 1: pulling itself up over an edge; -1: not
 var vault := -1.0 # 0 → 1: going over something low, hands on it; -1: not
 var _hg := 0.0
+var roll := -1.0  # 0 → 1: rolling out of a fall; -1: not
+var down := 0.0   # 1: lying where a bad fall left it
+var _dn := 0.0
 
 
 ## How high above its feet the hands are when it hangs from an edge (metres).
@@ -350,5 +353,21 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_knee_l.rotation.x = lerpf(_knee_l.rotation.x, knee, _hg)
 		_knee_r.rotation.x = lerpf(_knee_r.rotation.x, knee * 0.5 + 0.2, _hg)
 		_body.rotation.x = lerpf(_body.rotation.x, lean, _hg)
+	# a bad fall: lying face down; a roll: once round, knees pulled in
+	_dn = lerpf(_dn, down, minf(1.0, dt * (14.0 if down > 0.5 else 4.0)))
+	if _dn > 0.001:
+		_body.rotation.x = lerpf(_body.rotation.x, 1.5, _dn)
+		_body.position.y = lerpf(_body.position.y, 0.12, _dn)
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -2.6, _dn)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.3, _dn)
+	if roll >= 0.0:
+		_body.rotation.x = clampf(roll, 0.0, 1.0) * TAU
+		_body.position.y = 0.45 * sin(clampf(roll, 0.0, 1.0) * PI)
+		_hip_l.rotation.x = -1.7
+		_hip_r.rotation.x = -1.7
+		_knee_l.rotation.x = 2.0
+		_knee_r.rotation.x = 2.0
+		_arm_l.rotation.x = -1.0
+		_arm_r.rotation.x = -1.0
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03

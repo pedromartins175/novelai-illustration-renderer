@@ -16,6 +16,8 @@ var _clips := {}      # idle / walk / run / sneak / dash → the name of the fil
 var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
 var _hips_h := 0.9       # how high the hips are when it stands (metres of the game)
 var _sit_h := -1.0       # …and in the file's own sitting animation, if it has one
+var _down_h := -1.0      # how high the hips are in the file's own lying pose
+var _hold := 0.0         # a moment in which a newly chosen animation still runs, so that the change into it is blended
 var _reach := -1.0       # how high the hands are in the file's own hanging pose (-1: it has none)
 var _jump_win: Array = [] # the part of the file's jump animation that is in the air: [from, to] in seconds
 const JUMP_AIR := 0.64   # how long a full jump of the game is in the air (seconds)
@@ -180,6 +182,8 @@ func adopt(model: Dictionary) -> bool:
 			var kind := ""
 			if low.begins_with("sit") or "_sit" in low or "seated" in low: kind = "sit"
 			elif "vault" in low: kind = "vault"
+			elif "tumble" in low or low == "roll" or "roll_forward" in low: kind = "roll"
+			elif "skydive" in low or "lying" in low or "knocked" in low: kind = "down"
 			elif "ledge_hang" in low or ("hang" in low and "idle" in low): kind = "hang"
 			elif "ledge_climb" in low or "climbing_up" in low or "climb_up" in low or "mantle" in low: kind = "climb"
 			elif "sneak" in low or "crouch" in low or "stealth" in low: kind = "sneak"
@@ -195,7 +199,7 @@ func adopt(model: Dictionary) -> bool:
 			var score := 100.0 - low.length() * 0.5
 			if "inplace" in low or "in_place" in low or "in place" in low: score += 30.0
 			if "forward" in low: score += 20.0
-			if kind in ["vault", "hang", "climb"]: score += 200.0 # (named for it: nothing to weigh)
+			if kind in ["vault", "hang", "climb", "roll", "down"]: score += 200.0 # (named for it: nothing to weigh)
 			for bad in ["back", "left", "right", "gun", "sword", "turn", "jump", "stop", "start", "kneel", "injur", "drunk", "sad", "and_", "flip", "over", "wall", "attack", "kick"]:
 				if bad in low and not (bad == "jump" and kind == "jump"): score -= 60.0
 			if kind == "idle" and low.begins_with("idle"): score += 30.0
@@ -210,7 +214,7 @@ func adopt(model: Dictionary) -> bool:
 				var made := _made_for(_ap.get_animation(an))
 				_pace[kind] = made if made > 0.3 else {"walk": 1.4, "run": 4.6, "sprint": 7.0, "sneak": 1.4}[kind]
 			var a := _ap.get_animation(an)
-			a.loop_mode = Animation.LOOP_NONE if kind in ["jump", "vault", "hang", "climb"] else Animation.LOOP_LINEAR
+			a.loop_mode = Animation.LOOP_NONE if kind in ["jump", "vault", "hang", "climb", "roll", "down"] else Animation.LOOP_LINEAR
 			if kind == "jump":
 				_jump_win = _air_part(a, hips_name)
 			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
@@ -221,6 +225,8 @@ func adopt(model: Dictionary) -> bool:
 						_sit_h = (_to_fig() * first).y
 						var home := _sk.get_bone_rest(_bones["hips"]).origin
 						first = Vector3(home.x, first.y, home.z)
+					if kind == "down":
+						_down_h = (_to_fig() * first).y
 					if kind in ["vault", "hang", "climb"]: # (the game moves the figure itself: the hips stay where they rest)
 						first = _sk.get_bone_rest(_bones["hips"]).origin
 						for kf2 in a.track_get_key_count(t):
@@ -406,7 +412,7 @@ func _clip_for(moving: bool, fast: bool) -> String:
 		if rise < -0.2 and _clips.has("fall"): return _clips["fall"]
 		return _clips.get("jump", _clips.get("fall", ""))
 	if dash > 0.5 and _clips.has("dash"): return _clips["dash"]
-	if crouch > 0.5:
+	if crouch > 0.5 or land > 0.5:
 		return _clips.get("sneak", "")
 	if moving:
 		# (by the speed, when the game tells it: the animation whose own pace is nearest – sped up or slowed a little to fit)
@@ -463,7 +469,14 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	# sitting: the hips come down onto the seat (wherever the pose itself has them)
 	_si = lerpf(_si, sit, minf(1.0, dt * 9.0))
 	position.y = (seat + 0.09 - (_sit_h if _sit_h > 0.0 else _hips_h)) * _si
-	var act := "hang" if hang > 0.5 else ("climb" if climb >= 0.0 else ("vault" if vault >= 0.0 else ""))
+	var act := "hang" if hang > 0.5 else ("climb" if climb >= 0.0 else ("vault" if vault >= 0.0 else ("roll" if roll >= 0.0 else ("down" if down > 0.5 else ""))))
+	_dn = lerpf(_dn, down, minf(1.0, dt * (14.0 if down > 0.5 else 5.0)))
+	_hold = maxf(0.0, _hold - dt)
+	if _clips.has("down"): # (lying: the hips come down to the ground)
+		position.y -= maxf(0.0, _down_h - 0.17) * _dn
+	else:
+		rotation.x = 1.5 * _dn
+		position.y += 0.14 * _dn
 	if _ap != null and act != "" and _clips.has(act):
 		# (shown by the place in the animation, not by the clock: the game says how far the move has got)
 		var an: String = _clips[act]
@@ -471,11 +484,19 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		var at := ln * 0.93
 		if act == "climb": at = ln * clampf(climb, 0.0, 1.0) * 0.95
 		elif act == "vault": at = ln * lerpf(0.17, 0.56, clampf(vault, 0.0, 1.0))
+		elif act == "roll": at = ln * lerpf(0.2, 0.85, clampf(roll, 0.0, 1.0))
+		elif act == "down": at = ln * 0.3
+		# (the change into it is blended only while the animation runs: so it runs for a moment, then it is held and placed)
 		if _now != an:
 			_ap.play(an, 0.12)
+			_ap.seek(at, true)
 			_now = an
-		_ap.speed_scale = 0.0
-		_ap.seek(at, true)
+			_hold = 0.14
+		if _hold > 0.0:
+			_ap.speed_scale = 1.0
+		else:
+			_ap.speed_scale = 0.0
+			_ap.seek(at, true)
 		_proc = false
 		return
 	if _ap != null:
@@ -484,10 +505,11 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 			var once := clip == str(_clips.get("jump", "-"))
 			if _now != clip or (not once and not _ap.is_playing()):
 				_ap.play(clip, 0.1 if once else 0.18)
+				_hold = 0.2
 				if once and _jump_win.size() == 2: # (straight to where the feet leave the ground)
 					_ap.seek(float(_jump_win[0]), true)
 				_now = clip
-			_ap.speed_scale = _rate_for(clip, moving) if moving or crouch < 0.5 or air > 0.5 else 0.0 # (sneaking on the spot: frozen in the crouch)
+			_ap.speed_scale = _rate_for(clip, moving) if moving or (crouch < 0.5 and land < 0.5) or air > 0.5 or _hold > 0.0 else 0.0 # (sneaking on the spot: frozen in the crouch – once it is in it)
 			if once and _jump_win.size() == 2:
 				# (its time in the air is fitted to the game's jump; in a longer fall it waits just before the landing)
 				_ap.speed_scale = clampf((float(_jump_win[1]) - float(_jump_win[0])) / JUMP_AIR, 0.5, 2.5) if _ap.current_animation_position < float(_jump_win[1]) - 0.05 else 0.0

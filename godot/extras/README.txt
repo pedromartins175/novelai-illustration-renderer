@@ -100,6 +100,16 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+FALLS, AND THE ANIMATIONS OF THE EDGE (0.15.1)
+Fixed: a model's own animations for hanging, climbing and going over did not show (a held animation was never
+blended in), nor did the crouch of sneaking on the spot.
+Falling now counts from how high you come down:
+  - up to 3 m: nothing;
+  - 3 to 7 m: a heavy landing – she stops for a moment. C in the air: she rolls out of it and keeps going;
+  - more than 7 m: a bad fall – she lies there a moment and gets up slowly, and it is told to the story (what it
+    means is for the story to say). C in the air: only a heavy landing, and nothing is told.
+A model file with animations named Tumble (the roll) and Skydive (lying face down) is shown with them.
+
 PARKOUR, FIRST PART (0.15.0)
 Out of doors the town can be climbed. Space does what fits what is in front of you:
   - something low (up to about 1.1 m): running, you go over it with a hand on it if it is thin (a rail, a low
