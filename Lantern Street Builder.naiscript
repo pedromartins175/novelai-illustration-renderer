@@ -3,7 +3,7 @@ compatibilityVersion: naiscript-1.0
 id: 3e0f6a52-9c1b-4d7e-8a44-b7d2c5e19f60
 name: Lantern Street Builder
 createdAt: 1797820000000
-updatedAt: 1797824386510
+updatedAt: 1797824405228
 version: 1.1.0
 author: Story Illustrator
 description: Builds the Lorebook of Lantern Street, the town of the Living Map 3D game window. You set the premise and the protagonist - the AI writes the Personality and the Look of every person of the street to fit it. Their names, jobs and places are fixed by the game.
@@ -321,18 +321,18 @@ async function aiBox(box: Box): Promise<void> {
   try {
     const hero = await getText(K.hero), about = await getText(K.heroAbout), mood = await getText(K.mood);
     const mine = box === 'hero' ? hero : box === 'heroAbout' ? about : mood;
-    const what: Record<Box, { name: string; ask: string; tokens: number }> = {
-      hero: { name: 'the protagonist\'s name', tokens: 30,
+    const what: Record<Box, { name: string; ask: string; room: number }> = {
+      hero: { name: 'the protagonist\'s name', room: 30,
         ask: 'Give ONE fitting, memorable first name for the protagonist. It must not be the name of anyone of the street. Answer with the name only.' },
-      heroAbout: { name: 'who the protagonist is', tokens: 130,
+      heroAbout: { name: 'who the protagonist is', room: 130,
         ask: 'Write who the protagonist is and how they look, in 2 sentences, at most 45 words: first what they do on the street (their job or reason to be here, which may be at one of the places of the street), ' +
           'then age, build, hair, eyes and usual clothes. Do not start with the name. Answer with the text only.' },
-      mood: { name: 'the premise', tokens: 170,
+      mood: { name: 'the premise', room: 170,
         ask: 'Write the premise and mood of the story in 2 or 3 sentences, at most 60 words: the situation the protagonist starts in, what kind of story it is (its genre and tone), ' +
           'and how the people of the street stand toward the protagonist. Answer with the text only.' },
     };
     const left = await allowedOutput();
-    if (left !== null && left < what[box].tokens) { await setStatus('⏳ Out of AI tokens for now (' + left + ' of ' + TOKEN_LIMIT + ' left). They come back about 4 minutes after they were used.'); return; }
+    if (left !== null && left < what[box].room) { await setStatus('⏳ Out of AI tokens for now (' + left + ' of ' + TOKEN_LIMIT + ' left). They come back about 4 minutes after they were used.'); return; }
     await setStatus('✨ Writing ' + what[box].name + '…');
     const user = [
       'SETTING: ' + WORLD_TEXT,
@@ -349,7 +349,7 @@ async function aiBox(box: Box): Promise<void> {
         { role: 'system' as const, content: 'You help an author set up an interactive story. You answer with the asked text only: no title, no quotes, no comments.' },
         { role: 'user' as const, content: user + '\n/nothink' },
       ] as any,
-      { model: MODEL, temperature: 0.9, max_tokens: what[box].tokens } as any,
+      { model: MODEL, temperature: 0.9, max_tokens: what[box].room } as any,
       undefined,
       'background'
     );
