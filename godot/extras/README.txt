@@ -100,6 +100,14 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+THE MODEL'S OWN JUMP AND SPRINT (0.13.3)
+A jump animation of the model file usually begins with bending the knees and ends with getting up again. The game
+now reads from it where the feet leave the ground and where they come down, starts it there the moment you press
+Space, fits its time in the air to the game's jump, and holds the pose just before the landing in a longer fall.
+An animation named like "sprint" is used from 6.5 m/s on (Shift), whatever pace it was made for; an animation that
+runs away from the spot is measured by how far it gets.
+Animations with other names (Ledge_Grab, Vault, Slide …) are simply carried along: nothing in the game uses them yet.
+
 SOUND (0.13.2)
 You hear the street (by day and by night, rain when it rains, wind on the roof) and the rooms, your steps, jumps
 and landings. Keys: - and = quieter / louder, 0 sound off / on.

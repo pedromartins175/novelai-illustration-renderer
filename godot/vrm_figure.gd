@@ -14,6 +14,9 @@ var _still: Node3D    # a model without a skeleton: it cannot move its limbs, it
 var _ap: AnimationPlayer
 var _clips := {}      # idle / walk / run / sneak / dash → the name of the file's own animation, if it has one
 var _proc := true     # the limbs are moved by hand (no animation of the file is playing)
+var _jump_win: Array = [] # the part of the file's jump animation that is in the air: [from, to] in seconds
+const JUMP_AIR := 0.64   # how long a full jump of the game is in the air (seconds)
+const SPRINT_FROM := 6.5 # from this speed (m/s) a sprint animation is used, if the file has one
 var _pace := {}       # the speed (m/s) each of the file's walking animations was made for
 var _now := ""        # the file's animation that is playing
 var _ease := 0.0      # just left an animation of the file: the limbs go over to the poses made by hand, not at once
@@ -197,6 +200,8 @@ func adopt(model: Dictionary) -> bool:
 				_pace[kind] = made if made > 0.3 else {"walk": 1.4, "run": 4.6, "sprint": 7.0, "sneak": 1.4}[kind]
 			var a := _ap.get_animation(an)
 			a.loop_mode = Animation.LOOP_NONE if kind == "jump" else Animation.LOOP_LINEAR
+			if kind == "jump":
+				_jump_win = _air_part(a, hips_name)
 			# (an animation that walks away from the spot would fight the game: the hips stay over the feet)
 			for t in a.get_track_count():
 				if a.track_get_type(t) == Animation.TYPE_POSITION_3D and hips_name != "" and str(a.track_get_path(t)).ends_with(":" + hips_name) and a.track_get_key_count(t) > 0:
@@ -249,6 +254,14 @@ func _made_for(a: Animation) -> float:
 	while node != null and node != self:
 		to_fig = node.transform * to_fig
 		node = node.get_parent() as Node3D
+	# an animation that goes away from the spot: its pace is how far the hips get
+	for hb in _sk.get_bone_count():
+		if _plain(_sk.get_bone_name(hb)) in ["hips", "pelvis"] and pos_of.has(hb) and a.track_get_key_count(pos_of[hb]) > 1:
+			var k0: Vector3 = to_fig.basis * (a.track_get_key_value(pos_of[hb], 0) as Vector3)
+			var k1: Vector3 = to_fig.basis * (a.track_get_key_value(pos_of[hb], a.track_get_key_count(pos_of[hb]) - 1) as Vector3)
+			var gone := Vector2(k1.x - k0.x, k1.z - k0.z).length()
+			if gone > 0.4:
+				return gone / a.length
 	var n := 48
 	var pts: Array = []
 	for i in n:
@@ -275,6 +288,34 @@ func _made_for(a: Animation) -> float:
 		return 0.0
 	speeds.sort()
 	return float(speeds[speeds.size() / 2])
+
+
+## The part of a jump animation in which the feet are off the ground: [from, to] in seconds, read from how the hips rise.
+## (Such an animation begins with bending the knees and ends with getting up again; in the game the jump begins at once.)
+func _air_part(a: Animation, hips_name: String) -> Array:
+	if a == null or hips_name == "":
+		return []
+	for t in a.get_track_count():
+		if a.track_get_type(t) == Animation.TYPE_POSITION_3D and str(a.track_get_path(t)).ends_with(":" + hips_name) and a.track_get_key_count(t) > 3:
+			var n := a.track_get_key_count(t)
+			var first: float = (a.track_get_key_value(t, 0) as Vector3).y
+			var top := 0
+			for k in n:
+				if (a.track_get_key_value(t, k) as Vector3).y > (a.track_get_key_value(t, top) as Vector3).y:
+					top = k
+			var high: float = (a.track_get_key_value(t, top) as Vector3).y
+			if high - first < 0.12: # (it does not leave the ground at all)
+				return []
+			var from := top
+			while from > 0 and (a.track_get_key_value(t, from) as Vector3).y > first + (high - first) * 0.06:
+				from -= 1
+			var to := top
+			while to < n - 1 and (a.track_get_key_value(t, to) as Vector3).y > first + (high - first) * 0.06:
+				to += 1
+			var t0 := a.track_get_key_time(t, from)
+			var t1 := a.track_get_key_time(t, to)
+			return [t0, t1] if t1 - t0 > 0.15 else []
+	return []
 
 
 ## How far (in degrees) an animation turns the hips left and right.
@@ -305,9 +346,11 @@ func _clip_for(moving: bool, fast: bool) -> String:
 	if moving:
 		# (by the speed, when the game tells it: the animation whose own pace is nearest – sped up or slowed a little to fit)
 		if speed >= 0.0:
+			if speed > SPRINT_FROM and _clips.has("sprint"): # (a sprint has its own way of running, whatever pace it was made for)
+				return _clips["sprint"]
 			var pick := ""
 			var off := 1e9
-			for kind in ["walk", "run", "sprint"]:
+			for kind in (["walk", "run"] if _clips.has("walk") or _clips.has("run") else ["sprint"]):
 				if _clips.has(kind):
 					var d := absf(log(maxf(speed, 0.2) / float(_pace.get(kind, 1.0))))
 					if d < off:
@@ -358,8 +401,13 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 			var once := clip == str(_clips.get("jump", "-"))
 			if _now != clip or (not once and not _ap.is_playing()):
 				_ap.play(clip, 0.1 if once else 0.18)
+				if once and _jump_win.size() == 2: # (straight to where the feet leave the ground)
+					_ap.seek(float(_jump_win[0]), true)
 				_now = clip
 			_ap.speed_scale = _rate_for(clip, moving) if moving or crouch < 0.5 or air > 0.5 else 0.0 # (sneaking on the spot: frozen in the crouch)
+			if once and _jump_win.size() == 2:
+				# (its time in the air is fitted to the game's jump; in a longer fall it waits just before the landing)
+				_ap.speed_scale = clampf((float(_jump_win[1]) - float(_jump_win[0])) / JUMP_AIR, 0.5, 2.5) if _ap.current_animation_position < float(_jump_win[1]) - 0.05 else 0.0
 			_proc = false
 			return
 		if not _proc:
