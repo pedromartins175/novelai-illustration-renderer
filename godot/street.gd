@@ -41,6 +41,7 @@ func build(t: Town) -> void:
 	_marks()
 	_roof()
 	_parkour_home()
+	_parkour_city()
 	_kits.append(_k)
 	_k.commit(self, 2.4)
 	_yatai()
@@ -65,30 +66,103 @@ func _step(c: Vector3, s: Vector3, col: Color, tape := 0) -> void:
 		4: _k.box(c + Vector3(0, s.y / 2 - 0.05, -s.z / 2 - 0.006), Vector3(s.x, 0.08, 0.012), yel)
 
 
-## A roof of two slopes you can stand on (the ridge runs north–south over the middle).
-func _slopes(x0: float, x1: float, z0: float, z1: float, eave_y: float, ridge_y: float) -> void:
+## A roof of two slopes you can stand on. The ridge runs north–south over the middle, or east–west ("across").
+func _slopes(x0: float, x1: float, z0: float, z1: float, eave_y: float, ridge_y: float, across := false) -> void:
 	var body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var cv := ConvexPolygonShape3D.new()
 	var xm := (x0 + x1) / 2.0
-	cv.points = PackedVector3Array([Vector3(x0, eave_y, z0), Vector3(x1, eave_y, z0), Vector3(xm, ridge_y, z0), Vector3(x0, eave_y, z1), Vector3(x1, eave_y, z1), Vector3(xm, ridge_y, z1),
+	var zm := (z0 + z1) / 2.0
+	var pts := PackedVector3Array([Vector3(x0, eave_y, z0), Vector3(x1, eave_y, z0), Vector3(x0, eave_y, z1), Vector3(x1, eave_y, z1),
 		Vector3(x0, eave_y - 0.3, z0), Vector3(x1, eave_y - 0.3, z0), Vector3(x0, eave_y - 0.3, z1), Vector3(x1, eave_y - 0.3, z1)])
+	if across:
+		pts.append_array([Vector3(x0, ridge_y, zm), Vector3(x1, ridge_y, zm)])
+	else:
+		pts.append_array([Vector3(xm, ridge_y, z0), Vector3(xm, ridge_y, z1)])
+	cv.points = pts
 	shape.shape = cv
 	body.add_child(shape)
 	add_child(body)
 
 
+## An air conditioner on a wall: a step on a way up.
+func _ac(c: Vector3, s: Vector3, tape: int) -> void:
+	_step(c, s, Color("c9ccd1"), tape)
+	var long_x := s.x > s.z
+	_k.box(c + Vector3(0, -0.02, 0), Vector3(s.x * (0.7 if long_x else 1.02), s.y * 0.5, s.z * (1.02 if long_x else 0.7)), Color("8f949b"))
+
+
+## The whole town can be climbed: every roof that slopes can be stood on; where a house stands next to a higher one,
+## air conditioners on the higher wall lead up from roof to roof; and the lower houses have a way up their fronts
+## from the street. No step is higher above the last than a jump and a grab reach.
+func _parkour_city() -> void:
+	climb.append_array([Rect2(60.3, 17.5, 9.7, 91.0), Rect2(80.0, 17.5, 9.7, 91.0)])
+	var rows := {"w": [], "e": []}
+	for b in town.boxes:
+		if str(b.get("tile", "")) == "" or not b.has("roof"):
+			continue
+		var lot := City.lot(str(b.tile))
+		var over := float(b.over)
+		if str(b.roof) == "slopes":
+			var eave: float = float(b.wall_h) - over * (float(b.rise) / (float(b.depth) / 2.0))
+			if int(b.face) % 2 == 1:
+				_slopes(float(b.x1) - over, float(b.x2) + over, float(b.z1) - 0.5, float(b.z2) + 0.5, eave, float(b.wall_h) + float(b.rise))
+			else:
+				_slopes(float(b.x1) - 0.5, float(b.x2) + 0.5, float(b.z1) - over, float(b.z2) + over, eave, float(b.wall_h) + float(b.rise), true)
+		b["stand"] = (float(b.wall_h) + float(b.rise)) if str(b.roof) == "slopes" else float(b.h) # where you stand on it (a sloping roof: its ridge)
+		if lot.has("side"):
+			(rows[str(lot.side)] as Array).append(b)
+		else:
+			climb.append(Rect2(float(b.x1) - 1.2, float(b.z1) - 1.2, float(b.x2) - float(b.x1) + 2.4, float(b.z2) - float(b.z1) + 2.4))
+	var unit := Vector3(1.2, 0.8, 0.7)
+	for side in rows:
+		var row: Array = rows[side]
+		row.sort_custom(func(p, q): return float(p.z1) < float(q.z1))
+		var out := 1.0 if side == "w" else -1.0 # the way the fronts look (east / west)
+		for i in row.size():
+			var b: Dictionary = row[i]
+			# from the street up the front of the lower houses (near the north corner, zigzag)
+			if bool(b.urban) and float(b.stand) < 11.5 and str(b.tile) != "bakery":
+				var front: float = float(b.x2) if side == "w" else float(b.x1)
+				# (thin steel gratings on brackets, like the landings of a fire escape: they hide no sign)
+				var m := int(ceil((float(b.stand) - 2.45) / 2.35))
+				var step := (float(b.stand) - 2.45) / m
+				for j in m:
+					var cz := float(b.z1) + 0.85 + (1.55 if j % 2 == 1 else 0.0)
+					var top := 2.45 + j * step
+					_step(Vector3(front + out * 0.45, top - 0.035, cz), Vector3(0.9, 0.07, 1.3), Color("3b4048"), (1 if side == "w" else 3) if j == 0 else (4 if j % 2 == 1 else 2))
+					for bz in [-0.5, 0.5]: # the brackets under it
+						_k.box(Vector3(front + out * 0.3, top - 0.3, cz + bz), Vector3(0.6, 0.05, 0.05), Color("2c3036"), 0.0, false, 0.0)
+						_k.box(Vector3(front + out * 0.03, top - 0.3, cz + bz), Vector3(0.05, 0.5, 0.05), Color("2c3036"))
+			# from roof to roof where the next one is higher than a jump and a grab reach
+			if i + 1 < row.size():
+				var c: Dictionary = row[i + 1]
+				if float(c.z1) - float(b.z2) > 1.0: # (an alley between them)
+					continue
+				var lo := b if float(b.stand) < float(c.stand) else c
+				var hi := c if lo == b else b
+				var gap_h := float(hi.stand) - float(lo.stand)
+				if gap_h <= 2.5:
+					continue
+				var n := int(ceil(gap_h / 2.3)) - 1
+				var south := hi == c # (the higher one is the southern one: its wall looks north)
+				var wall_z: float = float(hi.z1) if south else float(hi.z2)
+				var xm := (float(lo.x1) + float(lo.x2)) / 2.0
+				for k in range(1, n + 1):
+					var top := float(lo.stand) + gap_h * k / (n + 1)
+					var cx := xm + (1.5 if k % 2 == 0 else 0.0)
+					_ac(Vector3(cx, top - 0.4, wall_z + (-0.35 if south else 0.35)), unit, (4 if south else 2) if k == 1 else (3 if k % 2 == 0 else 1))
+
+
 ## The first stretch you can climb: the houses round your own (Pixel Den, your house, Momo Bakery).
 ## Ways up are marked with yellow tape. Nothing here is higher above the last step than a jump and a grab reach (2.7 m).
 func _parkour_home() -> void:
-	climb.append(Rect2(80.1, 50.5, 9.3, 28.0))
 	var steel := Color("8a8f96")
 	var plank := Color("b08a5a")
 	# your own house: the low wall in front (to go over), the little roof over the door, the roof itself
 	_k.solid(Vector3(78.9, 0.55, 62.4), Vector3(0.25, 1.1, 3.8))
 	_k.solid(Vector3(78.9, 0.55, 68.6), Vector3(0.25, 1.1, 3.8))
 	_k.solid(Vector3(79.98, 2.64, 65.5), Vector3(1.0, 0.12, 2.1))
-	_slopes(79.3, 90.5, 60.0, 71.0, 5.37, 10.6)
 	# a scaffold in front of the bakery (it is being done up): four floors of planks, each reached from the one below
 	var sx0 := 78.95
 	var sx1 := 80.3
@@ -105,9 +179,6 @@ func _parkour_home() -> void:
 				_k.box(Vector3((sx0 + sx1) / 2, y + 1.0, pz), Vector3(sx1 - sx0, 0.04, 0.04), steel)
 	for lv in 4: # cross braces on the street side
 		_k.box(Vector3(sx0, 1.2 + lv * 2.4, 74.5), Vector3(0.03, 0.03, 5.6), steel, 0.0, false, 0.0)
-	# from your roof up the side of Pixel Den: two air conditioners on its wall
-	_step(Vector3(84.3, 12.0, 60.35), Vector3(1.4, 0.8, 0.7), Color("c9ccd1"), 2)
-	_step(Vector3(85.9, 14.3, 60.35), Vector3(1.4, 0.8, 0.7), Color("c9ccd1"), 3)
 	# things to go over on the pavement: a rail by the road, a few crates
 	_k.box(Vector3(78.15, 1.0, 56.5), Vector3(0.06, 0.06, 4.0), steel)
 	for pz in [54.5, 56.5, 58.5]:

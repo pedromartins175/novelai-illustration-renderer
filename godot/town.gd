@@ -561,6 +561,10 @@ func _place(t: Dictionary) -> void:
 			var bh2 := minf(3.2, wall_h * 0.3)
 			_box(g, Vector3(0.7, bh2, 0.04), Vector3(sx * (w / 2 - 0.9), wall_h - bh2 / 2 - 0.6, dp / 2 + 0.06), _std(tc, 0.9))
 	_solid(x1, x2, z1, z2, wall_h + (0.275 if is_urban else 0.0), str(t.id)) # (in a city: up to the top of the slab of the roof)
+	# (what its roof is like, for those who get up there)
+	var sloped: bool = not is_urban and str(st.roof) in ["eaves", "gable"] and kind != "tower"
+	(boxes[-1] as Dictionary).merge({"urban": is_urban, "roof": "slopes" if sloped else "flat", "face": face, "wall_h": wall_h,
+		"rise": minf(dp * 0.55, 4.2) if sloped else 0.0, "over": (1.1 if str(st.roof) == "eaves" else 0.55) if sloped else 0.0, "depth": dp})
 
 
 ## What stands out from the front of a house, so that it is not a flat box: ledges under each floor, balconies with

@@ -100,6 +100,17 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+THE WHOLE TOWN CAN BE CLIMBED (0.16.0)
+  - Up from the street: every house of two floors has thin steel gratings up its front, near its north corner,
+    zigzag, the first 2.45 m up (Kumo Ramen, Hoshi Tailor, Taka Grill, Nami Sushi; Momo Bakery has its scaffold).
+  - From roof to roof: where a house stands next to a higher one, air conditioners on the higher wall lead up.
+    Lower neighbours you simply drop onto. Only the alleys (by Tanuki Books, by Nami Sushi) break the rows.
+  - Roofs that slope (your house, Blue Hour Bar, the bathhouse …) can be stood and walked on.
+  - Steps that are close above each other are taken in one go: jump, and she pulls herself up without hanging first.
+The first time you stand on a roof it is told to the story (which roof, how high, what is below; what she sees
+there is for the story to say) – once per roof and protagonist, remembered between sessions, and only while the
+story is connected. What you write from up there is sent as written "up on the roof of …".
+
 CLIMBING BY THE ANIMATION'S OWN RISE (0.15.3)
 Pulling up over an edge now follows the model's own climbing animation: the game lifts the figure the way the
 animation itself rises (not at an even pace), takes 0.6 to 1.35 s by the height, and for a low edge begins partway

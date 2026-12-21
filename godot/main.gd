@@ -113,6 +113,11 @@ var down_t := 0.0
 var roll_t := -1.0
 var roll_buf := 0.0            # C in the air: roll out of the landing
 var roll_held := false
+var last_land := ""            # what the last landing was like ("", "heavy", "roll", "bad"): for tests
+# the roofs: which one you stand on, and which you have been up on before (told to the story the first time only)
+var roof_now := ""
+var roofs_seen := {}
+var roof_check := 0.0
 const FALL_HEAVY := 3.0
 const FALL_BAD := 7.0
 const DOWN_RISE := 1.6          # getting up after a bad fall takes so long (after 1.3 s lying)
@@ -781,7 +786,59 @@ func _weather_line() -> String:
 
 func _where_now() -> String:
 	var z: Dictionary = zones.get(zone, {})
+	if zone == "street" and roof_now != "":
+		return "up on the roof of %s, about %d metres above %s" % [str(City.lot(roof_now).get("n", "a house")), int(round(hero.position.y)), City.STREET]
 	return ("inside " if z.get("kind", "out") == "in" else "on ") + str(z.get("name", City.STREET))
+
+
+## The house whose roof you stand on ("" on the ground, in the air, or on anything lower than a roof).
+func _roof_under() -> String:
+	if zone != "street" or not on_ground or town == null or hero.position.y < 4.5:
+		return ""
+	for b in town.boxes:
+		if str(b.get("tile", "")) == "" or not b.has("roof"):
+			continue
+		if hero.position.x > float(b.x1) - 1.2 and hero.position.x < float(b.x2) + 1.2 and hero.position.z > float(b.z1) - 0.3 and hero.position.z < float(b.z2) + 0.3 \
+				and hero.position.y > float(b.wall_h) - 1.6:
+			return str(b.tile)
+	return ""
+
+
+func _roofs_file() -> String:
+	return "user://lantern_roofs.cfg"
+
+
+## Which roofs this protagonist has been up on already (kept from one day to the next, under her name).
+func _roofs_load() -> void:
+	roofs_seen = {}
+	if test_mode:
+		return
+	var cfg := ConfigFile.new()
+	if cfg.load(_roofs_file()) == OK:
+		for id in cfg.get_value("seen", hero_name if hero_name != "" else "-", []):
+			roofs_seen[str(id)] = true
+
+
+## Up on a roof for the first time: that is something for the story (once, and only while it is listening).
+func _roof_moment(dt: float) -> void:
+	roof_check -= dt
+	if roof_check > 0.0:
+		return
+	roof_check = 0.3
+	roof_now = _roof_under() if native else ""
+	if roof_now == "" or roofs_seen.has(roof_now) or not Bridge.is_linked() or story.waiting or pk != "" or down_t > 0.0:
+		return
+	roofs_seen[roof_now] = true
+	if not test_mode:
+		var cfg := ConfigFile.new()
+		cfg.load(_roofs_file())
+		cfg.set_value("seen", hero_name if hero_name != "" else "-", roofs_seen.keys())
+		cfg.save(_roofs_file())
+	var lot := City.lot(roof_now)
+	var sky := " It is %s, %s." % [str(mood_now.time), str(mood_now.sky)]
+	_turn("do", "Climb up onto the roof of %s." % str(lot.get("n", "the house")),
+		"get up onto the roof of %s for the first time, about %d metres above %s" % [str(lot.get("n", "a house")), int(round(hero.position.y)), City.STREET],
+		"She climbed up here herself, from outside, where nobody is meant to be. Below: %s. What she sees from up here, what is on this roof and whether anyone notices her is for the story to say.%s" % [str(lot.get("about", "one of the houses of the street")), sky])
 
 
 ## Parkour is for out of doors (the street, the roofs): in a room the furniture is furniture.
@@ -1042,6 +1099,7 @@ func _on_story(d: Dictionary) -> void:
 	var hn := str(d.get("heroName", ""))
 	if hn != "" and hn != hero_name:
 		hero_name = hn
+		_roofs_load()
 		var keep := hero.position
 		_start_native() # (your name goes on your door)
 		hero.position = keep
@@ -1224,7 +1282,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1496,6 +1554,10 @@ func _physics_process(dt: float) -> void:
 		jump_buf = 0.0
 		if roll_t >= 1.0:
 			roll_t = -1.0
+	_roof_moment(dt)
+	if pk != "hang": # (W and C on an edge mean something only while you hang from it)
+		pk_up = false
+		pk_drop = false
 	pk_cool = maxf(0.0, pk_cool - dt)
 	if pk != "" and not _pk_ok():
 		pk = ""
@@ -1626,19 +1688,24 @@ func _physics_process(dt: float) -> void:
 		if landed:
 			if not on_ground and native:
 				var drop := fall_top - hero.position.y
+				last_land = ""
 				if drop > FALL_BAD and roll_buf <= 0.0:
+					last_land = "bad"
 					down_t = 1.3 + DOWN_RISE
 					go_speed = 0.0
 					_turn("do", "Fall hard.", "fall from about %d metres up (%s) and hit the ground hard" % [int(round(drop)), _where_now()],
 						"She came down from a height nobody should jump from, with nothing to break the fall. How badly she is hurt, who saw it and what happens next is for the story to say.")
 				elif drop > FALL_BAD:
+					last_land = "heavy"
 					heavy_t = 0.5
 					go_speed = 0.0
 				elif drop > FALL_HEAVY and roll_buf > 0.0:
+					last_land = "roll"
 					roll_t = 0.0
 					go_dir = Vector3(sin(heading), 0, cos(heading))
 					go_speed = maxf(go_speed, 5.0)
 				elif drop > FALL_HEAVY:
+					last_land = "heavy"
 					heavy_t = 0.45
 					go_speed = 0.0
 			if not on_ground and sound and vy < -2.5:
