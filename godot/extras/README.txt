@@ -100,6 +100,25 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+PEOPLE WHO NEED HELP (0.19.0)
+  - While a story is listening, now and then someone up on the roofs needs help: one at a time, the first about
+    two minutes after the story is connected, the next three to five minutes after the last one is over.
+  - You hear a whistle from where he is, he has a yellow ring and a "!" over him, and a yellow mark shows the
+    way: a ring over him while he is in the picture, an arrow at its edge (with the distance) when he is not.
+  - Four kinds of trouble, drawn by the game: stuck on a roof (he waves), hurt (he sits there), frozen with fear
+    at the edge of a roof or on the scaffold (he cowers), or something of his is up on a roof (a cat, a backpack,
+    a cap, a kite): then he stands in the street, and near him the mark moves to the thing – E picks it up, and
+    you bring it down to him.
+  - Getting to him and pressing E is the rescue: one turn goes to the story, with his name, what he looks like,
+    what is wrong and where. Who he is, why he is up there and how it ends is for the story to say.
+    After that he stays for a talk and is gone once you have walked away.
+  - If you do not go, he is gone after five minutes, and the story is told that someone called and nobody came.
+  - Every one of them is a man with a name of his own that nobody in the town, in the record of this story or in
+    the story's text has (the page is asked for that: bridge script 1.3.0, it updates itself).
+    The first two of a story are on low roofs, the higher roofs come later. Never on the roof you are on.
+  - R switches the calls off and on (kept for next time). The record of who called is kept for each
+    protagonist; there is no score.
+
 WALLS, AND MOMENTUM (0.18.0)
   - Momentum: a dash no longer ends dead. What is left of it (11 m/s) runs out over about half a second on the
     ground – and not at all in the air: jump out of a dash and you keep that speed until you land (about 11 m

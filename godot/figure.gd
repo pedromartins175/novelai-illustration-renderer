@@ -42,6 +42,12 @@ var rise_up := -1.0 # 0 → 1: getting up after a bad fall; -1: not
 var _pl := 0.0
 var slide := -1.0 # 0 → 1: sliding along the ground, feet first; -1: not
 var wallrun := 0.0 # running along a wall: -1 it is on the left, 1 on the right
+var wave := 0.0   # 1: an arm up, waving for someone to come (0.5: a tired wave)
+var floor_sit := 0.0 # 1: sitting on the ground, legs out in front (someone hurt)
+var cower := 0.0  # 1: squatting low, arms round the knees, head down (someone who dare not move)
+var _cw := 0.0
+var _wv := 0.0
+var _fs := 0.0
 var shimmy := 0.0 # hanging from an edge and moving along it: -1 to its left, 1 to its right
 
 
@@ -407,5 +413,44 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_knee_r.rotation.x = 2.0
 		_arm_l.rotation.x = -1.0
 		_arm_r.rotation.x = -1.0
+	# sitting on the ground, a hand on the leg; waving with an arm up
+	_fs = lerpf(_fs, floor_sit, minf(1.0, dt * 6.0))
+	if _fs > 0.001:
+		_hip_l.rotation.x = lerpf(_hip_l.rotation.x, -1.45, _fs)
+		_hip_r.rotation.x = lerpf(_hip_r.rotation.x, -1.2, _fs)
+		_knee_l.rotation.x = lerpf(_knee_l.rotation.x, 0.12, _fs)
+		_knee_r.rotation.x = lerpf(_knee_r.rotation.x, 0.9, _fs)
+		_body.position.y = lerpf(_body.position.y, -0.78, _fs)
+		_body.rotation.x = lerpf(_body.rotation.x, -0.16, _fs)
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -0.95, _fs)
+		_el_l.rotation.x = lerpf(_el_l.rotation.x, -0.5, _fs)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, 0.35, _fs)
+		_head.rotation.x = lerpf(_head.rotation.x, 0.15, _fs)
+	_cw = lerpf(_cw, cower, minf(1.0, dt * 6.0))
+	if _cw > 0.001:
+		var sh := sin(_t * 23.0) * 0.012 * _cw # (he shakes a little)
+		_hip_l.rotation.x = lerpf(_hip_l.rotation.x, -1.95, _cw)
+		_hip_r.rotation.x = lerpf(_hip_r.rotation.x, -1.85, _cw)
+		_knee_l.rotation.x = lerpf(_knee_l.rotation.x, 2.35, _cw)
+		_knee_r.rotation.x = lerpf(_knee_r.rotation.x, 2.3, _cw)
+		_body.position.y = lerpf(_body.position.y, -0.5, _cw)
+		_body.rotation.x = lerpf(_body.rotation.x, 0.42, _cw) + sh
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -1.15, _cw)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -1.1, _cw)
+		_el_l.rotation.x = lerpf(_el_l.rotation.x, -1.5, _cw)
+		_el_r.rotation.x = lerpf(_el_r.rotation.x, -1.5, _cw)
+		_head.rotation.x = lerpf(_head.rotation.x, 0.35, _cw)
+	_wv = lerpf(_wv, wave, minf(1.0, dt * 6.0))
+	if _wv > 0.001:
+		var k := minf(1.0, _wv * 2.0)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.75, k)
+		_arm_r.rotation.z = sin(_t * (7.5 if _wv > 0.7 else 4.0)) * 0.42 * k
+		_el_r.rotation.x = lerpf(_el_r.rotation.x, -0.25, k)
+		if _wv > 0.7 and _fs < 0.5:
+			_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -2.6, (0.5 + 0.5 * sin(_t * 0.9)) * k)
+			_arm_l.rotation.z = -sin(_t * 7.5) * 0.42 * k
+	else:
+		_arm_r.rotation.z = 0.0
+		_arm_l.rotation.z = 0.0
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03

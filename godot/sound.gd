@@ -10,7 +10,7 @@ extends Node
 
 ## name → how many built-in variants there are
 const SETS := {"amb_city_day": 0, "amb_city_night": 0, "amb_rain": 0, "amb_room": 0, "amb_wind": 0,
-	"step": 4, "jump": 0, "dash": 0, "land_hard": 0, "land": 2,
+	"step": 4, "call": 0, "jump": 0, "dash": 0, "land_hard": 0, "land": 2,
 	"voice_jump": -1, "voice_land": -1, "voice_hard": -1, "voice_dash": -1} # (-1: none built in, only your own files)
 const AMB := ["amb_city_day", "amb_city_night", "amb_rain", "amb_room", "amb_wind"]
 
@@ -204,3 +204,24 @@ func land(fall: float) -> void:
 func dash() -> void:
 	_play("dash", 0.7)
 	_say("voice_dash", 0.6, 0.6)
+
+
+## Someone calls from where that thing is: a whistle, heard from its side and fainter from far off.
+func call_from(node: Node3D) -> void:
+	counts["call"] = int(counts.get("call", 0)) + 1
+	var list: Array = sets.get("call", [])
+	if list.is_empty() or muted:
+		return
+	var p := node.get_node_or_null("Call") as AudioStreamPlayer3D
+	if p == null:
+		p = AudioStreamPlayer3D.new()
+		p.name = "Call"
+		p.bus = _outside
+		p.unit_size = 22.0
+		p.max_distance = 220.0
+		p.position.y = 1.6
+		node.add_child(p)
+	p.stream = list[_rng.randi() % list.size()]
+	p.volume_db = linear_to_db(maxf(0.001, volume)) + 4.0
+	p.pitch_scale = _rng.randf_range(0.96, 1.05)
+	p.play()

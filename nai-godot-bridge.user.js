@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map – Godot bridge
 // @namespace    https://novelai.net/
-// @version      1.2.0
+// @version      1.3.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
@@ -81,12 +81,14 @@
     const body = { v: 1, seq: ++st.seq, native: true, ready: !!(S.findTurnControls && S.findTurnControls(S.liveViewer && S.liveViewer())), heroName: (cd && cd.hero) || '', story: { len: text.length, settled } };
     if (settled && text.length !== nat.shown) body.story.tail = text.slice(-6000);
     if (nat.err) { body.turnError = nat.err; nat.err = ''; }
+    if (nat.taken) { body.taken = nat.taken; nat.taken = null; } // (the game asked which of its names the story has already)
     if (now - pic.checked > 700) { pic.checked = now; picLook(); }
     body.pic = Object.assign({ id: pic.id }, picJobs());
     if (pic.jpg && nat.picHas !== pic.id && now - pic.sentAt > 3000) { body.image = { id: pic.id, jpg: pic.jpg, w: pic.w, h: pic.h }; pic.sentAt = now; }
     const r = await post(body);
     if (typeof r.pic === 'string') nat.picHas = r.pic; st.sent++; st.lastOk = Date.now(); st.mode = r.mode || 'map';
     if (typeof r.shown === 'number') nat.shown = r.shown;
+    if (Array.isArray(r.names) && r.names.length) { const hay = text.toLowerCase(); nat.taken = r.names.slice(0, 400).map(n => String(n)).filter(n => /^[A-Za-z]{2,24}$/.test(n) && new RegExp('\\b' + n.toLowerCase() + '\\b').test(hay)); }
     for (const e of r.events || []) { if (e.t !== 'turn' || !String(e.text || '').trim()) continue;
       try { const kind = e.kind === 'say' ? 'say' : 'do', viewer = S.liveViewer && S.liveViewer();
         const ok = e.event && S.sendLively ? S.sendLively(String(e.text), kind, { event: String(e.event), about: String(e.about || '') }) : S.sendTurn(viewer, String(e.text), kind);

@@ -95,6 +95,18 @@ def whoosh(dur, f_from, f_top, f_to):
         x[i:i + block] += bp(w[i:i + block], c * 0.6, c * 1.6) * np.hanning(block)
     return x * np.sin(np.pi * np.arange(n) / n) ** 1.5
 
+def whistle():
+    """someone calling from far off without a voice: two short notes blown through the fingers"""
+    out = np.zeros(int(0.62 * SR))
+    for at, dur, f0, f1 in [(0.0, 0.2, 1750, 2350), (0.27, 0.3, 2400, 1850)]:
+        n = int(dur * SR); k = np.arange(n) / n
+        f = f0 + (f1 - f0) * k ** 0.7 + 25 * np.sin(2 * np.pi * 28 * np.arange(n) / SR)
+        tone = np.sin(2 * np.pi * np.cumsum(f) / SR) + 0.18 * np.sin(4 * np.pi * np.cumsum(f) / SR)
+        air = bp(white(n), 1500, 5000) * 0.22
+        e = np.minimum(1, k / 0.12) * np.minimum(1, (1 - k) / 0.25)
+        i = int(at * SR); out[i:i + n] += (tone + air) * e
+    return out
+
 def thud(weight):
     n = int((0.16 + 0.1 * weight) * SR); k = np.arange(n); tt = k / SR
     body = np.sin(2 * np.pi * (95 - 40 * weight) * tt * (1 - 1.4 * tt)) * np.exp(-k / ((0.035 + 0.03 * weight) * SR))
@@ -113,6 +125,7 @@ def main():
     for i in range(4): save('step%d' % (i + 1), step(rng.uniform(0.6, 1.1)), 0.55)
     save('jump', whoosh(0.2, 350, 1500, 900), 0.4)
     save('dash', whoosh(0.3, 450, 2600, 500), 0.6)
+    save('call', whistle(), 0.6)
     save('land1', thud(0.25), 0.7); save('land2', thud(0.4), 0.7); save('land_hard', thud(1.0), 0.9)
     for f in sorted(os.listdir(OUT)):
         if f.endswith('.wav'): print('%-22s %6.1f KB' % (f, os.path.getsize(os.path.join(OUT, f)) / 1024))
