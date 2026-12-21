@@ -348,7 +348,7 @@ func _room_mart(_h: String) -> void:
 	_sol(Vector3.ZERO, Vector3(0.7, 1.6, 0.6))
 	_poster(1, 2.2, 1.9, 1.6, 0.9, Color("ff7a2e"), true)
 	_words("OPEN 24 HOURS", 11.96, 1.9, 2.2, 0.2, Color("ffffff"), -PI / 2)
-	_person("daichi", "Daichi Mori", 10.9, 5.2, "clerk of Mimasu Mart", "the new clerk at the till of Mimasu Mart; earnest, still learning where everything is, afraid of getting the change wrong",
+	_person("daichi", "Daichi Mori", 10.9, 5.2, "clerk of Mimasu Mart", "the new clerk at the till of Mimasu Mart, the convenience store",
 		{"skin": "#eec39a", "hair": "#1f1a17", "style": "short", "shirt": "#2fbf6a", "pants": "#2b2f3a", "dress": false})
 	_spot("shelves", 3.4, 4.3, "E · Look along the shelves", "Look along the shelves.", "walk along the shelves of the convenience store, looking for something to buy", "Shelves of snacks, instant noodles, bread, toiletries and small things for every need.", 1.6)
 	_spot("fridge", 5.0, 1.45, "E · Take a drink from the fridges", "Take a drink from the fridges.", "open one of the fridges of the convenience store and pick a drink", "Tall glass fridges of tea, coffee, soda, beer and chilled meals, humming in white light.", 1.5)
@@ -398,7 +398,7 @@ func _room_bar(_h: String) -> void:
 		_poster(1, 2.6 + i * 0.3, 1.8, 0.2, 0.7, Color("d9c3a0"))
 	_poster(3, 3.2, 1.7, 1.4, 0.9, Color("27408a"), true)
 	_words("BLUE HOUR", 0.06, 1.7, 3.2, 0.26, Color("cfe0ff"), PI / 2)
-	_person("hugo", "Hugo Tanabe", 6.9, 2.85, "regular of Blue Hour Bar", "a taxi driver off shift who drinks one slow beer at the end of the counter every night; knows the whole town by its fares, tells stories that may be true",
+	_person("hugo", "Hugo Tanabe", 6.9, 2.85, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#4a4f5a", "pants": "#23252b", "dress": false, "beard": true})
 	_spot("counter", 3.1, 3.2, "E · Sit at the counter", "Sit at the counter and order a drink.", "sit down at the counter of the bar and order a drink", "A long dark counter, back-lit bottles, a few regulars; whoever tends the bar tonight hears everything.", 1.5)
 	_spot("table", 1.7, 4.3, "E · Take the corner table", "Take the table in the corner.", "sit down at the quiet corner table of the bar", "A small table in the blue corner, away from the counter; a place for a private talk or for watching the room.", 1.3)
@@ -488,7 +488,7 @@ func _room_ramen(_h: String) -> void:
 	_table(1.3, 5.0, 1.0, 0.8, 0.72, Color("7a5636"))
 	_chair(0.55, 5.0, PI / 2, Color("5a3d28"))
 	_chair(2.05, 5.0, -PI / 2, Color("5a3d28"))
-	_person("goro", "Goro Kumo", 4.4, 1.35, "cook and owner of Kumo Ramen", "the owner of Kumo Ramen, who has boiled the same broth for thirty years; gruff, generous with the portions, proud that nobody leaves hungry",
+	_person("goro", "Goro Kumo", 4.4, 1.35, "cook and owner of Kumo Ramen", "the cook and owner of Kumo Ramen, who has boiled the same broth for thirty years",
 		{"skin": "#d9a577", "hair": "#f4f1e8", "style": "short", "shirt": "#f4f1e8", "pants": "#26282e", "dress": false})
 	_spot("order", 3.4, 3.75, "E · Order a bowl", "Buy a ticket and order a bowl of ramen.", "buy a meal ticket from the machine and sit down at the counter of the ramen shop for a bowl", "A narrow ramen counter: steam, the smell of broth, six red stools, the cook working an arm's length away.", 1.6)
 
@@ -541,8 +541,8 @@ func _room_arcade(_h: String) -> void:
 	for i in 6:
 		_k.box(Vector3(0.9 + i * 1.8, 3.02, 4.0), Vector3(1.2, 0.04, 0.06), screens[i], 0.0, true)
 	_words("PIXEL DEN", 5.5, 2.5, 0.06, 0.4, Color("ffd0e8"))
-	_person("mika", "Mika Hoshino", 0.6, 6.8, "attendant of Pixel Den", "the attendant of the arcade, with a ring of keys and the high score on half the machines; bored, quick, bets snacks on matches",
-		{"fem": true, "skin": "#f6d3b3", "hair": "#b56bff", "style": "bob", "shirt": "#26242e", "pants": "#ff3d8b", "dress": false})
+	_person("mika", "Mikio Hoshino", 0.6, 6.8, "attendant of Pixel Den", "the attendant of the Pixel Den arcade, with a ring of keys at his belt and the high score on half the machines",
+		{"skin": "#f6d3b3", "hair": "#b56bff", "style": "short", "shirt": "#26242e", "pants": "#ff3d8b", "dress": false})
 	_spot("fight", 6.6, 3.7, "E · Play a cabinet", "Put a coin into a fighting-game cabinet.", "put a coin into a fighting-game cabinet in the arcade and play", "Rows of glowing cabinets, the noise of a dozen games; someone may sit down on the other side and challenge.", 1.5)
 	_spot("crane", 9.2, 1.75, "E · Try the crane game", "Try the crane game.", "try to win a prize from the crane game in the arcade", "A glass box of soft toys under a claw that never grips quite hard enough.", 1.5)
 
@@ -583,7 +583,7 @@ func _room_karaoke(_h: String) -> void:
 	_poster(1, 2.0, 1.7, 2.2, 1.1, Color("ff7ab8"), true)
 	_k.cyl(Vector3(4.5, 2.6, 3.6), 0.22, 0.3, Color("e8e8f8"), true, Basis(), 12)
 	_words("NIJI KARAOKE", 8.94, 1.7, 2.0, 0.24, Color("2a1030"), -PI / 2)
-	_person("leo", "Leo Navarro", 7.2, 3.85, "front desk of Niji Karaoke", "the night clerk at the front desk of the karaoke; a music student with a soft voice who hums along to whatever leaks from the rooms",
+	_person("leo", "Leo Navarro", 7.2, 3.85, "front desk of Niji Karaoke", "the night clerk at the front desk of Niji Karaoke, a music student",
 		{"skin": "#c89468", "hair": "#2b2b33", "style": "short", "shirt": "#b56bff", "pants": "#23252b", "dress": false})
 	_spot("room", 4.5, 1.6, "E · Take a room and sing", "Take a room and sing.", "take a karaoke room and sing", "Five small rooms behind padded doors, each with a screen, two microphones and a tambourine; who is in the next room is anyone's guess.", 1.7)
 	_spot("drinks", 1.3, 3.2, "E · Get a drink from the drink bar", "Get a drink from the drink bar.", "pour a drink at the self-service drink bar of the karaoke", "A machine of sodas, teas and melon soda, free with the room.", 1.3)
@@ -641,8 +641,8 @@ func _room_sento(_h: String) -> void:
 	_c(Vector3(0, 1.45, -0.2), 0.14, 0.04, Color("f4f1e8"), false, 12)
 	_k.box(Vector3(5.5, 0.75, 7.12), Vector3(1.0, 0.7, 0.03), Color("27408a"))
 	_words("YU", 5.5, 0.75, 7.15, 0.4, Color("f4f8ff"))
-	_person("fumiko", "Fumiko Arai", 5.5, 6.0, "keeper of Tsuru-no-Yu bathhouse", "the old keeper of the bathhouse who sits at the high desk, takes the coins and knows three generations of every family on the street; sharp tongue, soft heart",
-		{"fem": true, "skin": "#eec39a", "hair": "#c4c8d2", "style": "bun", "shirt": "#7a5a8a", "pants": "#3a3040", "dress": true})
+	_person("fumiko", "Fumio Arai", 5.5, 6.0, "keeper of Tsuru-no-Yu bathhouse", "the old keeper of the Tsuru-no-Yu bathhouse; he sits at the high desk, takes the coins and has known three generations of every family on the street",
+		{"skin": "#eec39a", "hair": "#c4c8d2", "style": "bald", "shirt": "#7a5a8a", "pants": "#3a3040", "dress": false, "beard": true})
 	_spot("bath", 3.2, 3.2, "E · Soak in the big bath", "Wash, then soak in the big bath.", "wash and then soak in the big hot bath of the public bathhouse", "A wide tiled bath of very hot water under a painted mountain; steam, echoing voices, neighbours with their guard down.", 1.8)
 	_spot("milk", 9.6, 7.3, "E · Drink a cold milk", "Buy a cold bottle of milk from the cooler.", "buy a cold bottle of milk from the cooler of the bathhouse and drink it after the bath", "The cooler by the lockers: plain milk, coffee milk, fruit milk, in small glass bottles.", 1.3)
 
@@ -688,8 +688,8 @@ func _room_clinic(_h: String) -> void:
 	_poster(3, 1.4, 1.7, 0.9, 0.7, Color("f2c8b8"))
 	_poster(2, 7.2, 1.7, 1.3, 0.9, Color("bfe6d0"))
 	_words("HINODE CLINIC", 1.9, 0.6, 3.62, 0.16, Color("1f8a5a"))
-	_person("saeko", "Dr. Saeko Mizuno", 6.4, 1.75, "doctor of Hinode Clinic", "the only doctor of the small clinic; calm, direct, tired at this hour, notices what people do not say",
-		{"fem": true, "skin": "#f6d3b3", "hair": "#2b2b33", "style": "bun", "shirt": "#f4f8ff", "pants": "#3a4a5a", "dress": true})
+	_person("saeko", "Dr. Seiji Mizuno", 6.4, 1.75, "doctor of Hinode Clinic", "the only doctor of the small Hinode Clinic, which keeps late hours",
+		{"skin": "#f6d3b3", "hair": "#2b2b33", "style": "short", "shirt": "#f4f8ff", "pants": "#3a4a5a", "dress": false})
 	_spot("reception", 1.9, 4.2, "E · Ask at the reception", "Ask at the reception to see the doctor.", "ask at the reception of the small clinic to see the doctor", "A quiet neighbourhood clinic that keeps late hours; a bell on the counter, a few green chairs, old magazines.", 1.4)
 	_spot("exam", 4.2, 1.55, "E · Sit on the examination couch", "Sit down on the examination couch.", "sit down on the examination couch in the doctor's room to be examined", "The doctor's room: a couch with fresh paper, a blood-pressure cuff, a desk full of charts.", 1.4)
 
@@ -725,7 +725,7 @@ func _room_koban(_h: String) -> void:
 		_poster(1, 2.6 + (i % 3) * 0.5, 1.82 - (i / 3) * 0.44, 0.36, 0.36, Color("f4f1e8"))
 	_k.box(Vector3(0.6, 0.5, 4.3), Vector3(0.5, 1.0, 0.5), Color("5a5d63"))
 	_words("KOBAN", 3.0, 2.45, 0.06, 0.16, Color("26282e"))
-	_person("daigo", "Officer Daigo Hara", 3.0, 1.2, "police officer of the Lantern Street police box", "the officer on night duty at the police box; patient, by the book, has walked this beat for years and worries about the street more than he shows",
+	_person("daigo", "Officer Daigo Hara", 3.0, 1.2, "police officer of the Lantern Street police box", "the police officer on night duty at the police box by the station; he has walked this beat for years",
 		{"skin": "#eec39a", "hair": "#1f1a17", "style": "short", "shirt": "#2f4a8a", "pants": "#1f2a44", "dress": false, "hat": "cap"})
 	_spot("desk", 3.0, 3.2, "E · Speak at the desk", "Go up to the desk to report something.", "go up to the desk of the police box to report something or ask for help", "A small neighbourhood police box: one desk, a telephone, a lost-and-found ledger, an officer who has heard it all.", 1.4)
 	_spot("map", 1.8, 0.9, "E · Study the map of the district", "Study the map of the district on the wall.", "study the big lit map of the district on the wall of the police box", "A map of the whole district, street by street, with a red mark for \"you are here\".", 1.3)

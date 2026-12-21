@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds the NovelAI scripts of the suite (.naiscript to import, script.txt to paste) from their .ts sources:
-Story Illustrator, Living World and Story Tools."""
+Story Illustrator, Living World, Story Tools and Lantern Street Builder."""
 import os
 import re
 import time
@@ -17,6 +17,9 @@ SCRIPTS = [
     ('story-tools.novelai-script.ts', 'Story Tools', '7d425222-c8fe-4431-b395-0e88c56efa6d', 1797480000001,
      'A running summary of the story kept in Memory, and New chapter - the next story starts with the summary, Memory, Lorebook and '
      'the other scripts\' data carried over. Works best with the Story Illustrator.'),
+    ('lantern-street.novelai-script.ts', 'Lantern Street Builder', '3e0f6a52-9c1b-4d7e-8a44-b7d2c5e19f60', 1797820000000,
+     'Builds the Lorebook of Lantern Street, the town of the Living Map 3D game window. You set the premise and the protagonist - '
+     'the AI writes the Personality and the Look of every person of the street to fit it. Their names, jobs and places are fixed by the game.'),
 ]
 for ts_name, name, sid, created, desc in SCRIPTS:
     assert ': ' not in desc, 'no colon followed by a space in a .naiscript header value'

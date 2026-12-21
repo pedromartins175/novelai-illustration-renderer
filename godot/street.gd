@@ -223,8 +223,8 @@ func _station() -> void:
 	town._light(self, Vector3(73.0, 4.6, 5.6), Color("eaf4ff"), 2.4, 10.0)
 	town._light(self, Vector3(77.0, 4.6, 5.6), Color("eaf4ff"), 2.4, 10.0)
 	_k.box(Vector3(75.0, 6.55, 5.6), Vector3(7.0, 0.05, 0.3), Color("eaf4ff"), 0.0, true)
-	_person("ines", "Ines Kato", 78.6, 6.7, "station attendant of Hoshikawa Station", "the attendant of Hoshikawa Station on the late shift; precise about timetables, quietly fond of the last-train crowd",
-		{"fem": true, "skin": "#eec39a", "hair": "#2b2b33", "style": "bob", "shirt": "#2f4a8a", "pants": "#1f2a44", "dress": false, "hat": "cap"}, "at the gates of Hoshikawa Station")
+	_person("ines", "Isao Kato", 78.6, 6.7, "station attendant of Hoshikawa Station", "the attendant of Hoshikawa Station on the late shift, by the ticket gates",
+		{"skin": "#eec39a", "hair": "#2b2b33", "style": "short", "shirt": "#2f4a8a", "pants": "#1f2a44", "dress": false, "hat": "cap"}, "at the gates of Hoshikawa Station")
 	_spot("gates", Vector3(75.0, 0, 6.3), "E · Go through the ticket gates", "Go through the ticket gates.", "go through the ticket gates of Hoshikawa Station to catch a train", "Hoshikawa Station, the way out of the neighbourhood: where the train goes, and whether it is still running, is up to the story.", 1.7)
 	_spot("board", Vector3(71.3, 0, 6.6), "E · Read the departures", "Read the departure board.", "stop under the departure board of Hoshikawa Station and read it", "An amber board of the last trains of the night, and a map of the lines.", 1.3)
 
@@ -298,7 +298,7 @@ func _alley() -> void:
 	_k.box(Vector3(94.6, 0.2, 49.7), Vector3(0.6, 0.4, 0.5), Color("3f6a8a"))
 	_cat(Vector3(94.6, 0.4, 49.7), 2.4)
 	_k.box(Vector3(87.2, 0.02, 49.2), Vector3(1.6, 0.012, 0.9), Color("15171c"))                   # a puddle
-	_person("kazu", "Kazu Ibe", 87.9, 48.4, "apprentice at Nami Sushi", "the apprentice of Nami Sushi on a break at the back door, apron still on; three years of washing rice, dreams of his own counter, complains about the master and worships him",
+	_person("kazu", "Kazu Ibe", 87.9, 48.4, "apprentice at Nami Sushi", "the apprentice of Nami Sushi, on a break at its back door with his apron still on; three years of washing rice",
 		{"skin": "#eec39a", "hair": "#1f1a17", "style": "short", "shirt": "#f4f1e8", "pants": "#26282e", "dress": false}, "in the alley behind Nami Sushi")
 	_spot("backdoor", Vector3(86.5, 0, 48.2), "E · Knock on the back door", "Knock on the back door of Nami Sushi.", "knock on the kitchen's back door of the sushi restaurant in the side alley", "The back of Nami Sushi: bins, crates of empty bottles, a fan blowing the smell of rice vinegar, a door that the staff use.", 1.3)
 	_spot("cat", Vector3(94.3, 0, 49.0), "E · Crouch down to the cat", "Crouch down and hold a hand out to the stray cat.", "crouch down in the alley and hold out a hand to the stray cat that lives there", "A grey stray with a torn ear that owns the alley and takes fish from the kitchen door; it decides for itself who it likes.", 1.4)
@@ -408,8 +408,8 @@ func _shrine() -> void:
 		for i in 11:
 			_k.box(Vector3(fx - sx * 0.25, 2.35, 96.0 + i * 0.68), Vector3(0.08, 0.7, 0.08), red)
 	town._light(self, Vector3(51.0, 3.2, 109.4), Color("ffd0a0"), 1.2, 8.0)
-	_person("aya", "Aya Kisaragi", 53.4, 108.9, "shrine maiden of Tsukimi Shrine", "the young keeper of the small Tsukimi Shrine, sweeping the court at odd hours; serene on the surface, curious about everyone who climbs the steps at night",
-		{"fem": true, "skin": "#f6d3b3", "hair": "#1f1a17", "style": "pony", "shirt": "#f6f6f2", "pants": "#c8402a", "dress": true}, "in the court of Tsukimi Shrine")
+	_person("aya", "Akira Kisaragi", 53.4, 108.9, "keeper of Tsukimi Shrine", "the young keeper of the small Tsukimi Shrine; he sweeps its court at odd hours",
+		{"skin": "#f6d3b3", "hair": "#1f1a17", "fem": false, "style": "pony", "shirt": "#f6f6f2", "pants": "#c8402a", "dress": false}, "in the court of Tsukimi Shrine")
 	_spot("pray", Vector3(51.0, 2.0, 101.1), "E · Pray at the shrine", "Throw a coin, ring the bell and pray.", "throw a coin into the offering box of the small shrine, ring the bell and pray", "Tsukimi Shrine, a small old shrine on a stone terrace behind the street; what is prayed for here has a way of being heard, one way or another.", 1.5)
 	_spot("fortune", Vector3(54.0, 2.0, 100.9), "E · Draw a fortune", "Draw a paper fortune.", "draw a paper fortune slip at the shrine and read it", "A red box of folded fortunes, from great blessing to great curse; the bad ones are tied to the rack and left behind.", 1.2)
 	_spot("basin", Vector3(54.4, 0, 109.2), "E · Rinse your hands at the basin", "Rinse your hands at the water basin.", "rinse hands and mouth at the stone water basin before going up to the shrine", "A stone basin of cold running water with a bamboo ladle.", 1.2)
@@ -505,8 +505,8 @@ func _park() -> void:
 	_k.cyl(Vector3(96.9, 1.6, 110.5), 0.05, 3.2, Color("3f7a52"))
 	_k.cyl(Vector3(96.9, 3.3, 110.5), 0.3, 0.12, Color("f4f1e8"), true, Basis(Vector3.RIGHT, PI / 2), 14)
 	Kit.words(self, "Hidamari Park", Vector3(96.9, 2.5, 110.58), 0.16, Color("f4f1e8"))
-	_person("noel", "Noel Ibarra", 93.2, 104.2, "street musician", "a street musician who practises in Hidamari Park after dark because the neighbours of his flat complain; easy laugh, always one song short of finished, sees who comes and goes",
-		{"skin": "#c89468", "hair": "#3a2a1c", "style": "long", "shirt": "#8a3f3a", "pants": "#3b4a6b", "dress": false, "beard": true}, "on a bench in Hidamari Park")
+	_person("noel", "Noel Ibarra", 93.2, 104.2, "street musician", "a street musician; he practises his guitar in Hidamari Park after dark because the neighbours of his flat complain",
+		{"skin": "#c89468", "hair": "#3a2a1c", "fem": false, "style": "long", "shirt": "#8a3f3a", "pants": "#3b4a6b", "dress": false, "beard": true}, "on a bench in Hidamari Park")
 	_spot("swing", Vector3(95.2, 0, 102.5), "E · Sit on the swing", "Sit down on a swing.", "sit down on a swing in the small park and rock slowly", "Hidamari Park, a pocket of sand between the buildings: two swings, a slide, a climbing frame, empty at this hour.", 1.4)
 	_spot("drink", Vector3(104.3, 0, 99.8), "E · Buy a drink", "Buy a can from the drinks machine.", "buy a can from the drinks machine in the park", "A lone drinks machine glowing in the corner of the park: hot coffee, cold tea, corn soup.", 1.3)
 
@@ -642,7 +642,7 @@ func _yatai() -> void:
 		_steam.append(puff)
 	town._light(g, p + Vector3(0, 2.0, 0.6), Color("ffb070"), 2.2, 8.0)
 	night_only.append(g)
-	_person("benji", "Benji Oda", 85.3, 109.0, "keeper of the oden stall", "the keeper of the oden stall that sets up by Kaze Mansion after dark; a big quiet man who used to be something else, pours generously, asks nothing and remembers everything",
+	_person("benji", "Benji Oda", 85.3, 109.0, "keeper of the oden stall", "the keeper of the oden stall that sets up on the corner by Kaze Mansion after dark; a big quiet man",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#27408a", "pants": "#26282e", "dress": false, "beard": true}, "at his oden stall on the corner", {"night": true})
 	_spot("yatai", Vector3(85.3, 0, 111.25), "E · Sit down at the oden stall", "Sit down at the oden stall.", "sit down on a stool at the small oden stall on the corner and order something hot", "A wooden cart under a red roof with a steaming pan of oden and three stools; it is only here at night, and strangers end up talking.", 1.5, {"night": true})
 

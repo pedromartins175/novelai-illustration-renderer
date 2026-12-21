@@ -38,7 +38,7 @@ How to use it
 Your own people (VRM models)
   The people of the street are small plain figures until you give the game models for them.
   Make them in VRoid Studio (free) and export each as VRM, named like the person:
-    "Rin Okabe.vrm", "Mariko Vance.vrm", "Saeko Mizuno.vrm", "Daigo Hara.vrm" ...
+    "Riku Okabe.vrm", "Marcus Vance.vrm", "Seiji Mizuno.vrm", "Daigo Hara.vrm" ...
   For yourself: a file named like your story's protagonist, or "Hero.vrm".
   Press M in the game and choose the folder that holds them (it is remembered), or put them in a
   folder named "models" next to LivingMap3D.exe. They are read one by one, nearest people first
@@ -65,3 +65,8 @@ THE PICTURE OF THE SCENE (0.7.0, bridge script 1.2.0)
 The picture the Story Illustrator draws on the NovelAI page is shown here too: on top of the story (Tab), or
 small in the corner while the story is closed. Click it (or key P) for the big view; P again hides it.
 Nothing changes in what is drawn or when: the picture is made by the browser, as always, and copied here.
+
+THE LOREBOOK OF THE STREET (0.8.0)
+All the people of the street are men now (Rin is Riku Okabe, Mariko is Marcus Vance, and so on).
+The game only knows who they are and where they work. Their Personality and Look are written into the story's
+Lorebook by the NovelAI script "Lantern Street Builder": you give the premise there, the AI writes the people.

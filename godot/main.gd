@@ -584,7 +584,7 @@ func _pick_models() -> void:
 		if not use_vrm:
 			_flash("Folder set. The people stay the simple ones (V switches to the .vrm models).", 5.0)
 		elif model_count == 0:
-			_flash("No .vrm file there has the name of someone of the street (for example \"Rin Okabe.vrm\").", 7.0)
+			_flash("No .vrm file there has the name of someone of the street (for example \"Riku Okabe.vrm\").", 7.0)
 		fd.queue_free())
 	fd.canceled.connect(fd.queue_free)
 	add_child(fd)
