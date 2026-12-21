@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.3.0
+// @version      6.4.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -2900,6 +2900,23 @@
       b.append(chip, name);
       box.appendChild(b);
     }
+    // 📂 saved appearances: also for characters who have not been in a scene yet
+    if (list) {
+      const sb = d.createElement('button');
+      sb.type = 'button';
+      const sc = d.createElement('span');
+      sc.className = 'nai-il-chip';
+      sc.textContent = '📂';
+      sc.style.background = 'rgba(255,255,255,.14)';
+      const sn = d.createElement('span');
+      sn.className = 'nai-il-chip-name';
+      sn.textContent = 'Saved' + ((data.saved || []).length ? ' (' + data.saved.length + ')' : '');
+      sb.title = 'Saved appearances: set how a character looks before they appear in a scene';
+      if (S.lb.editing && S.lb.editing.saved) sb.classList.add('nai-il-on');
+      sb.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); closeChipMenu(); openSavedEditor(); });
+      sb.append(sc, sn);
+      box.appendChild(sb);
+    }
     if (!list) {
       const n = d.createElement('div');
       n.className = 'nai-il-cast-note';
@@ -2975,6 +2992,128 @@
     const away = (e) => { if (!el.contains(e.target)) closeChipMenu(); };
     chipMenu = { el, doc: d, away };
     setTimeout(() => { if (chipMenu && chipMenu.el === el) d.addEventListener('pointerdown', away, true); }, 0);
+  }
+
+  // 📂 Saved appearances: the same card as a character's, by name – for someone who is not in the scene (yet).
+  // The NovelAI script keeps it with the story and uses it when the story brings the character in.
+  function openSavedEditor(preName) {
+    if (!S.lb) return;
+    if (S.lb.editing && S.lb.editing.saved && preName === undefined) { closeCastEditor(); return; } // click again closes
+    const d = S.lb.doc;
+    const data = S.lb.castData || {};
+    const looks = new Map((data.sl || []).map((x) => [String(x[0]).trim().toLowerCase(), String(x[1] || '')]));
+    const names = () => ((S.lb && S.lb.castData && S.lb.castData.saved) || []).map(String);
+    const card = d.createElement('div');
+    card.className = 'nai-il-cedit';
+    const h = d.createElement('h3');
+    const chip = d.createElement('span');
+    chip.className = 'nai-il-chip';
+    chip.textContent = '📂';
+    chip.style.background = 'rgba(255,255,255,.14)';
+    const ht = d.createElement('span');
+    ht.textContent = 'Saved appearances';
+    h.append(chip, ht);
+    const info = d.createElement('div');
+    info.className = 'nai-il-cedit-msg';
+    info.style.cssText = 'display:block;margin:0 0 8px;opacity:.8';
+    info.textContent = 'How a character looks, set before they appear: when the story brings them into a scene, this appearance is used.';
+    card.append(h, info);
+    const pickRow = d.createElement('div');
+    pickRow.className = 'nai-il-wardrobe-row';
+    pickRow.style.flexWrap = 'wrap';
+    card.appendChild(pickRow);
+    const field = (label, multi, hint) => {
+      const l = d.createElement('label');
+      l.textContent = label;
+      const f = d.createElement(multi ? 'textarea' : 'input');
+      if (!multi) f.type = 'text';
+      if (hint) f.placeholder = hint;
+      card.append(l, f);
+      return f;
+    };
+    const fName = field('Name', false, 'the name the story uses, e.g. Rangiku Matsumoto');
+    const fLook = field('Appearance (body, hair, eyes…)', true, 'e.g. 1girl, tall woman, long blue hair, cat ears, green eyes');
+    const fOutfit = field('Usual outfit (optional – becomes their ⭐ default in the 👗 wardrobe)', true, 'e.g. black kimono, white sash');
+    fOutfit.style.minHeight = '2.8em';
+    const msg = d.createElement('span');
+    msg.className = 'nai-il-cedit-msg';
+    const isSaved = () => names().some((n) => n.trim().toLowerCase() === fName.value.trim().toLowerCase());
+    const save = d.createElement('button');
+    save.type = 'button';
+    save.className = 'primary';
+    const del = d.createElement('button');
+    del.type = 'button';
+    del.className = 'danger';
+    del.textContent = '🗑 Delete';
+    const upd = () => {
+      save.textContent = isSaved() ? '💾 Update' : '💾 Save';
+      del.style.display = isSaved() ? '' : 'none';
+      const known = looks.get(fName.value.trim().toLowerCase());
+      fLook.placeholder = isSaved() && known === undefined ? 'already saved – type here to replace it' : 'e.g. 1girl, tall woman, long blue hair, cat ears, green eyes';
+    };
+    const load = (n) => { fName.value = n; fLook.value = looks.get(n.trim().toLowerCase()) || ''; fOutfit.value = ''; msg.textContent = ''; upd(); fLook.focus(); };
+    const fillPicks = () => {
+      pickRow.textContent = '';
+      const inScene = new Set(((S.lb && S.lb.castList) || []).map((c) => String(c.n || '').trim().toLowerCase()));
+      for (const n of names()) {
+        const b = d.createElement('button');
+        b.type = 'button';
+        b.textContent = n + (inScene.has(n.trim().toLowerCase()) ? ' •' : '');
+        b.title = inScene.has(n.trim().toLowerCase()) ? n + ' (in the scene now)' : n;
+        b.addEventListener('click', (e) => { e.stopPropagation(); load(n); });
+        pickRow.appendChild(b);
+      }
+      if (!names().length) { const t = d.createElement('span'); t.className = 'nai-il-cedit-msg'; t.textContent = 'Nobody saved in this story yet.'; pickRow.appendChild(t); }
+    };
+    fillPicks();
+    fName.addEventListener('input', upd);
+    fName.addEventListener('change', () => { const known = looks.get(fName.value.trim().toLowerCase()); if (known !== undefined && !fLook.value.trim()) fLook.value = known; });
+    // after a request: wait until the script's list shows it, then say so
+    const settle = (want, okText) => {
+      const who = fName.value.trim().toLowerCase(), started = Date.now();
+      const poll = setInterval(() => {
+        if (!S.lb || S.lb.editor !== card) { clearInterval(poll); return; }
+        const now = readCastData();
+        if (now) { S.lb.castData = now; for (const x of now.sl || []) looks.set(String(x[0]).trim().toLowerCase(), String(x[1] || '')); }
+        const has = !!now && (now.saved || []).some((n) => String(n).trim().toLowerCase() === who);
+        const there = has === want && (!want || !fLook.value.trim() || looks.get(who) === fLook.value.trim() || !(now.sl || []).some((x) => String(x[0]).trim().toLowerCase() === who));
+        if (there || Date.now() - started > 12000) {
+          clearInterval(poll);
+          if (!want) looks.delete(who);
+          msg.textContent = there ? okText : 'No answer yet – check the status line in the NovelAI panel.';
+          fillPicks(); upd(); renderCast(true);
+        }
+      }, 500);
+    };
+    save.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const n = fName.value.trim(), l = fLook.value.trim(), o = fOutfit.value.trim();
+      if (!n) { msg.textContent = 'Give the character a name first.'; return; }
+      if (!l && !isSaved()) { msg.textContent = 'Type an appearance first.'; return; }
+      if (!l && !o) { msg.textContent = 'Type an appearance (or an outfit) to save.'; return; }
+      if (!sendCastRequest({ preset: { n, l, o } })) { msg.textContent = CAST_MISSING; return; }
+      msg.textContent = 'Saving…';
+      settle(true, 'Saved ✓ – ' + n + ' will look like this when the story brings them in.');
+    });
+    let armed = false;
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!armed) { armed = true; del.textContent = '🗑 Click again to delete'; setTimeout(() => { if (armed) { armed = false; del.textContent = '🗑 Delete'; } }, 4000); return; }
+      armed = false; del.textContent = '🗑 Delete';
+      if (!sendCastRequest({ preset: { n: fName.value.trim(), del: true } })) { msg.textContent = CAST_MISSING; return; }
+      msg.textContent = 'Deleting…';
+      settle(false, 'Deleted.');
+    });
+    const close = d.createElement('button');
+    close.type = 'button';
+    close.textContent = 'Close';
+    close.addEventListener('click', (e) => { e.stopPropagation(); closeCastEditor(); });
+    const row = d.createElement('div');
+    row.className = 'nai-il-cedit-row';
+    row.append(del, msg, close, save);
+    card.appendChild(row);
+    showCard(card, { saved: true });
+    if (preName) load(preName); else { upd(); fName.focus(); }
   }
 
   function openCastEditor(k) {
@@ -5597,5 +5736,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.3.0';
+  S.parts.base = '6.4.0';
 })();

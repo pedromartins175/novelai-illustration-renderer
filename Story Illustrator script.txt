@@ -969,6 +969,7 @@ async function castLine(): Promise<string> {
     c: list,
     w: (await getWardrobe()).map((w) => ({ n: w.name, o: w.outfit, who: w.owner, def: w.def })),
     saved: (await getCharacterPresets()).map((p) => p.name),
+    sl: await savedLooksForCast(), // 📂 their saved appearances, for the 📂 Saved appearances card (as many as fit: this line must stay short)
     hero: await protagonist(), // 🎯 "You are" in the visual novel's Your turn box
     sv: SCRIPT_VERSION,
     md: String((await api.v1.storyStorage.getOrDefault('il-mood', '')) || ''), // 🌗 the mood set in the Author's Note
@@ -977,6 +978,56 @@ async function castLine(): Promise<string> {
     chap: (castExtra.st && castExtra.st.chap) || undefined, // 📖 this story is a new chapter: take over the saved game (Story Tools)
     bq: ((castExtra.lw && castExtra.lw.bq) || []).slice(-6), // 🏯 ⏳ time read from the story, for the business (Living World)
   });
+}
+
+// 📂 [name, look] of the saved characters, whole looks only, as long as they fit in about 3,000 characters.
+async function savedLooksForCast(): Promise<string[][]> {
+  const out: string[][] = [];
+  let room = 3000;
+  for (const p of await getCharacterPresets()) {
+    const look = String(p.look || '');
+    if (look.length + p.name.length + 8 > room) continue;
+    room -= look.length + p.name.length + 8;
+    out.push([p.name, look]);
+  }
+  return out;
+}
+// 📂 Save (or delete) the appearance of a character by name – also one who has not been in a scene yet. When the story
+// brings them in, this appearance is used; with an outfit, it becomes their ⭐ default outfit in the 👗 wardrobe.
+async function savePresetByName(r: any) {
+  const name = String(r.n || '').trim();
+  if (!name) { await status('📂 Give the character a name first.'); return; }
+  const list = await getCharacterPresets();
+  const at = list.findIndex((p) => sameName(p.name, name));
+  if (r.del) {
+    if (at < 0) { await status('📂 No saved appearance of "' + name + '".'); return; }
+    list.splice(at, 1);
+    await presetSet('il-characterPresets', list);
+    await status('📂 Deleted the saved appearance of "' + name + '".');
+    await refreshCast();
+    return;
+  }
+  const look = String(r.l || '').trim(), outfit = String(r.o || '').trim();
+  if (!look && at < 0) { await status('📂 Type an appearance for "' + name + '" first.'); return; }
+  if (look) {
+    const preset: CharacterPreset = { name, look, outfit: '', uc: at >= 0 ? list[at].uc : '' };
+    if (at >= 0) list[at] = preset; else list.push(preset);
+    await presetSet('il-characterPresets', list);
+  }
+  if (outfit) await addToWardrobe(name, 'Usual outfit', outfit, true);
+  // (if they are in the scene right now, the picture's prompt follows)
+  const n = await slotCount();
+  let inScene = false;
+  for (let i = 0; i < n; i++) {
+    const m = await readSlot(i);
+    if (!sameName(m.name, name)) continue;
+    await writeSlot(i, { ...m, prompt: look || m.prompt, outfit: outfit || m.outfit, auto: false });
+    inScene = true;
+  }
+  await status('📂 ' + (at >= 0 ? 'Updated' : 'Saved') + ' the appearance of "' + name + '"' + (outfit ? ' with a ⭐ default outfit' : '') +
+    (inScene ? '.' : ' – it is used as soon as the story brings them into a scene.'));
+  if (inScene) await composeFinalPrompt();
+  await refreshCast();
 }
 
 async function applyCastEdit() {
@@ -1040,6 +1091,7 @@ async function applyCastEdit() {
       return;
     }
     // 👗 Save an outfit to the wardrobe
+    if (req.preset && typeof req.preset === 'object') { await savePresetByName(req.preset); return; }
     if (req.wsave) {
       const r = await addToWardrobe(String(req.wsave.who || ''), String(req.wsave.n || ''), String(req.wsave.o || ''), !!req.wsave.def);
       await status(r ? '👗 Outfit ' + r + ' in the wardrobe.' : 'Type an outfit first.');
@@ -2307,7 +2359,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.70.0';
+const SCRIPT_VERSION = '3.71.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
