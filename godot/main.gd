@@ -996,7 +996,7 @@ func _physics_process(dt: float) -> void:
 	elif walk_to != null and vel.length() > 0.1:
 		walk_to = null # (a wall: stop pushing)
 	if hero_fig:
-		hero_fig.rotation.y = lerp_angle(hero_fig.rotation.y, heading, minf(1.0, dt * 11.0))
+		hero_fig.turn_to(heading, dt)
 		hero_fig.tick(dt, moving, moved.length() > 8.5)
 	Bridge.pos = Vector2(hero.position.x / K, hero.position.z / KZ)
 	Bridge.report_pos = follow == null and not native
@@ -1027,7 +1027,7 @@ func _process(dt: float) -> void:
 		if not walking and to_me.length() < 6.5 and not with_you:
 			a.face = atan2(to_me.x, to_me.z)
 		if a.fig:
-			(a.fig as Figure).rotation.y = lerp_angle((a.fig as Figure).rotation.y, a.face, minf(1.0, dt * 8.0))
+			(a.fig as Figure).turn_to(a.face, dt, 0.7)
 			(a.fig as Figure).tick(dt, walking, speed > 6.0 and walking)
 		var nm := node.get_node_or_null("Name") as Label3D
 		if nm:

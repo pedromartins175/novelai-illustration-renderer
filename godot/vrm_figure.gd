@@ -121,10 +121,13 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	_t += dt
 	_move = move_toward(_move, 1.0 if moving else 0.0, dt * 6.0)
-	_ph += dt * (11.5 if fast else 7.6) * _move
+	_tsm = lerpf(_tsm, clampf(turn, -1.3, 1.3), minf(1.0, dt * 7.0))
+	# turning on the spot: small steps, so the feet do not slide round
+	var spot := clampf(absf(_tsm) / 0.9, 0.0, 1.0) * (1.0 - _move)
+	_ph += dt * ((11.5 if fast else 7.6) * _move + 9.0 * spot)
 	var s := sin(_ph)
 	var c := cos(_ph)
-	var stride := (0.62 if fast else 0.44) * _move
+	var stride := (0.62 if fast else 0.44) * _move + 0.14 * spot
 	var breath := sin(_t * 1.7) * 0.012
 	# the legs: thighs swing, knees bend on the way forward
 	_turn("leftUpperLeg", Basis(Vector3.RIGHT, -s * stride))
@@ -141,9 +144,11 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_turn("rightLowerArm", Basis(Vector3.UP, bend + maxf(0.0, s) * swing))
 	# the body: leans into a run, breathes, the head keeps level
 	var lean := (0.2 if fast else 0.05) * _move
-	_turn("spine", Basis(Vector3.RIGHT, lean + breath))
-	_turn("chest", Basis(Vector3.UP, s * 0.07 * _move))
-	_turn("head", Basis(Vector3.RIGHT, -lean * 0.6 - breath))
+	# the head looks where it is going first, the shoulders follow, and it leans into a turn taken at a walk
+	_turn("spine", Basis(Vector3.BACK, -_tsm * 0.12 * _move) * Basis(Vector3.RIGHT, lean + breath))
+	_turn("chest", Basis(Vector3.UP, s * 0.07 * _move + _tsm * 0.22))
+	_turn("neck", Basis(Vector3.UP, _tsm * 0.2))
+	_turn("head", Basis(Vector3.UP, _tsm * 0.38) * Basis(Vector3.RIGHT, -lean * 0.6 - breath))
 	if _bones.has("hips"):
 		var hb: int = _bones["hips"]
 		var p := _sk.get_bone_rest(hb).origin

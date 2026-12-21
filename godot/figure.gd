@@ -18,6 +18,17 @@ var _tail: Node3D
 var _ph := 0.0
 var _t := 0.0
 var _move := 0.0
+var turn := 0.0   # how far it still has to turn to face where it is going (radians; + to its left): set by turn_to()
+var _tsm := 0.0
+
+
+## Turns the figure towards a heading, quickly when it is far off and gently at the end (no snapping round).
+## The head and shoulders go first, and the feet step while it turns on the spot (see tick).
+func turn_to(heading: float, dt: float, quick := 1.0) -> void:
+	var diff := angle_difference(rotation.y, heading)
+	turn = diff
+	var rate := clampf(absf(diff) * 5.0, 0.9, 7.5) * quick
+	rotation.y += signf(diff) * minf(absf(diff), rate * dt)
 
 
 static func mat(color: Color, rough := 0.85) -> StandardMaterial3D:
@@ -202,6 +213,8 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	_body.position.y = -absf(s) * 0.02 * m * (2.0 if fast else 1.0)
 	_body.rotation.x = (0.2 if fast else 0.05) * m
 	_body.rotation.y = s * 0.06 * m
-	_head.rotation.y = -s * 0.04 * m
+	_tsm = lerpf(_tsm, clampf(turn, -1.2, 1.2), minf(1.0, dt * 7.0))
+	_head.rotation.y = -s * 0.04 * m + _tsm * 0.55
+	_body.rotation.z = -_tsm * 0.1 * m
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03
