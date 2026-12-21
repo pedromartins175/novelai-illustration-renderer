@@ -72,6 +72,14 @@ var flash_text := ""
 var flash_until := 0.0
 var story := {"shown": -1, "waiting": false, "ready": false, "since": 0.0}
 var story_panel: PanelContainer
+var pic_tex: ImageTexture        # 🖼 the picture NovelAI drew for the scene (it comes from the browser)
+var pic_mode := 1                # 1: with the story / in the corner · 2: big · 0: hidden
+var pic_in_story: TextureRect
+var pic_corner: PanelContainer
+var pic_big: ColorRect
+var pic_note: Label
+var pic_state := ""
+
 var story_log: RichTextLabel
 var story_input: LineEdit
 var story_wait: Label
@@ -104,6 +112,10 @@ func _ready() -> void:
 			models_dir = beside if DirAccess.dir_exists_absolute(beside) else ""
 		Assets.open([str(args.get("pack", "")), models_dir, OS.get_executable_path().get_base_dir(), OS.get_executable_path().get_base_dir().path_join("models")])
 		_start_native()
+		if args.has("pic") and FileAccess.file_exists(str(args.pic)): # (for trying it out: a picture from a file)
+			_on_picture({"image": {"id": "file", "jpg": Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(str(args.pic)))}, "pic": {"drawing": args.has("drawing")}})
+			pic_mode = int(args.get("picmode", "1"))
+			_pic_show()
 		if args.has("mood"):
 			var mm0: PackedStringArray = str(args.mood).split(",")
 			force_night = false
@@ -312,6 +324,40 @@ func _setup_hud() -> void:
 	close.focus_mode = Control.FOCUS_NONE
 	close.pressed.connect(func(): story_panel.visible = false)
 	head.add_child(close)
+	pic_in_story = _pic_rect(300.0)
+	pic_in_story.visible = false
+	box.add_child(pic_in_story)
+	pic_note = Label.new()
+	pic_note.add_theme_color_override("font_color", Color("9fd0ff"))
+	pic_note.add_theme_font_size_override("font_size", 14)
+	pic_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pic_note.visible = false
+	box.add_child(pic_note)
+	# (the same picture, small in the corner while the story is closed, and big over everything)
+	pic_corner = PanelContainer.new()
+	pic_corner.add_theme_stylebox_override("panel", _panel(Color(0.04, 0.05, 0.09, 0.9)))
+	pic_corner.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	pic_corner.offset_left = -354
+	pic_corner.offset_right = -14
+	pic_corner.offset_top = 14
+	pic_corner.visible = false
+	pic_corner.add_child(_pic_rect(190.0))
+	root.add_child(pic_corner)
+	pic_big = ColorRect.new()
+	pic_big.color = Color(0, 0, 0, 0.82)
+	pic_big.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pic_big.visible = false
+	var big := _pic_rect(0.0)
+	big.set_anchors_preset(Control.PRESET_FULL_RECT)
+	big.offset_left = 30
+	big.offset_top = 30
+	big.offset_right = -30
+	big.offset_bottom = -30
+	pic_big.add_child(big)
+	pic_big.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed:
+			_pic_cycle(1))
+	root.add_child(pic_big)
 	story_log = RichTextLabel.new()
 	story_log.bbcode_enabled = true
 	story_log.scroll_following = true
@@ -341,7 +387,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V simple / VRM people · F11 full screen"
+		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V simple / VRM people · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -738,8 +784,73 @@ func _apply_mood(d: Dictionary) -> void:
 			(hero.get_node("MeLight") as OmniLight3D).light_energy = 0.0
 
 
+## A place for the scene's picture: it keeps its shape, whatever the room it gets. Click: big / back.
+func _pic_rect(h: float) -> TextureRect:
+	var t := TextureRect.new()
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	t.custom_minimum_size = Vector2(0, h)
+	t.mouse_filter = Control.MOUSE_FILTER_STOP if h > 0.0 else Control.MOUSE_FILTER_IGNORE
+	t.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if h > 0.0:
+		t.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				_pic_cycle(2))
+	return t
+
+
+func _pic_cycle(to := -1) -> void:
+	pic_mode = to if to >= 0 else [1, 2, 0][pic_mode]
+	if pic_tex == null and to < 0:
+		_flash("No picture yet: it comes when the Story Illustrator has drawn the scene on the NovelAI page.", 5.0)
+	elif to < 0:
+		_flash(["The picture is hidden (P shows it again).", "The picture: with the story, or in the corner.", "The picture: big (P or a click puts it away)."][pic_mode], 2.5)
+	_pic_show()
+
+
+func _pic_show() -> void:
+	var has := pic_tex != null
+	pic_in_story.visible = has and pic_mode != 0
+	pic_corner.visible = has and pic_mode == 1 and not story_panel.visible
+	pic_big.visible = has and pic_mode == 2
+	pic_note.visible = pic_state != "" and pic_mode != 0
+	pic_note.text = pic_state
+
+
+## The browser sends the scene's picture (a JPEG) when there is a new one, and tells while one is being drawn.
+func _on_picture(d: Dictionary) -> void:
+	var p: Dictionary = d.get("pic", {}) if typeof(d.get("pic")) == TYPE_DICTIONARY else {}
+	var state := ""
+	if p.get("drawing", false):
+		state = "The picture of the scene is being drawn…"
+	elif str(p.get("err", "")) != "":
+		state = "The picture could not be drawn: " + str(p.err).left(200)
+	if typeof(d.get("image")) == TYPE_DICTIONARY and str(d.image.get("jpg", "")) != "":
+		var img := Image.new()
+		var raw := Marshalls.base64_to_raw(str(d.image.jpg))
+		var err := img.load_jpg_from_buffer(raw)
+		if err != OK or img.get_width() <= 8:
+			print("picture: could not be read (", err, ", ", raw.size(), " bytes)")
+		else:
+			var first := pic_tex == null
+			pic_tex = ImageTexture.create_from_image(img)
+			for t in [pic_in_story, pic_corner.get_child(0), pic_big.get_child(0)]:
+				(t as TextureRect).texture = pic_tex
+			var ratio := float(img.get_height()) / float(img.get_width())
+			pic_in_story.custom_minimum_size.y = clampf(530.0 * ratio, 160.0, 420.0)
+			(pic_corner.get_child(0) as TextureRect).custom_minimum_size = Vector2(326, clampf(326.0 * ratio, 120.0, 420.0))
+			pic_corner.reset_size()
+			Bridge.pic = str(d.image.get("id", ""))
+			if first and pic_mode == 0:
+				pic_mode = 1
+	if state != pic_state or d.has("image"):
+		pic_state = state
+	_pic_show()
+
+
 func _on_got(d: Dictionary) -> void:
 	if native:
+		_on_picture(d)
 		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
 			if d.dbg.has("goto"): # (for tests: stand there and press E; in a room, counted from its corner)
 				var o1: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
@@ -1104,6 +1215,7 @@ func _process_native(now: float) -> void:
 	if pr.visible and pr.text != text:
 		pr.text = text
 		pr.reset_size()
+	_pic_show()
 	if story_panel.visible:
 		pr.position.x = (get_viewport().get_visible_rect().size.x - 560.0) / 2.0 - pr.size.x / 2.0
 	var hl := hud.hint as Label
@@ -1145,6 +1257,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_M:
 				if native:
 					_pick_models()
+			KEY_P:
+				if native and not story_input.has_focus():
+					_pic_cycle()
 			KEY_V:
 				if native and not story_input.has_focus(): # the simple people, or the .vrm models of the folder
 					use_vrm = not use_vrm
@@ -1166,6 +1281,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_ESCAPE:
 				if native:
 					story_input.release_focus()
+					if pic_mode == 2:
+						_pic_cycle(1)
 				else:
 					Bridge.push({"t": "close"})
 			KEY_N:

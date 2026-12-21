@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map – Godot bridge
 // @namespace    https://novelai.net/
-// @version      1.1.0
+// @version      1.2.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
@@ -58,6 +58,21 @@
   // story ({t:'turn', kind:'do'|'say', text, event?, about?}); this script puts it in ✍️ Your turn (with event/about the AI
   // writes it into the story itself), and tells the game window the new text of the story once it has stopped growing.
   const nat = { len: -1, at: 0, shown: -1, err: '' };
+  // 🖼 The picture of the scene: the 🎨 renderer draws it as always (nothing changes in what it draws or when); the newest one
+  // is sent to the game window once, as a JPEG no wider than 1280. { pic: {id, drawing, err}, image?: {id, jpg, w, h} }
+  const pic = { url: '', id: '', jpg: '', w: 0, h: 0, busy: false, sentAt: 0, checked: 0, n: 0 };
+  const picLook = async () => {
+    if (pic.busy || !S.sceneNowUrl) return; pic.busy = true;
+    try { const url = await S.sceneNowUrl();
+      if (url && url !== pic.url) {
+        const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('the picture could not be read')); i.src = url; });
+        const k = Math.min(1, 1280 / img.naturalWidth), cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        pic.jpg = cv.toDataURL('image/jpeg', 0.9).split(',')[1] || ''; pic.w = cv.width; pic.h = cv.height; pic.url = url; pic.id = 'p' + (++pic.n) + '-' + Date.now().toString(36);
+      } } catch (e) { console.error('[NovelAI Godot bridge]', e); }
+    pic.busy = false;
+  };
+  const picJobs = () => { let drawing = false, err = ''; try { if (S.jobs) for (const j of S.jobs.values()) { if (j.state === 'loading') drawing = true; else if (j.state === 'error' && !err) err = String(j.msg || ''); } } catch (e) { /* no jobs */ } return { drawing, err: drawing ? '' : err }; };
   const tickNative = async () => {
     const text = String((S.storyText && S.storyText()) || ''), now = Date.now();
     if (text.length !== nat.len) { nat.len = text.length; nat.at = now; }
@@ -66,7 +81,11 @@
     const body = { v: 1, seq: ++st.seq, native: true, ready: !!(S.findTurnControls && S.findTurnControls(S.liveViewer && S.liveViewer())), heroName: (cd && cd.hero) || '', story: { len: text.length, settled } };
     if (settled && text.length !== nat.shown) body.story.tail = text.slice(-6000);
     if (nat.err) { body.turnError = nat.err; nat.err = ''; }
-    const r = await post(body); st.sent++; st.lastOk = Date.now(); st.mode = r.mode || 'map';
+    if (now - pic.checked > 700) { pic.checked = now; picLook(); }
+    body.pic = Object.assign({ id: pic.id }, picJobs());
+    if (pic.jpg && nat.picHas !== pic.id && now - pic.sentAt > 3000) { body.image = { id: pic.id, jpg: pic.jpg, w: pic.w, h: pic.h }; pic.sentAt = now; }
+    const r = await post(body);
+    if (typeof r.pic === 'string') nat.picHas = r.pic; st.sent++; st.lastOk = Date.now(); st.mode = r.mode || 'map';
     if (typeof r.shown === 'number') nat.shown = r.shown;
     for (const e of r.events || []) { if (e.t !== 'turn' || !String(e.text || '').trim()) continue;
       try { const kind = e.kind === 'say' ? 'say' : 'do', viewer = S.liveViewer && S.liveViewer();
@@ -129,6 +148,6 @@
   setInterval(tick, BR.every);
   setInterval(chip, 1500);
   S.godot = { state: () => Object.assign({ on: cfg.on }, st), url: BR.url };
-  S.parts.godot = '1.1.0';
+  S.parts.godot = '1.2.0';
   }
 })();

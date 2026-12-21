@@ -16,7 +16,7 @@ What it is
 
 What you need
   - In Violentmonkey: NovelAI Illustration Renderer, NovelAI Living Map (1.8.1 or newer) and
-    "NovelAI Living Map - Godot bridge" (1.1.0 or newer).
+    "NovelAI Living Map - Godot bridge" (1.2.0 or newer).
   - Your story open in NovelAI (browser), with the Story Illustrator script's panel open.
   - This program running on the same computer.
 
@@ -60,3 +60,8 @@ Put the file "animpic.pck" next to LivingMap3D.exe, or in your models folder (ke
 PEOPLE: they are simple faceless low-poly figures now. Key V switches to the .vrm models of your folder and back.
 Without that file the game draws everything itself, as before. The pack is not part of the game or of this
 repository: it is built from packs you bought, and stays on your computer.
+
+THE PICTURE OF THE SCENE (0.7.0, bridge script 1.2.0)
+The picture the Story Illustrator draws on the NovelAI page is shown here too: on top of the story (Tab), or
+small in the corner while the story is closed. Click it (or key P) for the big view; P again hides it.
+Nothing changes in what is drawn or when: the picture is made by the browser, as always, and copied here.
