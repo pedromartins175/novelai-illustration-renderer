@@ -49,16 +49,16 @@ const LOTS := [
 const PEOPLE := [
 	{"id": "rin", "n": "Rin Okabe", "x": 79.2, "z": 34.0, "job": "night clerk of Mimasu Mart", "place": "mart",
 		"about": "the night clerk of Mimasu Mart, on a short break outside the door; dry humour, knows everyone's usual order",
-		"look": {"skin": "#f6d3b3", "hair": "#2b2b33", "style": "pony", "shirt": "#2fbf6a", "pants": "#2b2f3a", "dress": false}},
+		"look": {"fem": true, "skin": "#f6d3b3", "hair": "#2b2b33", "style": "pony", "shirt": "#2fbf6a", "pants": "#2b2f3a", "dress": false}},
 	{"id": "mariko", "n": "Mariko Vance", "x": 70.8, "z": 31.5, "job": "owner of Blue Hour Bar", "place": "bar",
 		"about": "the owner of Blue Hour Bar, hanging the lanterns out; warm, sharp-eyed, hears every rumour of the street",
-		"look": {"skin": "#eec39a", "hair": "#7a4a2a", "style": "bob", "shirt": "#27408a", "pants": "#1b1c22", "dress": true}},
+		"look": {"fem": true, "skin": "#eec39a", "hair": "#7a4a2a", "style": "bob", "shirt": "#27408a", "pants": "#1b1c22", "dress": true}},
 	{"id": "tomas", "n": "Tomas Abe", "x": 70.9, "z": 51.5, "job": "regular of the coin laundry", "place": "laundry",
 		"about": "an old man who waits out his washing here every night with a can of coffee; talkative, remembers the old street",
 		"look": {"skin": "#d9a577", "hair": "#c4c8d2", "style": "short", "shirt": "#8a8f9a", "pants": "#4a3b2a", "dress": false, "beard": true}},
 	{"id": "juno", "n": "Juno Park", "x": 79.0, "z": 73.0, "job": "neighbour", "place": "home",
 		"about": "the neighbour from two doors down, a student who is always just coming home or just going out; curious, friendly",
-		"look": {"skin": "#f6d3b3", "hair": "#c0392b", "style": "twin", "shirt": "#f0b23e", "pants": "#3b4a6b", "dress": false}},
+		"look": {"fem": true, "skin": "#f6d3b3", "hair": "#c0392b", "style": "twin", "shirt": "#f0b23e", "pants": "#3b4a6b", "dress": false}},
 ]
 
 const START := Vector3(75.0, 0, 103.0)

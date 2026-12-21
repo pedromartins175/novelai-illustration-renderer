@@ -67,128 +67,158 @@ func _capsule(radius: float, length: float) -> CapsuleMesh:
 	return c
 
 
+static var _segs := {}
+
+
+## A piece of a low-poly body: a tapering tube with flat faces, from one flattened ring (at y0) to another (at y1).
+## Each face has its own normal, so it reads as cut facets, not as a smooth capsule.
+static func seg(y0: float, y1: float, r0: Vector2, r1: Vector2, sides := 6, off0 := Vector3.ZERO, off1 := Vector3.ZERO) -> ArrayMesh:
+	var key := "%s|%s|%s|%s|%d|%s|%s" % [y0, y1, r0, r1, sides, off0, off1]
+	if _segs.has(key):
+		return _segs[key]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var a: Array = []
+	var b: Array = []
+	for i in sides:
+		var ang := TAU * (i + 0.5) / sides
+		a.append(Vector3(cos(ang) * r0.x, y0, sin(ang) * r0.y) + off0)
+		b.append(Vector3(cos(ang) * r1.x, y1, sin(ang) * r1.y) + off1)
+	var tri := func(p: Vector3, q: Vector3, r: Vector3, out: Vector3) -> void:
+		var n := (q - p).cross(r - p).normalized()
+		if n.dot(out) < 0.0:
+			n = -n
+		else: # (the front of a face is the side its corners run clockwise on)
+			var t := q
+			q = r
+			r = t
+		st.set_normal(n)
+		st.add_vertex(p)
+		st.set_normal(n)
+		st.add_vertex(q)
+		st.set_normal(n)
+		st.add_vertex(r)
+	var mid := (Vector3(0, y0, 0) + off0 + Vector3(0, y1, 0) + off1) / 2.0
+	for i in sides:
+		var j := (i + 1) % sides
+		var out: Vector3 = ((a[i] + a[j] + b[i] + b[j]) / 4.0 - mid) * Vector3(1, 0, 1)
+		tri.call(a[i], a[j], b[j], out)
+		tri.call(a[i], b[j], b[i], out)
+		tri.call(Vector3(0, y0, 0) + off0, a[i], a[j], Vector3(0, y0 - y1, 0))
+		tri.call(Vector3(0, y1, 0) + off1, b[i], b[j], Vector3(0, y1 - y0, 0))
+	var mesh := st.commit()
+	_segs[key] = mesh
+	return mesh
+
+
+func _seg(parent: Node3D, m: Material, y0: float, y1: float, r0: Vector2, r1: Vector2, sides := 6, off0 := Vector3.ZERO, off1 := Vector3.ZERO) -> MeshInstance3D:
+	return _part(parent, seg(y0, y1, r0, r1, sides, off0, off1), m, Vector3.ZERO)
+
+
+## A plain low-poly person without a face: cut in flat facets, in the colours the story gives them. A woman
+## ("fem", or a dress or long hair) is a little smaller and narrower in the shoulders, and has long hair by default.
 func build(look: Dictionary) -> void:
 	_ph = randf() * 6.0
 	_t = randf() * 9.0
 	_body = Node3D.new()
 	add_child(_body)
-	var skin_c := Color(str(look.get("skin", "#eec39a")))
-	var hair_c := Color(str(look.get("hair", "#4a3020")))
-	var shirt_c := Color(str(look.get("shirt", "#8aa0c8")))
+	var style := str(look.get("style", ""))
 	var dress: bool = look.get("dress", false)
-	var skin := mat(skin_c, 0.7)
-	var hair := mat(hair_c, 0.6)
-	var shirt := mat(shirt_c)
-	var pants := mat(skin_c if dress else Color(str(look.get("pants", "#3b4a6b"))))
+	var fem: bool = look.get("fem", dress or style in ["long", "pony", "twin", "bob", "bun"])
+	if style == "":
+		style = "long" if fem else "short"
+	var skin_c := Color(str(look.get("skin", "#e8b48c")))
+	var hair_c := Color(str(look.get("hair", "#4a3020")))
+	var shirt_c := Color(str(look.get("shirt", "#e9e6ee")))
+	var skin := mat(skin_c, 0.9)
+	var hair := mat(hair_c, 0.85)
+	var shirt := mat(shirt_c, 0.95)
+	var pants := mat(skin_c if dress else Color(str(look.get("pants", "#2f4f9a"))), 0.95)
+	var shoes := mat(Color(str(look.get("shoes", "#f1f1f1"))), 0.8)
 	var dark := mat(Color("1b1c22"), 0.5)
 	var white := mat(Color("f4f4f4"), 0.4)
-	var sphere := SphereMesh.new()
-	sphere.radius = 1.0
-	sphere.height = 2.0
-	sphere.radial_segments = 16
-	sphere.rings = 10
-	var box := BoxMesh.new()
-	var thigh := _capsule(0.078, 0.28)
-	var shin := _capsule(0.062, 0.3)
-	var uarm := _capsule(0.052, 0.2)
-	var farm := _capsule(0.044, 0.2)
-	var torso := _capsule(0.165, 0.24)
+	var sh_w := 0.17 if fem else 0.205      # half the width of the shoulders
+	var hip_w := 0.165 if fem else 0.155
+	var waist := 0.118 if fem else 0.145
+	var limb := 0.9 if fem else 1.0
+	# the legs: thigh, shin, a shoe
 	for side in [-1.0, 1.0]:
-		var hip := _joint(_body, Vector3(side * 0.092, 0.86, 0))
-		_part(hip, thigh, pants, Vector3(0, -0.2, 0))
-		var knee := _joint(hip, Vector3(0, -0.41, 0))
-		_part(knee, shin, pants, Vector3(0, -0.2, 0))
-		_part(knee, box, dark, Vector3(0, -0.42, 0.045), Vector3(0.13, 0.08, 0.24))
-		var sh := _joint(_body, Vector3(side * 0.24, 1.33, 0))
-		sh.rotation.z = side * 0.09
-		_part(sh, uarm, shirt, Vector3(0, -0.13, 0))
-		var el := _joint(sh, Vector3(0, -0.27, 0))
-		_part(el, farm, skin, Vector3(0, -0.12, 0))
-		_part(el, sphere, skin, Vector3(0, -0.27, 0), Vector3.ONE * 0.05)
+		var hip := _joint(_body, Vector3(side * 0.088, 0.9, 0))
+		_seg(hip, pants, 0.03, -0.42, Vector2(0.084, 0.092) * limb, Vector2(0.058, 0.064) * limb)
+		var knee := _joint(hip, Vector3(0, -0.42, 0))
+		_seg(knee, pants, 0.02, -0.4, Vector2(0.058, 0.064) * limb, Vector2(0.042, 0.046) * limb)
+		_seg(knee, shoes, -0.39, -0.475, Vector2(0.06, 0.1), Vector2(0.062, 0.135), 4, Vector3(0, 0, 0.03), Vector3(0, 0, 0.045))
+		# the arms: a short sleeve, the bare arm, a fist
+		var sh := _joint(_body, Vector3(side * (sh_w + 0.03), 1.4, 0))
+		sh.rotation.z = side * 0.1
+		_seg(sh, shirt, 0.035, -0.1, Vector2(0.06, 0.062) * limb, Vector2(0.054, 0.056) * limb)
+		_seg(sh, skin, -0.1, -0.28, Vector2(0.048, 0.05) * limb, Vector2(0.04, 0.042) * limb)
+		var el := _joint(sh, Vector3(0, -0.28, 0))
+		_seg(el, skin, 0.015, -0.24, Vector2(0.04, 0.042) * limb, Vector2(0.03, 0.033) * limb)
+		_seg(el, skin, -0.235, -0.33, Vector2(0.034, 0.04), Vector2(0.03, 0.034), 5)
 		if side < 0:
 			_hip_l = hip; _knee_l = knee; _arm_l = sh; _el_l = el
 		else:
 			_hip_r = hip; _knee_r = knee; _arm_r = sh; _el_r = el
-	_part(_body, torso, shirt, Vector3(0, 1.12, 0), Vector3(1, 1, 0.68))
+	# the body: hips, waist, chest, shoulders, neck
+	_seg(_body, shirt if dress else pants, 0.84, 1.0, Vector2(hip_w, 0.105), Vector2(hip_w - 0.01, 0.1), 8)
+	_seg(_body, shirt, 1.0, 1.14, Vector2(hip_w - 0.012, 0.098), Vector2(waist, 0.09), 8)
+	_seg(_body, shirt, 1.14, 1.32, Vector2(waist, 0.09), Vector2(sh_w, 0.118 if fem else 0.112), 8)
+	_seg(_body, shirt, 1.32, 1.43, Vector2(sh_w, 0.118 if fem else 0.112), Vector2(sh_w - 0.035, 0.085), 8)
 	if dress:
-		var skirt := CylinderMesh.new()
-		skirt.top_radius = 0.2
-		skirt.bottom_radius = 0.36
-		skirt.height = 0.52
-		skirt.radial_segments = 14
-		_part(_body, skirt, shirt, Vector3(0, 0.7, 0))
-	else:
-		_part(_body, torso, pants, Vector3(0, 0.9, 0), Vector3(0.98, 0.42, 0.68))
+		_seg(_body, shirt, 1.0, 0.56, Vector2(hip_w, 0.11), Vector2(0.27, 0.21), 8)
+	_seg(_body, skin, 1.41, 1.5, Vector2(0.05, 0.05), Vector2(0.046, 0.046), 6)
+	# the head: no face, only its planes
+	_head = _joint(_body, Vector3(0, 1.49, 0))
+	_seg(_head, skin, 0.0, 0.09, Vector2(0.066, 0.075), Vector2(0.092, 0.1), 8, Vector3(0, 0, 0.012), Vector3.ZERO)
+	_seg(_head, skin, 0.09, 0.19, Vector2(0.092, 0.1), Vector2(0.09, 0.1), 8)
+	_seg(_head, skin, 0.19, 0.25, Vector2(0.09, 0.1), Vector2(0.052, 0.062), 8)
+	var hc := Vector3(0, 0.125, 0) # (the middle of the head, for what sits on it)
+	if style != "bald":
+		# a cap of hair over the top and the back of the head
+		_seg(_head, hair, 0.135, 0.205, Vector2(0.101, 0.11), Vector2(0.099, 0.109), 8, Vector3(0, 0, -0.008), Vector3(0, 0, -0.008))
+		_seg(_head, hair, 0.205, 0.268, Vector2(0.099, 0.109), Vector2(0.056, 0.066), 8, Vector3(0, 0, -0.008), Vector3(0, 0, -0.006))
+		_seg(_head, hair, 0.03, 0.14, Vector2(0.094, 0.06), Vector2(0.1, 0.07), 6, Vector3(0, 0, -0.06), Vector3(0, 0, -0.05))
+		match style:
+			"long":
+				_tail = _joint(_head, Vector3(0, 0.06, -0.085))
+				_seg(_tail, hair, 0.02, -0.46 if look.get("hero", false) else -0.36, Vector2(0.104, 0.046), Vector2(0.088, 0.03), 6)
+				for side in [-1.0, 1.0]:
+					_seg(_head, hair, 0.15, -0.1, Vector2(0.028, 0.06), Vector2(0.022, 0.045), 4, Vector3(side * 0.098, 0, 0.0), Vector3(side * 0.1, 0, 0.0))
+			"pony":
+				_tail = _joint(_head, Vector3(0, 0.17, -0.11))
+				_seg(_tail, hair, 0.03, -0.36, Vector2(0.045, 0.045), Vector2(0.018, 0.018), 5, Vector3.ZERO, Vector3(0, 0, -0.05))
+			"twin":
+				for side in [-1.0, 1.0]:
+					_seg(_head, hair, 0.16, -0.26, Vector2(0.04, 0.04), Vector2(0.02, 0.02), 5, Vector3(side * 0.12, 0, -0.03), Vector3(side * 0.16, 0, -0.04))
+			"bob":
+				_seg(_head, hair, 0.16, -0.02, Vector2(0.108, 0.075), Vector2(0.112, 0.07), 6, Vector3(0, 0, -0.045), Vector3(0, 0, -0.045))
+			"bun":
+				_seg(_head, hair, 0.2, 0.3, Vector2(0.05, 0.05), Vector2(0.03, 0.03), 6, Vector3(0, 0, -0.07), Vector3(0, 0, -0.07))
+	if str(look.get("ears", "")) != "":
+		for side in [-1.0, 1.0]:
+			_seg(_head, hair, 0.22, 0.34, Vector2(0.036, 0.022), Vector2(0.002, 0.002), 4, Vector3(side * 0.062, 0, 0), Vector3(side * 0.078, 0, 0))
+	if look.get("beard", false):
+		_seg(_head, hair, -0.03, 0.07, Vector2(0.05, 0.03), Vector2(0.09, 0.04), 6, Vector3(0, 0, 0.06), Vector3(0, 0, 0.068))
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 1.0
 	cyl.bottom_radius = 1.0
 	cyl.height = 1.0
-	cyl.radial_segments = 14
-	_part(_body, cyl, skin, Vector3(0, 1.4, 0), Vector3(0.055, 0.1, 0.055))
-	_head = _joint(_body, Vector3(0, 1.565, 0))
-	_part(_head, sphere, skin, Vector3.ZERO, Vector3(0.178, 0.19, 0.178))
-	for side in [-1.0, 1.0]:
-		_part(_head, sphere, white, Vector3(side * 0.068, 0.005, 0.152), Vector3(0.036, 0.046, 0.018))
-		_part(_head, sphere, mat(Color("2a4a8a") if look.get("hero", false) else Color("2a2018"), 0.3), Vector3(side * 0.068, 0.002, 0.164), Vector3(0.021, 0.033, 0.012))
-	var style := str(look.get("style", "short"))
-	var taper := CylinderMesh.new()
-	taper.top_radius = 0.17
-	taper.bottom_radius = 0.1
-	taper.height = 1.0
-	taper.radial_segments = 10
-	if style != "bald":
-		var cap := SphereMesh.new()
-		cap.radius = 1.0
-		cap.height = 1.0
-		cap.is_hemisphere = true
-		cap.radial_segments = 16
-		cap.rings = 6
-		var c := _part(_head, cap, hair, Vector3(0, -0.01, -0.014), Vector3(0.198, 0.215, 0.202))
-		c.rotation.x = -0.32
-		var fr := _part(_head, box, hair, Vector3(0, 0.1, 0.15), Vector3(0.3, 0.075, 0.07))
-		fr.rotation.x = 0.35
-		match style:
-			"long":
-				var ln := 1.0 if look.get("hero", false) else 0.66
-				_tail = _joint(_head, Vector3(0, 0.03, -0.12))
-				_part(_tail, taper, hair, Vector3(0, -ln / 2, 0), Vector3(1, ln, 0.42))
-				for side in [-1.0, 1.0]:
-					_part(_head, box, hair, Vector3(side * 0.172, -0.12, 0.03), Vector3(0.05, 0.34, 0.13))
-			"pony":
-				_tail = _joint(_head, Vector3(0, 0.09, -0.19))
-				_part(_tail, sphere, hair, Vector3.ZERO, Vector3.ONE * 0.07)
-				_part(_tail, taper, hair, Vector3(0, -0.3, -0.04), Vector3(0.42, 0.52, 0.42))
-			"twin":
-				for side in [-1.0, 1.0]:
-					_part(_head, taper, hair, Vector3(side * 0.21, -0.24, -0.03), Vector3(0.4, 0.6, 0.4))
-			"bob":
-				_part(_head, sphere, hair, Vector3(0, -0.06, -0.04), Vector3(0.2, 0.17, 0.19))
-	if str(look.get("ears", "")) != "":
-		var ear := CylinderMesh.new()
-		ear.top_radius = 0.0
-		ear.bottom_radius = 1.0
-		ear.height = 1.0
-		ear.radial_segments = 8
-		for side in [-1.0, 1.0]:
-			var e := _part(_head, ear, hair, Vector3(side * 0.11, 0.215, 0), Vector3(0.07, 0.17, 0.05))
-			e.rotation.z = -side * 0.25
-	if look.get("beard", false):
-		_part(_head, sphere, hair, Vector3(0, -0.12, 0.1), Vector3(0.11, 0.09, 0.08))
+	cyl.radial_segments = 8
+	var box := BoxMesh.new()
 	match str(look.get("hat", "")):
 		"helmet":
-			var hm := SphereMesh.new()
-			hm.radius = 1.0
-			hm.height = 1.0
-			hm.is_hemisphere = true
-			_part(_head, hm, mat(Color("9aa0aa"), 0.35), Vector3(0, 0.02, 0), Vector3(0.205, 0.22, 0.205))
+			_seg(_head, mat(Color("9aa0aa"), 0.35), 0.13, 0.28, Vector2(0.112, 0.122), Vector2(0.06, 0.07), 8)
 		"cap":
-			_part(_head, cyl, mat(shirt_c), Vector3(0, 0.165, 0), Vector3(0.185, 0.09, 0.185))
-			_part(_head, box, dark, Vector3(0, 0.125, 0.2), Vector3(0.2, 0.02, 0.14))
+			_part(_head, cyl, mat(shirt_c.darkened(0.25)), hc + Vector3(0, 0.125, -0.005), Vector3(0.108, 0.07, 0.116))
+			_part(_head, box, dark, hc + Vector3(0, 0.095, 0.13), Vector3(0.17, 0.018, 0.11))
 		"straw":
-			_part(_head, cyl, mat(Color("d9c27a")), Vector3(0, 0.135, 0), Vector3(0.37, 0.03, 0.37))
-			_part(_head, cyl, mat(Color("d9c27a")), Vector3(0, 0.2, 0), Vector3(0.17, 0.12, 0.17))
+			_part(_head, cyl, mat(Color("d9c27a")), hc + Vector3(0, 0.1, 0), Vector3(0.24, 0.02, 0.24))
+			_part(_head, cyl, mat(Color("d9c27a")), hc + Vector3(0, 0.15, 0), Vector3(0.105, 0.1, 0.112))
 		"chef":
-			_part(_head, cyl, white, Vector3(0, 0.29, 0), Vector3(0.15, 0.24, 0.15))
+			_part(_head, cyl, white, hc + Vector3(0, 0.22, 0), Vector3(0.1, 0.2, 0.105))
+	if fem:
+		scale = Vector3.ONE * 0.94
 
 
 func tick(dt: float, moving: bool, fast: bool) -> void:

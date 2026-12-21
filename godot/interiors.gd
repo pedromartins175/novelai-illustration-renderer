@@ -75,6 +75,11 @@ func _person(pid: String, n: String, x: float, z: float, job: String, about: Str
 	people.append({"id": pid, "n": n, "x": _o.x + x, "z": _o.z + z, "y": _o.y, "zone": _id, "job": job, "about": about, "look": look, "where": "inside " + _name})
 
 
+## A ready-made model from the player's asset pack, if they have it (see Assets): standing at x, z of the room.
+func _asset(path: String, x: float, z: float, rot := 0.0, h := 0.0, y := 0.0) -> bool:
+	return Assets.place(_root, path, Vector3(x, y, z), rot, h) != null
+
+
 func _mat(slot: String, tint: Color, flat: Color) -> Material:
 	if slot != "" and town._tex(slot + "_albedo"):
 		return town._photo(slot, tint, town._tex_size(slot))
@@ -244,9 +249,14 @@ func _room_home(hero_name: String) -> void:
 	_c(Vector3(-0.9, 1.03, 0.05), 0.13, 0.14, Color("c8483c"))                   # a pot
 	_b(Vector3(0, 1.85, -0.14), Vector3(3.2, 0.6, 0.34), Color("e8e2d4"))       # cupboards
 	_pen(0.42, 2.5, PI / 2)
-	_b(Vector3(0, 0.9, 0), Vector3(0.7, 1.8, 0.68), Color("dfe3e6"))            # the fridge
-	_b(Vector3(0.28, 1.1, 0.35), Vector3(0.04, 0.5, 0.03), Color("8a8f96"))
+	if not _asset("HouseAppliances/Prefabs/modernrefrigerator_01_A", 0.5, 2.5, PI / 2, 1.9):
+		_b(Vector3(0, 0.9, 0), Vector3(0.7, 1.8, 0.68), Color("dfe3e6"))            # the fridge
+		_b(Vector3(0.28, 1.1, 0.35), Vector3(0.04, 0.5, 0.03), Color("8a8f96"))
 	_sol(Vector3.ZERO, Vector3(0.7, 1.8, 0.68))
+	_asset("HouseAppliances/Prefabs/microwave_01_A", 0.36, 5.75, PI / 2, 0.3, 0.9)
+	_asset("HouseAppliances/Prefabs/kettle_01_A", 0.4, 5.1, PI / 2, 0.26, 0.9)
+	_asset("HouseAppliances/Prefabs/ricecooker_01_A", 0.4, 4.2, PI / 2, 0.26, 0.9)
+	_asset("HouseAppliances/Prefabs/airconditioner_01_A", 7.55, 4.6, -PI / 2, 0.75)
 	# the low table with cushions, the sofa and the TV
 	_k.box(Vector3(3.3, 0.011, 4.0), Vector3(3.0, 0.02, 2.2), Color("8a3f3a"))   # the rug
 	_table(3.3, 4.0, 1.3, 0.8, 0.38, Color("7a5636"))
@@ -271,10 +281,11 @@ func _room_home(hero_name: String) -> void:
 		_k.box(Vector3(1.0 + i * 1.0, 0.7, 1.9), Vector3(0.05, 1.4, 0.08), Color("5a4030"))
 	_k.solid(Vector3(3.0, 0.7, 1.9), Vector3(4.2, 1.4, 0.1))
 	_pen(1.15, 0.95)
-	_b(Vector3(0, 0.2, 0), Vector3(2.0, 0.3, 1.2), Color("6b4a30"))
-	_b(Vector3(0.1, 0.42, 0), Vector3(1.8, 0.16, 1.1), Color("e9e4f0"))
-	_b(Vector3(0.35, 0.5, 0), Vector3(1.3, 0.1, 1.12), Color("5a79b8"))
-	_b(Vector3(-0.72, 0.54, 0), Vector3(0.36, 0.1, 0.6), Color("f6f3ee"))
+	if not _asset("TownCity/Prefabs/Props/Bed_01", 1.15, 0.95, 0.0, 0.95):
+		_b(Vector3(0, 0.2, 0), Vector3(2.0, 0.3, 1.2), Color("6b4a30"))
+		_b(Vector3(0.1, 0.42, 0), Vector3(1.8, 0.16, 1.1), Color("e9e4f0"))
+		_b(Vector3(0.35, 0.5, 0), Vector3(1.3, 0.1, 1.12), Color("5a79b8"))
+		_b(Vector3(-0.72, 0.54, 0), Vector3(0.36, 0.1, 0.6), Color("f6f3ee"))
 	_sol(Vector3.ZERO, Vector3(2.0, 0.55, 1.2))
 	_table(6.6, 0.55, 1.5, 0.65, 0.74, Color("8a6a48"))
 	_chair(6.6, 1.25, PI, Color("3a3f55"))
@@ -282,7 +293,9 @@ func _room_home(hero_name: String) -> void:
 	_k.box(Vector3(6.5, 1.02, 0.405), Vector3(0.56, 0.34, 0.01), Color("9fd0ff"), 0.0, true)
 	_k.cyl(Vector3(7.15, 0.95, 0.4), 0.09, 0.4, Color("f0b23e"), true, Basis(), 8, 0.5)
 	_shelf(4.4, 0.3, 1.5, 0.0, 1.9, false, [Color("8a3f3a"), Color("3f5f8a"), Color("3f8a5a"), Color("c9a53a"), Color("e8e2d4"), Color("5a4030")])
-	_plant(7.5, 2.3, 0.9)
+	if not _asset("TownCity/Prefabs/Props/Plant_01_A", 7.5, 2.3, 0.0, 1.0):
+		_plant(7.5, 2.3, 0.9)
+	_asset("TownCity/Prefabs/Props/Lamp_01_A", 7.15, 0.4, 2.4, 0.42, 0.74)
 	# windows onto the night, a picture, a clock
 	_poster(1, 3.4, 1.55, 1.6, 1.0, Color("1c2c52"), true)
 	_poster(3, 0.9, 1.6, 1.0, 0.8, Color("1c2c52"), true)
@@ -324,9 +337,11 @@ func _room_mart(_h: String) -> void:
 	# magazines along the front window, the copier and the cash machine
 	_shelf(2.6, 8.68, 3.4, PI, 1.25, false, [Color("ff3d8b"), Color("27e0ff"), Color("ffb32b"), Color("f4f1e8"), Color("b56bff")])
 	_pen(9.3, 8.5, PI)
-	_b(Vector3(0, 0.55, 0), Vector3(0.9, 1.1, 0.7), Color("dcdcd8"))
-	_b(Vector3(0, 1.14, 0.1), Vector3(0.5, 0.06, 0.3), Color("27408a"), true)
+	if not _asset("TownCity/Prefabs/Props/FoodMachine_01_A", 9.2, 8.45, PI, 1.9):
+		_b(Vector3(0, 0.55, 0), Vector3(0.9, 1.1, 0.7), Color("dcdcd8"))
+		_b(Vector3(0, 1.14, 0.1), Vector3(0.5, 0.06, 0.3), Color("27408a"), true)
 	_sol(Vector3.ZERO, Vector3(0.9, 1.1, 0.7))
+	_asset("ProvincialCity/Prefabs/Trash_Can", 7.9, 8.5, 0.0, 0.7)
 	_pen(10.6, 8.5, PI)
 	_b(Vector3(0, 0.8, 0), Vector3(0.7, 1.6, 0.6), Color("2f4a8a"))
 	_b(Vector3(0, 1.2, 0.31), Vector3(0.44, 0.34, 0.02), Color("9fd0ff"), true)
@@ -397,6 +412,8 @@ func _room_laundry(_h: String) -> void:
 	# washers along the west wall, dryers (two high) along the north
 	for i in 5:
 		_pen(0.42, 0.9 + i * 0.95, PI / 2)
+		if _asset("TownCity/Prefabs/Props/Washer_01_A" if i == 3 else "HouseAppliances/Prefabs/washingmachine_01_A", 0.5, 0.9 + i * 0.95, PI / 2, 1.0):
+			continue
 		_b(Vector3(0, 0.55, 0), Vector3(0.86, 1.1, 0.8), Color("eceff2"))
 		_b(Vector3(0, 0.52, 0.405), Vector3(0.5, 0.5, 0.02), Color("26384a"))
 		_b(Vector3(0, 0.52, 0.42), Vector3(0.36, 0.36, 0.02), Color("5a8ab8") if i != 2 else Color("9fd0ff"), i == 2)
@@ -411,6 +428,8 @@ func _room_laundry(_h: String) -> void:
 			_b(Vector3(0, 0.5, 0.42), Vector3(0.44, 0.44, 0.02), Color("ffb070") if on else Color("3a4a5a"), on)
 	_k.solid(Vector3(4.6, 1.05, 0.42), Vector3(4.2, 2.1, 0.84))
 	# the folding table, the bench, a basket cart, the soap and change machines
+	_asset("HouseAppliances/Prefabs/laundrydryer_01_A", 7.0, 2.2, 0.35, 1.1)
+	_asset("ProvincialCity/Prefabs/Trash_Can", 8.5, 0.5, 0.0, 0.7)
 	_table(4.6, 3.2, 2.2, 0.9, 0.85, Color("e4e6e8"))
 	_k.box(Vector3(4.2, 0.93, 3.2), Vector3(0.5, 0.12, 0.4), Color("f2a7c3"))
 	_k.box(Vector3(5.0, 0.9, 3.15), Vector3(0.4, 0.07, 0.34), Color("5a79b8"))
@@ -523,7 +542,7 @@ func _room_arcade(_h: String) -> void:
 		_k.box(Vector3(0.9 + i * 1.8, 3.02, 4.0), Vector3(1.2, 0.04, 0.06), screens[i], 0.0, true)
 	_words("PIXEL DEN", 5.5, 2.5, 0.06, 0.4, Color("ffd0e8"))
 	_person("mika", "Mika Hoshino", 0.6, 6.8, "attendant of Pixel Den", "the attendant of the arcade, with a ring of keys and the high score on half the machines; bored, quick, bets snacks on matches",
-		{"skin": "#f6d3b3", "hair": "#b56bff", "style": "bob", "shirt": "#26242e", "pants": "#ff3d8b", "dress": false})
+		{"fem": true, "skin": "#f6d3b3", "hair": "#b56bff", "style": "bob", "shirt": "#26242e", "pants": "#ff3d8b", "dress": false})
 	_spot("fight", 6.6, 3.7, "E · Play a cabinet", "Put a coin into a fighting-game cabinet.", "put a coin into a fighting-game cabinet in the arcade and play", "Rows of glowing cabinets, the noise of a dozen games; someone may sit down on the other side and challenge.", 1.5)
 	_spot("crane", 9.2, 1.75, "E · Try the crane game", "Try the crane game.", "try to win a prize from the crane game in the arcade", "A glass box of soft toys under a claw that never grips quite hard enough.", 1.5)
 
@@ -623,7 +642,7 @@ func _room_sento(_h: String) -> void:
 	_k.box(Vector3(5.5, 0.75, 7.12), Vector3(1.0, 0.7, 0.03), Color("27408a"))
 	_words("YU", 5.5, 0.75, 7.15, 0.4, Color("f4f8ff"))
 	_person("fumiko", "Fumiko Arai", 5.5, 6.0, "keeper of Tsuru-no-Yu bathhouse", "the old keeper of the bathhouse who sits at the high desk, takes the coins and knows three generations of every family on the street; sharp tongue, soft heart",
-		{"skin": "#eec39a", "hair": "#c4c8d2", "style": "bun", "shirt": "#7a5a8a", "pants": "#3a3040", "dress": true})
+		{"fem": true, "skin": "#eec39a", "hair": "#c4c8d2", "style": "bun", "shirt": "#7a5a8a", "pants": "#3a3040", "dress": true})
 	_spot("bath", 3.2, 3.2, "E · Soak in the big bath", "Wash, then soak in the big bath.", "wash and then soak in the big hot bath of the public bathhouse", "A wide tiled bath of very hot water under a painted mountain; steam, echoing voices, neighbours with their guard down.", 1.8)
 	_spot("milk", 9.6, 7.3, "E · Drink a cold milk", "Buy a cold bottle of milk from the cooler.", "buy a cold bottle of milk from the cooler of the bathhouse and drink it after the bath", "The cooler by the lockers: plain milk, coffee milk, fruit milk, in small glass bottles.", 1.3)
 
@@ -670,7 +689,7 @@ func _room_clinic(_h: String) -> void:
 	_poster(2, 7.2, 1.7, 1.3, 0.9, Color("bfe6d0"))
 	_words("HINODE CLINIC", 1.9, 0.6, 3.62, 0.16, Color("1f8a5a"))
 	_person("saeko", "Dr. Saeko Mizuno", 6.4, 1.75, "doctor of Hinode Clinic", "the only doctor of the small clinic; calm, direct, tired at this hour, notices what people do not say",
-		{"skin": "#f6d3b3", "hair": "#2b2b33", "style": "bun", "shirt": "#f4f8ff", "pants": "#3a4a5a", "dress": true})
+		{"fem": true, "skin": "#f6d3b3", "hair": "#2b2b33", "style": "bun", "shirt": "#f4f8ff", "pants": "#3a4a5a", "dress": true})
 	_spot("reception", 1.9, 4.2, "E · Ask at the reception", "Ask at the reception to see the doctor.", "ask at the reception of the small clinic to see the doctor", "A quiet neighbourhood clinic that keeps late hours; a bell on the counter, a few green chairs, old magazines.", 1.4)
 	_spot("exam", 4.2, 1.55, "E · Sit on the examination couch", "Sit down on the examination couch.", "sit down on the examination couch in the doctor's room to be examined", "The doctor's room: a couch with fresh paper, a blood-pressure cuff, a desk full of charts.", 1.4)
 

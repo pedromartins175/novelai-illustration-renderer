@@ -41,6 +41,7 @@ func build(t: Town) -> void:
 	_kits.append(_k)
 	_k.commit(self, 2.4)
 	_yatai()
+	_from_packs()
 	walk.append_array([Rect2(46.0, 7.7, 58.0, 7.9), Rect2(70.3, 5.5, 9.4, 2.4), Rect2(80.0, 47.6, 16.4, 2.4),
 		Rect2(45.6, 110.9, 60.0, 7.0), Rect2(46.0, 99.6, 10.0, 3.5), Rect2(49.0, 103.0, 4.0, 4.1), Rect2(45.6, 106.9, 10.9, 4.1), Rect2(91.9, 98.4, 13.2, 12.6)])
 	town._trees([{"x": 44.0 / 1.5, "y": 97.0 / 1.25, "s": 1.5, "type": "pine"}, {"x": 43.6 / 1.5, "y": 102.5 / 1.25, "s": 1.3, "type": "pine"}, {"x": 58.4 / 1.5, "y": 97.5 / 1.25, "s": 1.5, "type": "pine"},
@@ -82,6 +83,32 @@ func _process(_dt: float) -> void:
 			(m as StandardMaterial3D).emission_energy_multiplier = 4.0 if on else 0.06
 	for s in _steam:
 		(s as Node3D).position.y = (s as Node3D).get_meta("y0") + sin(Time.get_ticks_msec() / 700.0 + (s as Node3D).position.x) * 0.05
+
+
+## Things from the player's asset pack, where they have it: street furniture and trees.
+func _from_packs() -> void:
+	if not Assets.ready:
+		return
+	var solid := func(n: Node3D, size: Vector3) -> void:
+		if n == null:
+			return
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = size
+		shape.shape = bs
+		body.position = Vector3(0, size.y / 2.0, 0)
+		body.add_child(shape)
+		n.add_child(body)
+	for p in [Vector3(70.6, 0, 27.2), Vector3(79.4, 0, 41.0), Vector3(70.6, 0, 82.0), Vector3(79.4, 0, 94.6), Vector3(71.0, 0, 15.4)]:
+		Assets.place(self, "ProvincialCity/Prefabs/Trash_Can", p, 0.0, 0.85)
+	Assets.place(self, "ProvincialCity/Prefabs/Fire_Hydrant", Vector3(79.3, 0, 19.0), 0.0, 0.75)
+	Assets.place(self, "ProvincialCity/Prefabs/Fire_Hydrant", Vector3(70.7, 0, 109.5), 0.0, 0.75)
+	Assets.place(self, "ProvincialCity/Prefabs/Mailbox_01", Vector3(79.6, 0, 63.4), -PI / 2, 1.25)
+	Assets.place(self, "ProvincialCity/Prefabs/Garbage_Container", Vector3(95.2, 0, 49.6), PI, 1.3)
+	Assets.place(self, "TownCity/Prefabs/Environment/Tree_01_A", Vector3(100.6, 0, 107.6), 0.4, 4.6)
+	Assets.place(self, "TownCity/Prefabs/Environment/Tree_01_C", Vector3(93.0, 0, 108.9), 1.9, 4.0)
+	Assets.place(self, "TownCity/Prefabs/Props/Umbrella_01_A", Vector3(101.0, 0, 99.2), 0.0, 2.3)
 
 
 func _spot(sid: String, pos: Vector3, label: String, text: String, event: String, about: String, r := 1.9, extra := {}) -> void:
@@ -197,7 +224,7 @@ func _station() -> void:
 	town._light(self, Vector3(77.0, 4.6, 5.6), Color("eaf4ff"), 2.4, 10.0)
 	_k.box(Vector3(75.0, 6.55, 5.6), Vector3(7.0, 0.05, 0.3), Color("eaf4ff"), 0.0, true)
 	_person("ines", "Ines Kato", 78.6, 6.7, "station attendant of Hoshikawa Station", "the attendant of Hoshikawa Station on the late shift; precise about timetables, quietly fond of the last-train crowd",
-		{"skin": "#eec39a", "hair": "#2b2b33", "style": "bob", "shirt": "#2f4a8a", "pants": "#1f2a44", "dress": false, "hat": "cap"}, "at the gates of Hoshikawa Station")
+		{"fem": true, "skin": "#eec39a", "hair": "#2b2b33", "style": "bob", "shirt": "#2f4a8a", "pants": "#1f2a44", "dress": false, "hat": "cap"}, "at the gates of Hoshikawa Station")
 	_spot("gates", Vector3(75.0, 0, 6.3), "E · Go through the ticket gates", "Go through the ticket gates.", "go through the ticket gates of Hoshikawa Station to catch a train", "Hoshikawa Station, the way out of the neighbourhood: where the train goes, and whether it is still running, is up to the story.", 1.7)
 	_spot("board", Vector3(71.3, 0, 6.6), "E · Read the departures", "Read the departure board.", "stop under the departure board of Hoshikawa Station and read it", "An amber board of the last trains of the night, and a map of the lines.", 1.3)
 
@@ -382,7 +409,7 @@ func _shrine() -> void:
 			_k.box(Vector3(fx - sx * 0.25, 2.35, 96.0 + i * 0.68), Vector3(0.08, 0.7, 0.08), red)
 	town._light(self, Vector3(51.0, 3.2, 109.4), Color("ffd0a0"), 1.2, 8.0)
 	_person("aya", "Aya Kisaragi", 53.4, 108.9, "shrine maiden of Tsukimi Shrine", "the young keeper of the small Tsukimi Shrine, sweeping the court at odd hours; serene on the surface, curious about everyone who climbs the steps at night",
-		{"skin": "#f6d3b3", "hair": "#1f1a17", "style": "pony", "shirt": "#f6f6f2", "pants": "#c8402a", "dress": true}, "in the court of Tsukimi Shrine")
+		{"fem": true, "skin": "#f6d3b3", "hair": "#1f1a17", "style": "pony", "shirt": "#f6f6f2", "pants": "#c8402a", "dress": true}, "in the court of Tsukimi Shrine")
 	_spot("pray", Vector3(51.0, 2.0, 101.1), "E · Pray at the shrine", "Throw a coin, ring the bell and pray.", "throw a coin into the offering box of the small shrine, ring the bell and pray", "Tsukimi Shrine, a small old shrine on a stone terrace behind the street; what is prayed for here has a way of being heard, one way or another.", 1.5)
 	_spot("fortune", Vector3(54.0, 2.0, 100.9), "E · Draw a fortune", "Draw a paper fortune.", "draw a paper fortune slip at the shrine and read it", "A red box of folded fortunes, from great blessing to great curse; the bad ones are tied to the rack and left behind.", 1.2)
 	_spot("basin", Vector3(54.4, 0, 109.2), "E · Rinse your hands at the basin", "Rinse your hands at the water basin.", "rinse hands and mouth at the stone water basin before going up to the shrine", "A stone basin of cold running water with a bamboo ladle.", 1.2)

@@ -53,3 +53,10 @@ If the picture is black, broken or slow
 
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
+
+ASSET PACKS (0.6.0)
+If you own asset packs, the game can use their models (washing machines, fridge, bed, bins, trees...).
+Put the file "animpic.pck" next to LivingMap3D.exe, or in your models folder (key M picks it).
+PEOPLE: they are simple faceless low-poly figures now. Key V switches to the .vrm models of your folder and back.
+Without that file the game draws everything itself, as before. The pack is not part of the game or of this
+repository: it is built from packs you bought, and stays on your computer.

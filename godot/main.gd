@@ -63,6 +63,7 @@ var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
 var came_from := {}
 # the people as VRM models (made in VRoid Studio), read from a folder on this computer while the game runs
+var use_vrm := false
 var models_dir := ""
 var model_queue: Array = []    # [who ("hero" or a person's id), file]
 var model_next := 0.0
@@ -92,13 +93,16 @@ func _ready() -> void:
 	if native:
 		force_night = false
 		models_dir = str(args.get("models", ""))
-		if models_dir == "":
-			var cfg := ConfigFile.new()
-			if cfg.load("user://lantern_street.cfg") == OK:
+		use_vrm = args.has("vrm")
+		var cfg := ConfigFile.new()
+		if cfg.load("user://lantern_street.cfg") == OK:
+			if models_dir == "":
 				models_dir = str(cfg.get_value("models", "dir", ""))
+			use_vrm = use_vrm or bool(cfg.get_value("models", "vrm", false))
 		if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
 			var beside := OS.get_executable_path().get_base_dir().path_join("models")
 			models_dir = beside if DirAccess.dir_exists_absolute(beside) else ""
+		Assets.open([str(args.get("pack", "")), models_dir, OS.get_executable_path().get_base_dir(), OS.get_executable_path().get_base_dir().path_join("models")])
 		_start_native()
 		if args.has("mood"):
 			var mm0: PackedStringArray = str(args.mood).split(",")
@@ -337,7 +341,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · F11 full screen"
+		(hud.help as Label).text = "W A S D walk · Shift run · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · M models folder · V simple / VRM people · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -430,7 +434,7 @@ func _start_native() -> void:
 		people[id].t = Vector3(people[id].t.x, y, people[id].t.z)
 	if hero_fig == null:
 		hero.position = City.START
-		_sync_hero({"hero": {"look": {"skin": "#f6d3b3", "hair": "#3a5fb0", "style": "long", "shirt": "#f1ead8", "pants": "#2f4a8a", "dress": true, "ears": "cat", "hero": true}}})
+		_sync_hero({"hero": {"look": {"skin": "#f6d3b3", "hair": "#3a5fb0", "style": "long", "shirt": "#f1ead8", "pants": "#2f4a8a", "dress": true, "ears": "cat", "hero": true, "fem": true}}})
 	if not zones.has(zone):
 		zone = "street"
 	rooms.show_only(zone)
@@ -444,7 +448,7 @@ func _start_native() -> void:
 func _models_begin() -> void:
 	model_queue.clear()
 	model_count = 0
-	if models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
+	if not use_vrm or models_dir == "" or not DirAccess.dir_exists_absolute(models_dir):
 		return
 	var files := {}
 	for f in DirAccess.get_files_at(models_dir):
@@ -522,13 +526,18 @@ func _pick_models() -> void:
 		fd.current_dir = models_dir
 	fd.dir_selected.connect(func(dir: String):
 		models_dir = dir
+		if Assets.open([dir]):
+			_flash("The asset pack is in: the rooms and the street use its models.", 4.0)
 		var cfg := ConfigFile.new()
 		cfg.set_value("models", "dir", dir)
+		cfg.set_value("models", "vrm", use_vrm)
 		cfg.save("user://lantern_street.cfg")
 		var keep := hero.position
 		_start_native()
 		hero.position = keep
-		if model_count == 0:
+		if not use_vrm:
+			_flash("Folder set. The people stay the simple ones (V switches to the .vrm models).", 5.0)
+		elif model_count == 0:
 			_flash("No .vrm file there has the name of someone of the street (for example \"Rin Okabe.vrm\").", 7.0)
 		fd.queue_free())
 	fd.canceled.connect(fd.queue_free)
@@ -1136,6 +1145,21 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_M:
 				if native:
 					_pick_models()
+			KEY_V:
+				if native and not story_input.has_focus(): # the simple people, or the .vrm models of the folder
+					use_vrm = not use_vrm
+					var cfg := ConfigFile.new()
+					cfg.set_value("models", "dir", models_dir)
+					cfg.set_value("models", "vrm", use_vrm)
+					cfg.save("user://lantern_street.cfg")
+					var keep := hero.position
+					var z := zone
+					_start_native()
+					hero.position = keep
+					if z != zone:
+						zone = z
+						_zone_changed()
+					_flash("People: the .vrm models of your folder." if use_vrm else "People: the simple ones.", 3.0)
 			KEY_TAB:
 				if native:
 					story_panel.visible = not story_panel.visible
