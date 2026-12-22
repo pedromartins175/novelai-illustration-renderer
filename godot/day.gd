@@ -146,11 +146,17 @@ func line() -> String:
 
 func _show() -> void:
 	label.text = "Day %d · %s · %s · %s" % [day, weekday(), part_name().capitalize(), sky]
+	if g.work:
+		label.text += " · " + g.work.purse()
 	label.reset_size()
 	g._apply_mood({"mood": mood()})
 
 
 func _begin(p: String) -> void:
+	if phase == "morning" and p != "morning" and g.work: # (the morning is over: a shift ends, a missed one is told)
+		var w: Work = g.work
+		phase = p # (so that the end of a shift does not come back here)
+		w.morning_over()
 	phase = p
 	t = 0.0
 	if p == "night":
@@ -225,7 +231,10 @@ func _morning() -> void:
 	day += 1
 	calls_left = 0
 	_draw_sky()
+	phase = "night" # (a new morning, not the end of one)
 	_begin("morning")
+	if g.work:
+		g.work.new_day()
 	g._flash("Day %d, %s.%s" % [day, weekday(), " Your day off." if day_off() else ""], 5.0)
 
 
@@ -262,6 +271,8 @@ func tick(dt: float) -> void:
 				"She never went to bed. Tonight %d called for help from the roofs: she went to %d, and %d went unanswered. It is now the morning of day %d, a %s; how tired she is and what that does to her day is for the story to say." % [calls_made, int(night.met), int(night.missed), next_day, WEEK[(next_day - 1) % 7]])
 			_morning()
 	elif t >= float(LONG[phase]):
+		if phase == "morning" and g.work and g.work.on_shift() and t < float(LONG.morning) + 240.0: # (a shift that is on is given time to end)
+			return
 		_begin("afternoon" if phase == "morning" else "night")
 
 

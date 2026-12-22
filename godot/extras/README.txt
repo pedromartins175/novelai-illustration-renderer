@@ -100,6 +100,24 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+WORK AND MONEY (0.23.0)
+  - Four places take you on: Mimasu Mart, Kumo Ramen, Awa Coin Laundry and Blue Hour Bar (which serves lunch).
+    Go in and press E at the counter ("Ask for work here"): one turn tells the story, and the job is yours.
+    Asking at another place leaves the old job for the new one.
+  - In the morning, E at that counter starts your shift: four things to do, one after the other. Two are for a
+    customer who comes in by the door, with a name and a look of his own and a yellow "!" over him (E on him);
+    two are a yellow mark on the floor (E on it). After the fourth the shift is over, the morning with it, and the
+    story gets one turn: what you did, who the customers were, what you were paid.
+  - Pay: 7,500 yen for a whole shift (6,000 and 1,500 for doing everything); walking out early pays 1,500 for each
+    thing done, and is told as that. A shift that is on when the morning's time is up is given four more minutes.
+  - A morning without going (not on Sunday, your day off): no pay, and the story hears of it; the third time in a
+    week it is told that the job is in danger. Whether you lose it is the story's to say.
+  - Money is in the corner, after the weather. You start with 12,000 yen. The rent, 18,000, goes off every Sunday
+    morning; what is missing is owed, and the story hears of it.
+  - Things cost a little now, written after what E does: ramen 900, a drink at the bar 700, karaoke 1,200, the
+    bath 500, the laundry 400, the oden stall 600, drinks 150 to 300, arcade 100 and 200, a fortune 100, the
+    shrine 10. Without the money nothing happens and no turn is sent.
+
 DAY AND NIGHT (0.22.0)
   - The game has its own clock now. Top left: the day, the weekday, the part of the day, the weather.
     The story no longer sets the hour; it is told the day, its part and the weather with every turn.

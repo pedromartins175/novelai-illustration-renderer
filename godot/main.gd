@@ -146,6 +146,7 @@ var folk := {}                 # the people of the town, by id
 var rescues: Rescues            # someone up on a roof who needs help (rescue.gd)
 var courses: Courses            # runs against the clock (course.gd)
 var day: DayCycle               # the game's own clock: day, part of the day, weather (day.gd)
+var work: Work                  # the job and the money (work.gd)
 var street: Street
 var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
@@ -220,7 +221,17 @@ func _ready() -> void:
 		day = DayCycle.new()
 		add_child(day)
 		day.setup(self, hud.root)
+		work = Work.new()
+		add_child(work)
+		work.setup(self)
 		_start_native()
+		if args.has("job"): # (for trying it out: --job=mart[,n] – that job, the shift on, n things done already)
+			var jb: PackedStringArray = str(args.job).split(",")
+			get_tree().create_timer(0.5).timeout.connect(func():
+				work.job = jb[0]
+				work._begin()
+				for i in (int(jb[1]) if jb.size() > 1 else 0):
+					work._done())
 		if args.has("phase"): # (for trying it out: --phase=night[,seconds into it])
 			var ph: PackedStringArray = str(args.phase).split(",")
 			day.phase = ph[0] if DayCycle.LONG.has(ph[0]) else "morning"
@@ -571,12 +582,16 @@ func _near() -> void:
 			continue
 		var away: float = ((people[id].node as Node3D).position - hero.position).length()
 		var dd: float = away / 3.4 # (someone next to you comes before the thing they stand at)
+		if work and str(id) == Work.CID and work.prompt() != "": # (the customer you are to serve comes before everyone and everything)
+			dd *= 0.1
 		if away < 2.7 and dd < best:
 			best = dd
 			near_kind = "npc"
 			near_id = str(id)
 	for sp in spots:
 		if sp.zone != zone or (sp.get("night", false) and not night):
+			continue
+		if str(sp.kind) == "job" and (work == null or work.desk_label(str(sp.place)) == ""):
 			continue
 		var d2: float = ((sp.pos as Vector3) - hero.position).length() / float(sp.get("r", 1.8))
 		if d2 < best:
@@ -661,6 +676,8 @@ func _start_native() -> void:
 		rescues.rebuild()
 	if courses:
 		courses.spots()
+	if work:
+		work.spots()
 	if day and not day.frozen:
 		day._show()
 	_models_begin()
@@ -1242,6 +1259,8 @@ func _act() -> void:
 	var sky := (" " + _weather_line()) if outdoors else ""
 	if near_kind == "npc" and near_id == Rescues.ID and rescues and rescues.act():
 		return
+	if near_kind == "npc" and near_id == Work.CID and work and work.serve():
+		return
 	if near_kind == "npc" and folk.has(near_id):
 		var p: Dictionary = folk[near_id]
 		_turn("do", "Talk to %s." % p.n, "walk up to %s, %s, and start talking with them" % [p.n, p.where], "%s is %s.%s" % [p.n, p.about, sky])
@@ -1257,6 +1276,10 @@ func _act() -> void:
 				rescues.take()
 			"course":
 				courses.begin(int(sp.route))
+			"job":
+				work.desk(str(sp.place))
+			"work":
+				work.task()
 			"enter":
 				_enter(str(sp.to))
 				if sp.has("text"):
@@ -1265,6 +1288,10 @@ func _act() -> void:
 				if str(sp.id) == "home.bed" and day:
 					day.bed()
 					return
+				if work and not work.pay_for(str(sp.id)): # (it costs money, and there is not enough)
+					return
+				if work:
+					sky += work.price_note(str(sp.id))
 				_turn("do", sp.text, "%s (%s)" % [sp.event, _where_now()] if not outdoors else str(sp.event), str(sp.about) + sky)
 				if "Sit " in str(sp.label): # (what you do there is sitting down: take the nearest seat, if there is one)
 					var pick := {}
@@ -1286,6 +1313,8 @@ func _on_story(d: Dictionary) -> void:
 		_roofs_load()
 		if day:
 			day.load_state()
+		if work:
+			work.load_state()
 		if rescues:
 			rescues.load_book()
 		var keep := hero.position
@@ -1495,7 +1524,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1547,6 +1576,10 @@ func _on_got(d: Dictionary) -> void:
 						day.calls_left = int(d.dbg.day.calls)
 				elif str(d.dbg.day) == "g": day.wait_on()
 				elif str(d.dbg.day) == "sky": day.next_sky()
+			if d.dbg.has("work"): # (for tests: {job, money, misses} set)
+				for f in ["job", "money", "misses", "debt"]:
+					if d.dbg.work.has(f):
+						work.set(f, d.dbg.work[f])
 			if d.dbg.has("course"): # (for tests: "z" back to the start · "x" give up)
 				if str(d.dbg.course) == "z": courses.again()
 				elif str(d.dbg.course) == "x": courses.stop()
@@ -1757,6 +1790,8 @@ func _physics_process(dt: float) -> void:
 		courses.tick(dt)
 	if day and native:
 		day.tick(dt)
+	if work and native:
+		work.tick(dt)
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
 	var typing: bool = story_input != null and story_input.has_focus() # (you are writing: the keys are letters)
@@ -2172,12 +2207,18 @@ func _process_native(now: float) -> void:
 	var text := ""
 	if near_kind == "npc" and people.has(near_id):
 		text = "E · Talk to " + str(people[near_id].q.get("n", ""))
+		if near_id == Work.CID and work and work.prompt() != "":
+			text = work.prompt()
 	elif near_kind == "seat":
 		text = "E · Stand up" if not seated.is_empty() else "E · Sit down"
 	if pk == "hang":
 		text = "W · Climb up     A D · Along it     Space · Jump off     C · Let go"
 	elif near_kind == "spot":
 		text = day.bed_label() if day and str(near_spot.id) == "home.bed" else str(near_spot.label)
+		if str(near_spot.kind) == "job" and work:
+			text = work.desk_label(str(near_spot.place))
+		elif work and Work.PRICES.has(str(near_spot.id)):
+			text += "  (%s)" % Work.yen(int(Work.PRICES[str(near_spot.id)]))
 	var night: bool = mood_now.time in ["night", "dusk"]
 	for id in people: # (some are only there after dark)
 		if folk.get(id, {}).get("night", false):
