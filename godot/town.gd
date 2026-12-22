@@ -617,8 +617,11 @@ func _relief(g: Node3D, w: float, dp: float, wall_h: float, base_h: float, floor
 					if r.randf() < 0.5:
 						_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(x + (r.randf() - 0.5) * ww * 0.6, wy + 0.2, z + 0.6), Vector3(0.22, 0.26, 0.22))
 				elif k < 0.38 and row > 0: # an air conditioner under the window (not where the shop's sign hangs)
-					_box(g, Vector3(0.78, 0.5, 0.42), Vector3(x + ww * 0.18, wy - 0.42, z + 0.24), _std(Color("b9bcc2"), 0.5, 0.2))
-					_box(g, Vector3(0.5, 0.36, 0.02), Vector3(x + ww * 0.18, wy - 0.42, z + 0.46), _std(Color("3a3d44"), 0.6))
+					if Assets.has_prop("aircon") and Assets.place_prop(g, "aircon", Vector3(x + ww * 0.18, wy - 0.68, z + 0.2), 0.0, 0.0, 0.8) != null:
+						_box(g, Vector3(0.7, 0.04, 0.3), Vector3(x + ww * 0.18, wy - 0.7, z + 0.16), metal) # (the bracket it sits on)
+					else:
+						_box(g, Vector3(0.78, 0.5, 0.42), Vector3(x + ww * 0.18, wy - 0.42, z + 0.24), _std(Color("b9bcc2"), 0.5, 0.2))
+						_box(g, Vector3(0.5, 0.36, 0.02), Vector3(x + ww * 0.18, wy - 0.42, z + 0.46), _std(Color("3a3d44"), 0.6))
 				else:
 					_box(g, Vector3(ww + 0.2, 0.07, 0.16), Vector3(x, wy - 0.06, z + 0.07), ledge) # a sill
 			else:
@@ -645,6 +648,9 @@ func _cone(parent: Node3D, color: Color, pos: Vector3, radius: float, hgt: float
 
 func _vending(parent: Node3D, pos: Vector3, r: RandomNumberGenerator) -> void:
 	var body: Color = [Color("c8332b"), Color("2b5fc8"), Color("e8e8ea"), Color("1f8a5a")][r.randi() % 4]
+	if Assets.has_prop("vending") and Assets.place_prop(parent, "vending", pos, 0.0, 1.85) != null: # (the player's own model of one)
+		_light(parent, pos + Vector3(0, 1.2, 1.0), Color("cfe6ff"), 1.0, 5.0)
+		return
 	_box(parent, Vector3(1.0, 1.85, 0.7), pos + Vector3(0, 0.925, 0), _std(body, 0.4, 0.3))
 	_box(parent, Vector3(0.84, 1.0, 0.04), pos + Vector3(0, 1.25, 0.36), _emit(Color("dff0ff"), 1.8))
 	for row in 3:

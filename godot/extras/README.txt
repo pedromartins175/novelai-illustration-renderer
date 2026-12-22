@@ -100,6 +100,12 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+YOUR OWN MODELS OF STREET THINGS (0.21.1)
+  - If your models folder has a folder meshy\props, the game uses the models in it: vending.glb for every drinks
+    machine, aircon.glb for the air conditioners on the walls (also the ones you climb: what you stand on is
+    the same size as before), bicycle.glb parked along the houses in seven places, bins.glb in three.
+    Without those files everything is drawn as before. Bicycles and bins are not solid.
+
 A STREET WITH MORE IN IT (0.21.0)
   - Open shops have a short curtain over the door; many have a lit board on the pavement and a banner on a pole.
   - Lanterns hang on wires across the street in four places; the road has its covers and the kerbs their drains.

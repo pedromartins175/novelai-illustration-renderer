@@ -203,6 +203,7 @@ func _ready() -> void:
 			var beside := OS.get_executable_path().get_base_dir().path_join("models")
 			models_dir = beside if DirAccess.dir_exists_absolute(beside) else ""
 		Assets.open([str(args.get("pack", "")), models_dir, OS.get_executable_path().get_base_dir(), OS.get_executable_path().get_base_dir().path_join("models")])
+		Assets.props_dir = models_dir
 		sound = Sound.new()
 		add_child(sound)
 		sound.volume = float(sound_cfg.volume)
@@ -747,6 +748,7 @@ func _pick_models() -> void:
 		fd.current_dir = models_dir
 	fd.dir_selected.connect(func(dir: String):
 		models_dir = dir
+		Assets.props_dir = dir
 		if Assets.open([dir]):
 			_flash("The asset pack is in: the rooms and the street use its models.", 4.0)
 		var cfg := ConfigFile.new()

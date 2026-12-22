@@ -47,6 +47,7 @@ func build(t: Town) -> void:
 	_k.commit(self, 2.4)
 	_yatai()
 	_from_packs()
+	_own_props()
 	walk.append_array([Rect2(46.0, 7.7, 58.0, 7.9), Rect2(70.3, 5.5, 9.4, 2.4), Rect2(80.0, 47.6, 16.4, 2.4),
 		Rect2(45.6, 110.9, 60.0, 7.0), Rect2(46.0, 99.6, 10.0, 3.5), Rect2(49.0, 103.0, 4.0, 4.1), Rect2(45.6, 106.9, 10.9, 4.1), Rect2(91.9, 98.4, 13.2, 12.6)])
 	town._trees([{"x": 44.0 / 1.5, "y": 97.0 / 1.25, "s": 1.5, "type": "pine"}, {"x": 43.6 / 1.5, "y": 102.5 / 1.25, "s": 1.3, "type": "pine"}, {"x": 58.4 / 1.5, "y": 97.5 / 1.25, "s": 1.5, "type": "pine"},
@@ -88,7 +89,19 @@ func _slopes(x0: float, x1: float, z0: float, z1: float, eave_y: float, ridge_y:
 
 
 ## An air conditioner on a wall: a step on a way up.
-func _ac(c: Vector3, s: Vector3, tape: int) -> void:
+func _ac(c: Vector3, s: Vector3, tape: int, rot := 0.0) -> void:
+	if Assets.has_prop("aircon"): # (the player's own model of one, made to fill the step exactly: what you stand on stays the same)
+		var long := s.x >= s.z
+		if Assets.place_prop(self, "aircon", c - Vector3(0, s.y / 2, 0), rot if long else rot + PI / 2, 0.0, 0.0, s if long else Vector3(s.z, s.y, s.x)) != null:
+			_step(c + Vector3(0, s.y / 2 - 0.01, 0), Vector3(s.x, 0.02, s.z), Color("c9ccd1"), 0)
+			_k.solid(c, s)
+			var yel := Color("f2c21b")
+			match tape:
+				1: _k.box(c + Vector3(s.x / 2 + 0.006, s.y / 2 - 0.05, 0), Vector3(0.012, 0.08, s.z), yel)
+				2: _k.box(c + Vector3(0, s.y / 2 - 0.05, s.z / 2 + 0.006), Vector3(s.x, 0.08, 0.012), yel)
+				3: _k.box(c + Vector3(-s.x / 2 - 0.006, s.y / 2 - 0.05, 0), Vector3(0.012, 0.08, s.z), yel)
+				4: _k.box(c + Vector3(0, s.y / 2 - 0.05, -s.z / 2 - 0.006), Vector3(s.x, 0.08, 0.012), yel)
+			return
 	_step(c, s, Color("c9ccd1"), tape)
 	var long_x := s.x > s.z
 	_k.box(c + Vector3(0, -0.02, 0), Vector3(s.x * (0.7 if long_x else 1.02), s.y * 0.5, s.z * (1.02 if long_x else 0.7)), Color("8f949b"))
@@ -153,7 +166,7 @@ func _parkour_city() -> void:
 				for k in range(1, n + 1):
 					var top := float(lo.stand) + gap_h * k / (n + 1)
 					var cx := xm + (1.5 if k % 2 == 0 else 0.0)
-					_ac(Vector3(cx, top - 0.4, wall_z + (-0.35 if south else 0.35)), unit, (4 if south else 2) if k == 1 else (3 if k % 2 == 0 else 1))
+					_ac(Vector3(cx, top - 0.4, wall_z + (-0.35 if south else 0.35)), unit, (4 if south else 2) if k == 1 else (3 if k % 2 == 0 else 1), PI if south else 0.0)
 
 
 ## The small things that make a shopping street: a short curtain over each open door, a board on the pavement, a
@@ -328,6 +341,17 @@ func _from_packs() -> void:
 	Assets.place(self, "TownCity/Prefabs/Environment/Tree_01_A", Vector3(100.6, 0, 107.6), 0.4, 4.6)
 	Assets.place(self, "TownCity/Prefabs/Environment/Tree_01_C", Vector3(93.0, 0, 108.9), 1.9, 4.0)
 	Assets.place(self, "TownCity/Prefabs/Props/Umbrella_01_A", Vector3(101.0, 0, 99.2), 0.0, 2.3)
+
+
+## Things of the player's own (models made with Meshy, in the models folder): bicycles parked along the houses,
+## recycling bins at the mouths of the gaps between them. Nothing of it is solid.
+func _own_props() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("own props")
+	for q in [[70.12, 36.6, 0], [70.12, 73.0, 0], [70.12, 83.0, 1], [70.12, 99.5, 0], [79.88, 25.3, 1], [79.88, 93.7, 0], [79.88, 98.0, 0]]:
+		Assets.place_prop(self, "bicycle", Vector3(q[0], Street.height(q[0], q[1]), q[1]), PI / 2 + (PI if int(q[2]) == 1 else 0.0) + rng.randf_range(-0.12, 0.12), 1.05)
+	for q in [[70.08, 43.6, PI / 2], [79.92, 87.25, -PI / 2], [71.4, 15.9, PI]]:
+		Assets.place_prop(self, "bins", Vector3(q[0], Street.height(q[0], q[1]), q[1]), q[2], 0.95)
 
 
 func _spot(sid: String, pos: Vector3, label: String, text: String, event: String, about: String, r := 1.9, extra := {}) -> void:

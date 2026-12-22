@@ -74,3 +74,54 @@ static func place(parent: Node3D, path: String, pos: Vector3, rot := 0.0, h := 0
 	holder.rotation.y = rot
 	parent.add_child(holder)
 	return holder
+
+
+# ---- single models of the player's own (made with Meshy, for one): <models folder>/meshy/props/<name>.glb ----
+static var props_dir := ""
+static var _props := {}
+
+
+static func _prop_file(name: String) -> String:
+	if props_dir == "":
+		return ""
+	for d in [props_dir.path_join("meshy").path_join("props"), props_dir.path_join("props")]:
+		var f: String = str(d).path_join(name + ".glb")
+		if FileAccess.file_exists(f):
+			return f
+	return ""
+
+
+static func has_prop(name: String) -> bool:
+	return _prop_file(name) != ""
+
+
+## Puts such a model into the scene: standing on "pos", turned by "rot", "h" metres high or "w" metres wide –
+## or made to fill a box of the size "fit" exactly. Returns null when the file is not there or cannot be read.
+static func place_prop(parent: Node3D, name: String, pos: Vector3, rot := 0.0, h := 0.0, w := 0.0, fit := Vector3.ZERO) -> Node3D:
+	var f := _prop_file(name)
+	if f == "":
+		return null
+	if not _props.has(f):
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		_props[f] = doc.generate_scene(st) if doc.append_from_file(f, st) == OK else null
+	var tpl: Node = _props[f]
+	if tpl == null or not (tpl is Node3D):
+		return null
+	var n := tpl.duplicate() as Node3D
+	var holder := Node3D.new()
+	holder.add_child(n)
+	var b := bounds(n)
+	var sc := Vector3.ONE
+	if fit != Vector3.ZERO and b.size.x > 0.001 and b.size.y > 0.001 and b.size.z > 0.001:
+		sc = Vector3(fit.x / b.size.x, fit.y / b.size.y, fit.z / b.size.z)
+	elif h > 0.0 and b.size.y > 0.001:
+		sc = Vector3.ONE * (h / b.size.y)
+	elif w > 0.0 and maxf(b.size.x, b.size.z) > 0.001:
+		sc = Vector3.ONE * (w / maxf(b.size.x, b.size.z))
+	n.scale *= sc
+	n.position -= Vector3(b.get_center().x, b.position.y, b.get_center().z) * sc
+	holder.position = pos
+	holder.rotation.y = rot
+	parent.add_child(holder)
+	return holder
