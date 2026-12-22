@@ -20,6 +20,7 @@ var _name := ""
 var _root: Node3D
 var _p := Vector3.ZERO
 var _r := 0.0
+var _afloat: Array = []
 var _np := 0
 var _np_id := ""
 var _rng := RandomNumberGenerator.new()
@@ -41,6 +42,14 @@ func build(t: Town, hero_name: String) -> void:
 		_rng.seed = hash("room" + id)
 		call("_room_" + id, hero_name)
 		_k.commit(_root, 2.0)
+
+
+func _process(_dt: float) -> void: # (the ducks in the big bath, drifting on the spot)
+	var t := Time.get_ticks_msec() / 1000.0
+	for i in _afloat.size():
+		var d := _afloat[i] as Node3D
+		d.position.y = 0.49 + sin(t * 1.7 + i * 2.1) * 0.008
+		d.rotation = Vector3(sin(t * 1.4 + i) * 0.07, d.rotation.y + sin(t * 0.23 + i * 1.9) * 0.0025, cos(t * 1.2 + i) * 0.07)
 
 
 func show_only(id: String) -> void:
@@ -589,21 +598,23 @@ func _room_sento(_h: String) -> void:
 	_lamp(3.0, 2.8, 3.3, Color("f4fbff"), 0.75, 9.0)
 	_lamp(8.0, 2.8, 3.3, Color("f4fbff"), 0.75, 9.0)
 	_lamp(5.5, 7.0, 3.3, Color("ffe6c0"), 0.8, 8.0)
-	# the big bath under the painted wall
+	# the big bath under the painted wall: hot water runs in at two places, air comes up in the middle
 	_pen(5.5, 1.35)
-	_b(Vector3(0, 0.3, 1.05), Vector3(8.0, 0.6, 0.25), Color("9fc8d8"))
-	_b(Vector3(-3.9, 0.3, 0), Vector3(0.25, 0.6, 2.3), Color("9fc8d8"))
-	_b(Vector3(3.9, 0.3, 0), Vector3(0.25, 0.6, 2.3), Color("9fc8d8"))
-	_b(Vector3(0, 0.46, -0.05), Vector3(7.6, 0.04, 2.0), Color("2f7a9a"), true)
+	_prop("sento_bath")
 	_sol(Vector3(0, 0, 0), Vector3(8.0, 0.6, 2.5))
-	# the wall painting: a sky, a far mountain with snow on it, pines, a lake
-	_poster(0, 5.5, 2.05, 9.0, 2.5, Color("8fc8f0"))
-	for i in 9:
-		var wv := 5.2 - i * 0.6
-		_k.box(Vector3(5.8, 1.0 + i * 0.2, 0.05), Vector3(maxf(0.3, wv), 0.2, 0.02), Color("4a6a9a") if i < 6 else Color("f4f8ff"))
-	_k.box(Vector3(5.5, 0.92, 0.06), Vector3(9.0, 0.24, 0.02), Color("2f7a9a"))
-	for i in 5:
-		_k.cyl(Vector3(1.4 + i * 0.5, 1.45, 0.1), 0.26, 0.9, Color("2f6a3a"), false, Basis(), 6, 0.0)
+	var level := 0.50
+	var mid := Vector3(5.5, level, 1.285)
+	var j1 := Water.jet(_root, Vector3(3.0, 1.03, 0.95), level, 0.022, 0.11)
+	var j2 := Water.jet(_root, Vector3(8.1, 0.915, 0.74), level, 0.030)
+	Water.surface(_root, mid, Vector2(7.54, 2.14), {"hit": Vector2(j1.x - mid.x, j1.z - mid.z), "hit2": Vector2(j2.x - mid.x, j2.z - mid.z),
+		"bubbles": Vector3(0.5, 0.0, 0.85), "zoom": 0.42, "reach": 1.0, "tiles": 0.42, "shine": 0.10,
+		"deep": Vector3(0.018, 0.25, 0.36), "mid": Vector3(0.035, 0.37, 0.47), "light": Vector3(0.40, 0.80, 0.84)})
+	Water.steam(_root, mid + Vector3(0, 0.15, 0), Vector3(3.5, 0.05, 0.85), 26, 1.15, 0.20, 5.0, 0.26)
+	for q in [[7.0, 1.7, Color.WHITE], [4.4, 1.9, Color.WHITE], [6.0, 0.7, Color.WHITE]]:
+		var duck := AnimeProps.place(_root, "bath_duck", Vector3(q[0], level, q[1]), q[0])
+		if duck != null:
+			_afloat.append(duck)
+	_hang(0, 5.5, 2.05, 9.0, "in_fuji")
 	# washing places along both sides
 	for side in 2:
 		for i in 4:

@@ -17,7 +17,6 @@ var night_only: Array = []    # things that are only there after dark
 var _k: Kit
 var _kits: Array = []
 var _sig := {"ns_g": [], "ns_y": [], "ns_r": [], "ew_g": [], "ew_y": [], "ew_r": [], "w_ns_g": [], "w_ns_r": [], "w_ew_g": [], "w_ew_r": []}
-var _steam: Array = []
 var _swings: Array = []
 
 
@@ -73,9 +72,9 @@ func build(t: Town) -> void:
 	_from_packs()
 	_own_props()
 	walk.append_array([Rect2(46.0, 7.7, 58.0, 7.9), Rect2(70.3, 5.5, 9.4, 2.4), Rect2(80.0, 47.6, 16.4, 2.4),
-		Rect2(45.6, 110.9, 60.0, 7.0), Rect2(46.0, 99.6, 10.0, 3.5), Rect2(49.0, 103.0, 4.0, 4.1), Rect2(45.6, 106.9, 10.9, 4.1), Rect2(91.9, 98.4, 13.2, 12.6)])
-	town._trees([{"x": 44.0 / 1.5, "y": 97.0 / 1.25, "s": 1.5, "type": "pine"}, {"x": 43.6 / 1.5, "y": 102.5 / 1.25, "s": 1.3, "type": "pine"}, {"x": 58.4 / 1.5, "y": 97.5 / 1.25, "s": 1.5, "type": "pine"},
-		{"x": 58.6 / 1.5, "y": 103.5 / 1.25, "s": 1.2, "type": "sakura"}, {"x": 43.8 / 1.5, "y": 108.0 / 1.25, "s": 1.1, "type": "sakura"}, {"x": 51.0 / 1.5, "y": 94.0 / 1.25, "s": 1.7, "type": "pine"}, {"x": 47.0 / 1.5, "y": 94.4 / 1.25, "s": 1.4, "type": "pine"}, {"x": 55.0 / 1.5, "y": 94.2 / 1.25, "s": 1.5, "type": "pine"},
+		Rect2(45.6, 110.9, 60.0, 7.0), Rect2(46.0, 95.9, 10.0, 7.2), Rect2(49.0, 103.0, 4.0, 4.1), Rect2(45.6, 106.9, 10.9, 4.1), Rect2(91.9, 98.4, 13.2, 12.6)])
+	town._trees([{"x": 42.8 / 1.5, "y": 97.0 / 1.25, "s": 1.5, "type": "pine"}, {"x": 43.0 / 1.5, "y": 102.5 / 1.25, "s": 1.3, "type": "pine"}, {"x": 59.3 / 1.5, "y": 97.5 / 1.25, "s": 1.5, "type": "pine"},
+		{"x": 59.2 / 1.5, "y": 103.5 / 1.25, "s": 1.2, "type": "sakura"}, {"x": 43.8 / 1.5, "y": 108.0 / 1.25, "s": 1.1, "type": "sakura"}, {"x": 51.0 / 1.5, "y": 92.4 / 1.25, "s": 1.7, "type": "pine"}, {"x": 46.6 / 1.5, "y": 92.8 / 1.25, "s": 1.4, "type": "pine"}, {"x": 55.6 / 1.5, "y": 92.6 / 1.25, "s": 1.5, "type": "pine"},
 		{"x": 92.6 / 1.5, "y": 99.2 / 1.25, "s": 1.0, "type": "oak"}, {"x": 104.6 / 1.5, "y": 104.6 / 1.25, "s": 0.9, "type": "sakura"}, {"x": 107.4 / 1.5, "y": 100.0 / 1.25, "s": 1.1, "type": "oak"}, {"x": 90.2 / 1.5, "y": 110.0 / 1.25, "s": 0.8, "type": "street"}])
 
 
@@ -344,8 +343,6 @@ func _process(_dt: float) -> void:
 		if _swings[i] != null:
 			var ms := Time.get_ticks_msec() / 1000.0
 			(_swings[i] as Node3D).rotation.x = sin(ms * 1.9 + i * 1.3) * (0.05 + 0.04 * sin(ms * 0.31 + i * 2.0))
-	for s in _steam:
-		(s as Node3D).position.y = (s as Node3D).get_meta("y0") + sin(Time.get_ticks_msec() / 700.0 + (s as Node3D).position.x) * 0.05
 
 
 ## Things from the player's asset pack, where they have it: street furniture and trees.
@@ -641,63 +638,38 @@ func _shrine() -> void:
 		town._box(self, Vector3(4.6, hh, 0.4), Vector3(51.0, hh / 2, 106.8 - i * 0.4), stone)
 	for sx in [-1.0, 1.0]:
 		town._box(self, Vector3(0.4, 2.5, 4.2), Vector3(51.0 + sx * 2.5, 1.25, 105.0), stone)
-		# stone guardians at the foot of the steps, stone lanterns at their head
-		_k.box(Vector3(51.0 + sx * 3.4, 0.4, 107.5), Vector3(0.7, 0.8, 0.9), Color("8f8f88"))
-		_k.box(Vector3(51.0 + sx * 3.4, 1.05, 107.5), Vector3(0.45, 0.55, 0.7), Color("9a9a92"))
-		_k.box(Vector3(51.0 + sx * 3.4, 1.45, 107.75), Vector3(0.4, 0.4, 0.4), Color("a4a49c"))
+		# rabbits of stone at the foot of the steps (the shrine is the moon's), stone lanterns at their head
+		AnimeProps.place(self, "moon_rabbit", Vector3(51.0 + sx * 3.3, 0, 106.35), -sx * 0.15)
+		_k.solid(Vector3(51.0 + sx * 3.3, 0.6, 106.35), Vector3(0.8, 1.2, 0.95))
 		_stone_lantern(Vector3(51.0 + sx * 3.0, 2.04, 101.6))
 	# the gate
-	for sx in [-1.0, 1.0]:
-		_k.cyl(Vector3(51.0 + sx * 1.9, 2.1, 110.3), 0.2, 4.2, red, false, Basis(), 12, 0.85)
-		_k.cyl(Vector3(51.0 + sx * 1.9, 0.2, 110.3), 0.27, 0.4, Color("15171c"))
-	_k.box(Vector3(51.0, 4.35, 110.3), Vector3(5.6, 0.26, 0.34), Color("15171c"))
-	_k.box(Vector3(51.0, 4.14, 110.3), Vector3(5.2, 0.2, 0.3), red)
-	_k.box(Vector3(51.0, 3.4, 110.3), Vector3(4.4, 0.2, 0.22), red)
-	_k.box(Vector3(51.0, 3.77, 110.3), Vector3(0.5, 0.55, 0.12), Color("15171c"))
+	AnimeProps.place(self, "torii", Vector3(51.0, 0, 110.3))
 	_k.solid(Vector3(49.1, 2.0, 110.3), Vector3(0.5, 4.0, 0.5))
 	_k.solid(Vector3(52.9, 2.0, 110.3), Vector3(0.5, 4.0, 0.5))
-	# the hall: raised floor, wooden walls with lattice doors, a tiled roof, steps, the offering box, the bell
-	var wood := _mat("wood_b", Color("9a6a48"), Color("6a4630"))
-	var hall := Vector3(51.0, 2.04, 97.5)
-	town._box(self, Vector3(5.0, 0.4, 3.2), hall + Vector3(0, 0.2, 0), town._std(Color("4a3424")))
-	town._box(self, Vector3(4.2, 2.3, 2.5), hall + Vector3(0, 1.55, 0), wood)
-	var rmat: Material = _mat("roof_b", Color("6a7078"), Color("2a2d33"))
-	if rmat is StandardMaterial3D:
-		(rmat as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
-	town._mesh(self, town._gable(4.4, 2.8, 1.7, 1.2), rmat, hall + Vector3(0, 2.7, 0))
-	_k.box(hall + Vector3(0, 4.42, 0), Vector3(6.6, 0.16, 0.2), Color("15171c"))
+	# the hall: one model, with all that hangs in front under its eave; a veranda you can walk on, steps up to it
+	var hall := Vector3(51.0, 2.02, 97.35)
+	AnimeProps.place(self, "shrine_hall", hall)
+	_k.solid(hall + Vector3(0, 0.3, 0.10), Vector3(5.1, 0.6, 3.5))
+	_k.solid(hall + Vector3(0, 1.85, -0.17), Vector3(3.7, 2.5, 2.35))
+	_ramp(hall + Vector3(0, 0.605, 1.80), hall + Vector3(0, 0.0, 3.05), 2.1)
 	for sx in [-1.0, 1.0]:
-		_k.cyl(hall + Vector3(sx * 2.25, 1.55, 1.45), 0.11, 2.3, red)
-		_k.box(hall + Vector3(sx * 0.55, 1.45, 1.27), Vector3(1.0, 1.9, 0.05), Color("e6dcc6"))
-		for i in 4:
-			_k.box(hall + Vector3(sx * 0.55 - 0.375 + i * 0.25, 1.45, 1.3), Vector3(0.03, 1.9, 0.03), Color("3a2618"))
-	for i in 3:
-		_k.box(hall + Vector3(0, 0.07 + (2 - i) * 0.13, 1.75 + i * 0.26), Vector3(2.6, 0.13, 0.28), Color("5a4030"))
-	_k.cyl(hall + Vector3(0, 2.72, 1.55), 0.07, 4.4, Color("d9c38a"), false, Basis(Vector3.FORWARD, PI / 2))   # the straw rope
-	for i in 4:
-		_k.box(hall + Vector3(-1.2 + i * 0.8, 2.45, 1.57), Vector3(0.12, 0.4, 0.01), Color("f6f6f2"))
-	_k.cyl(hall + Vector3(0, 2.5, 1.62), 0.14, 0.2, Color("c9a53a"))                                                 # the bell and its rope
-	_k.cyl(hall + Vector3(0, 1.55, 1.66), 0.035, 1.8, Color("c8402a"))
-	_k.box(hall + Vector3(0, 0.3, 2.95), Vector3(1.1, 0.6, 0.55), Color("5a4030"))                                   # the offering box
-	for i in 6:
-		_k.box(hall + Vector3(-0.42 + i * 0.17, 0.61, 2.95), Vector3(0.05, 0.03, 0.5), Color("2a1c12"))
-	_k.cyl(hall + Vector3(-1.6, 2.4, 1.6), 0.16, 0.4, Color("ffd9a0"), true)
-	_k.cyl(hall + Vector3(1.6, 2.4, 1.6), 0.16, 0.4, Color("ffd9a0"), true)
-	town._light(self, hall + Vector3(0, 2.2, 2.6), Color("ffcf8a"), 1.8, 9.0)
-	# fortunes on a rack, wishes on wooden tablets
-	_k.box(Vector3(54.8, 2.5, 100.6), Vector3(0.45, 0.9, 0.4), red)
-	_k.box(Vector3(54.8, 3.0, 100.6), Vector3(0.6, 0.08, 0.55), Color("15171c"))
+		_k.solid(hall + Vector3(sx * 1.12, 0.3, 2.42), Vector3(0.1, 0.6, 1.16))
+		_k.solid(hall + Vector3(sx * 1.77, 0.87, 1.79), Vector3(1.3, 0.55, 0.07))
+		_k.solid(hall + Vector3(sx * 2.42, 0.87, 0.15), Vector3(0.07, 0.55, 3.3))
+		_k.solid(hall + Vector3(sx * 1.55, 1.8, 1.62), Vector3(0.17, 2.4, 0.17))
+	AnimeProps.place(self, "offering_box", Vector3(51.0, 2.04, 101.35))
+	_k.solid(Vector3(51.0, 2.36, 101.35), Vector3(1.26, 0.64, 0.56))
+	town._light(self, hall + Vector3(0, 2.1, 2.6), Color("ffcf8a"), 1.3, 9.0)
+	# fortunes in a box and on a rack, wishes on wooden tablets
+	AnimeProps.place(self, "fortune_box", Vector3(54.8, 2.04, 100.5))
 	for sx in [-1.0, 1.0]:
 		_k.cyl(Vector3(55.6, 2.75, 101.6 + sx * 0.7), 0.04, 1.5, Color("5a4030"))
 	for i in 3:
 		_k.box(Vector3(55.6, 2.6 + i * 0.35, 101.6), Vector3(0.03, 0.03, 1.4), Color("5a4030"))
 		for j in 8:
 			_k.box(Vector3(55.6, 2.5 + i * 0.35, 101.0 + j * 0.17), Vector3(0.02, 0.18, 0.05), Color("f6f6f2"))
-	for sx in [-1.0, 1.0]:
-		_k.cyl(Vector3(47.0, 2.85, 101.4 + sx * 0.8), 0.05, 1.7, Color("5a4030"))
-	_k.box(Vector3(47.0, 3.75, 101.4), Vector3(0.5, 0.08, 2.0), Color("3a2618"))
-	for i in 10:
-		_k.box(Vector3(47.0, 2.9 + (i % 2) * 0.24, 100.7 + i * 0.155), Vector3(0.03, 0.2, 0.13), Color("d9b98a"))
+	AnimeProps.place(self, "ema_rack", Vector3(46.5, 2.04, 101.2), PI / 2, Vector3(0.95, 1.0, 1.0))
+	_k.solid(Vector3(46.5, 2.9, 101.2), Vector3(0.3, 1.8, 1.9))
 	_k.solid(Vector3(54.8, 2.6, 100.6), Vector3(0.6, 1.2, 0.6))
 	# the water basin under its little roof, below: water runs out of a bamboo pipe into it
 	var bp := Vector3(55.3, 0, 108.4)
@@ -717,19 +689,15 @@ func _shrine() -> void:
 	town._light(self, Vector3(51.0, 3.2, 109.4), Color("ffd0a0"), 1.2, 8.0)
 	_person("aya", "Akira Kisaragi", 53.4, 108.9, "keeper of Tsukimi Shrine", "the young keeper of the small Tsukimi Shrine; he sweeps its court at odd hours",
 		{"skin": "#f6d3b3", "hair": "#1f1a17", "fem": false, "style": "pony", "shirt": "#f6f6f2", "pants": "#c8402a", "dress": false}, "in the court of Tsukimi Shrine")
-	_spot("pray", Vector3(51.0, 2.0, 101.1), "E · Pray at the shrine", "Throw a coin, ring the bell and pray.", "throw a coin into the offering box of the small shrine, ring the bell and pray", "Tsukimi Shrine, a small old shrine on a stone terrace behind the street; what is prayed for here has a way of being heard, one way or another.", 1.5)
+	_spot("pray", Vector3(51.0, 2.0, 102.1), "E · Pray at the shrine", "Throw a coin, ring the bell and pray.", "throw a coin into the offering box of the small shrine, ring the bell and pray", "Tsukimi Shrine, a small old shrine on a stone terrace behind the street; what is prayed for here has a way of being heard, one way or another.", 1.5)
 	_spot("fortune", Vector3(54.0, 2.0, 100.9), "E · Draw a fortune", "Draw a paper fortune.", "draw a paper fortune slip at the shrine and read it", "A red box of folded fortunes, from great blessing to great curse; the bad ones are tied to the rack and left behind.", 1.2)
 	_spot("basin", Vector3(54.4, 0, 109.2), "E · Rinse your hands at the basin", "Rinse your hands at the water basin.", "rinse hands and mouth at the stone water basin before going up to the shrine", "A stone basin of cold running water with a bamboo ladle.", 1.2)
 
 
 func _stone_lantern(p: Vector3) -> void:
-	_k.cyl(p + Vector3(0, 0.1, 0), 0.3, 0.2, Color("8f8f88"), false, Basis(), 6)
-	_k.cyl(p + Vector3(0, 0.65, 0), 0.11, 0.9, Color("9a9a92"), false, Basis(), 6)
-	_k.cyl(p + Vector3(0, 1.15, 0), 0.26, 0.1, Color("8f8f88"), false, Basis(), 6)
-	_k.box(p + Vector3(0, 1.38, 0), Vector3(0.3, 0.36, 0.3), Color("ffd08a"), 0.0, true)
-	_k.cyl(p + Vector3(0, 1.72, 0), 0.4, 0.32, Color("7f7f78"), false, Basis(), 6, 0.1)
+	AnimeProps.place(self, "stone_lantern", p)
 	_k.solid(p + Vector3(0, 0.9, 0), Vector3(0.6, 1.8, 0.6))
-	town._light(self, p + Vector3(0, 1.5, 0.4), Color("ffc880"), 1.3, 6.5)
+	town._light(self, p + Vector3(0, 1.4, 0.75), Color("ffc880"), 0.9, 6.5)
 
 
 ## A slope you can walk on, from the middle of its upper end to the middle of its lower one.
@@ -905,44 +873,23 @@ func _yatai() -> void:
 	add_child(g)
 	var k := Kit.new()
 	var p := Vector3(85.3, 0, 109.85)
-	var wood := Color("8a5a36")
-	k.box(p + Vector3(0, 0.5, 0), Vector3(2.6, 1.0, 0.9), wood)
-	k.box(p + Vector3(0, 1.02, 0.12), Vector3(2.8, 0.05, 1.2), Color("c9a878"))
+	AnimeProps.place(g, "yatai", p)
 	for sx in [-1.0, 1.0]:
-		k.cyl(p + Vector3(sx * 1.3, 1.2, 0.55), 0.04, 2.4, wood)
-		k.cyl(p + Vector3(sx * 1.3, 1.2, -0.5), 0.04, 2.4, wood)
-		k.cyl(p + Vector3(sx * 1.1, 0.3, -0.3), 0.3, 0.08, Color("26282e"), false, Basis(Vector3.FORWARD, PI / 2), 12)
-		AnimeProps.place(g, "lantern", p + Vector3(sx * 1.55, 1.95, 0.6), 0.0, Vector3.ONE * 1.25, Color("ff5a40"))
-	k.box(p + Vector3(0, 2.45, 0.05), Vector3(3.2, 0.08, 1.7), Color("a8322a"), 0.0, false, 0.08)
-	for i in 4:
-		k.box(p + Vector3(-1.05 + i * 0.7, 2.2, 0.72), Vector3(0.62, 0.36, 0.02), Color("27408a"))
-	k.box(p + Vector3(-0.5, 1.12, -0.05), Vector3(1.0, 0.16, 0.6), Color("8a8f96"))              # the steaming pan, cut in squares
-	k.box(p + Vector3(-0.5, 1.21, -0.05), Vector3(0.92, 0.01, 0.52), Color("c9a86a"), 0.0, true)
-	for i in 6:
-		k.cyl(p + Vector3(-0.85 + (i % 3) * 0.35, 1.25, -0.2 + (i / 3) * 0.3), 0.07, 0.06, [Color("f4f1e8"), Color("c9966a"), Color("8a5a36")][i % 3], false, Basis(), 8)
+		AnimeProps.place(g, "lantern", p + Vector3(sx * 1.56, 2.05, 0.88), 0.0, Vector3.ONE * 1.25, Color("ff5a40"))
+	k.solid(p + Vector3(0, 0.6, 0), Vector3(2.84, 1.2, 1.4))
 	for i in 3:
-		k.cyl(p + Vector3(0.5 + i * 0.3, 1.17, 0.25), 0.045, 0.24, Color("3f8a5a") if i else Color("c98a3a"), false, Basis(), 6)
-	k.cyl(p + Vector3(1.0, 1.1, -0.15), 0.12, 0.1, Color("f4f1e8"), false, Basis(), 8, 0.7)
-	k.solid(p + Vector3(0, 0.6, 0), Vector3(2.8, 1.2, 1.1))
-	for i in 3:
-		AnimeProps.place(g, "stool", p + Vector3(-0.9 + i * 0.9, 0, 1.05), 0.0, Vector3(0.9, 0.53, 0.9), Color("e2585c"))
+		AnimeProps.place(g, "wood_stool", p + Vector3(-0.88 + i * 0.93, 0, 1.12), i * 0.6, Vector3.ONE, Color("e2585c"))
+	AnimeProps.place(g, "crate_beer", p + Vector3(-1.75, 0, -0.75), 0.1, Vector3.ONE, Color("ffc93c"))
+	AnimeProps.place(g, "crate_beer", p + Vector3(-1.73, 0.33, -0.76), -0.08, Vector3.ONE, Color("e2585c"))
 	_kits.append(k)
 	k.commit(g, 2.4)
-	Kit.words(g, "BENJI'S ODEN", p + Vector3(0, 2.2, 0.74), 0.17, Color("f4f1e8"))
-	for i in 3: # a little steam over the pan
-		var puff := town._mesh(g, town._unit_sphere, _steam_mat(), p + Vector3(-0.8 + i * 0.3, 1.55 + i * 0.12, -0.05), Vector3(0.14, 0.1, 0.14))
-		puff.set_meta("y0", puff.position.y)
-		_steam.append(puff)
-	town._light(g, p + Vector3(0, 2.0, 0.6), Color("ffb070"), 2.2, 8.0)
+	Kit.words(g, "BENJI'S ODEN", p + Vector3(0, 2.985, 0.70), 0.225, Color("b3392f"), 0.0, Color("fff6e2"))
+	# the broth, simmering in its six squares, and the steam over it
+	Water.surface(g, p + Vector3(-0.56, 1.165, -0.20), Vector2(1.10, 0.58), {"deep": Vector3(0.42, 0.16, 0.035), "mid": Vector3(0.60, 0.27, 0.06), "light": Vector3(0.95, 0.66, 0.25), "zoom": 1.5, "shine": 0.12})
+	Water.steam(g, p + Vector3(-0.56, 1.25, -0.20), Vector3(0.42, 0.02, 0.18), 10, 0.42, 0.42, 2.2, 0.36)
+	town._light(g, p + Vector3(0, 2.0, 0.6), Color("ffb070"), 1.5, 8.0)
 	night_only.append(g)
-	_person("benji", "Benji Oda", 85.3, 109.0, "keeper of the oden stall", "the keeper of the oden stall that sets up on the corner by Kaze Mansion after dark; a big quiet man",
+	_person("benji", "Benji Oda", 85.3, 108.72, "keeper of the oden stall", "the keeper of the oden stall that sets up on the corner by Kaze Mansion after dark; a big quiet man",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#27408a", "pants": "#26282e", "dress": false, "beard": true}, "at his oden stall on the corner", {"night": true})
-	_spot("yatai", Vector3(85.3, 0, 111.25), "E · Sit down at the oden stall", "Sit down at the oden stall.", "sit down on a stool at the small oden stall on the corner and order something hot", "A wooden cart under a red roof with a steaming pan of oden and three stools; it is only here at night, and strangers end up talking.", 1.5, {"night": true})
+	_spot("yatai", Vector3(85.3, 0, 111.25), "E · Sit down at the oden stall", "Sit down at the oden stall.", "sit down on a stool at the small oden stall on the corner and order something hot", "A wooden cart on two wheels under a red roof with a steaming pan of oden and three stools; it is only here at night, and strangers end up talking.", 1.5, {"night": true})
 
-
-func _steam_mat() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(1, 1, 1, 0.16)
-	return m
