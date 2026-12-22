@@ -22,6 +22,7 @@ var _p := Vector3.ZERO
 var _r := 0.0
 var _afloat: Array = []
 var _hung: Array = []     # [node, room, wall (0 north, 1 east, 2 south, 3 west; 4 the ceiling)]
+var _wk := {}             # wall → the Kit of what is fixed to it (see _hung)
 var _np := 0
 var _np_id := ""
 var _rng := RandomNumberGenerator.new()
@@ -40,9 +41,15 @@ func build(t: Town, hero_name: String) -> void:
 		add_child(_root)
 		rooms[id] = _root
 		_k = Kit.new()
+		_wk = {}
 		_rng.seed = hash("room" + id)
 		call("_room_" + id, hero_name)
 		_k.commit(_root, 2.0)
+		for w in _wk:
+			var n := Node3D.new()
+			_root.add_child(n)
+			(_wk[w] as Kit).commit(n, 2.0)
+			_hung.append([n, _id, w])
 
 
 func _process(_dt: float) -> void: # (the ducks in the big bath, drifting on the spot)
@@ -129,7 +136,7 @@ func _lamp(x: float, z: float, y: float, col: Color, energy := 1.3, reach := 9.0
 	l.shadow_enabled = false
 	_root.add_child(l)
 	if shade:
-		_k.box(Vector3(x, y - 0.04, z), Vector3(0.9, 0.05, 0.3), col.lerp(Color.WHITE, 0.5), 0.0, true)
+		_on(4).box(Vector3(x, y - 0.04, z), Vector3(0.9, 0.05, 0.3), col.lerp(Color.WHITE, 0.5), 0.0, true)
 
 
 ## One of the game's props on a wall ("a": how far along it, y: how high) or, with 4, hanging from the ceiling at a, y (then: x, z).
@@ -250,16 +257,11 @@ func _shell(w: float, d: float, h: float, floor_slot: String, floor_tint: Color,
 	# the door out
 	_pen(door_x, d - 0.07)
 	var own: bool = _id == "home"
-	var frame := Kit.new() if own else _k # (at home the frame is wood, and it goes when one looks in from behind it)
+	var frame := _on(2)
 	for q in [[Vector3(-0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0, 2.22, 0), Vector3(1.34, 0.1, 0.14)]]:
 		frame.box(_p + q[0], q[1], Color("b9804f") if own else Color("26221e"))
-	if own:
-		var fr := Node3D.new()
-		_root.add_child(fr)
-		frame.commit(fr)
-		_hung.append([fr, _id, 2])
 	if _id != "home": # (the green sign over the way out: not in one's own house)
-		_b(Vector3(0, 2.42, -0.02), Vector3(0.5, 0.16, 0.04), Color("3dff9e"), true)
+		frame.box(_p + Vector3(0, 2.42, -0.02), Vector3(0.5, 0.16, 0.04), Color("3dff9e"), 0.0, true)
 	_b(Vector3(0, 0.012, -0.55), Vector3(1.1, 0.02, 0.6), Color("d9a066") if own else Color("5a4636"))
 	zones[_id] = {"kind": "in", "y": _o.y, "rects": [Rect2(_o.x + 0.4, _o.z + 0.4, w - 0.8, d - 0.8)], "spawn": _o + Vector3(door_x, 0, d - 1.25), "amb": amb, "name": place, "size": Vector3(w, h, d)}
 	spots.append({"id": _id + ".out", "zone": _id, "pos": _o + Vector3(door_x, 0, d - 0.6), "label": "E · Go back out", "kind": "exit", "r": 1.3})
@@ -336,16 +338,23 @@ func _plant(x: float, z: float, s := 1.0) -> void:
 
 
 ## A picture, a poster or a notice on a wall: 0 north, 1 east, 2 south, 3 west.
+## Boxes for what is fixed to a wall (0 – 3) or the ceiling (4): they go when the camera looks in from behind it.
+func _on(wall: int) -> Kit:
+	if not _wk.has(wall):
+		_wk[wall] = Kit.new()
+	return _wk[wall]
+
+
 func _poster(wall: int, a: float, y: float, w: float, h: float, col: Color, glow := false) -> void:
 	var sz: Vector3 = zones[_id].size
 	_np = _np + 1 if _np_id == _id else 0 # (each a hair in front of the one before: papers on a board)
 	_np_id = _id
 	var out := 0.025 + _np * 0.0015
 	match wall:
-		0: _k.box(Vector3(a, y, out), Vector3(w, h, 0.03), col, 0.0, glow)
-		2: _k.box(Vector3(a, y, sz.z - out), Vector3(w, h, 0.03), col, 0.0, glow)
-		3: _k.box(Vector3(out, y, a), Vector3(0.03, h, w), col, 0.0, glow)
-		1: _k.box(Vector3(sz.x - out, y, a), Vector3(0.03, h, w), col, 0.0, glow)
+		0: _on(wall).box(Vector3(a, y, out), Vector3(w, h, 0.03), col, 0.0, glow)
+		2: _on(wall).box(Vector3(a, y, sz.z - out), Vector3(w, h, 0.03), col, 0.0, glow)
+		3: _on(wall).box(Vector3(out, y, a), Vector3(0.03, h, w), col, 0.0, glow)
+		1: _on(wall).box(Vector3(sz.x - out, y, a), Vector3(0.03, h, w), col, 0.0, glow)
 
 
 ## A drawing on a wall (signs/<name>.png, made by tools/signs), "w" metres wide: a picture in its frame, or a sign lit from inside.
@@ -553,9 +562,9 @@ func _room_bar(_h: String) -> void:
 	_plant(0.7, 3.9, 0.9)
 	# red lanterns, a lucky cat, the menu on wooden slats
 	for x in [1.5, 4.5, 7.5, 10.5, 13.5]:
-		_put("lantern", x, 2.3, 3.9, 0.0, Color("ff5a40"), Vector3.ONE * 1.4)
+		_hung.append([AnimeProps.place(_root, "lantern", Vector3(x, 2.3, 3.9), 0.0, Vector3.ONE * 1.4, Color("ff5a40")), _id, 4])
 	for x in [4.5, 10.5]:
-		_put("lantern", x, 2.3, 7.2, 0.0, Color("ff5a40"), Vector3.ONE * 1.4)
+		_hung.append([AnimeProps.place(_root, "lantern", Vector3(x, 2.3, 7.2), 0.0, Vector3.ONE * 1.4, Color("ff5a40")), _id, 4])
 	_put("lucky_cat", 8.1, 1.08, 1.9)
 	_hang(1, 2.3, 1.75, 1.5, "in_moon")
 	_hang(1, 4.5, 1.72, 0.95, "in_koi")
@@ -564,7 +573,7 @@ func _room_bar(_h: String) -> void:
 	_poster(3, 3.2, 1.7, 1.4, 0.9, Color("27408a"), true)
 	_hang(2, 3.0, 1.7, 1.0, "in_sax")
 	_words("BLUE HOUR", 0.06, 1.7, 3.2, 0.26, Color("cfe0ff"), PI / 2)
-	_person("hugo", "Hugo Tanabe", 7.98, 2.85, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
+	_person("hugo", "Hugo Tanabe", 7.44, 2.95, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#4a4f5a", "pants": "#23252b", "dress": false, "beard": true})
 	_spot("counter", 3.1, 3.3, "E · Sit at the counter", "Sit at the counter and order a drink.", "sit down at the counter of the bar and order a drink", "A long dark counter, back-lit bottles, a few regulars; whoever tends the bar tonight hears everything.", 1.5)
 	_spot("table", 2.4, 9.0, "E · Take the corner table", "Take the table in the corner.", "sit down at the quiet corner table of the bar", "A small table in the blue corner of a room full of tables, away from the counter; a place for a private talk or for watching the room.", 1.3)
@@ -671,7 +680,7 @@ func _room_arcade(_h: String) -> void:
 	_prop("change_machine")
 	_sol(Vector3.ZERO, Vector3(0.7, 1.5, 0.5))
 	for i in 6:
-		_k.box(Vector3(0.9 + i * 1.8, 3.02, 4.0), Vector3(1.2, 0.04, 0.06), screens[i], 0.0, true)
+		_on(4).box(Vector3(0.9 + i * 1.8, 3.02, 4.0), Vector3(1.2, 0.04, 0.06), screens[i], 0.0, true)
 	_words("PIXEL DEN", 5.5, 2.5, 0.06, 0.4, Color("ffd0e8"))
 	_person("mika", "Mikio Hoshino", 0.6, 6.8, "attendant of Pixel Den", "the attendant of the Pixel Den arcade, with a ring of keys at his belt and the high score on half the machines",
 		{"skin": "#f6d3b3", "hair": "#b56bff", "style": "short", "shirt": "#26242e", "pants": "#ff3d8b", "dress": false})
@@ -692,9 +701,9 @@ func _room_karaoke(_h: String) -> void:
 	var cols: Array = [Color("ff3d8b"), Color("27e0ff"), Color("ffb32b"), Color("3dff9e"), Color("b56bff")]
 	for i in 5:
 		var x := 1.0 + i * 1.75
-		_k.box(Vector3(x, 1.05, 0.05), Vector3(0.95, 2.1, 0.06), Color("241c30"))
-		_k.box(Vector3(x, 1.45, 0.085), Vector3(0.3, 0.7, 0.01), cols[i].darkened(0.35), 0.0, true)
-		_k.box(Vector3(x, 2.3, 0.07), Vector3(0.6, 0.22, 0.05), cols[i], 0.0, true)
+		_on(0).box(Vector3(x, 1.05, 0.05), Vector3(0.95, 2.1, 0.06), Color("241c30"))
+		_on(0).box(Vector3(x, 1.45, 0.085), Vector3(0.3, 0.7, 0.01), cols[i].darkened(0.35), 0.0, true)
+		_on(0).box(Vector3(x, 2.3, 0.07), Vector3(0.6, 0.22, 0.05), cols[i], 0.0, true)
 		_words(str(i + 1), x, 2.3, 0.11, 0.2, Color("15131c"), 0.0)
 	_k.box(Vector3(4.5, 0.02, 1.0), Vector3(8.6, 0.02, 1.2), Color("7a2a4a"))
 	# the sofa for waiting, the drink bar, the song lists
@@ -708,7 +717,7 @@ func _room_karaoke(_h: String) -> void:
 	_prop("drink_bar", Vector3(-0.5, 0.95, 0))
 	_prop("glass_set", Vector3(0.45, 0.95, 0))
 	_hang(1, 2.0, 1.75, 2.5, "in_niji", true)
-	_k.cyl(Vector3(4.5, 2.6, 3.6), 0.22, 0.3, Color("e8e8f8"), true, Basis(), 12)
+	_on(4).cyl(Vector3(4.5, 2.6, 3.6), 0.22, 0.3, Color("e8e8f8"), true, Basis(), 12)
 	_person("leo", "Leo Navarro", 7.2, 3.85, "front desk of Niji Karaoke", "the night clerk at the front desk of Niji Karaoke, a music student",
 		{"skin": "#c89468", "hair": "#2b2b33", "style": "short", "shirt": "#b56bff", "pants": "#23252b", "dress": false})
 	_spot("room", 4.5, 1.6, "E · Take a room and sing", "Take a room and sing.", "take a karaoke room and sing", "Five small rooms behind padded doors, each with a screen, two microphones and a tambourine; who is in the next room is anyone's guess.", 1.7)
@@ -815,7 +824,7 @@ func _room_koban(_h: String) -> void:
 	_k.box(Vector3(2.4, 0.93, 2.2), Vector3(0.5, 0.04, 0.36), Color("f4f1e8"))
 	_k.box(Vector3(3.6, 0.95, 2.1), Vector3(0.26, 0.1, 0.22), Color("26282e"))
 	_put("desk_lamp", 3.95, 0.85, 2.3, 0.6)
-	_chair(3.0, 1.35, 0.0, Color("26282e"))
+	_chair(4.0, 1.15, 0.7, Color("26282e")) # (pushed back: he is on his feet)
 	_chair(2.3, 3.2, PI, Color("5a5d63"))
 	_chair(3.7, 3.2, PI, Color("5a5d63"))
 	# lockers, a filing cabinet, the map of the district lit from behind, the notice board
@@ -836,7 +845,7 @@ func _room_koban(_h: String) -> void:
 		_poster(1, 2.6 + (i % 3) * 0.5, 1.82 - (i / 3) * 0.44, 0.36, 0.36, Color("f4f1e8"))
 	_k.box(Vector3(0.6, 0.5, 4.3), Vector3(0.5, 1.0, 0.5), Color("5a5d63"))
 	_words("KOBAN", 3.0, 2.45, 0.06, 0.16, Color("26282e"))
-	_person("daigo", "Officer Daigo Hara", 3.0, 1.2, "police officer of the Lantern Street police box", "the police officer on night duty at the police box by the station; he has walked this beat for years",
+	_person("daigo", "Officer Daigo Hara", 3.0, 1.35, "police officer of the Lantern Street police box", "the police officer on night duty at the police box by the station; he has walked this beat for years",
 		{"skin": "#eec39a", "hair": "#1f1a17", "style": "short", "shirt": "#2f4a8a", "pants": "#1f2a44", "dress": false, "hat": "cap"})
 	_spot("desk", 3.0, 3.2, "E · Speak at the desk", "Go up to the desk to report something.", "go up to the desk of the police box to report something or ask for help", "A small neighbourhood police box: one desk, a telephone, a lost-and-found ledger, an officer who has heard it all.", 1.4)
 	_spot("map", 1.8, 0.9, "E · Study the map of the district", "Study the map of the district on the wall.", "study the big lit map of the district on the wall of the police box", "A map of the whole district, street by street, with a red mark for \"you are here\".", 1.3)

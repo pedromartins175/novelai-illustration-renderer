@@ -49,7 +49,7 @@ func box(c: Vector3, s: Vector3, col: Color, rot := 0.0, glow := false, tilt := 
 	else:
 		_n += 1
 	if seen != null:
-		seen.append([c, Basis(Vector3.UP, rot).x.abs() * s.x + Vector3(0, s.y, 0) + Basis(Vector3.UP, rot).z.abs() * s.z])
+		seen.append([c, Basis(Vector3.UP, rot).x.abs() * s.x + Vector3(0, s.y, 0) + Basis(Vector3.UP, rot).z.abs() * s.z, self])
 	var b := Basis(Vector3.UP, rot)
 	if tilt != 0.0:
 		b = b * Basis(Vector3.RIGHT, tilt)
@@ -88,7 +88,7 @@ func cyl(c: Vector3, r: float, hgt: float, col: Color, glow := false, basis := B
 	else:
 		_n += 1
 	if seen != null:
-		seen.append([c, basis.x.abs() * r * 2.0 + basis.y.abs() * hgt + basis.z.abs() * r * 2.0])
+		seen.append([c, basis.x.abs() * r * 2.0 + basis.y.abs() * hgt + basis.z.abs() * r * 2.0, self])
 	st.set_color(col)
 	var up := basis * Vector3(0, hgt / 2.0, 0)
 	for i in sides:
@@ -126,6 +126,8 @@ func solid(c: Vector3, s: Vector3) -> void:
 
 
 func commit(parent: Node3D, energy := 2.2) -> Array:
+	if seen != null:
+		seen.append([parent, solids, self])
 	var out: Array = []
 	if _n > 0:
 		var mi := MeshInstance3D.new()

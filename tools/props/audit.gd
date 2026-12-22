@@ -53,6 +53,8 @@ func run() -> void:
 		if names.has(x.mesh): add.call(names[x.mesh], x.mesh, x.global_transform)
 		elif m.town.is_ancestor_of(x) and x.mesh.get_faces().size() > 0: add.call("town", x.mesh, x.global_transform)
 	for q in load("res://kit.gd").seen:
+		if q[0] is Node:
+			continue
 		var c: Vector3 = q[0]; var s: Vector3 = q[1]
 		if c.x > 150 or c.y - s.y / 2 > 6.0 or s.x > 9 or s.z > 9: continue
 		var d := {}
