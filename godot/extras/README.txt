@@ -100,6 +100,22 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+DAY AND NIGHT (0.22.0)
+  - The game has its own clock now. Top left: the day, the weekday, the part of the day, the weather.
+    The story no longer sets the hour; it is told the day, its part and the weather with every turn.
+  - A day has three parts. The morning (about 6 minutes; for work, which comes with the next version), the
+    afternoon (about 8 minutes, yours; towards its end the light goes) and the night. The sky moves by itself
+    inside a part.
+  - G while sitting anywhere (or at home) lets the time pass: morning to afternoon, afternoon to night.
+    Your bed does the same by day.
+  - People call for help at night only: one to three a night, the first about a minute after dark, the next
+    one to three minutes after the last one is over. After the last, the game says the street has gone quiet.
+  - E at your bed at night: you sleep, the next day begins, and the story gets one turn that tells of the night
+    (how many called, how many you went to). Someone still calling when you lie down is left unanswered.
+    Without bed the morning comes anyway after about 14 minutes of night, and the story hears that she stayed up.
+  - A week has seven days; Sunday is the day off. The weather is drawn anew every morning; N changes it by hand.
+  - During a run against the clock the day waits. The days are kept for each protagonist.
+
 YOUR OWN MODELS OF STREET THINGS (0.21.1)
   - If your models folder has a folder meshy\props, the game uses the models in it: vending.glb for every drinks
     machine, aircon.glb for the air conditioners on the walls (also the ones you climb: what you stand on is

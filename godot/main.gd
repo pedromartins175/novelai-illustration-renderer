@@ -145,6 +145,7 @@ const DOWN_RISE := 1.6          # getting up after a bad fall takes so long (aft
 var folk := {}                 # the people of the town, by id
 var rescues: Rescues            # someone up on a roof who needs help (rescue.gd)
 var courses: Courses            # runs against the clock (course.gd)
+var day: DayCycle               # the game's own clock: day, part of the day, weather (day.gd)
 var street: Street
 var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
@@ -216,7 +217,16 @@ func _ready() -> void:
 		courses = Courses.new()
 		add_child(courses)
 		courses.setup(self, hud.root)
+		day = DayCycle.new()
+		add_child(day)
+		day.setup(self, hud.root)
 		_start_native()
+		if args.has("phase"): # (for trying it out: --phase=night[,seconds into it])
+			var ph: PackedStringArray = str(args.phase).split(",")
+			day.phase = ph[0] if DayCycle.LONG.has(ph[0]) else "morning"
+			day.t = float(ph[1]) if ph.size() > 1 else 0.0
+			day.frozen = args.has("still")
+			day._show()
 		if args.has("course"): # (for trying it out: --course=0 … 2 – at its line, the run on)
 			get_tree().create_timer(0.3).timeout.connect(func(): courses.begin(int(args.course)))
 		if args.has("rescue"): # (for trying it out: --rescue=kind,place – someone in trouble there, at once)
@@ -251,6 +261,7 @@ func _ready() -> void:
 				if near_kind == "seat": _act())
 		if args.has("mood"):
 			var mm0: PackedStringArray = str(args.mood).split(",")
+			day.frozen = true # (a hand-set hour: the clock stands still)
 			force_night = false
 			mood_key = ""
 			_apply_mood({"mood": {"time": mm0[0], "sky": mm0[1] if mm0.size() > 1 else "clear"}})
@@ -534,7 +545,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · T write · Tab story · N hour and weather · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · T write · Tab story · N weather · G let time pass (sitting) · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -650,6 +661,8 @@ func _start_native() -> void:
 		rescues.rebuild()
 	if courses:
 		courses.spots()
+	if day and not day.frozen:
+		day._show()
 	_models_begin()
 
 
@@ -832,7 +845,7 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 	var e := {"t": "turn", "kind": kind, "text": text}
 	if event != "":
 		e["event"] = event
-		e["about"] = about
+		e["about"] = (about + " " + day.line()) if day and native else about
 	Bridge.push(e)
 	story.waiting = true
 	story["sent_len"] = text.length()
@@ -840,6 +853,8 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 
 
 func _weather_line() -> String:
+	if day and native: # (the clock's own line goes with every turn: day, part of the day, weather)
+		return ""
 	var parts := mood_key.split("|")
 	if parts.size() < 2:
 		return ""
@@ -1247,6 +1262,9 @@ func _act() -> void:
 				if sp.has("text"):
 					_turn("do", sp.text, sp.event, str(sp.about) + sky)
 			_:
+				if str(sp.id) == "home.bed" and day:
+					day.bed()
+					return
 				_turn("do", sp.text, "%s (%s)" % [sp.event, _where_now()] if not outdoors else str(sp.event), str(sp.about) + sky)
 				if "Sit " in str(sp.label): # (what you do there is sitting down: take the nearest seat, if there is one)
 					var pick := {}
@@ -1266,6 +1284,8 @@ func _on_story(d: Dictionary) -> void:
 	if hn != "" and hn != hero_name:
 		hero_name = hn
 		_roofs_load()
+		if day:
+			day.load_state()
 		if rescues:
 			rescues.load_book()
 		var keep := hero.position
@@ -1304,17 +1324,31 @@ func _mood_of(d: Dictionary) -> Dictionary:
 	var sky := "rain" if force_night else str(m.get("sky", "clear"))
 	if not MOODS.has(time):
 		time = "day"
-	return {"time": time, "sky": sky}
+	var out := {"time": time, "sky": sky}
+	if m.has("to") and MOODS.has(str(m.to)): # (on its way from one hour to the next: k of the way there)
+		out["to"] = str(m.to)
+		out["k"] = snappedf(clampf(float(m.get("k", 0.0)), 0.0, 1.0), 0.02)
+	return out
 
 
 func _apply_mood(d: Dictionary) -> void:
 	var mm := _mood_of(d)
-	var key: String = mm.time + "|" + mm.sky
+	var k: float = float(mm.get("k", 0.0)) if mm.has("to") else 0.0
+	var from_time: String = mm.time
+	if mm.has("to") and k >= 0.5:
+		mm["time"] = mm.to # (what the hour counts as: the nearer one)
+	var key: String = "%s|%s|%s|%s|%s" % [mm.time, mm.sky, from_time, mm.get("to", ""), k]
 	if key == mood_key:
 		return
 	mood_key = key
-	mood_now = mm
-	var m: Dictionary = MOODS[mm.time]
+	mood_now = {"time": mm.time, "sky": mm.sky}
+	var m: Dictionary = MOODS[from_time]
+	if mm.has("to") and k > 0.0:
+		var b: Dictionary = MOODS[mm.to]
+		var mix := {}
+		for f in m:
+			mix[f] = (m[f] as Color).lerp(b[f], k) if typeof(m[f]) == TYPE_COLOR else lerpf(float(m[f]), float(b[f]), k)
+		m = mix
 	var rainy: bool = mm.sky in ["rain", "storm"]
 	var night: bool = mm.time == "night"
 	var dens: float = m.dens * (1.6 if rainy else 1.0) * (3.0 if mm.sky == "fog" else 1.0) * (1.6 if mm.sky == "snow" else 1.0)
@@ -1461,12 +1495,17 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
 		_on_picture(d)
 		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY:
+			if d.dbg.has("zone") and str(d.dbg.zone) != zone: # (for tests: into that room, or out to the street)
+				if zone != "street":
+					_leave()
+				if str(d.dbg.zone) != "street" and zones.has(str(d.dbg.zone)):
+					_enter(str(d.dbg.zone))
 			if d.dbg.has("goto"): # (for tests: stand there and press E; in a room, counted from its corner)
 				seated = {}
 				var o1: Vector3 = (rooms.rooms[zone] as Node3D).position if rooms.rooms.has(zone) else Vector3.ZERO
@@ -1497,6 +1536,17 @@ func _on_got(d: Dictionary) -> void:
 					rescues.wait = 1.0
 				elif str(d.dbg.rescue) == "gone" and not rescues.cur.is_empty() and rescues.cur.st == "met":
 					rescues.cur.met_at = -100.0
+			if d.dbg.has("day"): # (for tests: {phase, t, day, calls, sky} set · "g" G · "sky" N)
+				if typeof(d.dbg.day) == TYPE_DICTIONARY:
+					if d.dbg.day.has("phase"):
+						day._begin(str(d.dbg.day.phase))
+					for f in ["t", "day", "sky"]:
+						if d.dbg.day.has(f):
+							day.set(f, d.dbg.day[f])
+					if d.dbg.day.has("calls"):
+						day.calls_left = int(d.dbg.day.calls)
+				elif str(d.dbg.day) == "g": day.wait_on()
+				elif str(d.dbg.day) == "sky": day.next_sky()
 			if d.dbg.has("course"): # (for tests: "z" back to the start · "x" give up)
 				if str(d.dbg.course) == "z": courses.again()
 				elif str(d.dbg.course) == "x": courses.stop()
@@ -1705,6 +1755,8 @@ func _physics_process(dt: float) -> void:
 		rescues.tick(dt)
 	if courses and native:
 		courses.tick(dt)
+	if day and native:
+		day.tick(dt)
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
 	var typing: bool = story_input != null and story_input.has_focus() # (you are writing: the keys are letters)
@@ -2125,7 +2177,7 @@ func _process_native(now: float) -> void:
 	if pk == "hang":
 		text = "W · Climb up     A D · Along it     Space · Jump off     C · Let go"
 	elif near_kind == "spot":
-		text = str(near_spot.label)
+		text = day.bed_label() if day and str(near_spot.id) == "home.bed" else str(near_spot.label)
 	var night: bool = mood_now.time in ["night", "dusk"]
 	for id in people: # (some are only there after dark)
 		if folk.get(id, {}).get("night", false):
@@ -2221,6 +2273,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_R:
 				if native and rescues and not story_input.has_focus():
 					rescues.toggle()
+			KEY_G:
+				if native and day and not story_input.has_focus():
+					day.wait_on()
 			KEY_Z:
 				if native and courses and courses.running() and not story_input.has_focus():
 					courses.again()
@@ -2263,13 +2318,8 @@ func _unhandled_input(e: InputEvent) -> void:
 					Bridge.push({"t": "close"})
 			KEY_N:
 				if native: # the hour and the weather of the game's street, by hand
-					var looks := [["night", "rain"], ["night", "clear"], ["dusk", "clear"], ["day", "clear"], ["day", "rain"]]
-					var at := 0
-					for i in looks.size():
-						if mood_key == looks[i][0] + "|" + looks[i][1]:
-							at = (i + 1) % looks.size()
-					force_night = false
-					_apply_mood({"mood": {"time": looks[at][0], "sky": looks[at][1]}})
+					if not story_input.has_focus(): # the weather of the game's street, by hand (the hour is the clock's)
+						day.next_sky()
 				else:
 					force_night = not force_night
 					mood_key = ""

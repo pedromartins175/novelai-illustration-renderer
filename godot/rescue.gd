@@ -118,7 +118,7 @@ func toggle() -> void:
 	if not on and not cur.is_empty():
 		_remove()
 		wait = WAIT_FIRST
-	g._flash("Calls for help: on. Someone up on a roof will call before long." if on else "Calls for help: off. (R switches them on again.)", 4.0)
+	g._flash("Calls for help: on. At night someone up on a roof may call." if on else "Calls for help: off. (R switches them on again.)", 4.0)
 
 
 ## What of the story's text came by: the names in it are left alone.
@@ -468,6 +468,21 @@ func _missed() -> void:
 	_save()
 	_remove()
 	wait = _rng.randf_range(180.0, 300.0)
+	if g.day:
+		g.day.call_over("missed")
+
+
+## She went to bed while he was still calling: he is gone, unanswered (the turn that tells of the night says so).
+func drop_unanswered() -> void:
+	if cur.is_empty() or cur.st != "calling":
+		return
+	var note: String = "%s lost on the roof of %s" % [cur.thing.his, cur.place] if cur.kind == "lost" else {"stuck": "stuck on %s", "hurt": "hurt on %s", "afraid": "frozen with fear at the edge of %s"}[cur.kind] % cur.on
+	counts.missed += 1
+	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "missed"})
+	_save()
+	_remove()
+	if g.day:
+		g.day.night["missed"] = int(g.day.night.get("missed", 0)) + 1
 
 
 ## Every step of the game (out in the town).
@@ -476,7 +491,7 @@ func tick(dt: float) -> void:
 		return
 	var linked: bool = Bridge.is_linked() and g.story.ready
 	if cur.is_empty():
-		if not on:
+		if not on or (g.day and not g.day.can_call()): # (they call at night only, and only so many a night)
 			return
 		if linked:
 			wait -= dt
@@ -487,6 +502,8 @@ func tick(dt: float) -> void:
 			asked = false
 			if not spawn():
 				wait = 20.0
+			elif g.day:
+				g.day.called()
 		return
 	if not g.people.has(ID):
 		return
@@ -519,6 +536,8 @@ func tick(dt: float) -> void:
 	elif away > 30.0 and Time.get_ticks_msec() / 1000.0 - float(cur.met_at) > 20.0:
 		_remove()
 		wait = _rng.randf_range(180.0, 300.0)
+		if g.day:
+			g.day.call_over("met")
 
 
 ## The yellow mark: over him (or over what he lost) while it is in the picture, at its edge when it is not.
