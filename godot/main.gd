@@ -1464,6 +1464,7 @@ func _apply_mood(d: Dictionary) -> void:
 	sun.visible = true
 	if native and street:
 		street.set_mood(glow, mm.time)
+		AnimeProps.set_glow(glow)
 		if zones.get(zone, {}).get("kind", "out") == "in": # a room has its own light, whatever the hour and the weather outside
 			sun.visible = false
 			env.ambient_light_color = Color("fff3e2")

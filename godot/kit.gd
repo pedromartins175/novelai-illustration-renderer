@@ -9,6 +9,8 @@ static var _glow_shader: Shader
 
 var _st := SurfaceTool.new()
 var _sg := SurfaceTool.new()
+var _sl := SurfaceTool.new()   # the line round the shapes
+var _nl := 0
 var _n := 0
 var _ng := 0
 var solids: Array = []
@@ -18,6 +20,7 @@ var glow_mat: ShaderMaterial
 func _init() -> void:
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_sg.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_sl.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 
 func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, na := Vector3.ZERO, nb := Vector3.ZERO, nc := Vector3.ZERO) -> void:
@@ -47,6 +50,9 @@ func box(c: Vector3, s: Vector3, col: Color, rot := 0.0, glow := false, tilt := 
 	if tilt != 0.0:
 		b = b * Basis(Vector3.RIGHT, tilt)
 	var h := s / 2.0
+	var lined := not glow and s[s.min_axis_index()] > 0.018 and s.x + s.y + s.z - s[s.min_axis_index()] - s[s.max_axis_index()] > 0.07
+	if lined:
+		_nl += 1
 	st.set_color(col)
 	for axis in 3:
 		for sg in [-1.0, 1.0]:
@@ -62,6 +68,12 @@ func box(c: Vector3, s: Vector3, col: Color, rot := 0.0, glow := false, tilt := 
 			var wn := (b * n).normalized()
 			_tri(st, p[0], p[1], p[2], wn)
 			_tri(st, p[0], p[2], p[3], wn)
+			if lined: # (the same faces, their corners pointing outwards: the line's shader blows them up)
+				var q: Array = []
+				for f in p:
+					q.append((b * ((b.inverse() * (f - c)) / h)).normalized())
+				_tri(_sl, p[0], p[1], p[2], wn, q[0], q[1], q[2])
+				_tri(_sl, p[0], p[2], p[3], wn, q[0], q[2], q[3])
 
 
 ## A cylinder standing upright (or lying, with a basis): its middle, radius, height. "top" < 1 makes it a cone or a taper.
@@ -86,6 +98,17 @@ func cyl(c: Vector3, r: float, hgt: float, col: Color, glow := false, basis := B
 		_tri(st, b0, b1, t1, mid, d0, d1, d1)
 		_tri(st, b0, t1, t0, mid, d0, d1, d0)
 		var un := (basis * Vector3.UP).normalized()
+		if not glow and r > 0.05 and hgt > 0.03:
+			_nl += 1
+			var ub := (d0 - un).normalized()
+			var uc := (d1 - un).normalized()
+			var ut := (d0 + un).normalized()
+			var uu := (d1 + un).normalized()
+			_tri(_sl, b0, b1, t1, mid, ub, uc, uu)
+			_tri(_sl, b0, t1, t0, mid, ub, uu, ut)
+			_tri(_sl, c - up, b0, b1, -un, -un, ub, uc)
+			if top > 0.01:
+				_tri(_sl, c + up, t0, t1, un, un, ut, uu)
 		if top > 0.01:
 			_tri(st, c + up, t0, t1, un)
 		_tri(st, c - up, b0, b1, -un)
@@ -99,15 +122,18 @@ func solid(c: Vector3, s: Vector3) -> void:
 func commit(parent: Node3D, energy := 2.2) -> Array:
 	var out: Array = []
 	if _n > 0:
-		var m := StandardMaterial3D.new()
-		m.vertex_color_use_as_albedo = true
-		m.vertex_color_is_srgb = true
-		m.roughness = 0.78
 		var mi := MeshInstance3D.new()
 		mi.mesh = _st.commit()
-		mi.material_override = m
+		mi.material_override = AnimeProps.material("")
 		parent.add_child(mi)
 		out.append(mi)
+	if _nl > 0:
+		var ml := MeshInstance3D.new()
+		ml.mesh = _sl.commit()
+		ml.material_override = AnimeProps.line_material()
+		ml.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(ml)
+		out.append(ml)
 	if _ng > 0:
 		if _glow_shader == null:
 			_glow_shader = Shader.new()

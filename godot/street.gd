@@ -90,6 +90,16 @@ func _slopes(x0: float, x1: float, z0: float, z1: float, eave_y: float, ridge_y:
 
 ## An air conditioner on a wall: a step on a way up.
 func _ac(c: Vector3, s: Vector3, tape: int, rot := 0.0) -> void:
+	if AnimeProps.place(self, "aircon", c - Vector3(0, s.y / 2, 0), rot if s.x >= s.z else rot + PI / 2,
+			(s if s.x >= s.z else Vector3(s.z, s.y, s.x)) / Vector3(1.2, 0.8, 0.7)) != null: # (it fills the step exactly)
+		_k.solid(c, s)
+		var ye := Color("ffcf2e")
+		match tape:
+			1: _k.box(c + Vector3(s.x / 2 + 0.012, s.y / 2 - 0.05, 0), Vector3(0.02, 0.08, s.z), ye)
+			2: _k.box(c + Vector3(0, s.y / 2 - 0.05, s.z / 2 + 0.012), Vector3(s.x, 0.08, 0.02), ye)
+			3: _k.box(c + Vector3(-s.x / 2 - 0.012, s.y / 2 - 0.05, 0), Vector3(0.02, 0.08, s.z), ye)
+			4: _k.box(c + Vector3(0, s.y / 2 - 0.05, -s.z / 2 - 0.012), Vector3(s.x, 0.08, 0.02), ye)
+		return
 	if Assets.has_prop("aircon"): # (the player's own model of one, made to fill the step exactly: what you stand on stays the same)
 		var long := s.x >= s.z
 		if Assets.place_prop(self, "aircon", c - Vector3(0, s.y / 2, 0), rot if long else rot + PI / 2, 0.0, 0.0, s if long else Vector3(s.z, s.y, s.x)) != null:
@@ -197,22 +207,14 @@ func _dress() -> void:
 		if style != "closed" and rng.randf() < 0.8: # a board on the pavement, two leaves leaning together
 			var bz := clampf(mid + (1.9 if rng.randf() < 0.5 else -1.9), free_from + 0.4, float(l.z1) - 0.8)
 			var bx := front + out * 1.05
-			for sgn in [-1.0, 1.0]:
-				_k.box(Vector3(bx + sgn * 0.13, 0.46, bz), Vector3(0.03, 0.95, 0.55), Color("1b1c22"), 0.0, false, 0.0)
-				_k.box(Vector3(bx + sgn * 0.15, 0.55, bz), Vector3(0.012, 0.6, 0.45), col.lerp(Color.WHITE, 0.75), 0.0, true)
-				for row in 3:
-					_k.box(Vector3(bx + sgn * 0.158, 0.72 - row * 0.16, bz), Vector3(0.006, 0.035, 0.3), col.darkened(0.2))
+			AnimeProps.place(self, "board_stand", Vector3(bx, 0, bz), PI / 2, Vector3.ONE, col.lerp(Color.WHITE, 0.6))
 		if rng.randf() < 0.65: # a banner on a pole
 			var nz := clampf(mid + (2.7 if rng.randf() < 0.5 else -2.7), free_from + 0.3, float(l.z1) - 0.5)
 			var nx := front + out * 1.1
-			_k.cyl(Vector3(nx, 1.3, nz), 0.018, 2.6, Color("d8dce4"))
-			_k.cyl(Vector3(nx, 0.06, nz), 0.16, 0.12, Color("5a5f68"))
-			_k.box(Vector3(nx, 2.55, nz + 0.24), Vector3(0.016, 0.016, 0.5), Color("d8dce4"))
-			_k.box(Vector3(nx, 1.72, nz + 0.25), Vector3(0.012, 1.6, 0.44), col.lerp(Color("f4f1e8"), 0.25))
-			for row in 4:
-				_k.box(Vector3(nx + 0.008, 2.25 - row * 0.34, nz + 0.25), Vector3(0.006, 0.2, 0.2), Color("f4f1e8"))
-				_k.box(Vector3(nx - 0.008, 2.25 - row * 0.34, nz + 0.25), Vector3(0.006, 0.2, 0.2), Color("f4f1e8"))
+			AnimeProps.place(self, "banner_pole", Vector3(nx, 0, nz), -PI / 2, Vector3.ONE, col.lerp(Color("f4f1e8"), 0.1))
 	# lanterns on wires across the street
+	var red: Array[Transform3D] = []
+	var pale: Array[Transform3D] = []
 	for wz in [31.0, 53.2, 85.0, 100.5]:
 		for i in 24:
 			var a0 := i / 24.0
@@ -223,9 +225,9 @@ func _dress() -> void:
 		for i in 9:
 			var a := (i + 1) / 10.0
 			var p := Vector3(lerpf(69.75, 80.25, a), 6.3 - sin(a * PI) * 0.55 - 0.24, wz)
-			_k.cyl(p, 0.13, 0.3, Color("ff5a3a") if i % 2 == 0 else Color("ffe2b0"), true, Basis(), 8, 0.85)
-			_k.cyl(p + Vector3(0, 0.17, 0), 0.06, 0.04, Color("15100c"))
-			_k.cyl(p - Vector3(0, 0.17, 0), 0.06, 0.04, Color("15100c"))
+			(red if i % 2 == 0 else pale).append(Transform3D(Basis(), p))
+	AnimeProps.many(self, "lantern", red, Color("ff6a4a"))
+	AnimeProps.many(self, "lantern", pale, Color("ffe6b8"))
 	# covers in the road, a drain along each kerb
 	for q in [[74.2, 26.0], [75.9, 44.5], [73.6, 66.0], [76.2, 88.0], [74.8, 104.0]]:
 		_k.cyl(Vector3(q[0], Street.height(q[0], q[1]) + 0.012, q[1]), 0.36, 0.02, Color("3a3d44"), false, Basis(), 14)
@@ -277,8 +279,9 @@ func _parkour_home() -> void:
 	for pz in [54.5, 56.5, 58.5]:
 		_k.box(Vector3(78.15, 0.5, pz), Vector3(0.06, 1.0, 0.06), steel)
 	_k.solid(Vector3(78.15, 0.52, 56.5), Vector3(0.1, 1.04, 4.0))
-	_step(Vector3(78.7, 0.45, 78.4), Vector3(0.9, 0.9, 0.9), Color("8a6a3c"), 0)
-	_step(Vector3(78.75, 0.3, 79.3), Vector3(0.6, 0.6, 0.6), Color("7a5a30"), 0)
+	for q in [[Vector3(78.7, 0, 78.4), 0.9], [Vector3(78.75, 0, 79.3), 0.6]]:
+		AnimeProps.place(self, "crate_wood", q[0], 0.0, Vector3.ONE * q[1])
+		_k.solid(q[0] + Vector3(0, q[1] / 2, 0), Vector3.ONE * q[1])
 
 
 func set_mood(glow: float, time: String) -> void:
@@ -343,15 +346,16 @@ func _from_packs() -> void:
 	Assets.place(self, "TownCity/Prefabs/Props/Umbrella_01_A", Vector3(101.0, 0, 99.2), 0.0, 2.3)
 
 
-## Things of the player's own (models made with Meshy, in the models folder): bicycles parked along the houses,
+## Bicycles parked along the houses,
 ## recycling bins at the mouths of the gaps between them. Nothing of it is solid.
 func _own_props() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("own props")
 	for q in [[70.12, 36.6, 0], [70.12, 73.0, 0], [70.12, 83.0, 1], [70.12, 99.5, 0], [79.88, 25.3, 1], [79.88, 93.7, 0], [79.88, 98.0, 0]]:
-		Assets.place_prop(self, "bicycle", Vector3(q[0], Street.height(q[0], q[1]), q[1]), PI / 2 + (PI if int(q[2]) == 1 else 0.0) + rng.randf_range(-0.12, 0.12), 1.05)
+		AnimeProps.place(self, "bicycle", Vector3(q[0], Street.height(q[0], q[1]), q[1]), PI / 2 + (PI if int(q[2]) == 1 else 0.0) + rng.randf_range(-0.12, 0.12), Vector3.ONE,
+			[Color("4f8ad6"), Color("e2585c"), Color("54b39c"), Color("f0b84a")][rng.randi() % 4])
 	for q in [[70.08, 43.6, PI / 2], [79.92, 87.25, -PI / 2], [71.4, 15.9, PI]]:
-		Assets.place_prop(self, "bins", Vector3(q[0], Street.height(q[0], q[1]), q[1]), q[2], 0.95)
+		AnimeProps.place(self, "bin_pair", Vector3(q[0], Street.height(q[0], q[1]), q[1]), q[2])
 
 
 func _spot(sid: String, pos: Vector3, label: String, text: String, event: String, about: String, r := 1.9, extra := {}) -> void:
@@ -518,26 +522,24 @@ func _alley() -> void:
 	town._light(self, Vector3(86.5, 2.3, 47.9), Color("ffc070"), 1.8, 7.0)
 	# what a kitchen puts out the back: bins, crates of bottles, gas, the fan and its pipe, a mop
 	for i in 3:
-		_k.cyl(Vector3(82.6 + i * 0.85, 0.5, 47.55), 0.34, 1.0, [Color("3f6a8a"), Color("4a7a4a"), Color("5a5d63")][i], false, Basis(), 10, 1.08)
-		_k.cyl(Vector3(82.6 + i * 0.85, 1.03, 47.55), 0.38, 0.06, Color("2a2d33"))
+		AnimeProps.place(self, "bin", Vector3(82.6 + i * 0.85, 0, 47.55), i * 0.4, Vector3.ONE, [Color("5b8fc0"), Color("5fa071"), Color("8d97ad")][i])
 	_k.solid(Vector3(83.45, 0.5, 47.55), Vector3(2.5, 1.0, 0.7))
 	for i in 5:
-		_k.box(Vector3(88.5 + (i % 2) * 0.05, 0.16 + i * 0.31, 47.5), Vector3(0.55, 0.3, 0.4), Color("c9a53a") if i % 2 else Color("c8483c"))
+		AnimeProps.place(self, "crate_beer", Vector3(88.5 + (i % 2) * 0.05, i * 0.3, 47.5), 0.0, Vector3.ONE, Color("f0b84a") if i % 2 else Color("e2585c"))
 	_k.solid(Vector3(88.5, 0.8, 47.5), Vector3(0.6, 1.6, 0.5))
 	for i in 3:
-		_k.cyl(Vector3(90.4 + i * 0.42, 0.65, 47.42), 0.17, 1.3, Color("b8bcc2"))
-		_k.cyl(Vector3(90.4 + i * 0.42, 1.36, 47.42), 0.06, 0.12, Color("c8483c"))
+		AnimeProps.place(self, "gas_bottle", Vector3(90.4 + i * 0.42, 0, 47.42), i * 0.7)
 	_k.box(Vector3(93.0, 2.5, 47.3), Vector3(1.0, 0.8, 0.5), Color("8a8f96"))
 	_k.cyl(Vector3(93.0, 2.5, 47.57), 0.3, 0.04, Color("26282e"), false, Basis(Vector3.RIGHT, PI / 2), 12)
 	_k.box(Vector3(94.2, 3.0, 47.25), Vector3(0.3, 2.4, 0.3), Color("9aa0a8"))
 	_k.cyl(Vector3(95.6, 0.75, 47.3), 0.02, 1.5, Color("c9a86a"), false, Basis(Vector3.FORWARD, 0.12))
 	_k.cyl(Vector3(95.2, 0.16, 47.5), 0.16, 0.32, Color("3f8fd8"), false, Basis(), 8, 1.15)
 	# along the other wall: an air conditioner dripping, pipes, wet boxes, a crate with a cat on it
-	_k.box(Vector3(84.5, 2.4, 50.35), Vector3(0.9, 0.6, 0.35), Color("c9ccd0"))
+	AnimeProps.place(self, "aircon", Vector3(84.5, 2.1, 50.2), PI, Vector3(0.75, 0.75, 0.55))
 	_k.cyl(Vector3(82.0, 2.0, 50.4), 0.05, 4.0, Color("5a5d63"))
 	_k.cyl(Vector3(90.0, 1.8, 50.34), 0.04, 3.6, Color("5a5d63"), false, Basis(Vector3.FORWARD, PI / 2))
 	for i in 4:
-		_k.box(Vector3(91.6 + i * 0.5, 0.2 + (i % 2) * 0.36, 50.0), Vector3(0.6, 0.38, 0.45), Color("b8945a").darkened((i % 3) * 0.12), 0.2 * i)
+		AnimeProps.place(self, "card_box", Vector3(91.6 + i * 0.36, (i % 2) * 0.386, 50.0), PI + [0.06, -0.1, -0.05, 0.12][i])
 	_k.box(Vector3(94.6, 0.2, 49.7), Vector3(0.6, 0.4, 0.5), Color("3f6a8a"))
 	_cat(Vector3(94.6, 0.4, 49.7), 2.4)
 	_k.box(Vector3(87.2, 0.02, 49.2), Vector3(1.6, 0.012, 0.9), Color("15171c"))                   # a puddle
@@ -728,23 +730,15 @@ func _park() -> void:
 	# benches, the lamp, the drinks machine, a clock on a pole
 	for b in [[Vector3(92.3, 0, 104.4), PI / 2], [Vector3(98.6, 0, 98.6), 0.0]]:
 		var bp: Vector3 = b[0]
-		_k.box(bp + Vector3(0, 0.44, 0), Vector3(1.8, 0.06, 0.45), Color("b08a5a"), b[1])
-		_k.box(bp + Vector3(0, 0.75, -0.22).rotated(Vector3.UP, b[1]), Vector3(1.8, 0.4, 0.05), Color("b08a5a"), b[1])
-		for sx in [-0.75, 0.75]:
-			_k.box(bp + Vector3(sx, 0.22, 0).rotated(Vector3.UP, b[1]), Vector3(0.06, 0.44, 0.4), Color("26282e"), b[1])
+		AnimeProps.place(self, "bench", bp, b[1])
 		_k.solid(bp + Vector3(0, 0.4, 0), Vector3(0.6, 0.8, 1.8) if absf(sin(b[1])) > 0.7 else Vector3(1.8, 0.8, 0.6))
 		for along in [-0.5, 0.5]:
 			seats.append({"zone": "street", "pos": bp + Vector3(along, 0, 0.03).rotated(Vector3.UP, b[1]), "h": 0.47, "rot": float(b[1]), "out": 0.62, "what": "bench"})
 	_k.box(Vector3(92.42, 0.62, 104.9), Vector3(0.14, 0.34, 0.9), Color("7a4a2a"), 0.3)            # a guitar case against the bench
-	_k.cyl(Vector3(98.8, 2.0, 103.0), 0.06, 4.0, Color("2a2d33"))
-	_k.cyl(Vector3(98.8, 4.1, 103.0), 0.26, 0.34, Color("fff0d0"), true, Basis(), 10)
+	AnimeProps.place(self, "park_lamp", Vector3(98.8, 0, 103.0))
 	town._light(self, Vector3(98.8, 3.8, 103.0), Color("ffe6c0"), 2.6, 14.0)
 	var vm := Vector3(104.3, 0, 98.6)
-	_k.box(vm + Vector3(0, 0.92, 0), Vector3(1.0, 1.85, 0.7), Color("2b5fc8"))
-	_k.box(vm + Vector3(0, 1.25, 0.36), Vector3(0.84, 1.0, 0.02), Color("dff0ff"), 0.0, true)
-	for row in 3:
-		for i in 5:
-			_k.box(vm + Vector3(-0.3 + i * 0.15, 0.92 + row * 0.3, 0.385), Vector3(0.1, 0.2, 0.02), [Color("e0483c"), Color("3f8fd8"), Color("f0b23e"), Color("4fc06a"), Color("b56bff")][(row * 2 + i) % 5])
+	AnimeProps.place(self, "vending_blue", vm)
 	_k.solid(vm + Vector3(0, 0.9, 0), Vector3(1.0, 1.85, 0.7))
 	town._light(self, vm + Vector3(0, 1.2, 1.0), Color("cfe6ff"), 1.0, 5.0)
 	_k.cyl(Vector3(96.9, 1.6, 110.5), 0.05, 3.2, Color("3f7a52"))
@@ -833,13 +827,9 @@ func _roof() -> void:
 	_k.box(Vector3(85.9, y + 1.55, 98.55), Vector3(0.6, 0.75, 0.02), Color("9fd0ff"))
 	_k.box(Vector3(84.9, y + 1.6, 99.45), Vector3(0.5, 0.6, 0.02), Color("f2a7c3"))
 	_k.box(Vector3(85.8, y + 1.5, 99.45), Vector3(0.7, 0.85, 0.02), Color("ffe08a"))
-	_k.box(Vector3(81.5, y + 0.44, 100.6), Vector3(0.45, 0.06, 1.8), Color("b08a5a"))
-	_k.box(Vector3(81.72, y + 0.74, 100.6), Vector3(0.05, 0.4, 1.8), Color("b08a5a"))
-	for sz in [-0.75, 0.75]:
-		_k.box(Vector3(81.5, y + 0.22, 100.6 + sz), Vector3(0.4, 0.44, 0.06), Color("26282e"))
+	AnimeProps.place(self, "bench", Vector3(81.5, y, 100.6), -PI / 2)
 	for i in 4:
-		_k.cyl(Vector3(81.4 + (i % 2) * 0.5, y + 0.2, 103.2 + i * 0.45), 0.2, 0.4, Color("9a5a3a"), false, Basis(), 8, 0.8)
-		_k.cyl(Vector3(81.4 + (i % 2) * 0.5, y + 0.65, 103.2 + i * 0.45), 0.26, 0.55, [Color("2f6a3a"), Color("3a7f46"), Color("c8483c"), Color("2f6a3a")][i], false, Basis(), 7, 0.3)
+		AnimeProps.place(self, "shrub_pot", Vector3(81.4 + (i % 2) * 0.5, y, 103.2 + i * 0.45), i * 0.5, Vector3.ONE * (0.6 + (i % 3) * 0.12))
 	_k.box(Vector3(84.6, y + 0.42, 103.6), Vector3(0.45, 0.04, 0.45), Color("3f8fd8"), 0.5)
 	_k.box(Vector3(84.75, y + 0.7, 103.85), Vector3(0.45, 0.5, 0.04), Color("3f8fd8"), 0.5)
 	_k.cyl(Vector3(84.1, y + 0.08, 103.2), 0.05, 0.14, Color("c9ccd0"), false, Basis(), 8)
@@ -863,7 +853,7 @@ func _yatai() -> void:
 		k.cyl(p + Vector3(sx * 1.3, 1.2, 0.55), 0.04, 2.4, wood)
 		k.cyl(p + Vector3(sx * 1.3, 1.2, -0.5), 0.04, 2.4, wood)
 		k.cyl(p + Vector3(sx * 1.1, 0.3, -0.3), 0.3, 0.08, Color("26282e"), false, Basis(Vector3.FORWARD, PI / 2), 12)
-		k.cyl(p + Vector3(sx * 1.55, 1.95, 0.6), 0.16, 0.36, Color("ff3a22"), true)
+		AnimeProps.place(g, "lantern", p + Vector3(sx * 1.55, 1.95, 0.6), 0.0, Vector3.ONE * 1.25, Color("ff5a40"))
 	k.box(p + Vector3(0, 2.45, 0.05), Vector3(3.2, 0.08, 1.7), Color("a8322a"), 0.0, false, 0.08)
 	for i in 4:
 		k.box(p + Vector3(-1.05 + i * 0.7, 2.2, 0.72), Vector3(0.62, 0.36, 0.02), Color("27408a"))
@@ -876,8 +866,7 @@ func _yatai() -> void:
 	k.cyl(p + Vector3(1.0, 1.1, -0.15), 0.12, 0.1, Color("f4f1e8"), false, Basis(), 8, 0.7)
 	k.solid(p + Vector3(0, 0.6, 0), Vector3(2.8, 1.2, 1.1))
 	for i in 3:
-		k.cyl(p + Vector3(-0.9 + i * 0.9, 0.5, 1.05), 0.17, 0.06, Color("c8483c"))
-		k.cyl(p + Vector3(-0.9 + i * 0.9, 0.25, 1.05), 0.03, 0.5, Color("26282e"))
+		AnimeProps.place(g, "stool", p + Vector3(-0.9 + i * 0.9, 0, 1.05), 0.0, Vector3(0.9, 0.53, 0.9), Color("e2585c"))
 	_kits.append(k)
 	k.commit(g, 2.4)
 	Kit.words(g, "BENJI'S ODEN", p + Vector3(0, 2.2, 0.74), 0.17, Color("f4f1e8"))

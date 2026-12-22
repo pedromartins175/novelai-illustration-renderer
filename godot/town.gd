@@ -512,8 +512,9 @@ func _place(t: Dictionary) -> void:
 			var px2 := (-1.0 if r.randf() < 0.5 else 1.0) * (w / 2 - 0.5)
 			if esc > 0.0:
 				px2 = -esc_side * (w / 2 - 0.5)
-			_mesh(g, _unit_cyl, _std(Color("5a4636")), Vector3(px2, 0.25, dp / 2 + 0.5), Vector3(0.3, 0.5, 0.3))
-			_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(px2, 0.85, dp / 2 + 0.5), Vector3(0.42, 0.5, 0.42))
+			if AnimeProps.place(g, "shrub_pot", Vector3(px2, 0, dp / 2 + 0.5), r.randf() * 0.2, Vector3(0.95, 1.1, 0.95)) == null:
+				_mesh(g, _unit_cyl, _std(Color("5a4636")), Vector3(px2, 0.25, dp / 2 + 0.5), Vector3(0.3, 0.5, 0.3))
+				_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(px2, 0.85, dp / 2 + 0.5), Vector3(0.42, 0.5, 0.42))
 	else:
 		if st.roof == "flat":
 			_box(g, Vector3(w + 0.25, 0.3, dp + 0.25), Vector3(0, wall_h + 0.1, 0), _std((st.wall as Color).darkened(0.3)))
@@ -552,14 +553,14 @@ func _place(t: Dictionary) -> void:
 				var lx := -w / 2 + 1.0 + (w - 2.0) * i / 3.0
 				if absf(lx) < 1.2:
 					continue
-				_mesh(g, _unit_cyl, _emit(Color("ff3a22"), 2.6), Vector3(lx, 2.75, dp / 2 + 0.55), Vector3(0.2, 0.46, 0.2))
-				_mesh(g, _unit_cyl, _std(Color("15100c")), Vector3(lx, 3.02, dp / 2 + 0.55), Vector3(0.1, 0.06, 0.1))
+				AnimeProps.place(g, "lantern", Vector3(lx, 2.72, dp / 2 + 0.55), 0.0, Vector3.ONE * 1.45, Color("ff5a40"))
 			_light(g, Vector3(0, 2.4, dp / 2 + 1.6), Color("ff5a3a"), 2.0, 9.0)
 		if look == "house": # a low wall and a gate in front
 			for sx in [-1.0, 1.0]:
 				_box(g, Vector3(w / 2 - 1.2, 1.1, 0.25), Vector3(sx * (w / 4 + 0.6), 0.55, dp / 2 + 1.5), _photo("concrete_b", Color("c9c9c4"), 2.2) if _tex("concrete_b_albedo") else _std(Color("9a9a96")))
 				_box(g, Vector3(0.3, 1.35, 0.3), Vector3(sx * 1.2, 0.68, dp / 2 + 1.5), _std(Color("8d8d88")))
-			_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(-w / 2 + 1.4, 0.7, dp / 2 + 0.85), Vector3(0.7, 0.7, 0.6))
+			if AnimeProps.place(g, "shrub_pot", Vector3(-w / 2 + 1.4, 0, dp / 2 + 0.8), 0.1, Vector3(1.15, 1.15, 1.15)) == null:
+				_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(-w / 2 + 1.4, 0.7, dp / 2 + 0.85), Vector3(0.7, 0.7, 0.6))
 		var danger: bool = t.get("dz", "") in ["on", "quest"]
 		var lc: Color = Color("ff4a3a") if danger else st.lantern
 		_mesh(g, _unit_sphere, _emit(lc, 3.2), Vector3(1.25, 2.0, dp / 2 + 0.3), Vector3(0.15, 0.22, 0.15))
@@ -615,9 +616,13 @@ func _relief(g: Node3D, w: float, dp: float, wall_h: float, base_h: float, floor
 					for sx in [-1.0, 1.0]:
 						_box(g, Vector3(0.04, 0.05, 0.85), Vector3(x + sx * (ww + 0.5) / 2, wy + 0.85, z + 0.42), metal)
 					if r.randf() < 0.5:
-						_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(x + (r.randf() - 0.5) * ww * 0.6, wy + 0.2, z + 0.6), Vector3(0.22, 0.26, 0.22))
+						var bal := Vector3(x + (r.randf() - 0.5) * ww * 0.6, wy, z + 0.6)
+						if AnimeProps.place(g, "shrub_pot", bal - Vector3(0, 0.07, 0), 0.0, Vector3.ONE * 0.5) == null:
+							_mesh(g, _unit_sphere, _std(Color("2f6a2f")), bal + Vector3(0, 0.2, 0), Vector3(0.22, 0.26, 0.22))
 				elif k < 0.38 and row > 0: # an air conditioner under the window (not where the shop's sign hangs)
-					if Assets.has_prop("aircon") and Assets.place_prop(g, "aircon", Vector3(x + ww * 0.18, wy - 0.68, z + 0.2), 0.0, 0.0, 0.8) != null:
+					if AnimeProps.place(g, "aircon", Vector3(x + ww * 0.18, wy - 0.68, z + 0.24), 0.0, Vector3(0.65, 0.65, 0.6)) != null:
+						_box(g, Vector3(0.7, 0.04, 0.4), Vector3(x + ww * 0.18, wy - 0.7, z + 0.2), metal) # (the bracket it sits on)
+					elif Assets.has_prop("aircon") and Assets.place_prop(g, "aircon", Vector3(x + ww * 0.18, wy - 0.68, z + 0.2), 0.0, 0.0, 0.8) != null:
 						_box(g, Vector3(0.7, 0.04, 0.3), Vector3(x + ww * 0.18, wy - 0.7, z + 0.16), metal) # (the bracket it sits on)
 					else:
 						_box(g, Vector3(0.78, 0.5, 0.42), Vector3(x + ww * 0.18, wy - 0.42, z + 0.24), _std(Color("b9bcc2"), 0.5, 0.2))
@@ -648,6 +653,10 @@ func _cone(parent: Node3D, color: Color, pos: Vector3, radius: float, hgt: float
 
 func _vending(parent: Node3D, pos: Vector3, r: RandomNumberGenerator) -> void:
 	var body: Color = [Color("c8332b"), Color("2b5fc8"), Color("e8e8ea"), Color("1f8a5a")][r.randi() % 4]
+	var kind_v: String = ["vending_red", "vending_blue", "vending_mint"][absi(hash(body.to_html())) % 3]
+	if AnimeProps.place(parent, kind_v, pos) != null:
+		_light(parent, pos + Vector3(0, 1.2, 1.0), Color("cfe6ff"), 1.0, 5.0)
+		return
 	if Assets.has_prop("vending") and Assets.place_prop(parent, "vending", pos, 0.0, 1.85) != null: # (the player's own model of one)
 		_light(parent, pos + Vector3(0, 1.2, 1.0), Color("cfe6ff"), 1.0, 5.0)
 		return
@@ -920,6 +929,10 @@ func _wires(roads: Array) -> void:
 				var p := Vector2(a, r.z1 - 0.45) if pass_i == 0 else Vector2(r.x2 + 0.45, a) # (at the kerb: clear of the awnings)
 				if not _in_box(p.x, p.y, 0.4):
 					pts.append(p)
+					if urban:
+						AnimeProps.place(self, "utility_pole", Vector3(p.x, 0, p.y), PI / 2 if pass_i == 0 else 0.0)
+						a += 21.0
+						continue
 					_mesh(self, _unit_cyl, pole_mat, Vector3(p.x, 4.0, p.y), Vector3(0.1, 8.0, 0.1))
 					_box(self, Vector3(0.1 if pass_i == 0 else 1.7, 0.1, 1.7 if pass_i == 0 else 0.1), Vector3(p.x, 7.55, p.y), pole_mat)
 				a += 21.0
@@ -972,11 +985,11 @@ func _lamps(roads: Array, rnd: RandomNumberGenerator, W0: float, D0: float) -> v
 		var p: Vector3 = l[0]
 		var arm: Vector3 = l[1] * (1.1 if urban else 0.32)
 		var c := (Color("bfe8ff") if rnd.randf() < 0.25 else Color("ffe2b8")) if urban else Color("ffb45a")
-		_mesh(self, _unit_cyl, pole, p + Vector3(0, hgt / 2, 0), Vector3(0.07, hgt, 0.07))
-		_box(self, Vector3(absf(arm.x) + 0.08, 0.07, absf(arm.z) + 0.08), p + arm * 0.5 + Vector3(0, hgt, 0), pole)
 		if urban:
-			_box(self, Vector3(0.5 + absf(arm.x) * 0.3, 0.1, 0.5 + absf(arm.z) * 0.3), p + arm + Vector3(0, hgt - 0.1, 0), _emit(c, 4.0))
+			AnimeProps.place(self, "lamp", p, atan2(-arm.z, arm.x), Vector3.ONE, c)
 		else:
+			_mesh(self, _unit_cyl, pole, p + Vector3(0, hgt / 2, 0), Vector3(0.07, hgt, 0.07))
+			_box(self, Vector3(absf(arm.x) + 0.08, 0.07, absf(arm.z) + 0.08), p + arm * 0.5 + Vector3(0, hgt, 0), pole)
 			_mesh(self, _unit_sphere, _emit(c, 4.0), p + arm + Vector3(0, hgt - 0.3, 0), Vector3(0.17, 0.22, 0.17))
 		var light := _light(self, p + arm + Vector3(0, hgt - 0.5, 0), c, 3.2 if urban else 2.4, 15.0 if urban else 11.0)
 		light.set_meta("lamp", true)
@@ -996,6 +1009,17 @@ func _trees(list: Array) -> void:
 	for type in by:
 		var def: Dictionary = TREES.get(type, TREES.oak)
 		var arr: Array = by[type]
+		var drawn: String = {"oak": "tree_green", "street": "tree_green", "planter": "tree_green", "sakura": "tree_sakura", "pine": "tree_pine"}.get(type, "")
+		if drawn != "":
+			var at: Array[Transform3D] = []
+			for i in arr.size():
+				var r0 := _seeded(type + str(i) + str(arr[i][0]))
+				var s0: float = arr[i][2] * (1.05 + r0.randf() * 0.35)
+				var hi: float = ((def.cy + def.ch * 0.5) / 3.67 if def.crown == "cone" else (def.cy + def.cr * 0.9) / 4.0) * s0
+				var wi: float = hi * (0.8 if type == "street" else 1.0) # (a street tree is slim: it keeps off the house fronts)
+				at.append(Transform3D(Basis(Vector3.UP, r0.randf() * TAU).scaled(Vector3(wi, hi, wi)), Vector3(arr[i][0], 0, arr[i][1])))
+			if AnimeProps.many(self, drawn, at):
+				continue
 		var trunk := MultiMesh.new()
 		trunk.transform_format = MultiMesh.TRANSFORM_3D
 		trunk.mesh = _unit_cyl

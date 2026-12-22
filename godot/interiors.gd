@@ -20,6 +20,8 @@ var _name := ""
 var _root: Node3D
 var _p := Vector3.ZERO
 var _r := 0.0
+var _np := 0
+var _np_id := ""
 var _rng := RandomNumberGenerator.new()
 
 
@@ -79,6 +81,16 @@ func _person(pid: String, n: String, x: float, z: float, job: String, about: Str
 ## A ready-made model from the player's asset pack, if they have it (see Assets): standing at x, z of the room.
 func _asset(path: String, x: float, z: float, rot := 0.0, h := 0.0, y := 0.0) -> bool:
 	return Assets.place(_root, path, Vector3(x, y, z), rot, h) != null
+
+
+## One of the game's own props, standing by the pen (its place there, how it is turned besides, size, colour of its own).
+func _prop(name: String, at := Vector3.ZERO, tint := Color.WHITE, scl := Vector3.ONE, turn := 0.0) -> void:
+	AnimeProps.place(_root, name, _p + at.rotated(Vector3.UP, _r), _r + turn, scl, tint)
+
+
+## The same by its place in the room.
+func _put(name: String, x: float, y: float, z: float, rot := 0.0, tint := Color.WHITE, scl := Vector3.ONE) -> void:
+	AnimeProps.place(_root, name, Vector3(x, y, z), rot, scl, tint)
 
 
 func _mat(slot: String, tint: Color, flat: Color) -> Material:
@@ -167,20 +179,14 @@ func _table(x: float, z: float, w: float, d: float, h: float, col: Color, rot :=
 func _chair(x: float, z: float, rot: float, col: Color) -> void:
 	_pen(x, z, rot)
 	seats.append({"zone": _id, "pos": _o + Vector3(x, 0, z) + Vector3(0, 0, 0.04).rotated(Vector3.UP, rot), "h": 0.465, "rot": rot, "out": 0.0, "what": "chair"})
-	_b(Vector3(0, 0.44, 0), Vector3(0.42, 0.05, 0.42), col)
-	_b(Vector3(0, 0.72, -0.19), Vector3(0.42, 0.5, 0.05), col)
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			_b(Vector3(sx * 0.17, 0.21, sz * 0.17), Vector3(0.04, 0.42, 0.04), col.darkened(0.4))
+	_prop("chair", Vector3.ZERO, col.lightened(0.18))
 
 
 ## (face: the way someone sitting on it looks, when the stool stands at something – a counter; otherwise the way they came)
 func _stool(x: float, z: float, col: Color, h := 0.62, face := NAN) -> void:
 	_pen(x, z)
 	seats.append({"zone": _id, "pos": _o + Vector3(x, 0, z), "h": h + 0.035, "rot": face, "out": 0.0, "what": "stool"})
-	_c(Vector3(0, h, 0), 0.19, 0.07, col)
-	_c(Vector3(0, h / 2, 0), 0.035, h, Color("2b2d33"))
-	_c(Vector3(0, 0.02, 0), 0.17, 0.04, Color("2b2d33"))
+	_prop("stool", Vector3.ZERO, col.lightened(0.15), Vector3(1, h + 0.035, 1))
 
 
 func _counter(x: float, z: float, ln: float, rot: float, body: Color, top: Color, h := 1.0, dp := 0.6) -> void:
@@ -214,19 +220,20 @@ func _shelf(x: float, z: float, ln: float, rot: float, h := 1.7, both := true, c
 
 func _plant(x: float, z: float, s := 1.0) -> void:
 	_pen(x, z)
-	_c(Vector3(0, 0.2 * s, 0), 0.2 * s, 0.4 * s, Color("7a5a44"), false, 8, 0.8)
-	_c(Vector3(0, 0.75 * s, 0), 0.34 * s, 0.7 * s, Color("2f6a3a"), false, 7, 0.5)
-	_c(Vector3(0, 1.15 * s, 0), 0.22 * s, 0.5 * s, Color("3a7f46"), false, 7, 0.2)
+	_prop("shrub_tall", Vector3.ZERO, Color.WHITE, Vector3.ONE * s, x)
 
 
 ## A picture, a poster or a notice on a wall: 0 north, 1 east, 2 south, 3 west.
 func _poster(wall: int, a: float, y: float, w: float, h: float, col: Color, glow := false) -> void:
 	var sz: Vector3 = zones[_id].size
+	_np = _np + 1 if _np_id == _id else 0 # (each a hair in front of the one before: papers on a board)
+	_np_id = _id
+	var out := 0.025 + _np * 0.0015
 	match wall:
-		0: _k.box(Vector3(a, y, 0.025), Vector3(w, h, 0.03), col, 0.0, glow)
-		2: _k.box(Vector3(a, y, sz.z - 0.025), Vector3(w, h, 0.03), col, 0.0, glow)
-		3: _k.box(Vector3(0.025, y, a), Vector3(0.03, h, w), col, 0.0, glow)
-		1: _k.box(Vector3(sz.x - 0.025, y, a), Vector3(0.03, h, w), col, 0.0, glow)
+		0: _k.box(Vector3(a, y, out), Vector3(w, h, 0.03), col, 0.0, glow)
+		2: _k.box(Vector3(a, y, sz.z - out), Vector3(w, h, 0.03), col, 0.0, glow)
+		3: _k.box(Vector3(out, y, a), Vector3(0.03, h, w), col, 0.0, glow)
+		1: _k.box(Vector3(sz.x - out, y, a), Vector3(0.03, h, w), col, 0.0, glow)
 
 
 func _words(text: String, x: float, y: float, z: float, hgt: float, col: Color, rot := 0.0) -> void:
@@ -248,16 +255,11 @@ func _room_home(hero_name: String) -> void:
 	# the kitchen along the west wall
 	_counter(0.38, 4.6, 3.2, PI / 2, Color("e8e2d4"), Color("5a5d63"), 0.9, 0.62)
 	_pen(0.38, 4.6, PI / 2)
-	_b(Vector3(-0.9, 0.93, 0), Vector3(0.6, 0.04, 0.42), Color("1b1c20"))       # the hob
-	_b(Vector3(0.7, 0.9, 0), Vector3(0.7, 0.03, 0.4), Color("aeb4bb"))          # the sink
-	_c(Vector3(-0.9, 1.03, 0.05), 0.13, 0.14, Color("c8483c"))                   # a pot
+	_prop("kitchen_top", Vector3(0, 0.9, 0))
 	_b(Vector3(0, 1.85, -0.14), Vector3(3.2, 0.6, 0.34), Color("e8e2d4"))       # cupboards
 	_pen(0.42, 2.5, PI / 2)
-	if not _asset("HouseAppliances/Prefabs/modernrefrigerator_01_A", 0.5, 2.5, PI / 2, 1.9):
-		_b(Vector3(0, 0.9, 0), Vector3(0.7, 1.8, 0.68), Color("dfe3e6"))            # the fridge
-		_b(Vector3(0.28, 1.1, 0.35), Vector3(0.04, 0.5, 0.03), Color("8a8f96"))
+	_prop("fridge_home")
 	_sol(Vector3.ZERO, Vector3(0.7, 1.8, 0.68))
-	_asset("HouseAppliances/Prefabs/microwave_01_A", 0.36, 5.75, PI / 2, 0.3, 0.9)
 	_asset("HouseAppliances/Prefabs/kettle_01_A", 0.4, 5.1, PI / 2, 0.26, 0.9)
 	_asset("HouseAppliances/Prefabs/ricecooker_01_A", 0.4, 4.2, PI / 2, 0.26, 0.9)
 	_asset("HouseAppliances/Prefabs/airconditioner_01_A", 7.55, 4.6, -PI / 2, 0.75)
@@ -268,15 +270,10 @@ func _room_home(hero_name: String) -> void:
 		_k.box(Vector3(q[0], 0.05, q[1]), Vector3(0.5, 0.08, 0.5), q[2])
 	_k.cyl(Vector3(3.1, 0.43, 3.95), 0.05, 0.1, Color("f4f1e8"))
 	_pen(3.3, 6.45, PI)
-	_b(Vector3(0, 0.25, 0), Vector3(2.0, 0.5, 0.8), Color("4a5a7a"))
-	_b(Vector3(0, 0.62, -0.32), Vector3(2.0, 0.5, 0.18), Color("435270"))
-	_b(Vector3(-0.92, 0.45, 0), Vector3(0.16, 0.5, 0.8), Color("435270"))
-	_b(Vector3(0.92, 0.45, 0), Vector3(0.16, 0.5, 0.8), Color("435270"))
+	_prop("sofa", Vector3.ZERO, Color("6f8ac0"))
 	_sol(Vector3.ZERO, Vector3(2.0, 0.8, 0.8))
 	_pen(3.3, 2.15)
-	_b(Vector3(0, 0.25, 0), Vector3(1.6, 0.5, 0.4), Color("5a4030"))
-	_b(Vector3(0, 0.95, 0), Vector3(1.3, 0.75, 0.06), Color("0c0d10"))
-	_b(Vector3(0, 0.95, 0.035), Vector3(1.2, 0.66, 0.01), Color("27408a"), true)
+	_prop("tv_set")
 	_sol(Vector3.ZERO, Vector3(1.6, 0.9, 0.4))
 	# a screen wall, and behind it the bed, the desk and the books
 	_k.box(Vector3(3.0, 0.7, 1.9), Vector3(4.2, 1.4, 0.06), Color("e6dcc6"))
@@ -285,21 +282,14 @@ func _room_home(hero_name: String) -> void:
 		_k.box(Vector3(1.0 + i * 1.0, 0.7, 1.9), Vector3(0.05, 1.4, 0.08), Color("5a4030"))
 	_k.solid(Vector3(3.0, 0.7, 1.9), Vector3(4.2, 1.4, 0.1))
 	_pen(1.15, 0.95)
-	if not _asset("TownCity/Prefabs/Props/Bed_01", 1.15, 0.95, 0.0, 0.95):
-		_b(Vector3(0, 0.2, 0), Vector3(2.0, 0.3, 1.2), Color("6b4a30"))
-		_b(Vector3(0.1, 0.42, 0), Vector3(1.8, 0.16, 1.1), Color("e9e4f0"))
-		_b(Vector3(0.35, 0.5, 0), Vector3(1.3, 0.1, 1.12), Color("5a79b8"))
-		_b(Vector3(-0.72, 0.54, 0), Vector3(0.36, 0.1, 0.6), Color("f6f3ee"))
+	_prop("bed")
 	_sol(Vector3.ZERO, Vector3(2.0, 0.55, 1.2))
 	_table(6.6, 0.55, 1.5, 0.65, 0.74, Color("8a6a48"))
 	_chair(6.6, 1.25, PI, Color("3a3f55"))
-	_k.box(Vector3(6.5, 1.02, 0.38), Vector3(0.62, 0.4, 0.04), Color("0c0d10"))
-	_k.box(Vector3(6.5, 1.02, 0.405), Vector3(0.56, 0.34, 0.01), Color("9fd0ff"), 0.0, true)
-	_k.cyl(Vector3(7.15, 0.95, 0.4), 0.09, 0.4, Color("f0b23e"), true, Basis(), 8, 0.5)
+	_put("desk_pc", 6.5, 0.74, 0.52)
+	_put("desk_lamp", 7.12, 0.74, 0.42, 0.3)
 	_shelf(4.4, 0.3, 1.5, 0.0, 1.9, false, [Color("8a3f3a"), Color("3f5f8a"), Color("3f8a5a"), Color("c9a53a"), Color("e8e2d4"), Color("5a4030")])
-	if not _asset("TownCity/Prefabs/Props/Plant_01_A", 7.5, 2.3, 0.0, 1.0):
-		_plant(7.5, 2.3, 0.9)
-	_asset("TownCity/Prefabs/Props/Lamp_01_A", 7.15, 0.4, 2.4, 0.42, 0.74)
+	_plant(7.45, 2.3, 0.9)
 	# windows onto the night, a picture, a clock
 	_poster(1, 3.4, 1.55, 1.6, 1.0, Color("1c2c52"), true)
 	_poster(3, 0.9, 1.6, 1.0, 0.8, Color("1c2c52"), true)
@@ -318,13 +308,7 @@ func _room_mart(_h: String) -> void:
 	# the fridges along the north wall
 	for i in 7:
 		_pen(1.0 + i * 1.5, 0.36)
-		_b(Vector3(0, 1.05, 0), Vector3(1.42, 2.1, 0.66), Color("2b2f36"))
-		_b(Vector3(0, 1.1, 0.335), Vector3(1.26, 1.8, 0.02), Color("cfe9ff"), true)
-		for row in 4:
-			var a := -0.55
-			while a < 0.55:
-				_b(Vector3(a, 0.45 + row * 0.44, 0.36), Vector3(0.09, 0.24, 0.03), [Color("e0483c"), Color("3f8fd8"), Color("4fc06a"), Color("f0b23e"), Color("f4f1e8"), Color("7a4a2a")][_rng.randi() % 6])
-				a += 0.13
+		_prop("cooler")
 	_k.solid(Vector3(6.0, 1.05, 0.36), Vector3(10.6, 2.1, 0.7))
 	# three rows of shelves
 	for x in [2.2, 4.6, 7.0]:
@@ -333,22 +317,17 @@ func _room_mart(_h: String) -> void:
 	# the counter by the door, the till, the hot case, cigarettes behind
 	_counter(9.9, 5.2, 3.4, PI / 2, Color("f0f0ee"), Color("2fbf6a"), 0.95, 0.75)
 	_pen(9.9, 5.2, PI / 2)
-	_b(Vector3(0.9, 1.12, 0), Vector3(0.42, 0.3, 0.4), Color("26282e"))
-	_b(Vector3(0.9, 1.32, -0.08), Vector3(0.36, 0.26, 0.03), Color("9fe8c0"), true, -0.3)
-	_b(Vector3(-0.8, 1.25, 0), Vector3(1.0, 0.55, 0.5), Color("e8e8e4"))
-	_b(Vector3(-0.8, 1.25, 0.26), Vector3(0.9, 0.44, 0.02), Color("ffc46a"), true)
+	_prop("till", Vector3(0.9, 0.95, 0))
+	_prop("hot_case", Vector3(-0.8, 0.95, 0), Color.WHITE, Vector3.ONE, PI)
 	_shelf(11.7, 5.2, 3.2, -PI / 2, 2.1, false, [Color("f4f1e8"), Color("c8332b"), Color("26282e"), Color("c9a53a"), Color("2b5fc8")])
 	# magazines along the front window, the copier and the cash machine
 	_shelf(2.6, 8.68, 3.4, PI, 1.25, false, [Color("ff3d8b"), Color("27e0ff"), Color("ffb32b"), Color("f4f1e8"), Color("b56bff")])
 	_pen(9.3, 8.5, PI)
-	if not _asset("TownCity/Prefabs/Props/FoodMachine_01_A", 9.2, 8.45, PI, 1.9):
-		_b(Vector3(0, 0.55, 0), Vector3(0.9, 1.1, 0.7), Color("dcdcd8"))
-		_b(Vector3(0, 1.14, 0.1), Vector3(0.5, 0.06, 0.3), Color("27408a"), true)
+	_prop("copier")
 	_sol(Vector3.ZERO, Vector3(0.9, 1.1, 0.7))
 	_asset("ProvincialCity/Prefabs/Trash_Can", 7.9, 8.5, 0.0, 0.7)
 	_pen(10.6, 8.5, PI)
-	_b(Vector3(0, 0.8, 0), Vector3(0.7, 1.6, 0.6), Color("2f4a8a"))
-	_b(Vector3(0, 1.2, 0.31), Vector3(0.44, 0.34, 0.02), Color("9fd0ff"), true)
+	_prop("atm")
 	_sol(Vector3.ZERO, Vector3(0.7, 1.6, 0.6))
 	_poster(1, 2.2, 1.9, 1.6, 0.9, Color("ff7a2e"), true)
 	_words("OPEN 24 HOURS", 11.96, 1.9, 2.2, 0.2, Color("ffffff"), -PI / 2)
@@ -380,10 +359,11 @@ func _room_bar(_h: String) -> void:
 			a += 0.14 + _rng.randf() * 0.08
 	_k.solid(Vector3(4.7, 1.2, 0.2), Vector3(7.4, 2.4, 0.4))
 	for i in 4:
-		_k.cyl(Vector3(2.2 + i * 1.7, 1.18, 1.9), 0.05, 0.16, Color("f0d8a0"))
+		_put("beer", 2.2 + i * 1.7, 1.08, 1.98, i * 1.1)
 	_pen(9.0, 0.9)
-	_c(Vector3(0, 0.55, 0), 0.3, 1.1, Color("6a4a2a"))                           # a beer keg and crates
-	_b(Vector3(0.1, 0.18, 0.75), Vector3(0.5, 0.34, 0.36), Color("c9a53a"))
+	_prop("keg")
+	_prop("crate_beer", Vector3(0.1, 0, 0.75), Color("f0b84a"))
+	_prop("crate_beer", Vector3(0.13, 0.3, 0.75), Color("e2585c"))
 	_sol(Vector3.ZERO, Vector3(0.7, 1.1, 0.7))
 	# the room: tables for two along the walls, tables for four in the middle, two more beside the counter
 	var wood := Color("4a3020")
@@ -392,29 +372,26 @@ func _room_bar(_h: String) -> void:
 		_table(q[0], q[1], 0.8, 0.8, 0.72, wood)
 		_chair(q[0], q[1] - 0.72, 0.0, seat)
 		_chair(q[0], q[1] + 0.72, PI, seat)
-		_k.cyl(Vector3(q[0], 0.86, q[1]), 0.07, 0.2, Color("ff9a4a"), true, Basis(), 8)
+		_put("table_lamp", q[0], 0.72, q[1], 0.0, Color("ffb060"))
 	for q in [[4.6, 5.6], [4.4, 8.6], [10.4, 5.4], [10.6, 8.5]]: # for four
 		_table(q[0], q[1], 1.3, 0.9, 0.72, wood)
 		for sx in [-0.38, 0.38]:
 			_chair(q[0] + sx, q[1] - 0.78, 0.0, seat)
 			_chair(q[0] + sx, q[1] + 0.78, PI, seat)
-		_k.cyl(Vector3(q[0], 0.86, q[1]), 0.07, 0.2, Color("ff9a4a"), true, Basis(), 8)
-		_k.cyl(Vector3(q[0] + 0.35, 0.82, q[1] + 0.15), 0.035, 0.14, Color("c98a3a"))
+		_put("table_lamp", q[0], 0.72, q[1], 0.0, Color("ffb060"))
+		_put("beer", q[0] + 0.35, 0.72, q[1] + 0.15)
 	_table(1.5, 9.9, 0.9, 0.9, 0.72, wood)                                        # the corner table
 	_chair(1.5 + 0.78, 9.9, -PI / 2, seat)
 	_chair(1.5, 9.9 - 0.78, 0.0, seat)
-	_k.cyl(Vector3(1.5, 0.86, 9.9), 0.07, 0.2, Color("5a7bff"), true, Basis(), 8)
+	_put("table_lamp", 1.5, 0.72, 9.9, 0.0, Color("7f9aff"))
 	_plant(14.3, 10.3, 1.1)
 	_plant(0.7, 3.9, 0.9)
 	# red lanterns, a lucky cat, the menu on wooden slats
 	for x in [1.5, 4.5, 7.5, 10.5, 13.5]:
-		_k.cyl(Vector3(x, 2.3, 3.9), 0.18, 0.42, Color("ff3a22"), true)
-		_k.cyl(Vector3(x, 2.57, 3.9), 0.08, 0.06, Color("15100c"))
+		_put("lantern", x, 2.3, 3.9, 0.0, Color("ff5a40"), Vector3.ONE * 1.4)
 	for x in [4.5, 10.5]:
-		_k.cyl(Vector3(x, 2.3, 7.2), 0.18, 0.42, Color("ff3a22"), true)
-		_k.cyl(Vector3(x, 2.57, 7.2), 0.08, 0.06, Color("15100c"))
-	_k.cyl(Vector3(8.1, 1.25, 1.85), 0.1, 0.22, Color("f4f1e8"))
-	_k.cyl(Vector3(8.1, 1.41, 1.85), 0.08, 0.1, Color("f4f1e8"))
+		_put("lantern", x, 2.3, 7.2, 0.0, Color("ff5a40"), Vector3.ONE * 1.4)
+	_put("lucky_cat", 8.1, 1.08, 1.9)
 	for i in 7:
 		_poster(1, 3.4 + i * 0.3, 1.8, 0.2, 0.7, Color("d9c3a0"))
 	_poster(3, 3.2, 1.7, 1.4, 0.9, Color("27408a"), true)
@@ -435,23 +412,14 @@ func _room_laundry(_h: String) -> void:
 	# washers along the west wall, dryers (two high) along the north
 	for i in 5:
 		_pen(0.42, 0.9 + i * 0.95, PI / 2)
-		if _asset("TownCity/Prefabs/Props/Washer_01_A" if i == 3 else "HouseAppliances/Prefabs/washingmachine_01_A", 0.5, 0.9 + i * 0.95, PI / 2, 1.0):
-			continue
-		_b(Vector3(0, 0.55, 0), Vector3(0.86, 1.1, 0.8), Color("eceff2"))
-		_b(Vector3(0, 0.52, 0.405), Vector3(0.5, 0.5, 0.02), Color("26384a"))
-		_b(Vector3(0, 0.52, 0.42), Vector3(0.36, 0.36, 0.02), Color("5a8ab8") if i != 2 else Color("9fd0ff"), i == 2)
-		_b(Vector3(0.2, 0.98, 0.405), Vector3(0.3, 0.1, 0.02), Color("3dff9e") if i == 2 else Color("2a2d33"), i == 2)
+		_prop("washer_on" if i % 2 == 0 else "washer")
 	_k.solid(Vector3(0.42, 0.55, 2.8), Vector3(0.84, 1.1, 4.8))
 	for i in 4:
 		for lv in 2:
 			_pen(3.0 + i * 1.05, 0.42, 0.0, lv * 1.05)
-			_b(Vector3(0, 0.52, 0), Vector3(1.0, 1.02, 0.8), Color("d9dde2"))
-			_b(Vector3(0, 0.5, 0.405), Vector3(0.6, 0.6, 0.02), Color("1c2a38"))
-			var on := (i + lv) % 3 == 0
-			_b(Vector3(0, 0.5, 0.42), Vector3(0.44, 0.44, 0.02), Color("ffb070") if on else Color("3a4a5a"), on)
+			_prop("dryer_on" if (i + lv) % 3 == 0 else "dryer")
 	_k.solid(Vector3(4.6, 1.05, 0.42), Vector3(4.2, 2.1, 0.84))
 	# the folding table, the bench, a basket cart, the soap and change machines
-	_asset("HouseAppliances/Prefabs/laundrydryer_01_A", 7.0, 2.2, 0.35, 1.1)
 	_asset("ProvincialCity/Prefabs/Trash_Can", 8.5, 0.5, 0.0, 0.7)
 	_table(4.6, 3.2, 2.2, 0.9, 0.85, Color("e4e6e8"))
 	_k.box(Vector3(4.2, 0.93, 3.2), Vector3(0.5, 0.12, 0.4), Color("f2a7c3"))
@@ -462,11 +430,9 @@ func _room_laundry(_h: String) -> void:
 	_b(Vector3(0.9, 0.2, 0), Vector3(0.06, 0.4, 0.36), Color("2b2d33"))
 	_sol(Vector3.ZERO, Vector3(2.2, 0.45, 0.42))
 	_pen(2.2, 4.4, 0.4)
-	_b(Vector3(0, 0.5, 0), Vector3(0.7, 0.5, 0.5), Color("f0f0ee"))
-	_b(Vector3(0, 0.82, 0), Vector3(0.6, 0.16, 0.42), Color("c8b8e8"))
+	_prop("laundry_cart")
 	_pen(8.62, 1.4, -PI / 2)
-	_b(Vector3(0, 0.9, 0), Vector3(0.8, 1.8, 0.6), Color("2b5fc8"))
-	_b(Vector3(0, 1.25, 0.31), Vector3(0.6, 0.7, 0.02), Color("dff0ff"), true)
+	_prop("soap_machine")
 	_sol(Vector3.ZERO, Vector3(0.8, 1.8, 0.6))
 	_pen(8.72, 2.6, -PI / 2)
 	_b(Vector3(0, 1.1, 0), Vector3(0.5, 0.8, 0.36), Color("8a8f96"))
@@ -488,22 +454,17 @@ func _room_ramen(_h: String) -> void:
 	for i in 6:
 		_stool(1.1 + i * 0.92, 3.3, Color("c8332b"), 0.68, PI)
 	for i in 3:
-		_k.cyl(Vector3(1.6 + i * 1.8, 1.08, 2.55), 0.13, 0.1, Color("f4f1e8"), false, Basis(), 10, 0.6)
+		_put("ramen_bowl", 1.6 + i * 1.8, 1.02, 2.62)
 	# the kitchen: pots that steam, the back shelf
 	_counter(3.4, 0.4, 5.6, 0.0, Color("8a8f96"), Color("aeb4bb"), 0.9, 0.7)
 	for i in 3:
-		_k.cyl(Vector3(1.8 + i * 1.3, 1.1, 0.42), 0.24, 0.4, Color("9aa0a8"))
-		_k.cyl(Vector3(1.8 + i * 1.3, 1.31, 0.42), 0.21, 0.01, Color("ffe6b0"), true)
+		_put("soup_pot", 1.8 + i * 1.3, 0.9, 0.42, i * 0.5)
 	_k.box(Vector3(3.4, 2.0, 0.2), Vector3(5.6, 0.05, 0.32), Color("5a3d28"))
 	for i in 12:
 		_k.cyl(Vector3(0.9 + i * 0.45, 2.1, 0.2), 0.1, 0.14, Color("f4f1e8") if i % 3 else Color("26282e"), false, Basis(), 8, 0.7)
 	# the ticket machine by the door, the menu in strips, the curtain
 	_pen(7.55, 4.6, -PI / 2)
-	_b(Vector3(0, 0.85, 0), Vector3(0.75, 1.7, 0.55), Color("c8332b"))
-	_b(Vector3(0, 1.15, 0.28), Vector3(0.6, 0.8, 0.02), Color("ffe6b0"), true)
-	for row in 4:
-		for i in 4:
-			_b(Vector3(-0.21 + i * 0.14, 0.9 + row * 0.16, 0.295), Vector3(0.1, 0.1, 0.01), [Color("c8332b"), Color("f0b23e"), Color("f4f1e8")][(row + i) % 3])
+	_prop("ticket_machine")
 	_sol(Vector3.ZERO, Vector3(0.75, 1.7, 0.55))
 	for i in 8:
 		_poster(3, 1.0 + i * 0.36, 1.95, 0.24, 0.8, Color("f1e6cc"))
@@ -528,38 +489,21 @@ func _room_arcade(_h: String) -> void:
 			for side in 2:
 				_pen(2.2 + i * 0.95, 2.4 + row * 2.6 + (0.38 if side else -0.38), PI if side == 0 else 0.0)
 				var sc: Color = screens[(i + row * 3 + side * 2) % screens.size()]
-				_b(Vector3(0, 0.85, 0), Vector3(0.8, 1.7, 0.7), Color("1c1a26"))
-				_b(Vector3(0, 1.25, 0.36), Vector3(0.62, 0.5, 0.02), sc, true, -0.25)
-				_b(Vector3(0, 0.88, 0.42), Vector3(0.74, 0.06, 0.3), Color("2a2836"), false, 0.15)
-				_c(Vector3(-0.18, 0.95, 0.44), 0.025, 0.1, Color("c8332b"))
-				_b(Vector3(0.14, 0.92, 0.46), Vector3(0.08, 0.02, 0.05), Color("f0b23e"), true)
-				_b(Vector3(0, 1.64, 0.3), Vector3(0.76, 0.14, 0.1), sc.lerp(Color.WHITE, 0.3), true)
+				_prop("arcade_cab", Vector3.ZERO, sc)
 		_k.solid(Vector3(4.1, 0.85, 2.4 + row * 2.6), Vector3(4.6, 1.7, 1.5))
 	# crane games with prizes, a rhythm game with a big screen
 	for i in 2:
 		_pen(8.6 + i * 1.25, 0.6)
-		_b(Vector3(0, 0.45, 0), Vector3(1.1, 0.9, 0.95), Color("ff3d8b") if i == 0 else Color("27c0e0"))
-		_b(Vector3(0, 1.9, 0), Vector3(1.1, 0.16, 0.95), Color("ff3d8b") if i == 0 else Color("27c0e0"))
-		for sx in [-1.0, 1.0]:
-			for sz in [-1.0, 1.0]:
-				_b(Vector3(sx * 0.52, 1.35, sz * 0.44), Vector3(0.05, 0.95, 0.05), Color("e8e8ee"))
-		_b(Vector3(0, 1.8, 0), Vector3(0.9, 0.04, 0.8), Color("fff6d8"), true)
-		for k in 7:
-			_c(Vector3(-0.35 + _rng.randf() * 0.7, 1.0, -0.3 + _rng.randf() * 0.6), 0.11, 0.2, [Color("f2a7c3"), Color("ffe08a"), Color("9fd0ff"), Color("b8f0c0")][k % 4], false, 8, 0.6)
+		_prop("crane_game", Vector3.ZERO, Color("f27fae") if i == 0 else Color("5fc6de"))
 		_sol(Vector3.ZERO, Vector3(1.1, 2.0, 0.95))
 	_pen(9.2, 5.6, -PI / 2)
-	_b(Vector3(0, 1.5, -0.5), Vector3(2.2, 1.3, 0.1), Color("0c0d10"))
-	_b(Vector3(0, 1.5, -0.44), Vector3(2.05, 1.15, 0.02), Color("7a4aff"), true)
-	_b(Vector3(0, 0.08, 0.5), Vector3(2.0, 0.16, 1.4), Color("26242e"))
-	for k in 4:
-		_b(Vector3(-0.75 + k * 0.5, 0.17, 0.5), Vector3(0.4, 0.02, 0.4), [Color("ff3d8b"), Color("27e0ff"), Color("3dff9e"), Color("ffb32b")][k], true)
+	_prop("dance_game")
 	_sol(Vector3(0, 0, -0.5), Vector3(2.2, 2.2, 0.2))
 	# the prize counter and the change machine
 	_counter(1.35, 6.8, 1.8, PI / 2, Color("26242e"), Color("ff3d8b"), 1.0, 0.6)
 	_shelf(0.3, 4.4, 2.6, PI / 2, 2.0, false, [Color("f2a7c3"), Color("ffe08a"), Color("9fd0ff"), Color("b8f0c0"), Color("ff3d8b")])
 	_pen(7.6, 7.6, PI)
-	_b(Vector3(0, 0.75, 0), Vector3(0.7, 1.5, 0.5), Color("3a3d44"))
-	_b(Vector3(0, 1.15, 0.26), Vector3(0.44, 0.2, 0.02), Color("ffe08a"), true)
+	_prop("change_machine")
 	_sol(Vector3.ZERO, Vector3(0.7, 1.5, 0.5))
 	for i in 6:
 		_k.box(Vector3(0.9 + i * 1.8, 3.02, 4.0), Vector3(1.2, 0.04, 0.06), screens[i], 0.0, true)
@@ -577,8 +521,7 @@ func _room_karaoke(_h: String) -> void:
 	_lamp(7.2, 5.4, 2.7, Color("fff0d8"), 0.8, 5.0)
 	# the front desk
 	_counter(7.2, 4.6, 2.6, 0.0, Color("2a2238"), Color("b56bff"), 1.05, 0.65)
-	_k.box(Vector3(7.6, 1.26, 4.6), Vector3(0.4, 0.3, 0.05), Color("0c0d10"))
-	_k.box(Vector3(7.6, 1.26, 4.57), Vector3(0.34, 0.24, 0.01), Color("9fd0ff"), 0.0, true)
+	_put("desk_pc", 7.6, 1.05, 4.6, PI)
 	_k.box(Vector3(6.5, 1.16, 4.7), Vector3(0.3, 0.2, 0.2), Color("f0b23e"))
 	# the corridor of numbered rooms along the north wall
 	var cols: Array = [Color("ff3d8b"), Color("27e0ff"), Color("ffb32b"), Color("3dff9e"), Color("b56bff")]
@@ -591,18 +534,14 @@ func _room_karaoke(_h: String) -> void:
 	_k.box(Vector3(4.5, 0.02, 1.0), Vector3(8.6, 0.02, 1.2), Color("7a2a4a"))
 	# the sofa for waiting, the drink bar, the song lists
 	_pen(1.9, 6.45, PI)
-	_b(Vector3(0, 0.25, 0), Vector3(2.6, 0.5, 0.8), Color("7a2a5a"))
-	_b(Vector3(0, 0.65, -0.32), Vector3(2.6, 0.5, 0.18), Color("6a2450"))
+	_prop("sofa", Vector3.ZERO, Color("b0609a"), Vector3(1.28, 1, 1))
 	_sol(Vector3.ZERO, Vector3(2.6, 0.8, 0.8))
 	_table(1.9, 5.3, 1.1, 0.6, 0.42, Color("26242e"), 0.0, false)
 	_k.box(Vector3(1.9, 0.46, 5.3), Vector3(0.5, 0.04, 0.36), Color("f4f1e8"))
 	_counter(0.4, 3.2, 2.4, PI / 2, Color("2a2238"), Color("e8e8ee"), 0.95, 0.6)
 	_pen(0.4, 3.2, PI / 2)
-	_b(Vector3(-0.5, 1.3, 0), Vector3(0.8, 0.7, 0.45), Color("3a3d44"))
-	for k in 4:
-		_b(Vector3(-0.8 + k * 0.2, 1.4, 0.23), Vector3(0.14, 0.2, 0.01), [Color("ff8a2e"), Color("7a4a2a"), Color("3dff9e"), Color("f4f1e8")][k], true)
-	for k in 6:
-		_c(Vector3(0.3 + (k % 3) * 0.14, 1.03, -0.1 + (k / 3) * 0.16), 0.05, 0.12, Color("dff0ff"), false, 6)
+	_prop("drink_bar", Vector3(-0.5, 0.95, 0))
+	_prop("glass_set", Vector3(0.45, 0.95, 0))
 	_poster(1, 2.0, 1.7, 2.2, 1.1, Color("ff7ab8"), true)
 	_k.cyl(Vector3(4.5, 2.6, 3.6), 0.22, 0.3, Color("e8e8f8"), true, Basis(), 12)
 	_words("NIJI KARAOKE", 8.94, 1.7, 2.0, 0.24, Color("2a1030"), -PI / 2)
@@ -636,32 +575,21 @@ func _room_sento(_h: String) -> void:
 	for side in 2:
 		for i in 4:
 			_pen(0.3 if side == 0 else 10.7, 3.3 + i * 0.95, PI / 2 if side == 0 else -PI / 2)
-			_b(Vector3(0, 0.9, 0), Vector3(0.6, 0.4, 0.06), Color("cfe9ff"), true)
-			_b(Vector3(0, 0.55, 0.06), Vector3(0.7, 0.05, 0.2), Color("d8e4ea"))
-			_c(Vector3(0.15, 0.7, 0.1), 0.025, 0.24, Color("aeb4bb"))
-			_c(Vector3(0, 0.15, 0.55), 0.17, 0.3, Color("c9a86a"))
-			_c(Vector3(-0.3, 0.1, 0.4), 0.13, 0.2, Color("f0d86a"), false, 8, 1.2)
+			_prop("wash_place", Vector3(0, 0, -0.24))
 	_k.solid(Vector3(0.2, 0.5, 4.7), Vector3(0.4, 1.0, 3.8))
 	_k.solid(Vector3(10.8, 0.5, 4.7), Vector3(0.4, 1.0, 3.8))
 	# the changing space: baskets, lockers, the watcher's high desk, the milk cooler, a scale
 	_k.box(Vector3(5.5, 0.012, 7.6), Vector3(10.6, 0.02, 2.4), Color("b08a5a"))
 	_shelf(2.2, 8.7, 3.2, PI, 1.6, false, [Color("c9a86a"), Color("b8945a"), Color("f4f1e8")])
 	_pen(8.9, 8.68, PI)
-	_b(Vector3(0, 0.95, 0), Vector3(2.6, 1.9, 0.5), Color("8a9aa8"))
-	for k in 12:
-		_b(Vector3(-1.1 + (k % 6) * 0.44, 0.5 + (k / 6) * 0.9, 0.255), Vector3(0.38, 0.8, 0.01), Color("a8b8c6"))
+	_prop("lockers", Vector3.ZERO, Color("a9c4d6"), Vector3(2.6 / 1.76, 1, 1))
 	_sol(Vector3.ZERO, Vector3(2.6, 1.9, 0.5))
 	_counter(5.5, 6.7, 1.3, 0.0, Color("7a5636"), Color("5a3d28"), 1.25, 0.8)
 	_pen(10.55, 7.3, -PI / 2)
-	_b(Vector3(0, 0.9, 0), Vector3(0.9, 1.8, 0.6), Color("f4f4f0"))
-	_b(Vector3(0, 1.1, 0.31), Vector3(0.74, 1.2, 0.02), Color("dff0ff"), true)
-	for k in 8:
-		_c(Vector3(-0.28 + (k % 4) * 0.19, 0.75 + (k / 4) * 0.5, 0.34), 0.05, 0.2, Color("f4f1e8") if k % 2 else Color("c9966a"), false, 6)
+	_prop("milk_cooler")
 	_sol(Vector3.ZERO, Vector3(0.9, 1.8, 0.6))
 	_pen(0.6, 7.2)
-	_b(Vector3(0, 0.05, 0), Vector3(0.45, 0.1, 0.55), Color("5a5d63"))
-	_c(Vector3(0, 0.75, -0.22), 0.03, 1.4, Color("5a5d63"))
-	_c(Vector3(0, 1.45, -0.2), 0.14, 0.04, Color("f4f1e8"), false, 12)
+	_prop("bath_scale")
 	_k.box(Vector3(5.5, 0.75, 7.12), Vector3(1.0, 0.7, 0.03), Color("27408a"))
 	_words("YU", 5.5, 0.75, 7.15, 0.4, Color("f4f8ff"))
 	_person("fumiko", "Fumio Arai", 5.5, 6.0, "keeper of Tsuru-no-Yu bathhouse", "the old keeper of the Tsuru-no-Yu bathhouse; he sits at the high desk, takes the coins and has known three generations of every family on the street",
@@ -678,8 +606,7 @@ func _room_clinic(_h: String) -> void:
 	_lamp(6.4, 1.4, 2.8, Color("f4fbff"), 0.7, 6.0)
 	# reception and the waiting chairs
 	_counter(1.9, 3.3, 3.0, 0.0, Color("f0f0ee"), Color("3dbf7a"), 1.05, 0.6)
-	_k.box(Vector3(1.4, 1.24, 3.3), Vector3(0.44, 0.32, 0.05), Color("0c0d10"))
-	_k.box(Vector3(1.4, 1.24, 3.27), Vector3(0.38, 0.26, 0.01), Color("9fd0ff"), 0.0, true)
+	_put("desk_pc", 1.4, 1.05, 3.3, PI)
 	for i in 4:
 		_chair(0.5, 4.5 + i * 0.6, PI / 2, Color("3dbf7a"))
 	for i in 3:
@@ -695,15 +622,12 @@ func _room_clinic(_h: String) -> void:
 	_k.solid(Vector3(8.4, 0.7, 2.9), Vector3(1.2, 1.4, 0.12))
 	# the doctor's room: the couch, the desk, the cabinet, the chart
 	_pen(3.2, 0.6)
-	_b(Vector3(0, 0.62, 0), Vector3(2.0, 0.12, 0.75), Color("26282e"))
-	_b(Vector3(0, 0.3, 0), Vector3(1.8, 0.56, 0.6), Color("d8dde2"))
-	_b(Vector3(-0.75, 0.72, 0), Vector3(0.4, 0.08, 0.5), Color("f4f8ff"))
+	_prop("exam_couch")
 	_sol(Vector3.ZERO, Vector3(2.0, 0.7, 0.75))
 	_table(6.4, 0.55, 1.5, 0.7, 0.74, Color("d8c8a8"))
 	_chair(6.4, 1.3, PI, Color("26282e"))
 	_stool(5.0, 1.4, Color("3dbf7a"), 0.5)
-	_k.box(Vector3(6.1, 1.0, 0.4), Vector3(0.5, 0.36, 0.05), Color("0c0d10"))
-	_k.box(Vector3(6.1, 1.0, 0.43), Vector3(0.44, 0.3, 0.01), Color("dff0ff"), 0.0, true)
+	_put("desk_pc", 6.1, 0.74, 0.52)
 	_shelf(8.7, 1.4, 1.8, -PI / 2, 1.9, false, [Color("f4f1e8"), Color("9fd0ff"), Color("bfe6d0"), Color("c8483c")])
 	_poster(0, 1.1, 1.7, 0.6, 0.9, Color("f6f6f2"))
 	for i in 5:
@@ -724,18 +648,16 @@ func _room_koban(_h: String) -> void:
 	_counter(3.0, 2.2, 2.6, 0.0, Color("8a8f96"), Color("3a3d44"), 0.85, 0.8)
 	_k.box(Vector3(2.4, 0.93, 2.2), Vector3(0.5, 0.04, 0.36), Color("f4f1e8"))
 	_k.box(Vector3(3.6, 0.95, 2.1), Vector3(0.26, 0.1, 0.22), Color("26282e"))
-	_k.cyl(Vector3(3.95, 1.0, 2.3), 0.07, 0.3, Color("3f9fd8"), true, Basis(), 8, 0.6)
+	_put("desk_lamp", 3.95, 0.85, 2.3, 0.6)
 	_chair(3.0, 1.35, 0.0, Color("26282e"))
 	_chair(2.3, 3.2, PI, Color("5a5d63"))
 	_chair(3.7, 3.2, PI, Color("5a5d63"))
 	# lockers, a filing cabinet, the map of the district lit from behind, the notice board
 	_pen(0.35, 1.0, PI / 2)
-	_b(Vector3(0, 0.95, 0), Vector3(1.6, 1.9, 0.5), Color("6a7a8a"))
-	for k in 4:
-		_b(Vector3(-0.6 + k * 0.4, 0.95, 0.255), Vector3(0.36, 1.8, 0.01), Color("7a8a9a"))
+	_prop("lockers", Vector3.ZERO, Color("8fa6c4"), Vector3(1.6 / 1.76, 1, 1))
 	_sol(Vector3.ZERO, Vector3(1.6, 1.9, 0.5))
 	_pen(5.65, 0.9, -PI / 2)
-	_b(Vector3(0, 0.65, 0), Vector3(0.9, 1.3, 0.55), Color("8a8f96"))
+	_prop("file_cabinet")
 	_sol(Vector3.ZERO, Vector3(0.9, 1.3, 0.55))
 	_poster(0, 3.0, 1.75, 2.4, 1.3, Color("dfe8d8"), true)
 	for i in 6:

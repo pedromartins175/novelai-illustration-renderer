@@ -100,6 +100,12 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+DRAWN OBJECTS (0.26.0)
+  - The objects of the street and of the ten rooms are the game's own models now, in a drawn style: flat colours,
+    two tones of light, a dark line round them. They come with the game; nothing to download.
+  - The Meshy objects in "meshy/props" of your models folder are no longer used. The people's models still are.
+  - Steps, crates and air conditioners keep the sizes they had: every jump is as before.
+
 MODELS FOR THE PEOPLE OF THE TOWN (0.25.0)
   - A folder "npc" in your models folder gives the people of the town models: every .glb in it is one (with its
     own standing and walking animation). Who has no file of their own name gets one of these – by who he is where
