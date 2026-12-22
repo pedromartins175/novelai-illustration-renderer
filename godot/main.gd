@@ -144,6 +144,7 @@ const FALL_BAD := 7.0
 const DOWN_RISE := 1.6          # getting up after a bad fall takes so long (after 1.3 s lying)
 var folk := {}                 # the people of the town, by id
 var rescues: Rescues            # someone up on a roof who needs help (rescue.gd)
+var courses: Courses            # runs against the clock (course.gd)
 var street: Street
 var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
@@ -211,7 +212,12 @@ func _ready() -> void:
 		add_child(rescues)
 		rescues.setup(self, hud.root)
 		rescues.load_book()
+		courses = Courses.new()
+		add_child(courses)
+		courses.setup(self, hud.root)
 		_start_native()
+		if args.has("course"): # (for trying it out: --course=0 … 2 – at its line, the run on)
+			get_tree().create_timer(0.3).timeout.connect(func(): courses.begin(int(args.course)))
 		if args.has("rescue"): # (for trying it out: --rescue=kind,place – someone in trouble there, at once)
 			var rr: PackedStringArray = str(args.rescue).split(",")
 			get_tree().create_timer(0.4).timeout.connect(func():
@@ -424,6 +430,9 @@ func _setup_hud() -> void:
 	(hud.prompt as Label).autowrap_mode = TextServer.AUTOWRAP_OFF
 	hud["hint"] = mk.call(18, Color(0.05, 0.07, 0.11, 0.86), Control.PRESET_CENTER_TOP, Control.GROW_DIRECTION_END)
 	(hud.hint as Label).position.y += 16
+	hud["course"] = mk.call(20, Color(0.05, 0.07, 0.11, 0.86), Control.PRESET_CENTER_TOP, Control.GROW_DIRECTION_END)
+	(hud.course as Label).position.y += 74
+	(hud.course as Label).autowrap_mode = TextServer.AUTOWRAP_OFF
 	(hud.hint as Label).custom_minimum_size = Vector2(900, 0)
 	hud["status"] = mk.call(26, Color(0.05, 0.07, 0.11, 0.9), Control.PRESET_CENTER, Control.GROW_DIRECTION_BOTH)
 	(hud.status as Label).custom_minimum_size = Vector2(820, 0)
@@ -635,6 +644,8 @@ func _start_native() -> void:
 	_apply_mood({"mood": mood_now})
 	if rescues:
 		rescues.rebuild()
+	if courses:
+		courses.spots()
 	_models_begin()
 
 
@@ -882,7 +893,7 @@ func _roof_moment(dt: float) -> void:
 		return
 	roof_check = 0.3
 	roof_now = _roof_under() if native else ""
-	if roof_now == "" or roofs_seen.has(roof_now) or not Bridge.is_linked() or story.waiting or pk != "" or down_t > 0.0:
+	if roof_now == "" or roofs_seen.has(roof_now) or not Bridge.is_linked() or story.waiting or pk != "" or down_t > 0.0 or (courses and (courses.running() or courses.hush)):
 		return
 	# (someone is calling from this very roof: getting to him is what the story is told, not the roof by itself)
 	if rescues and not rescues.cur.is_empty() and rescues.cur.st == "calling" and str(rescues.cur.lot) == roof_now:
@@ -1224,6 +1235,8 @@ func _act() -> void:
 				_leave()
 			"take":
 				rescues.take()
+			"course":
+				courses.begin(int(sp.route))
 			"enter":
 				_enter(str(sp.to))
 				if sp.has("text"):
@@ -1443,7 +1456,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1479,6 +1492,9 @@ func _on_got(d: Dictionary) -> void:
 					rescues.wait = 1.0
 				elif str(d.dbg.rescue) == "gone" and not rescues.cur.is_empty() and rescues.cur.st == "met":
 					rescues.cur.met_at = -100.0
+			if d.dbg.has("course"): # (for tests: "z" back to the start · "x" give up)
+				if str(d.dbg.course) == "z": courses.again()
+				elif str(d.dbg.course) == "x": courses.stop()
 		if typeof(d.get("taken")) == TYPE_ARRAY and rescues:
 			rescues.set_taken(d.taken)
 		_on_story(d)
@@ -1682,6 +1698,8 @@ func _physics_process(dt: float) -> void:
 		return
 	if rescues and native:
 		rescues.tick(dt)
+	if courses and native:
+		courses.tick(dt)
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
 	var typing: bool = story_input != null and story_input.has_focus() # (you are writing: the keys are letters)
@@ -1912,8 +1930,9 @@ func _physics_process(dt: float) -> void:
 					last_land = "bad"
 					down_t = 1.3 + DOWN_RISE
 					go_speed = 0.0
-					_turn("do", "Fall hard.", "fall from about %d metres up (%s) and hit the ground hard" % [int(round(drop)), _where_now()],
-						"She came down from a height nobody should jump from, with nothing to break the fall. How badly she is hurt, who saw it and what happens next is for the story to say.")
+					if not (courses and courses.running()): # (a run against the clock is no matter for the story)
+						_turn("do", "Fall hard.", "fall from about %d metres up (%s) and hit the ground hard" % [int(round(drop)), _where_now()],
+							"She came down from a height nobody should jump from, with nothing to break the fall. How badly she is hurt, who saw it and what happens next is for the story to say.")
 				elif drop > FALL_BAD:
 					last_land = "heavy"
 					heavy_t = 0.5
@@ -2113,6 +2132,8 @@ func _process_native(now: float) -> void:
 	_pic_show()
 	if rescues:
 		rescues.mark(cam, story_panel.visible)
+	if courses:
+		courses.hud(cam, story_panel.visible)
 	if story_panel.visible:
 		pr.position.x = (get_viewport().get_visible_rect().size.x - 560.0) / 2.0 - pr.size.x / 2.0
 	var hl := hud.hint as Label
@@ -2195,6 +2216,12 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_R:
 				if native and rescues and not story_input.has_focus():
 					rescues.toggle()
+			KEY_Z:
+				if native and courses and courses.running() and not story_input.has_focus():
+					courses.again()
+			KEY_X:
+				if native and courses and courses.running() and not story_input.has_focus():
+					courses.stop()
 			KEY_P:
 				if native and not story_input.has_focus():
 					_pic_cycle()

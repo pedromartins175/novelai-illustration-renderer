@@ -107,6 +107,16 @@ def whistle():
         i = int(at * SR); out[i:i + n] += (tone + air) * e
     return out
 
+def chime(notes, each, ring):
+    """a small bell: one or more notes, each ringing out"""
+    out = np.zeros(int((each * (len(notes) - 1) + ring) * SR))
+    for j, f in enumerate(notes):
+        n = int(ring * SR); k = np.arange(n) / SR
+        tone = (np.sin(2 * np.pi * f * k) + 0.4 * np.sin(2 * np.pi * f * 2.01 * k) + 0.2 * np.sin(2 * np.pi * f * 3.02 * k)) * np.exp(-k / (ring * 0.28))
+        tone[:60] *= np.linspace(0, 1, 60)
+        i = int(j * each * SR); out[i:i + n] += tone
+    return out
+
 def thud(weight):
     n = int((0.16 + 0.1 * weight) * SR); k = np.arange(n); tt = k / SR
     body = np.sin(2 * np.pi * (95 - 40 * weight) * tt * (1 - 1.4 * tt)) * np.exp(-k / ((0.035 + 0.03 * weight) * SR))
@@ -126,6 +136,7 @@ def main():
     save('jump', whoosh(0.2, 350, 1500, 900), 0.4)
     save('dash', whoosh(0.3, 450, 2600, 500), 0.6)
     save('call', whistle(), 0.6)
+    save('ring', chime([1318.5], 0.0, 0.35), 0.45); save('finish', chime([784.0, 987.8, 1174.7, 1568.0], 0.11, 0.7), 0.55)
     save('land1', thud(0.25), 0.7); save('land2', thud(0.4), 0.7); save('land_hard', thud(1.0), 0.9)
     for f in sorted(os.listdir(OUT)):
         if f.endswith('.wav'): print('%-22s %6.1f KB' % (f, os.path.getsize(os.path.join(OUT, f)) / 1024))

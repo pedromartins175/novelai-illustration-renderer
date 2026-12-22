@@ -472,7 +472,7 @@ func _missed() -> void:
 
 ## Every step of the game (out in the town).
 func tick(dt: float) -> void:
-	if g.town == null or not g.native:
+	if g.town == null or not g.native or (g.courses and g.courses.running()): # (a run against the clock: nobody calls meanwhile)
 		return
 	var linked: bool = Bridge.is_linked() and g.story.ready
 	if cur.is_empty():
@@ -523,7 +523,7 @@ func tick(dt: float) -> void:
 
 ## The yellow mark: over him (or over what he lost) while it is in the picture, at its edge when it is not.
 func mark(cam: Camera3D, panel_open: bool) -> void:
-	var show: bool = not cur.is_empty() and cur.st == "calling" and g.zone == "street" and g.native
+	var show: bool = not cur.is_empty() and cur.st == "calling" and g.zone == "street" and g.native and not (g.courses and g.courses.running())
 	if not show:
 		arrow.visible = false
 		return

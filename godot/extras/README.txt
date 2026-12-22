@@ -100,6 +100,19 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+RUNS AGAINST THE CLOCK (0.20.0)
+  - Three flags stand in the street, each the start of a run: Street Dash (easy: the crate, the low wall of your
+    house, the rail, the alley, under the duct), Scaffold and Ridge (medium: up the scaffold, over the bakery and
+    your own roof, down in front of your door) and Three Roofs (hard: up the front of Hoshi Tailor, up the wall
+    to the roof of Sora Cafe, round it, down again – C before landing – and up onto the laundry).
+  - E at a flag puts you on the line. The clock starts with your first step. Yellow rings show the way, one at a
+    time (the one after it faintly); when the next ring is not in the picture an arrow at its edge points to it.
+    The last ring is the end.
+  - Leaving the way costs nothing but time. Z puts you back on the line with the clock at nothing, X gives up.
+  - Your best time for each run is kept (on the flag, too), and at every ring you see how far ahead of that run
+    or behind it you are. No medals.
+  - None of it is told to the story – not the roofs, not a bad fall – and nobody calls for help during a run.
+
 PEOPLE WHO NEED HELP (0.19.0)
   - While a story is listening, now and then someone up on the roofs needs help: one at a time, the first about
     two minutes after the story is connected, the next three to five minutes after the last one is over.

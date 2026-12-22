@@ -10,7 +10,7 @@ extends Node
 
 ## name → how many built-in variants there are
 const SETS := {"amb_city_day": 0, "amb_city_night": 0, "amb_rain": 0, "amb_room": 0, "amb_wind": 0,
-	"step": 4, "call": 0, "jump": 0, "dash": 0, "land_hard": 0, "land": 2,
+	"step": 4, "call": 0, "ring": 0, "finish": 0, "jump": 0, "dash": 0, "land_hard": 0, "land": 2,
 	"voice_jump": -1, "voice_land": -1, "voice_hard": -1, "voice_dash": -1} # (-1: none built in, only your own files)
 const AMB := ["amb_city_day", "amb_city_night", "amb_rain", "amb_room", "amb_wind"]
 
