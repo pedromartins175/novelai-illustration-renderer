@@ -5,7 +5,7 @@ config_version=5
 
 config/name="Living Map 3D"
 config/description="The town of your NovelAI story in 3D. The map, the people and the story stay in the browser; this window shows them and walks you."
-config/version="0.24.0"
+config/version="0.25.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.5", "Forward Plus")
 run/max_fps=120

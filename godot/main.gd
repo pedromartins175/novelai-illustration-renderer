@@ -159,6 +159,12 @@ var models_dir := ""
 var model_queue: Array = []    # [who ("hero" or a person's id), file]
 var model_next := 0.0
 var model_count := 0
+var npc_files := {}               # models for the people of the town who have none of their own: name → file (models folder, npc/)
+# who wears what, where the files have these names (anyone else: one of them, always the same one)
+const NPC_MODEL := {"goro": "cook", "benji": "cook", "kazu": "cook", "daigo": "police", "aya": "shrine", "saeko": "suit", "ines": "suit",
+	"mariko": "khaki", "hugo": "khaki", "daichi": "notie", "leo": "notie", "mika": "notie", "fumiko": "notie", "rin": "notie",
+	"juno": "casual", "noel": "casual", "tomas": "floral"}
+const NPC_ANY := ["casual", "floral", "notie", "khaki", "suit"] # (strangers: customers, the men on the roofs)
 var flash_text := ""
 var flash_until := 0.0
 var story := {"shown": -1, "waiting": false, "ready": false, "since": 0.0}
@@ -207,6 +213,11 @@ func _ready() -> void:
 			models_dir = beside if DirAccess.dir_exists_absolute(beside) else ""
 		Assets.open([str(args.get("pack", "")), models_dir, OS.get_executable_path().get_base_dir(), OS.get_executable_path().get_base_dir().path_join("models")])
 		Assets.props_dir = models_dir
+		if models_dir != "" and DirAccess.dir_exists_absolute(models_dir.path_join("npc")) and not cfg.get_value("models", "npc_seen", false):
+			use_vrm = true # (models for the people of the town have come: they are used, until V says otherwise)
+			cfg.set_value("models", "npc_seen", true)
+			cfg.set_value("models", "vrm", true)
+			cfg.save("user://lantern_street.cfg")
 		sound = Sound.new()
 		add_child(sound)
 		sound.volume = float(sound_cfg.volume)
@@ -709,6 +720,13 @@ func _models_begin() -> void:
 		for f in DirAccess.get_files_at(models_dir):
 			if f.get_extension().to_lower() == ext:
 				files[f.get_basename().to_lower()] = models_dir.path_join(f)
+	npc_files = {}
+	for sub in ["npc", "meshy/npc_game"]:
+		var nd := models_dir.path_join(sub)
+		if DirAccess.dir_exists_absolute(nd):
+			for f in DirAccess.get_files_at(nd):
+				if f.get_extension().to_lower() == "glb" and not npc_files.has(f.get_basename().to_lower()):
+					npc_files[f.get_basename().to_lower()] = nd.path_join(f)
 	if use_hero:
 		for nm in [hero_name, "Hero", "Protagonist"]:
 			if nm != "" and files.has(nm.to_lower()):
@@ -722,9 +740,32 @@ func _models_begin() -> void:
 			n = n.trim_prefix(title)
 		if files.has(n.to_lower()):
 			model_queue.append([str(id), files[n.to_lower()]])
+		elif _npc_file(str(id)) != "":
+			model_queue.append([str(id), _npc_file(str(id))])
 	model_count = model_queue.size()
 	if model_count > 0:
 		_flash("Reading %d models from %s …" % [model_count, models_dir], 6.0)
+
+
+## The model someone without one of their own gets ("" none): by who they are, or one of the lot – always the same.
+func _npc_file(id: String) -> String:
+	if npc_files.is_empty():
+		return ""
+	var f: Dictionary = folk.get(id, {})
+	var key := str(f.get("key", id))
+	if folk.has(key) and key != id: # (someone of the street somewhere else: at your counter, up on a roof)
+		return _npc_file(key)
+	var want := str(NPC_MODEL.get(id, ""))
+	if want != "" and npc_files.has(want):
+		return npc_files[want]
+	var pool: Array = []
+	for n in NPC_ANY:
+		if npc_files.has(n):
+			pool.append(n)
+	if pool.is_empty():
+		pool = npc_files.keys()
+		pool.sort()
+	return npc_files[pool[absi(hash(str(f.get("n", id)))) % pool.size()]]
 
 
 func _flash(text: String, secs := 4.0) -> void:
@@ -768,10 +809,12 @@ func _models_step() -> void:
 				(a.fig as Node3D).queue_free()
 			a.fig = fig
 			(a.node as Node3D).add_child(fig)
-	if model_queue.is_empty():
-		_flash("The models are in.", 2.5)
-	else:
-		_flash("Reading the models: %d of %d …" % [model_count - model_queue.size(), model_count], 3.0)
+	if model_count > 0: # (said for the models of the folder read at the start, not for someone who comes in later)
+		if model_queue.is_empty():
+			_flash("The models are in.", 2.5)
+			model_count = 0
+		else:
+			_flash("Reading the models: %d of %d …" % [model_count - model_queue.size(), model_count], 3.0)
 
 
 func _pick_models() -> void:
@@ -1781,6 +1824,8 @@ func _sync_people(list: Array) -> void:
 			node.position = Vector3(tx, 0, tz)
 			people_root.add_child(node)
 			people[id] = {"node": node, "fig": fig, "sig": sig, "face": randf() * TAU}
+			if native and use_vrm and q.get("free", false) and _npc_file(id) != "": # (someone who came later: a customer, a man on a roof)
+				model_queue.append([id, _npc_file(id)])
 		people[id]["t"] = Vector3(tx, 0, tz)
 		people[id]["q"] = q
 	for id in people.keys():

@@ -472,6 +472,11 @@ func _turn(bone: String, rot: Basis) -> void:
 
 
 func tick(dt: float, moving: bool, fast: bool) -> void:
+	if floor_sit > 0.0: # (someone hurt, sitting on the ground; someone who dare not move, crouched low)
+		sit = floor_sit
+		seat = 0.14
+	if cower > 0.0:
+		crouch = cower
 	if _still != null: # no skeleton: it leans into the way it goes and sways a little
 		_t += dt
 		_move = move_toward(_move, 1.0 if moving else 0.0, dt * 6.0)

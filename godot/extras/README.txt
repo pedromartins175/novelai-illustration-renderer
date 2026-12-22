@@ -100,6 +100,14 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+MODELS FOR THE PEOPLE OF THE TOWN (0.25.0)
+  - A folder "npc" in your models folder gives the people of the town models: every .glb in it is one (with its
+    own standing and walking animation). Who has no file of their own name gets one of these – by who he is where
+    the files have these names: cook (the cooks), police (the officer), shrine (the keeper of the shrine), suit,
+    khaki, notie, casual, floral. Customers and the men on the roofs get one of the last five, always the same one
+    for the same man. Someone hurt sits, someone frozen with fear crouches; they do not wave.
+  - The first time the game finds that folder it switches everyone's models on (V changes it, as before).
+
 PEOPLE YOU KNOW (0.24.0)
   - The game keeps what has passed between her and everyone she deals with – as far as it saw it: how often they
     talked, that she climbed up to him one night, that she serves him at work, that he called and she did not come.
