@@ -94,8 +94,8 @@ func _put(name: String, x: float, y: float, z: float, rot := 0.0, tint := Color.
 
 
 func _mat(slot: String, tint: Color, flat: Color) -> Material:
-	if slot != "" and town._tex(slot + "_albedo"):
-		return town._photo(slot, tint, town._tex_size(slot))
+	if slot != "":
+		return town._photo(slot, tint)
 	return town._std(flat, 0.85)
 
 
@@ -116,7 +116,7 @@ func _lamp(x: float, z: float, y: float, col: Color, energy := 1.3, reach := 9.0
 func _shell(w: float, d: float, h: float, floor_slot: String, floor_tint: Color, wall_slot: String, wall_tint: Color, door_x: float, place: String, amb := 0.45, ceil := Color("e9e6df")) -> void:
 	_name = place
 	var fm := _mat(floor_slot, floor_tint, floor_tint if floor_slot == "" else floor_tint.darkened(0.35))
-	var wm := _mat(wall_slot, wall_tint, wall_tint if wall_slot == "" else wall_tint.darkened(0.15))
+	var wm := _mat("boards" if wall_slot.begins_with("wood") else wall_slot, wall_tint, wall_tint if wall_slot == "" else wall_tint.darkened(0.15))
 	var cm := town._std(ceil, 0.95)
 	var fl := PlaneMesh.new()
 	fl.size = Vector2(w, d)

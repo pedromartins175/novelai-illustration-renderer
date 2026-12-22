@@ -8,7 +8,7 @@ const K := 1.5
 const KZ := 1.25
 const SIZE_H := {"s": 6.5, "m": 8.5, "l": 11.0, "xl": 14.0}
 const NEON: Array[Color] = [Color("ff3d8b"), Color("27e0ff"), Color("ffb32b"), Color("b56bff"), Color("3dff9e"), Color("ff5a3d"), Color("5a8bff")]
-const URBAN_WALLS: Array[Color] = [Color("3a3f4d"), Color("4d4542"), Color("36434d"), Color("54403d"), Color("3f394b"), Color("474d55"), Color("4f4855")]
+const URBAN_WALLS: Array[Color] = [Color("b9a48c"), Color("a86f5c"), Color("7f95a0"), Color("b88a72"), Color("8c86a6"), Color("a9a59a"), Color("86a08c")]
 const WALL_COLOR := {"stone": Color("8b8d94"), "brick": Color("93543f"), "wood": Color("7a5636"), "plaster": Color("d9cfba")}
 const WALL_KIND := {"concrete": 0, "brick": 1, "plaster": 2, "wood": 3, "stone": 4, "adobe": 5}
 const ROAD_KIND := {"asphalt": 0, "cobble": 1, "rubble": 1, "paving": 2, "dirt": 3, "sand": 4, "gravel": 5, "boardwalk": 6, "snow": 7, "neon": 8}
@@ -21,6 +21,7 @@ const TREES := {
 var world: Dictionary = {}
 var th: Dictionary = {}
 var urban := false
+var sunk := false              # the roads lie a step lower than the pavement (the game's own town)
 var boxes: Array = []          # what stands: {x1, x2, z1, z2, h, tile}
 var doors := {}                # tile id → where its door is
 var glow_mats: Array = []      # the walls: their windows shine by "glow"
@@ -31,6 +32,8 @@ var portal_ring: MeshInstance3D
 var _mats := {}
 var _facade: Shader = preload("res://facade.gdshader")
 var _ground: Shader = preload("res://ground.gdshader")
+var _surface: Shader = preload("res://surface.gdshader")
+var _sign_code: Shader = preload("res://sign.gdshader")
 var _rng := RandomNumberGenerator.new()
 var _font: Font
 
@@ -54,8 +57,10 @@ func _std(color: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
 	if not _mats.has(key):
 		var m := StandardMaterial3D.new()
 		m.albedo_color = color
-		m.roughness = rough
-		m.metallic = metal
+		m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON # (two tones of light, like everything here)
+		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		m.roughness = 0.75
+		m.metallic_specular = 0.0
 		_mats[key] = m
 	return _mats[key]
 
@@ -127,7 +132,7 @@ func _ready() -> void:
 	_unit_sphere.height = 2.0
 	_unit_sphere.radial_segments = 16
 	_unit_sphere.rings = 8
-	_font = ThemeDB.fallback_font
+	_font = Kit.FONT
 
 
 ## Four walls (no floor, no lid). UV in metres; COLOR.r marks the side that faces the street (0 south, 1 east, 2 north, 3 west).
@@ -166,82 +171,34 @@ func _wall_mat(wall: Color, kind: int, h: float, base_h: float, lit: float, shop
 	m.set_shader_parameter("floor_h", floor_h)
 	m.set_shader_parameter("beams", 1.0 if beams else 0.0)
 	m.set_shader_parameter("snow", 1.0 if th.get("snowy", false) else 0.0)
-	# a photographed surface for this kind of wall, when the game was built with them (res://tex/)
-	var slots: Array = [["concrete_b"], ["brick_a", "brick_b"], ["plaster_a", "plaster_a", "concrete_a"], ["wood_a", "wood_b"], ["stone_a", "stone_b"], ["plaster_a"]][clampi(kind, 0, 5)]
-	var slot: String = slots[_rng.randi() % slots.size()]
-	var alb := _tex(slot + "_albedo")
-	if alb:
-		m.set_shader_parameter("wall_tex", alb)
-		m.set_shader_parameter("tex_on", 1.0)
-		m.set_shader_parameter("tex_size", _tex_size(slot) * (1.7 if slot.begins_with("stone") else 1.0))
-		# brick, wood and stone keep their own colour; plaster and concrete take the colour of the house
-		var tint := Color.WHITE
-		if slot == "plaster_a":
-			tint = Color(wall.r / 0.36, wall.g / 0.28, wall.b / 0.21) * 0.95
-		elif slot in ["concrete_a", "concrete_b"]:
-			tint = Color.WHITE.lerp(Color(wall.r * 3.0, wall.g * 3.0, wall.b * 3.0), 0.5)
-		m.set_shader_parameter("tex_tint", tint)
-		var nrm := _tex(slot + "_normal")
-		if nrm:
-			m.set_shader_parameter("wall_nrm", nrm)
-			m.set_shader_parameter("nrm_on", 1.0)
-		var rgh := _tex(slot + "_rough")
-		if rgh:
-			m.set_shader_parameter("wall_rgh", rgh)
-			m.set_shader_parameter("rgh_on", 1.0)
 	glow_mats.append(m)
 	return m
 
 
-var _tex_cache := {}
+## The drawn surfaces (surface.gdshader): what each is called, and its own colour, which "tint" is laid over.
+const DRAWN := {"plaster_a": [0, "e8dcc6"], "concrete_a": [1, "b9b7b4"], "concrete_b": [1, "a5a4a6"], "brick_a": [2, "b0664e"], "brick_b": [2, "a3786a"], "wood_a": [3, "cfab84"], "wood_b": [3, "b8947a"],
+	"boards": [4, "c4a58a"], "pave_a": [5, "cdbfae"], "stone_a": [6, "a3a1a6"], "stone_b": [6, "9b9a94"], "roof_a": [7, "c0694a"], "roof_b": [7, "7f8ca6"], "asphalt_a": [8, "5c6278"],
+	"gravel_a": [9, "b5aea4"], "sand_a": [10, "e2d2b0"], "bark_a": [11, "8d6a50"], "grass_a": [12, "7fb05a"]}
+var _drawn := {}
 
 
-var _manifest: Variant = null
-
-
-## How many metres one tile of a surface covers (from the list the build writes).
-func _tex_size(slot: String) -> float:
-	if _manifest == null:
-		_manifest = {}
-		if FileAccess.file_exists("res://tex/manifest.json"):
-			var d: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://tex/manifest.json"))
-			if typeof(d) == TYPE_DICTIONARY:
-				_manifest = d
-	return maxf(0.5, float((_manifest as Dictionary).get(slot, {}).get("size", 2.0)))
-
-
-## A plain material with a photographed surface laid over it (by where the thing stands, so it needs no unwrapping).
-func _photo(base: String, tint: Color, size: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = _tex(base + "_albedo")
-	m.albedo_color = tint
-	var n := _tex(base + "_normal")
-	if n:
-		m.normal_enabled = true
-		m.normal_texture = n
-	m.roughness = 0.85
-	var rg := _tex(base + "_rough")
-	if rg:
-		m.roughness_texture = rg
-		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
-		m.roughness = 1.0
-	m.uv1_triplanar = true
-	m.uv1_world_triplanar = true
-	m.uv1_scale = Vector3.ONE / size
-	return m
-
-
-func _tex(base: String) -> Texture2D:
-	if _tex_cache.has(base):
-		return _tex_cache[base]
-	var found: Texture2D = null
-	for ext in ["jpg", "png", "webp"]:
-		var path := "res://tex/%s.%s" % [base, ext]
-		if ResourceLoader.exists(path):
-			found = load(path)
-			break
-	_tex_cache[base] = found
-	return found
+## A drawn surface for anything, laid over it by where it stands.
+func _photo(base: String, tint: Color, turn := false) -> ShaderMaterial:
+	var key := "%s|%s|%s" % [base, tint.to_html(), turn]
+	if not _drawn.has(key):
+		var d: Array = DRAWN.get(base, [0, "cccccc"])
+		var m := ShaderMaterial.new()
+		m.shader = _surface
+		if base.begins_with("roof"): # (a roof is a sheet: seen from below too)
+			m.shader = Shader.new()
+			m.shader.code = _surface.code.replace("cull_back", "cull_disabled")
+		m.set_shader_parameter("kind", int(d[0]))
+		var c := Color(str(d[1])).srgb_to_linear()
+		var t := tint.srgb_to_linear()
+		m.set_shader_parameter("col", Color(minf(c.r * t.r, 1.0), minf(c.g * t.g, 1.0), minf(c.b * t.b, 1.0)).linear_to_srgb())
+		m.set_shader_parameter("turn", 1.0 if turn else 0.0)
+		_drawn[key] = m
+	return _drawn[key]
 
 
 func _gable(w: float, d: float, rise: float, over: float) -> ArrayMesh:
@@ -260,10 +217,13 @@ func _gable(w: float, d: float, rise: float, over: float) -> ArrayMesh:
 
 
 ## The name of a place: neon in a city, a painted board elsewhere.
-func _sign(parent: Node3D, text: String, color: Color, max_w: float, pos: Vector3, neon: bool, hgt := 1.0) -> void:
+func _sign(parent: Node3D, text: String, color: Color, max_w: float, pos: Vector3, neon: bool, hgt := 1.0, art := "", icon := "") -> void:
 	var holder := Node3D.new()
 	holder.position = pos
 	parent.add_child(holder)
+	if art != "" and _picture(holder, art, max_w):
+		_light(holder, Vector3(0, -0.6, 1.6), color, 1.6 if neon else 0.9, 9.0)
+		return
 	var label := Label3D.new()
 	label.text = text
 	label.font = _font
@@ -283,6 +243,11 @@ func _sign(parent: Node3D, text: String, color: Color, max_w: float, pos: Vector
 	label.set_meta("neon", neon)
 	holder.add_child(label)
 	var bw := tw + 1.0
+	if icon == "house":
+		var pic := Node3D.new()
+		pic.position = Vector3(-bw / 2 - 0.25, 0, 0.1)
+		holder.add_child(pic)
+		_picture(pic, "icon_home", 1.1)
 	_box(holder, Vector3(bw, hgt, 0.14), Vector3.ZERO, _std(Color("07080c") if neon else Color("5b3d22"), 0.6))
 	if neon:
 		var tube := _emit(color, 3.2)
@@ -292,6 +257,32 @@ func _sign(parent: Node3D, text: String, color: Color, max_w: float, pos: Vector
 		_light(holder, Vector3(0, -0.6, 1.6), color, 1.6, 9.0)
 	else:
 		_box(holder, Vector3(bw + 0.16, hgt + 0.16, 0.08), Vector3(0, 0, -0.04), _std(Color("2a1c10"), 0.8))
+
+
+## A sign that is a drawing (signs/<name>.png, 160 dots a metre; made by tools/signs): the picture in front, its own
+## outline in the dark a few times behind it, which gives the board its thickness. False when there is none.
+func _picture(parent: Node3D, art: String, max_w: float, both := false, max_h := 99.0) -> bool:
+	var path := "res://signs/%s.png" % art
+	if not ResourceLoader.exists(path):
+		return false
+	var tex: Texture2D = load(path)
+	var s := Vector2(tex.get_width(), tex.get_height()) / 160.0
+	s *= minf(1.0, minf(max_w / s.x, max_h / s.y))
+	var q := QuadMesh.new()
+	q.size = s
+	for i in 5:
+		for side in ([0, 1] if both else [0]):
+			var m := ShaderMaterial.new()
+			m.shader = _sign_code
+			m.set_shader_parameter("art", tex)
+			m.set_shader_parameter("back", 0.0 if i == 4 else 1.0)
+			var z := 0.02 + i * 0.022 + (0.004 if i == 4 else 0.0)
+			var mi := _mesh(parent, q, m, Vector3(0, 0, -z if side == 1 else z))
+			mi.rotation.y = PI if side == 1 else 0.0
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if i == 4:
+				glow_mats.append(m)
+	return true
 
 
 func _post(parent: Node3D, t: Dictionary, color: Color, pos: Vector3) -> void:
@@ -374,7 +365,7 @@ func _place(t: Dictionary) -> void:
 		_post(g, t, st.sign, Vector3(-t.w * K * 0.32, 0, t.h * KZ * 0.36))
 		match str(t.get("kind", "")):
 			"plaza":
-				_mesh(g, _unit_cyl, _photo("pave_a", Color("c9c6bd"), _tex_size("pave_a")) if _tex("pave_a_albedo") else _std(Color("4f4f4a"), 0.8), Vector3(0, 0.02, 0), Vector3(t.w * K * 0.46, 0.05, t.h * KZ * 0.42)) # the paved square
+				_mesh(g, _unit_cyl, _photo("pave_a", Color("e9e6dd")), Vector3(0, 0.02, 0), Vector3(t.w * K * 0.46, 0.05, t.h * KZ * 0.42)) # the paved square
 				_mesh(g, _unit_cyl, _std(Color("8d9299"), 0.8), Vector3(0, 0.35, 0), Vector3(1.5, 0.7, 1.5))
 				_mesh(g, _unit_cyl, _std(Color("2a5f8a"), 0.05), Vector3(0, 0.66, 0), Vector3(1.35, 0.1, 1.35))
 				_mesh(g, _unit_cyl, _std(Color("8d9299"), 0.8), Vector3(0, 0.9, 0), Vector3(0.18, 1.8, 0.18))
@@ -442,7 +433,7 @@ func _place(t: Dictionary) -> void:
 	var roof_c := Color("eef3f7") if th.get("snowy", false) else Color(str(t.get("roof", "#8a4a3a")))
 	var label := _label_of(t)
 	if is_urban:
-		_box(g, Vector3(w + 0.3, 0.35, dp + 0.3), Vector3(0, wall_h + 0.1, 0), _std(Color("15171c"), 0.8))
+		_box(g, Vector3(w + 0.3, 0.35, dp + 0.3), Vector3(0, wall_h + 0.1, 0), _photo("concrete_b", Color("a9b0c4")))
 		if look == "konbini": # the three stripes of a convenience store over its windows
 			for i in 3:
 				_box(g, Vector3(w - 0.3, 0.16, 0.1), Vector3(0, 3.42 - i * 0.2, dp / 2 + 0.3), _emit([Color("2fbf6a"), Color("f4f4f4"), Color("ff7a2e")][i], 1.6))
@@ -452,7 +443,7 @@ func _place(t: Dictionary) -> void:
 			for i in 9:
 				_box(g, Vector3(w - 0.9, 0.03, 0.09), Vector3(0, 0.4 + i * 0.3, dp / 2 + 0.06), _std(Color("3f4249"), 0.5, 0.6))
 		for i in (0 if t.get("bare_roof", false) else r.randi_range(1, 3)):
-			_box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _std(Color("3a3d44"), 0.7, 0.3))
+			_box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _photo("concrete_a", Color("d9d6d2")))
 		_mesh(g, _unit_sphere, _emit(Color("ff2a2a"), 4.0), Vector3(w / 2 - 0.3, wall_h + 0.4, -dp / 2 + 0.3), Vector3.ONE * 0.09)
 		# the shop: an awning, a glass door, the name in neon
 		# (a house with a fire escape up its front keeps that corner – the north one – free of awning, sign and all;
@@ -467,7 +458,7 @@ func _place(t: Dictionary) -> void:
 			_box(g, Vector3(1.7, 2.6, 0.12), Vector3(0, 1.3, dp / 2 + 0.02), _std(Color("0c0e13"), 0.4))
 			_box(g, Vector3(1.4, 2.3, 0.06), Vector3(0, 1.25, dp / 2 + 0.08), _emit(shop_c.lerp(Color("ffe2b0"), 0.5), 1.4))
 		_box(g, Vector3(2.2, 0.12, 0.8), Vector3(0, 0.06, dp / 2 + 0.4), _std(Color("55585f")))
-		_sign(g, label, st.sign, minf(w - 0.6 - esc, 12.0), Vector3(esc_x, 4.35, dp / 2 + 0.12), true, 1.15)
+		_sign(g, label, st.sign, minf(w - 0.5 - esc, 12.0), Vector3(esc_x, 4.4, dp / 2 + 0.2), true, 1.15, str(t.id))
 		if look != "closed":
 			_light(g, Vector3(0, 2.2, dp / 2 + 2.2), shop_c.lerp(Color("ffe2b0"), 0.5), 1.3, 8.0)
 		# a sign down the corner, letter under letter
@@ -485,8 +476,13 @@ func _place(t: Dictionary) -> void:
 			g.add_child(blade)
 			var n := letters.count("\n")
 			var bh := minf(wall_h - 5.6, n * 0.95)
-			_box(blade, Vector3(0.95, bh, 0.12), Vector3(0, 5.0 + bh / 2, 0), _std(Color("07080c"), 0.6))
-			for s2 in [-1.0, 1.0]:
+			var pic := Node3D.new()
+			pic.position = Vector3(-0.12 * side, 5.1 + bh / 2, 0)
+			blade.add_child(pic)
+			var has_pic := _picture(pic, str(t.id) + "_v", 1.2, true, bh + 0.3)
+			if not has_pic:
+				_box(blade, Vector3(0.95, bh, 0.12), Vector3(0, 5.0 + bh / 2, 0), _std(Color("07080c"), 0.6))
+			for s2 in ([] if has_pic else [-1.0, 1.0]):
 				var l3 := Label3D.new()
 				l3.text = letters.strip_edges()
 				l3.font = _font
@@ -529,10 +525,9 @@ func _place(t: Dictionary) -> void:
 			# tiles the colour of the roof (clay for warm roofs, slate for the others)
 			var warm := roof_c.r > roof_c.b * 1.25
 			var rslot := "roof_a" if warm else "roof_b"
-			var rmat: StandardMaterial3D = _std(roof_c, 0.85).duplicate()
-			if _tex(rslot + "_albedo") and not th.get("snowy", false):
-				rmat = _photo(rslot, Color.WHITE.lerp(roof_c * (1.5 if warm else 2.4), 0.6), _tex_size(rslot))
-			rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			var rmat: Material = _std(roof_c, 0.85)
+			if not th.get("snowy", false):
+				rmat = _photo(rslot, Color.WHITE.lerp(roof_c * (1.5 if warm else 2.4), 0.6))
 			_mesh(g, _gable(w, dp, rise, 1.1 if st.roof == "eaves" else 0.55), rmat, Vector3(0, wall_h, 0))
 			if r.randf() < 0.6 and st.roof == "gable":
 				_box(g, Vector3(0.7, 1.6, 0.7), Vector3(w * 0.28, wall_h + rise * 0.7, -dp * 0.2), _std((st.wall as Color).darkened(0.3)))
@@ -557,7 +552,7 @@ func _place(t: Dictionary) -> void:
 			_light(g, Vector3(0, 2.4, dp / 2 + 1.6), Color("ff5a3a"), 2.0, 9.0)
 		if look == "house": # a low wall and a gate in front
 			for sx in [-1.0, 1.0]:
-				_box(g, Vector3(w / 2 - 1.2, 1.1, 0.25), Vector3(sx * (w / 4 + 0.6), 0.55, dp / 2 + 1.5), _photo("concrete_b", Color("c9c9c4"), 2.2) if _tex("concrete_b_albedo") else _std(Color("9a9a96")))
+				_box(g, Vector3(w / 2 - 1.2, 1.1, 0.25), Vector3(sx * (w / 4 + 0.6), 0.55, dp / 2 + 1.5), _photo("stone_a", Color("f4f0e8")))
 				_box(g, Vector3(0.3, 1.35, 0.3), Vector3(sx * 1.2, 0.68, dp / 2 + 1.5), _std(Color("8d8d88")))
 			if AnimeProps.place(g, "shrub_pot", Vector3(-w / 2 + 1.4, 0, dp / 2 + 0.8), 0.1, Vector3(1.15, 1.15, 1.15)) == null:
 				_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(-w / 2 + 1.4, 0.7, dp / 2 + 0.85), Vector3(0.7, 0.7, 0.6))
@@ -565,7 +560,7 @@ func _place(t: Dictionary) -> void:
 		var lc: Color = Color("ff4a3a") if danger else st.lantern
 		_mesh(g, _unit_sphere, _emit(lc, 3.2), Vector3(1.25, 2.0, dp / 2 + 0.3), Vector3(0.15, 0.22, 0.15))
 		_light(g, Vector3(1.25, 2.0, dp / 2 + 0.9), lc, 1.7, 8.0)
-		_sign(g, label, st.sign, minf(w - 0.6, 9.0), Vector3(0, 3.35, dp / 2 + 0.1), false, 0.85)
+		_sign(g, label, st.sign, minf(w - 0.6, 9.0), Vector3(0, 3.62 if ResourceLoader.exists("res://signs/%s.png" % t.id) else 3.35, dp / 2 + 0.38), false, 0.85, str(t.id), look)
 		var bx := (-1.0 if r.randf() < 0.5 else 1.0) * minf(w / 2 - 0.8, 2.3 + r.randf() * 1.5)
 		_mesh(g, _unit_cyl, _std(Color("7a5232")), Vector3(bx, 0.45, dp / 2 + 0.5), Vector3(0.36, 0.9, 0.36))
 		_box(g, Vector3(0.7, 0.7, 0.7), Vector3(bx + 0.85, 0.35, dp / 2 + 0.55), _std(Color("8a6a3c"))).rotation.y = 0.3
@@ -684,6 +679,7 @@ func clear() -> void:
 func build(w: Dictionary, avoid: Array) -> void:
 	clear()
 	world = w
+	sunk = w.get("designed", false)
 	th = w.get("th", {})
 	urban = str(th.get("build", "")) in ["modern", "store", "scifi"]
 	var rnd := _seeded("town" + str(w.get("id", "")))
@@ -734,7 +730,7 @@ func _build_ground(roads: Array, W0: float, D0: float) -> void:
 		return Rect2i(int((r.x1 - pad) * s), int((r.z1 - pad) * s), int(ceil((r.x2 - r.x1 + pad * 2) * s)), int(ceil((r.z2 - r.z1 + pad * 2) * s)))
 	if urban:
 		for r in all:
-			img.fill_rect(rect.call(r, 1.9), Color(0, 1, 0, 1))
+			img.fill_rect(rect.call(r, 2.5 if sunk else 1.9), Color(0, 1, 0, 1))
 	for r in all:
 		img.fill_rect(rect.call(r, 0.0), Color(1, 1, 0, 1))
 	if str(th.get("road", "")) == "asphalt":
@@ -763,33 +759,35 @@ func _build_ground(roads: Array, W0: float, D0: float) -> void:
 	ground_mat.set_shader_parameter("ground_b", Color(str(gc[2])).darkened(0.52))
 	ground_mat.set_shader_parameter("road_kind", int(ROAD_KIND.get(str(th.get("road", "dirt")), 3)))
 	ground_mat.set_shader_parameter("urban", 1.0 if urban else 0.0)
-	var road := str(th.get("road", "dirt"))
-	var open_slot := "" if urban else ("sand_a" if road == "sand" else ("snow_a" if (road == "snow" or th.get("snowy", false)) else "grass_a"))
-	if open_slot != "" and _tex(open_slot + "_albedo"):
-		ground_mat.set_shader_parameter("open_tex", _tex(open_slot + "_albedo"))
-		ground_mat.set_shader_parameter("open_nrm", _tex(open_slot + "_normal"))
-		ground_mat.set_shader_parameter("open_on", 1.0)
-		ground_mat.set_shader_parameter("open_size", _tex_size(open_slot))
-		var g0 := Color(str(gc[0]))
-		ground_mat.set_shader_parameter("open_tint", Color(g0.r / 0.3, g0.g / 0.34, g0.b / 0.16) * 0.4 if open_slot == "grass_a" else Color(1, 1, 1))
-	var road_slot: String = {"asphalt": "asphalt_a", "cobble": "cobble_a", "rubble": "cobble_a", "paving": "pave_a", "dirt": "dirt_a", "sand": "sand_a", "gravel": "gravel_a", "boardwalk": "wood_b", "snow": "snow_a"}.get(road, "")
-	if road_slot != "" and _tex(road_slot + "_albedo"):
-		ground_mat.set_shader_parameter("road_tex", _tex(road_slot + "_albedo"))
-		ground_mat.set_shader_parameter("road_nrm", _tex(road_slot + "_normal"))
-		ground_mat.set_shader_parameter("road_on", 1.0)
-		ground_mat.set_shader_parameter("road_size", _tex_size(road_slot))
-	var pave := _tex("concrete_b_albedo")
-	if pave:
-		ground_mat.set_shader_parameter("pave_tex", pave)
-		ground_mat.set_shader_parameter("pave_on", 1.0)
-	# the ground in pieces: each is lit by the lamps near it
-	var nx := 6
-	var nz := 5
-	for i in nx:
-		for j in nz:
+	ground_mat.set_shader_parameter("sunk", 1.0 if sunk else 0.0)
+	# the ground in pieces: each is lit by the lamps near it (in the game's own town cut along the roads, which lie lower)
+	var xs: Array = [0.0, W0]
+	var zs: Array = [0.0, D0]
+	if sunk:
+		for r in roads:
+			xs.append_array([r.x1, r.x2])
+			zs.append_array([r.z1, r.z2])
+	xs.sort()
+	zs.sort()
+	var cut := func(a: Array, most: float) -> Array: # no piece longer than "most"
+		var out: Array = [a[0]]
+		for v in a:
+			var from: float = out[-1]
+			if float(v) - from < 0.01:
+				continue
+			var n := int(ceil((float(v) - from) / most))
+			for q in n:
+				out.append(from + (float(v) - from) * (q + 1) / n)
+		return out
+	xs = cut.call(xs, 25.0)
+	zs = cut.call(zs, 25.0)
+	for i in xs.size() - 1:
+		for j in zs.size() - 1:
 			var pm := PlaneMesh.new()
-			pm.size = Vector2(W0 / nx, D0 / nz)
-			_mesh(self, pm, ground_mat, Vector3((i + 0.5) * W0 / nx, 0, (j + 0.5) * D0 / nz))
+			pm.size = Vector2(xs[i + 1] - xs[i], zs[j + 1] - zs[j])
+			var cx: float = (xs[i] + xs[i + 1]) / 2.0
+			var cz: float = (zs[j] + zs[j + 1]) / 2.0
+			_mesh(self, pm, ground_mat, Vector3(cx, -Street.ROAD_DEEP if sunk and Street.on_road(cx, cz) else 0.0, cz))
 	for o in [[W0 / 2, -400.0, 2000.0, 800.0], [W0 / 2, D0 + 400.0, 2000.0, 800.0], [-400.0, D0 / 2, 800.0, D0], [W0 + 400.0, D0 / 2, 800.0, D0]]:
 		var pm2 := PlaneMesh.new()
 		pm2.size = Vector2(o[2], o[3])
@@ -797,6 +795,8 @@ func _build_ground(roads: Array, W0: float, D0: float) -> void:
 	var floor_body := StaticBody3D.new()
 	var fs := CollisionShape3D.new()
 	var wb := WorldBoundaryShape3D.new()
+	if sunk:
+		wb.plane = Plane(Vector3.UP, -Street.ROAD_DEEP)
 	fs.shape = wb
 	floor_body.add_child(fs)
 	floor_body.set_meta("ground", true)
@@ -1053,7 +1053,7 @@ func _trees(list: Array) -> void:
 				crown.set_instance_transform(i, Transform3D(rot.scaled(sc), Vector3(arr[i][0], def.cy * s, arr[i][1])))
 		var ti := MultiMeshInstance3D.new()
 		ti.multimesh = trunk
-		ti.material_override = _photo("bark_a", Color("b9a48a"), 1.4) if (_tex("bark_a_albedo") and not def.has("tc")) else _std(def.get("tc", Color("4a3422")), 0.95)
+		ti.material_override = _photo("bark_a", Color("f0e4d4")) if not def.has("tc") else _std(def.get("tc", Color("4a3422")), 0.95)
 		add_child(ti)
 		if crown:
 			var ci := MultiMeshInstance3D.new()

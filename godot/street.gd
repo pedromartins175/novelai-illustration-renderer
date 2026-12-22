@@ -20,8 +20,30 @@ var _sig := {"ns_g": [], "ns_y": [], "ns_r": [], "ew_g": [], "ew_y": [], "ew_r":
 var _steam: Array = []
 
 
-## How high the ground is (the shrine stands on a terrace, with steps up to it).
+const ROAD_DEEP := 0.16
+const ROADS: Array[Rect2] = [Rect2(72.0, 12.0, 6.0, 103.0), Rect2(40.0, 9.5, 70.0, 5.0), Rect2(40.0, 112.5, 70.0, 5.0)] # (as City.world has them)
+
+
+static func on_road(x: float, z: float) -> bool:
+	for r in ROADS:
+		if r.has_point(Vector2(x, z)):
+			return true
+	return false
+
+
+## How high the ground is: the road a step lower than the pavement (the shrine stands on a terrace, with steps up to it).
 static func height(x: float, z: float) -> float:
+	if on_road(x, z):
+		for r in ROADS: # (up over the kerb within a hand's breadth, not at once)
+			if r.has_point(Vector2(x, z)):
+				var inw: float = minf(minf(x - r.position.x, r.end.x - x), minf(z - r.position.y, r.end.y - z))
+				if inw >= 0.16:
+					return -ROAD_DEEP
+		var best := 0.0
+		for r in ROADS:
+			if r.has_point(Vector2(x, z)):
+				best = maxf(best, minf(minf(x - r.position.x, r.end.x - x), minf(z - r.position.y, r.end.y - z)))
+		return -ROAD_DEEP * best / 0.16
 	if x > 45.4 and x < 56.6 and z > 95.4 and z < 103.0:
 		return 2.0
 	if x > 48.7 and x < 53.3 and z >= 103.0 and z < 107.0:
@@ -32,6 +54,7 @@ static func height(x: float, z: float) -> float:
 func build(t: Town) -> void:
 	town = t
 	_k = Kit.new()
+	_kerbs()
 	_crossing()
 	_station()
 	_busstop()
@@ -371,9 +394,7 @@ func _person(pid: String, n: String, x: float, z: float, job: String, about: Str
 
 
 func _mat(slot: String, tint: Color, flat: Color) -> Material:
-	if town._tex(slot + "_albedo"):
-		return town._photo(slot, tint, town._tex_size(slot))
-	return town._std(flat, 0.9)
+	return town._photo(slot, tint)
 
 
 func _lamp_mat(col: Color, key: String) -> StandardMaterial3D:
@@ -387,20 +408,61 @@ func _lamp_mat(col: Color, key: String) -> StandardMaterial3D:
 
 
 # ---- the crossing at the north end: stripes on the road, lights for the cars and for those on foot ----
+## The kerb: light stones along every edge of the road, a hand's breadth on the pavement's side, their top a finger higher.
+func _kerbs() -> void:
+	var a := Color("d9d4cc")
+	var b := Color("c9c4c0")
+	var top := 0.025
+	var h := ROAD_DEEP + top + 0.05
+	var run := func(p0: Vector2, p1: Vector2, out: Vector2) -> void:
+		var ln := p0.distance_to(p1)
+		var n := maxi(1, int(round(ln / 1.25)))
+		var d := (p1 - p0) / n
+		for i in n:
+			var m := p0 + d * (i + 0.5) + out * 0.13
+			if on_road(m.x, m.y):
+				continue
+			var len := ln / n - 0.012
+			_k.box(Vector3(m.x, top - h / 2.0, m.y), Vector3(len if absf(d.x) > 0.01 else 0.26, h, len if absf(d.y) > 0.01 else 0.26), a if i % 2 == 0 else b)
+	for r in ROADS:
+		var p := r.position
+		var e := r.end
+		# (cut where another road joins, so that no stone lies across it)
+		for z0 in [p.y, e.y]:
+			var cuts := [p.x, e.x]
+			for o in ROADS:
+				if o != r and o.position.y < z0 + 0.1 and o.end.y > z0 - 0.1:
+					cuts.append_array([o.position.x, o.end.x])
+			cuts.sort()
+			for i in cuts.size() - 1:
+				if cuts[i + 1] - cuts[i] > 0.05:
+					run.call(Vector2(cuts[i], z0), Vector2(cuts[i + 1], z0), Vector2(0, -1 if z0 == p.y else 1))
+		for x0 in [p.x, e.x]:
+			var cuts := [p.y, e.y]
+			for o in ROADS:
+				if o != r and o.position.x < x0 + 0.1 and o.end.x > x0 - 0.1:
+					cuts.append_array([clampf(o.position.y, p.y, e.y), clampf(o.end.y, p.y, e.y)])
+			cuts.sort()
+			for i in cuts.size() - 1:
+				if cuts[i + 1] - cuts[i] > 0.05:
+					run.call(Vector2(x0, cuts[i]), Vector2(x0, cuts[i + 1]), Vector2(-1 if x0 == p.x else 1, 0))
+
+
 func _crossing() -> void:
+	var rd := 0.012 - ROAD_DEEP
 	var white := Color("dcdcd6")
 	var z := 9.85
 	while z < 14.3: # across the cross street, on both sides of the junction
-		_k.box(Vector3(70.0, 0.012, z), Vector3(2.4, 0.02, 0.45), white)
-		_k.box(Vector3(80.0, 0.012, z), Vector3(2.4, 0.02, 0.45), white)
+		_k.box(Vector3(70.0, rd, z), Vector3(2.4, 0.02, 0.45), white)
+		_k.box(Vector3(80.0, rd, z), Vector3(2.4, 0.02, 0.45), white)
 		z += 0.9
 	var x := 72.35
 	while x < 77.8: # across the street itself
-		_k.box(Vector3(x, 0.012, 16.3), Vector3(0.45, 0.02, 2.4), white)
+		_k.box(Vector3(x, rd, 16.3), Vector3(0.45, 0.02, 2.4), white)
 		x += 0.9
-	_k.box(Vector3(75.0, 0.012, 18.1), Vector3(5.6, 0.02, 0.3), white)
-	_k.box(Vector3(68.2, 0.012, 12.0), Vector3(0.3, 0.02, 4.6), white)
-	_k.box(Vector3(81.8, 0.012, 12.0), Vector3(0.3, 0.02, 4.6), white)
+	_k.box(Vector3(75.0, rd, 18.1), Vector3(5.6, 0.02, 0.3), white)
+	_k.box(Vector3(68.2, rd, 12.0), Vector3(0.3, 0.02, 4.6), white)
+	_k.box(Vector3(81.8, rd, 12.0), Vector3(0.3, 0.02, 4.6), white)
 	# the lights for the cars: one for the street (seen coming up from the south), two for the cross street
 	var heads := [[Vector3(78.9, 0, 15.3), Vector3(-2.2, 0, 0), 0.0, "ns"], [Vector3(71.1, 0, 15.5), Vector3(0, 0, -2.4), -PI / 2, "ew"], [Vector3(78.9, 0, 8.6), Vector3(0, 0, 2.4), PI / 2, "ew"]]
 	for h in heads:
@@ -442,7 +504,7 @@ func _station() -> void:
 	town._solid(66.0, 70.0, 1.6, 7.6, 6.6)
 	town._solid(80.0, 84.0, 1.6, 7.6, 6.6)
 	town._solid(70.0, 80.0, 1.4, 5.3, 6.6)
-	town._sign(self, "Hoshikawa Station", Color("27e0ff"), 10.0, Vector3(75.0, 5.8, 7.72), true, 1.1)
+	town._sign(self, "Hoshikawa Station", Color("27e0ff"), 10.0, Vector3(75.0, 5.8, 7.72), true, 1.1, "station")
 	# the ticket gates, the stairs down behind them, the boards
 	for i in 6:
 		var gx := 71.0 + i * 1.6

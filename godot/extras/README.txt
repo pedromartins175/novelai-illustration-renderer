@@ -100,6 +100,14 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+A DRAWN TOWN (0.27.0)
+  - Walls, roofs, floors and ground are drawn too: flat colours in a few tones and thin lines, no photographs.
+  - The road lies a step (16 cm) lower than the pavement, with a kerb of light stones along it. Everything on the
+    pavement is where it was: only a jump that starts in the road starts that much lower.
+  - Every place has a sign of its own: a drawing of what it is, a shape and a lettering to go with it.
+  - Lettering: Mochiy Pop One, Potta One, Reggae One, Dela Gothic One, Yusei Magic, Bangers, Lilita One and
+    Press Start 2P, all under the SIL Open Font License 1.1.
+
 DRAWN OBJECTS (0.26.0)
   - The objects of the street and of the ten rooms are the game's own models now, in a drawn style: flat colours,
     two tones of light, a dark line round them. They come with the game; nothing to download.

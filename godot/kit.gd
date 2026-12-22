@@ -161,9 +161,13 @@ func commit(parent: Node3D, energy := 2.2) -> Array:
 
 
 ## Words on a wall or a sign (they face +z before "rot").
+const FONT: Font = preload("res://fonts/mochiy_pop_one.woff2")
+
+
 static func words(parent: Node3D, text: String, pos: Vector3, hgt: float, col: Color, rot := 0.0, outline := Color(0, 0, 0, 0.85)) -> Label3D:
 	var l := Label3D.new()
 	l.text = text
+	l.font = FONT
 	l.font_size = 72
 	l.pixel_size = hgt / 72.0
 	l.shaded = false

@@ -29,11 +29,6 @@ jobs:
           unzip -qj tpl.tpz templates/version.txt templates/windows_release_x86_64.exe templates/windows_release_x86_64_console.exe templates/windows_debug_x86_64.exe templates/windows_debug_x86_64_console.exe -d "$T"
       - id: v
         run: echo "version=$(grep -oP 'config/version="\K[^"]+' godot/project.godot)" >> "$GITHUB_OUTPUT"
-      - name: Photographed surfaces (Poly Haven, CC0 – not kept in the repository)
-        run: |
-          python3 godot/tools/fetch_textures.py || true
-          ls -la godot/tex || true
-          (cd godot && zip -q -r ../LivingMap3D-textures.zip tex) || true
       - name: Export
         run: |
           mkdir -p godot/build
@@ -53,7 +48,6 @@ jobs:
           name: Living Map 3D (game window) ${{ steps.v.outputs.version }}
           files: |
             LivingMap3D-Windows-*.zip
-            LivingMap3D-textures.zip
           fail_on_unmatched_files: false
           body: |
             The game window of the NovelAI Living Map: the town of your story in 3D (made with Godot).

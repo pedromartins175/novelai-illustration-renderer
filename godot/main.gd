@@ -1085,6 +1085,8 @@ func _ledge(reach: float, passed := false) -> Dictionary:
 	var far: Vector3 = edge - n * 1.3
 	var fh := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(far.x, ty + 0.5, far.z), Vector3(far.x, hero.position.y - 0.45, far.z), 1))
 	var land: float = fh.position.y if not fh.is_empty() else hero.position.y
+	if zone == "street":
+		land = maxf(land, Street.height(far.x, far.z))
 	return {"top": ty, "rel": ty - hero.position.y, "n": n, "edge": edge, "thin": land < ty - 0.3, "land": land, "far": Vector3(far.x, land, far.z)}
 
 
@@ -2008,7 +2010,10 @@ func _physics_process(dt: float) -> void:
 		# something low in the way: Space goes over it (or up onto it); at a sprint you go over it without asking
 		if _pk_ok() and on_ground and not typing and pk_cool <= 0.0 and dash_left <= 0.0 and (jump_buf > 0.0 or go_speed > 6.5):
 			var lg := _ledge(0.6 + go_speed * 0.15) # (the faster, the sooner)
-			if not lg.is_empty() and float(lg.rel) > 0.3 and float(lg.rel) <= 1.25:
+			var step_up := 0.0 # (from the road, a thing on the pavement is measured from the pavement)
+			if zone == "street" and not lg.is_empty():
+				step_up = maxf(0.0, Street.height((lg.edge as Vector3).x, (lg.edge as Vector3).z) - hero.position.y) if hero.position.y < 0.0 else 0.0
+			if not lg.is_empty() and float(lg.rel) > 0.3 and float(lg.rel) - step_up <= 1.25:
 				if bool(lg.thin) and go_speed > 2.5:
 					_pk_vault(lg)
 					return
@@ -2078,6 +2083,9 @@ func _physics_process(dt: float) -> void:
 		elif hero.position.y < ground: # (going up through a step of the ground: stay above it)
 			hero.position.y = ground
 		elif down and hero.is_on_floor():
+			landed = true
+		elif down and native and zone == "street" and on_ground and hero.position.y - ground < 0.24 and pk == "": # (down over the kerb: a step, not a fall)
+			hero.position.y = ground
 			landed = true
 		if landed:
 			if not on_ground and native:
