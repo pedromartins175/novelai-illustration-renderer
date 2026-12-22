@@ -21,6 +21,7 @@ var _root: Node3D
 var _p := Vector3.ZERO
 var _r := 0.0
 var _afloat: Array = []
+var _hung: Array = []     # [node, room, wall (0 north, 1 east, 2 south, 3 west; 4 the ceiling)]
 var _np := 0
 var _np_id := ""
 var _rng := RandomNumberGenerator.new()
@@ -46,6 +47,16 @@ func build(t: Town, hero_name: String) -> void:
 
 func _process(_dt: float) -> void: # (the ducks in the big bath, drifting on the spot)
 	var t := Time.get_ticks_msec() / 1000.0
+	# what hangs on a wall (or from the ceiling) is not drawn while the camera looks in from behind that wall
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		for q in _hung:
+			var room := rooms[q[1]] as Node3D
+			if not room.visible:
+				continue
+			var c := cam.global_position - room.global_position
+			var sz: Vector3 = zones[q[1]].size
+			(q[0] as Node3D).visible = [c.z > 0.1, c.x < sz.x - 0.1, c.z < sz.z - 0.1, c.x > 0.1, c.y < sz.y - 0.65][q[2]]
 	for i in _afloat.size():
 		var d := _afloat[i] as Node3D
 		d.position.y = 0.49 + sin(t * 1.7 + i * 2.1) * 0.008
@@ -121,6 +132,91 @@ func _lamp(x: float, z: float, y: float, col: Color, energy := 1.3, reach := 9.0
 		_k.box(Vector3(x, y - 0.04, z), Vector3(0.9, 0.05, 0.3), col.lerp(Color.WHITE, 0.5), 0.0, true)
 
 
+## One of the game's props on a wall ("a": how far along it, y: how high) or, with 4, hanging from the ceiling at a, y (then: x, z).
+func _wall(name: String, wall: int, a: float, y: float, tint := Color.WHITE, scl := Vector3.ONE) -> Node3D:
+	var sz: Vector3 = zones[_id].size
+	var pos: Vector3 = [Vector3(a, y, 0), Vector3(sz.x, y, a), Vector3(a, y, sz.z), Vector3(0, y, a), Vector3(a, sz.y, y)][wall]
+	var n := AnimeProps.place(_root, name, pos, [0.0, -PI / 2, PI, PI / 2, 0.0][wall], scl, tint)
+	if n != null:
+		_hung.append([n, _id, wall])
+	return n
+
+
+const VIEW := "shader_type spatial;
+render_mode unshaded, cull_back;
+uniform vec2 size = vec2(1.6, 1.1);
+uniform float glow = 1.0; // 1: night
+varying vec3 dir;
+float h(vec2 q) { q = fract(q * vec2(123.34, 456.21)); q += dot(q, q + 45.32); return fract(q.x * q.y); }
+void vertex() { // the way one looks through the pane, in the pane's own directions
+	dir = VERTEX - (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+}
+void fragment() {
+	vec3 d = dir / max(-dir.z, 0.05);
+	d.x = clamp(d.x, -2.0, 2.0) * 0.6;
+	d.y = clamp(d.y, -1.0, 1.0) * 0.10; // (looked at from above, it still shows the sky)
+	vec2 q = (UV - 0.5) * vec2(size.x, -size.y);
+	vec2 sky = q + d.xy * 6.0; // (far away: it moves along with you)
+	float up = clamp(0.4 + sky.y * 0.9, 0.0, 1.0);
+	vec3 c = mix(mix(vec3(0.72, 0.90, 0.98), vec3(0.20, 0.52, 0.86), up), mix(vec3(0.16, 0.12, 0.34), vec3(0.020, 0.030, 0.110), up), glow);
+	vec2 sun = sky - vec2(0.42, 0.24);
+	c = mix(c, mix(vec3(1.0, 0.96, 0.80), vec3(1.0, 0.92, 0.62), glow), 1.0 - smoothstep(0.10, 0.108, length(sun)));
+	vec2 s = floor(sky * 14.0);
+	c = mix(c, vec3(1.0, 0.96, 0.85), glow * step(0.93, h(s)) * (1.0 - smoothstep(0.05, 0.09, length(fract(sky * 14.0) - 0.5))));
+	float cl = sin(sky.x * 1.7 + TIME * 0.02) * 0.18 + sin(sky.x * 4.1) * 0.07;
+	c = mix(c, mix(vec3(1.0), vec3(0.20, 0.18, 0.40), glow), smoothstep(0.02, 0.0, abs(sky.y - 0.38 - cl * 0.2) - 0.03 - cl * 0.16) * 0.8);
+	for (int i = 0; i < 2; i++) { // two rows of houses, the nearer one lower and darker
+		float fi = float(i);
+		vec2 p = q + d.xy * (5.0 - fi * 2.6) + vec2(fi * 7.3, 0.0);
+		float w = 0.42 + fi * 0.26;
+		float id = floor(p.x / w);
+		float top = -0.05 + h(vec2(id, 3.0 + fi)) * 0.42 - fi * 0.42;
+		float inside = step(p.y, top);
+		vec3 wall = mix(mix(vec3(0.46, 0.60, 0.76), vec3(0.72, 0.50, 0.44), fi), mix(vec3(0.075, 0.075, 0.190), vec3(0.030, 0.026, 0.080), fi), glow);
+		vec2 g = vec2(fract(p.x / w) * 4.0, p.y * (8.0 - fi * 2.0));
+		vec2 f = fract(g);
+		float pane = step(0.25, f.x) * step(f.x, 0.75) * step(0.25, f.y) * step(f.y, 0.80) * step(p.y, top - 0.05);
+		vec3 lit = mix(wall * 0.72, mix(vec3(0.05, 0.05, 0.12), vec3(1.0, 0.72, 0.32), step(0.52, h(floor(g) + id * 7.0 + fi))), glow);
+		c = mix(c, mix(wall, lit, pane), inside);
+		c = mix(c, vec3(0.02, 0.02, 0.06), (1.0 - smoothstep(0.006, 0.011, abs(p.y - top))) * 0.8);
+	}
+	vec2 st = UV * size; // two streaks on the glass
+	float k = st.x + st.y * 0.8;
+	c = mix(c, vec3(1.0), (step(0.62, k) * step(k, 0.74) + step(0.79, k) * step(k, 0.83)) * mix(0.16, 0.06, glow));
+	ALBEDO = c;
+}
+"
+
+
+## A window with its curtains, and the town behind it: by day, by night (AnimeProps turns it with the hour).
+func _window(wall: int, a: float, y: float, sx: float, cloth: Color) -> void:
+	_wall("home_window", wall, a, y, cloth, Vector3(sx, 1, 1))
+	var q := QuadMesh.new()
+	q.size = Vector2(1.6 * sx, 1.1)
+	var m := AnimeProps._mat(VIEW)
+	m.set_shader_parameter("size", q.size)
+	AnimeProps.views.append(m)
+	var sz: Vector3 = zones[_id].size
+	var mi := town._mesh(_root, q, m, [Vector3(a, y, 0.012), Vector3(sz.x - 0.012, y, a), Vector3(a, y, sz.z - 0.012), Vector3(0.012, y, a)][wall])
+	mi.rotation.y = [0.0, -PI / 2, PI, PI / 2][wall]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Boards along the foot of all four walls, with a rail on top; like the walls, seen from the inside only.
+func _wainscot(h: float, boards: Color, rail: Color) -> void:
+	var sz: Vector3 = zones[_id].size
+	for i in 4:
+		var ln: float = sz.x if i % 2 == 0 else sz.z
+		for k in 2:
+			var q := QuadMesh.new()
+			q.size = Vector2(ln, h if k == 0 else 0.07)
+			var o := 0.006 + k * 0.003
+			var yy: float = h / 2.0 if k == 0 else h
+			var mi := town._mesh(_root, q, town._photo("boards", boards) if k == 0 else town._std(rail, 0.9),
+				[Vector3(sz.x / 2, yy, o), Vector3(sz.x - o, yy, sz.z / 2), Vector3(sz.x / 2, yy, sz.z - o), Vector3(o, yy, sz.z / 2)][i])
+			mi.rotation.y = [0.0, -PI / 2, PI, PI / 2][i]
+
+
 ## The room itself: floor, four walls, ceiling, the dark around it, the way out (in the south wall), and its record.
 func _shell(w: float, d: float, h: float, floor_slot: String, floor_tint: Color, wall_slot: String, wall_tint: Color, door_x: float, place: String, amb := 0.45, ceil := Color("e9e6df")) -> void:
 	_name = place
@@ -153,11 +249,18 @@ func _shell(w: float, d: float, h: float, floor_slot: String, floor_tint: Color,
 		_k.box(s[0], s[1], Color("2a2622"))
 	# the door out
 	_pen(door_x, d - 0.07)
-	_b(Vector3(-0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14), Color("26221e"))
-	_b(Vector3(0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14), Color("26221e"))
-	_b(Vector3(0, 2.22, 0), Vector3(1.34, 0.1, 0.14), Color("26221e"))
-	_b(Vector3(0, 2.42, -0.02), Vector3(0.5, 0.16, 0.04), Color("3dff9e"), true)
-	_b(Vector3(0, 0.012, -0.55), Vector3(1.1, 0.02, 0.6), Color("5a4636"))
+	var own: bool = _id == "home"
+	var frame := Kit.new() if own else _k # (at home the frame is wood, and it goes when one looks in from behind it)
+	for q in [[Vector3(-0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0, 2.22, 0), Vector3(1.34, 0.1, 0.14)]]:
+		frame.box(_p + q[0], q[1], Color("b9804f") if own else Color("26221e"))
+	if own:
+		var fr := Node3D.new()
+		_root.add_child(fr)
+		frame.commit(fr)
+		_hung.append([fr, _id, 2])
+	if _id != "home": # (the green sign over the way out: not in one's own house)
+		_b(Vector3(0, 2.42, -0.02), Vector3(0.5, 0.16, 0.04), Color("3dff9e"), true)
+	_b(Vector3(0, 0.012, -0.55), Vector3(1.1, 0.02, 0.6), Color("d9a066") if own else Color("5a4636"))
 	zones[_id] = {"kind": "in", "y": _o.y, "rects": [Rect2(_o.x + 0.4, _o.z + 0.4, w - 0.8, d - 0.8)], "spawn": _o + Vector3(door_x, 0, d - 1.25), "amb": amb, "name": place, "size": Vector3(w, h, d)}
 	spots.append({"id": _id + ".out", "zone": _id, "pos": _o + Vector3(door_x, 0, d - 0.6), "label": "E · Go back out", "kind": "exit", "r": 1.3})
 
@@ -285,58 +388,77 @@ func _words(text: String, x: float, y: float, z: float, hgt: float, col: Color, 
 
 # ---- the rooms ----
 func _room_home(hero_name: String) -> void:
-	_shell(8.0, 7.0, 2.7, "wood_a", Color("d9c3a0"), "", Color("efe6d6"), 5.6, (hero_name + "'s home") if hero_name != "" else "your home", 0.4)
-	_lamp(2.6, 3.0, 2.7, Color("ffd9a8"), 1.5, 8.5)
-	_lamp(6.0, 4.6, 2.7, Color("ffd9a8"), 1.2, 7.5)
-	# the step at the door, shoes
-	_k.box(Vector3(5.6, 0.05, 5.55), Vector3(2.0, 0.1, 0.1), Color("8a6a48"))
-	_k.box(Vector3(6.25, 0.06, 6.3), Vector3(0.12, 0.08, 0.28), Color("3a3f55"))
-	_k.box(Vector3(6.45, 0.06, 6.32), Vector3(0.12, 0.08, 0.28), Color("3a3f55"))
-	_pen(7.6, 6.0, -PI / 2)
-	_b(Vector3(0, 0.45, 0), Vector3(1.0, 0.9, 0.35), Color("8a6a48"))
-	_sol(Vector3.ZERO, Vector3(1.0, 0.9, 0.35))
+	_shell(8.0, 7.0, 2.7, "wood_a", Color("e6cfae"), "", Color("c3d8da"), 5.6, (hero_name + "'s home") if hero_name != "" else "your home", 0.33)
+	_wainscot(0.92, Color("fbf3e4"), Color("b9804f"))
+	_lamp(3.3, 4.0, 2.3, Color("ffdcaa"), 0.85, 8.5, false)
+	_lamp(6.2, 4.2, 2.6, Color("ffe0b8"), 0.55, 7.0, false)
+	_lamp(2.3, 0.9, 1.5, Color("ffc98a"), 0.55, 3.6, false)
+	_lamp(6.4, 1.0, 1.7, Color("ffe0b4"), 0.45, 3.5, false)
+	_wall("paper_lamp", 4, 3.3, 4.0)
+	# the entrance: tiles a step lower, shoes, umbrellas, a cupboard with a mirror over it, coats on their hooks
+	var tl := PlaneMesh.new()
+	tl.size = Vector2(3.4, 1.4)
+	town._mesh(_root, tl, _mat("pave_a", Color("b9c6d6"), Color("8a94a4")), Vector3(6.3, 0.006, 6.3))
+	_k.box(Vector3(6.3, 0.035, 5.6), Vector3(3.4, 0.07, 0.1), Color("b9804f"))
+	_k.box(Vector3(4.6, 0.035, 6.28), Vector3(0.1, 0.07, 1.44), Color("b9804f"))
+	_put("shoes", 6.75, 0.0, 5.92)
+	_put("umbrella_stand", 4.85, 0.0, 6.72)
+	_put("shoe_cabinet", 7.77, 0.0, 6.0, -PI / 2)
+	_k.solid(Vector3(7.77, 0.45, 6.0), Vector3(0.36, 0.9, 1.05))
+	_wall("wall_mirror", 1, 6.0, 1.78)
+	_wall("coat_hooks", 2, 6.95, 1.72)
+	_hang(2, 5.6, 1.09, 1.14, "in_door")
 	# the kitchen along the west wall
-	_counter(0.38, 4.6, 3.2, PI / 2, Color("e8e2d4"), Color("5a5d63"), 0.9, 0.62)
 	_pen(0.38, 4.6, PI / 2)
-	_prop("kitchen_top", Vector3(0, 0.9, 0))
-	_b(Vector3(0, 1.85, -0.14), Vector3(3.2, 0.6, 0.34), Color("e8e2d4"))       # cupboards
+	_prop("home_kitchen")
+	_prop("kitchen_top", Vector3(0, 0.908, 0))
+	_sol(Vector3.ZERO, Vector3(3.2, 0.92, 0.66))
+	_wall("home_cupboards", 3, 4.6, 0.0)
 	_pen(0.42, 2.5, PI / 2)
 	_prop("fridge_home")
 	_sol(Vector3.ZERO, Vector3(0.7, 1.8, 0.68))
-	_asset("HouseAppliances/Prefabs/kettle_01_A", 0.4, 5.1, PI / 2, 0.26, 0.9)
-	_asset("HouseAppliances/Prefabs/ricecooker_01_A", 0.4, 4.2, PI / 2, 0.26, 0.9)
-	_asset("HouseAppliances/Prefabs/airconditioner_01_A", 7.55, 4.6, -PI / 2, 0.75)
-	# the low table with cushions, the sofa and the TV
-	_k.box(Vector3(3.3, 0.011, 4.0), Vector3(3.0, 0.02, 2.2), Color("8a3f3a"))   # the rug
-	_table(3.3, 4.0, 1.3, 0.8, 0.38, Color("7a5636"))
-	for q in [[2.3, 4.0, Color("3f5f8a")], [4.3, 4.0, Color("c9a53a")], [3.3, 4.75, Color("3f8a5a")]]:
-		_k.box(Vector3(q[0], 0.05, q[1]), Vector3(0.5, 0.08, 0.5), q[2])
-	_k.cyl(Vector3(3.1, 0.43, 3.95), 0.05, 0.1, Color("f4f1e8"))
+	# the living room: a heated table under its quilt, cushions, the sofa, the television
+	_put("home_rug", 3.3, 0.0, 4.0)
+	_put("kotatsu", 3.3, 0.02, 4.0)
+	_k.solid(Vector3(3.3, 0.2, 4.0), Vector3(1.5, 0.4, 1.15))
+	_put("zabuton", 1.98, 0.02, 4.05, 0.1, Color("4f8ad6"))
+	_put("zabuton", 4.62, 0.02, 3.95, -0.12, Color("ffc93c"))
+	_put("zabuton", 3.2, 0.02, 5.05, 0.05, Color("e8806a"))
 	_pen(3.3, 6.45, PI)
-	_prop("sofa", Vector3.ZERO, Color("6f8ac0"))
+	_prop("sofa", Vector3.ZERO, Color("a58fe6"))
 	_sol(Vector3.ZERO, Vector3(2.0, 0.8, 0.8))
-	_pen(3.3, 2.15)
+	for sx in [2.75, 3.5]:
+		seats.append({"zone": _id, "pos": _o + Vector3(sx, 0, 6.38), "h": 0.47, "rot": PI, "out": 0.75, "what": "sofa"})
+	_hang(2, 3.3, 1.62, 0.78, "in_roofs")
+	_plant(1.7, 6.5, 1.0)
+	_pen(3.3, 2.2)
 	_prop("tv_set")
 	_sol(Vector3.ZERO, Vector3(1.6, 0.9, 0.4))
-	# a screen wall, and behind it the bed, the desk and the books
-	_k.box(Vector3(3.0, 0.7, 1.9), Vector3(4.2, 1.4, 0.06), Color("e6dcc6"))
-	_k.box(Vector3(3.0, 1.42, 1.9), Vector3(4.3, 0.06, 0.1), Color("5a4030"))
-	for i in 5:
-		_k.box(Vector3(1.0 + i * 1.0, 0.7, 1.9), Vector3(0.05, 1.4, 0.08), Color("5a4030"))
-	_k.solid(Vector3(3.0, 0.7, 1.9), Vector3(4.2, 1.4, 0.1))
-	_pen(1.15, 0.95)
-	_prop("bed")
-	_sol(Vector3.ZERO, Vector3(2.0, 0.55, 1.2))
-	_table(6.6, 0.55, 1.5, 0.65, 0.74, Color("8a6a48"))
-	_chair(6.6, 1.25, PI, Color("3a3f55"))
-	_put("desk_pc", 6.5, 0.74, 0.52)
-	_put("desk_lamp", 7.12, 0.74, 0.42, 0.3)
-	_shelf(4.4, 0.3, 1.5, 0.0, 1.9, false, [Color("8a3f3a"), Color("3f5f8a"), Color("3f8a5a"), Color("c9a53a"), Color("e8e2d4"), Color("5a4030")])
-	_plant(7.45, 2.3, 0.9)
-	# windows onto the night, a picture, a clock
-	_poster(1, 3.4, 1.55, 1.6, 1.0, Color("1c2c52"), true)
-	_poster(3, 0.9, 1.6, 1.0, 0.8, Color("1c2c52"), true)
-	_poster(0, 2.6, 1.7, 0.7, 0.5, Color("c98a5a"))
+	# by the big window: a mat to stretch on
+	_put("yoga_corner", 6.95, 0.0, 3.2, PI / 2)
+	_window(1, 3.2, 1.55, 1.0, Color("a58fe6"))
+	_wall("home_aircon", 1, 5.0, 2.4)
+	_plant(7.5, 1.72, 0.9)
+	# a paper screen, and behind it the bed, a rail of clothes, the books, the desk
+	_put("shoji_screen", 3.0, 0.0, 1.9)
+	_k.solid(Vector3(3.0, 0.75, 1.9), Vector3(4.2, 1.5, 0.1))
+	_pen(1.17, 0.74)
+	_prop("home_bed")
+	_sol(Vector3.ZERO, Vector3(2.05, 0.55, 1.2))
+	_put("night_table", 2.45, 0.0, 0.24)
+	_k.solid(Vector3(2.45, 0.25, 0.24), Vector3(0.42, 0.5, 0.38))
+	_wall("fairy_lights", 0, 1.3, 2.2)
+	_window(3, 0.74, 1.72, 0.5, Color("f2a0b8"))
+	_put("clothes_rack", 3.14, 0.0, 0.32)
+	_put("home_books", 4.42, 0.0, 0.18)
+	_k.solid(Vector3(4.42, 0.97, 0.18), Vector3(1.5, 1.95, 0.36))
+	_hang(0, 5.5, 1.62, 0.46, "in_koi")
+	_put("home_desk", 6.65, 0.0, 0.40)
+	_k.solid(Vector3(6.65, 0.37, 0.40), Vector3(1.55, 0.74, 0.68))
+	_chair(6.55, 1.2, PI, Color("8a6fd6"))
+	_put("desk_pc", 6.72, 0.74, 0.42)
+	_put("desk_lamp", 7.28, 0.74, 0.32, 0.3)
+	_wall("peg_board", 0, 6.65, 1.72)
 	_spot("bed", 1.6, 1.4, "E · Go to bed", "Go to bed.", "lie down in their own bed at home and sleep", "The day ends here; the story may skip to the next morning, or a dream, or a knock on the door.", 1.5)
 	_spot("kitchen", 1.25, 4.6, "E · Cook something", "Cook something in the kitchen.", "cook a simple meal in the small kitchen at home", "A small kitchen with a hob, a sink and a fridge that may or may not have what is needed.", 1.5)
 	_spot("desk", 6.6, 1.45, "E · Sit at the desk", "Sit down at the desk.", "sit down at the desk at home, with the computer and their own things", "A desk with a computer, notes and letters; a good place to think, write or look something up.", 1.4)

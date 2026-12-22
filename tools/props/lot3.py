@@ -3,7 +3,7 @@ exec(open('lot2.py').read().split('# -------------------------------------------
 def soft(p,x,y,z,w,d,h,c,r=.05,rot=0):  # a cushion
     o=[]
     for hh,k in ((-h/2,r*.6),(-h/2+r*.5,0),(h/2-r*.8,0),(h/2,r)):
-        a,b=w/2-k,d/2-k; q=[(-a+r,-b),(a-r,-b),(a,-b+r),(a,b-r),(a-r,b),(-a+r,b),(-a,b-r),(-a,-b+r)]; ca,sa=math.cos(rot),math.sin(rot); o.append([(x+u*ca-v*sa,y+u*sa+v*ca,z+hh) for u,v in q])
+        a,b=w/2-k,d/2-k; R,r=r,min(r,a*.9,b*.9); q=[(-a+r,-b),(a-r,-b),(a,-b+r),(a,b-r),(a-r,b),(-a+r,b),(-a,b-r),(-a,-b+r)]; ca,sa=math.cos(rot),math.sin(rot); o.append([(x+u*ca-v*sa,y+u*sa+v*ca,z+hh) for u,v in q]); r=R
     p.loft(o,c,fine=True)
 p=A('Chair',.010); T=p.c('#ffffff',tint=True); W=p.c(WD)            # seat top .465; the back at +y
 for x in (-.17,.17): p.rod((x*1.1,-.18,0),(x,-.16,.42),.018,W,6,.023); p.rod((x*1.1,.20,0),(x,.17,.42),.018,W,6,.023); p.rod((x,.17,.42),(x*.95,.225,.90),.021,W,6)

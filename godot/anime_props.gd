@@ -60,6 +60,7 @@ static var _leaf: ShaderMaterial
 static var _line: ShaderMaterial
 static var _tinted := {}       # colour → material
 static var _glow := 1.0
+static var views: Array = []   # the panes of windows (Interiors): they show the hour too
 
 
 static func _mat(code: String) -> ShaderMaterial:
@@ -164,4 +165,6 @@ static func set_glow(glow: float) -> void:
 	_ready_mats()
 	_glow = clampf(glow, 0.0, 1.0)
 	for m in [_toon] + _tinted.values():
+		(m as ShaderMaterial).set_shader_parameter("glow", _glow)
+	for m in views:
 		(m as ShaderMaterial).set_shader_parameter("glow", _glow)
