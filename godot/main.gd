@@ -309,6 +309,9 @@ func _setup_world() -> void:
 	env.glow_bloom = 0.05
 	env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.adjustment_enabled = true # (a little more colour and bite)
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.12
 	env.fog_enabled = true
 	env.fog_sky_affect = 0.6
 	env.ssr_enabled = true      # (the mirror of the wet street: only the full renderer draws it)

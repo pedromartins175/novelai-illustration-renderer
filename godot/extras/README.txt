@@ -100,6 +100,12 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+A STREET WITH MORE IN IT (0.21.0)
+  - Open shops have a short curtain over the door; many have a lit board on the pavement and a banner on a pole.
+  - Lanterns hang on wires across the street in four places; the road has its covers and the kerbs their drains.
+  - A little more colour and contrast in the picture.
+  - None of it is solid, and the corners with a fire escape stay free.
+
 THINGS THAT WENT THROUGH EACH OTHER, AND A BIGGER BAR (0.20.1)
   - The four houses with a fire escape up their front (Kumo Ramen, Hoshi Tailor, Taka Grill, Nami Sushi) keep
     that corner free: the awning and the sign are shorter and stand beside it, the sign down the corner hangs on

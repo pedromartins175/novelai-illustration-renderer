@@ -42,6 +42,7 @@ func build(t: Town) -> void:
 	_roof()
 	_parkour_home()
 	_parkour_city()
+	_dress()
 	_kits.append(_k)
 	_k.commit(self, 2.4)
 	_yatai()
@@ -153,6 +154,76 @@ func _parkour_city() -> void:
 					var top := float(lo.stand) + gap_h * k / (n + 1)
 					var cx := xm + (1.5 if k % 2 == 0 else 0.0)
 					_ac(Vector3(cx, top - 0.4, wall_z + (-0.35 if south else 0.35)), unit, (4 if south else 2) if k == 1 else (3 if k % 2 == 0 else 1))
+
+
+## The small things that make a shopping street: a short curtain over each open door, a board on the pavement, a
+## banner on a pole, lanterns on wires across the street, covers in the road. Nothing of it is solid, and all of it
+## keeps clear of the ways up.
+func _dress() -> void:
+	var rng := RandomNumberGenerator.new()
+	for l in City.LOTS:
+		if not l.has("side"):
+			continue
+		rng.seed = hash("dress" + str(l.id))
+		var west: bool = l.side == "w"
+		var out := 1.0 if west else -1.0
+		var front := 69.6 if west else 80.4
+		var mid: float = (float(l.z0) + float(l.z1)) / 2.0
+		var style := str(l.get("style", ""))
+		var col := Color(str(l.c))
+		var escape: bool = int(l.floors) == 2 and style in ["", "closed"] and l.id != "bakery"
+		var free_from: float = float(l.z0) + (3.6 if escape else 0.6) # (north of this the fire escape has the wall)
+		if l.id == "bakery" or style in ["house"]:
+			continue
+		if style in ["", "bar"]: # an open shop: the curtain over its door
+			for i in 3:
+				var cz := mid + (i - 1) * 0.47
+				_k.box(Vector3(front + out * 0.2, 2.32, cz), Vector3(0.02, 0.52, 0.44), col.darkened(0.45))
+				_k.box(Vector3(front + out * 0.212, 2.18, cz), Vector3(0.012, 0.1, 0.3), col.lightened(0.55))
+			_k.box(Vector3(front + out * 0.2, 2.6, mid), Vector3(0.04, 0.04, 1.6), Color("2a1c10"))
+		if style != "closed" and rng.randf() < 0.8: # a board on the pavement, two leaves leaning together
+			var bz := clampf(mid + (1.9 if rng.randf() < 0.5 else -1.9), free_from + 0.4, float(l.z1) - 0.8)
+			var bx := front + out * 1.05
+			for sgn in [-1.0, 1.0]:
+				_k.box(Vector3(bx + sgn * 0.13, 0.46, bz), Vector3(0.03, 0.95, 0.55), Color("1b1c22"), 0.0, false, 0.0)
+				_k.box(Vector3(bx + sgn * 0.15, 0.55, bz), Vector3(0.012, 0.6, 0.45), col.lerp(Color.WHITE, 0.75), 0.0, true)
+				for row in 3:
+					_k.box(Vector3(bx + sgn * 0.158, 0.72 - row * 0.16, bz), Vector3(0.006, 0.035, 0.3), col.darkened(0.2))
+		if rng.randf() < 0.65: # a banner on a pole
+			var nz := clampf(mid + (2.7 if rng.randf() < 0.5 else -2.7), free_from + 0.3, float(l.z1) - 0.5)
+			var nx := front + out * 1.1
+			_k.cyl(Vector3(nx, 1.3, nz), 0.018, 2.6, Color("d8dce4"))
+			_k.cyl(Vector3(nx, 0.06, nz), 0.16, 0.12, Color("5a5f68"))
+			_k.box(Vector3(nx, 2.55, nz + 0.24), Vector3(0.016, 0.016, 0.5), Color("d8dce4"))
+			_k.box(Vector3(nx, 1.72, nz + 0.25), Vector3(0.012, 1.6, 0.44), col.lerp(Color("f4f1e8"), 0.25))
+			for row in 4:
+				_k.box(Vector3(nx + 0.008, 2.25 - row * 0.34, nz + 0.25), Vector3(0.006, 0.2, 0.2), Color("f4f1e8"))
+				_k.box(Vector3(nx - 0.008, 2.25 - row * 0.34, nz + 0.25), Vector3(0.006, 0.2, 0.2), Color("f4f1e8"))
+	# lanterns on wires across the street
+	for wz in [31.0, 53.2, 85.0, 100.5]:
+		for i in 24:
+			var a0 := i / 24.0
+			var a1 := (i + 1) / 24.0
+			var p0 := Vector3(lerpf(69.75, 80.25, a0), 6.3 - sin(a0 * PI) * 0.55, wz)
+			var p1 := Vector3(lerpf(69.75, 80.25, a1), 6.3 - sin(a1 * PI) * 0.55, wz)
+			_k.box((p0 + p1) / 2.0, Vector3(p0.distance_to(p1) + 0.01, 0.012, 0.012), Color("0a0b0f"), 0.0, false, 0.0)
+		for i in 9:
+			var a := (i + 1) / 10.0
+			var p := Vector3(lerpf(69.75, 80.25, a), 6.3 - sin(a * PI) * 0.55 - 0.24, wz)
+			_k.cyl(p, 0.13, 0.3, Color("ff5a3a") if i % 2 == 0 else Color("ffe2b0"), true, Basis(), 8, 0.85)
+			_k.cyl(p + Vector3(0, 0.17, 0), 0.06, 0.04, Color("15100c"))
+			_k.cyl(p - Vector3(0, 0.17, 0), 0.06, 0.04, Color("15100c"))
+	# covers in the road, a drain along each kerb
+	for q in [[74.2, 26.0], [75.9, 44.5], [73.6, 66.0], [76.2, 88.0], [74.8, 104.0]]:
+		_k.cyl(Vector3(q[0], Street.height(q[0], q[1]) + 0.012, q[1]), 0.36, 0.02, Color("3a3d44"), false, Basis(), 14)
+		_k.cyl(Vector3(q[0], Street.height(q[0], q[1]) + 0.024, q[1]), 0.27, 0.006, Color("4a4e57"), false, Basis(), 14)
+	var gz := 20.0
+	while gz < 106.0:
+		for gx in [72.22, 77.78]:
+			_k.box(Vector3(gx, Street.height(gx, gz) + 0.012, gz), Vector3(0.3, 0.02, 0.6), Color("2a2c31"))
+			for bar in 4:
+				_k.box(Vector3(gx, Street.height(gx, gz) + 0.026, gz - 0.21 + bar * 0.14), Vector3(0.26, 0.008, 0.035), Color("55585f"))
+		gz += 11.5
 
 
 ## The first stretch you can climb: the houses round your own (Pixel Den, your house, Momo Bakery).
