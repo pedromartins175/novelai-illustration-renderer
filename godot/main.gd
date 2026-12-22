@@ -30,6 +30,7 @@ const MOODS := {
 	"day": {"top": Color("2f6fb5"), "hor": Color("a9cdea"), "amb": Color("dfe8f5"), "amb_e": 0.55, "sun": Color("fff3dc"), "sun_e": 1.0, "fog": Color("b9d3e8"), "dens": 0.0025, "glow": 0.12, "expo": 0.95},
 }
 
+const RELEASES := "https://api.github.com/repos/pedromartins175/novelai-illustration-renderer/releases?per_page=20"
 var town: Town
 var env := Environment.new()
 var sky_mat := ProceduralSkyMaterial.new()
@@ -186,6 +187,7 @@ var last: Dictionary = {}
 func _ready() -> void:
 	_setup_world()
 	_setup_hud()
+	_setup_version()
 	Bridge.got.connect(_on_got)
 	var args := {}
 	for a in OS.get_cmdline_user_args():
@@ -442,6 +444,67 @@ func _panel(color: Color) -> StyleBoxFlat:
 	sb.content_margin_top = 9
 	sb.content_margin_bottom = 9
 	return sb
+
+
+## Which version this is, small in a corner; when a newer one has come out it says so, and a click opens its page.
+func _setup_version() -> void:
+	var v := str(ProjectSettings.get_setting("application/config/version", ""))
+	get_window().title = "Lantern Street %s" % v if native else "Living Map 3D %s" % v
+	var b := Button.new()
+	b.text = "v" + v
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 15)
+	for st in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(st, _panel(Color(0.05, 0.07, 0.11, 0.6 if st == "normal" else 0.9)))
+	b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	b.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	b.position -= Vector2(10, 46)
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(hud.root as Control).add_child(b)
+	hud["version"] = b
+	var web := HTTPRequest.new()
+	web.timeout = 12.0
+	add_child(web)
+	web.request_completed.connect(func(res: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		web.queue_free()
+		if res == HTTPRequest.RESULT_SUCCESS and code == 200:
+			_newer(v, JSON.parse_string(body.get_string_from_utf8())))
+	if web.request(RELEASES, ["Accept: application/vnd.github+json", "User-Agent: LivingMap3D"]) != OK:
+		web.queue_free()
+
+
+## (the list of what was published; the game's own are called godot-v…)
+func _newer(v: String, list: Variant) -> void:
+	var best := v
+	var page := ""
+	if typeof(list) != TYPE_ARRAY:
+		return
+	for q in list:
+		if typeof(q) != TYPE_DICTIONARY or q.get("draft", false) or not str(q.get("tag_name", "")).begins_with("godot-v"):
+			continue
+		var t := str(q.tag_name).trim_prefix("godot-v")
+		if _after(t, best):
+			best = t
+			page = str(q.get("html_url", ""))
+	if not page.begins_with("https://github.com/pedromartins175/"):
+		return
+	var b := hud.version as Button
+	b.text = "v%s  ·  ⬇ version %s is out – click to get it" % [v, best]
+	b.add_theme_color_override("font_color", Color("ffe08a"))
+	b.mouse_filter = Control.MOUSE_FILTER_STOP
+	b.pressed.connect(func() -> void: OS.shell_open(page))
+
+
+static func _after(a: String, b: String) -> bool:
+	var x := a.split(".")
+	var y := b.split(".")
+	for i in maxi(x.size(), y.size()):
+		var p := int(x[i]) if i < x.size() else 0
+		var q := int(y[i]) if i < y.size() else 0
+		if p != q:
+			return p > q
+	return false
 
 
 func _setup_hud() -> void:

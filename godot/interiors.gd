@@ -22,6 +22,7 @@ var _p := Vector3.ZERO
 var _r := 0.0
 var _afloat: Array = []
 var _hung: Array = []     # [node, room, wall (0 north, 1 east, 2 south, 3 west; 4 the ceiling)]
+var _door_x := 0.0
 var _wk := {}             # wall → the Kit of what is fixed to it (see _hung)
 var _np := 0
 var _np_id := ""
@@ -44,6 +45,7 @@ func build(t: Town, hero_name: String) -> void:
 		_wk = {}
 		_rng.seed = hash("room" + id)
 		call("_room_" + id, hero_name)
+		_door(_door_x)
 		_k.commit(_root, 2.0)
 		for w in _wk:
 			var n := Node3D.new()
@@ -198,8 +200,12 @@ void fragment() {
 ## A window with its curtains, and the town behind it: by day, by night (AnimeProps turns it with the hour).
 func _window(wall: int, a: float, y: float, sx: float, cloth: Color) -> void:
 	_wall("home_window", wall, a, y, cloth, Vector3(sx, 1, 1))
+	_view(wall, a, y, Vector2(1.6 * sx, 1.1))
+
+
+func _view(wall: int, a: float, y: float, size: Vector2) -> void:
 	var q := QuadMesh.new()
-	q.size = Vector2(1.6 * sx, 1.1)
+	q.size = size
 	var m := AnimeProps._mat(VIEW)
 	m.set_shader_parameter("size", q.size)
 	AnimeProps.views.append(m)
@@ -255,16 +261,56 @@ func _shell(w: float, d: float, h: float, floor_slot: String, floor_tint: Color,
 	for s in [[Vector3(w / 2, 0.06, 0.03), Vector3(w, 0.12, 0.06)], [Vector3(w / 2, 0.06, d - 0.03), Vector3(w, 0.12, 0.06)], [Vector3(0.03, 0.06, d / 2), Vector3(0.06, 0.12, d)], [Vector3(w - 0.03, 0.06, d / 2), Vector3(0.06, 0.12, d)]]:
 		_k.box(s[0], s[1], Color("2a2622"))
 	# the door out
+	_door_x = door_x
 	_pen(door_x, d - 0.07)
 	var own: bool = _id == "home"
 	var frame := _on(2)
 	for q in [[Vector3(-0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0, 2.22, 0), Vector3(1.34, 0.1, 0.14)]]:
-		frame.box(_p + q[0], q[1], Color("b9804f") if own else Color("26221e"))
+		frame.box(_p + q[0], q[1], {"home": Color("b9804f"), "mart": Color("23955a"), "clinic": Color("e3b985"), "koban": Color("3f5c8a")}.get(_id, Color("26221e")))
 	if _id != "home": # (the green sign over the way out: not in one's own house)
 		frame.box(_p + Vector3(0, 2.42, -0.02), Vector3(0.5, 0.16, 0.04), Color("3dff9e"), 0.0, true)
 	_b(Vector3(0, 0.012, -0.55), Vector3(1.1, 0.02, 0.6), Color("d9a066") if own else Color("5a4636"))
 	zones[_id] = {"kind": "in", "y": _o.y, "rects": [Rect2(_o.x + 0.4, _o.z + 0.4, w - 0.8, d - 0.8)], "spawn": _o + Vector3(door_x, 0, d - 1.25), "amb": amb, "name": place, "size": Vector3(w, h, d)}
 	spots.append({"id": _id + ".out", "zone": _id, "pos": _o + Vector3(door_x, 0, d - 0.6), "label": "E · Go back out", "kind": "exit", "r": 1.3})
+
+
+## The leaf of the door out, as each place has it.
+func _door(door_x: float) -> void:
+	if _id != "home":
+		_hang(2, door_x, 1.085, 1.14, {"mart": "in_door_mart", "clinic": "in_door_clinic", "koban": "in_door_koban", "laundry": "in_door_glass", "arcade": "in_door_glass"}.get(_id, "in_door_wood"))
+
+
+## A shop window: the town behind a plain pane in its frame ("w" by "h" metres).
+func _pane(wall: int, a: float, y: float, w: float, h: float, frame: Color) -> void:
+	_view(wall, a, y, Vector2(w, h))
+	var sz: Vector3 = zones[_id].size
+	var put := func(da: float, dy: float, sa: float, sy: float) -> void:
+		var side: bool = wall % 2 == 1
+		var at: Vector3 = [Vector3(a + da, y + dy, 0.03), Vector3(sz.x - 0.03, y + dy, a + da), Vector3(a + da, y + dy, sz.z - 0.03), Vector3(0.03, y + dy, a + da)][wall]
+		_on(wall).box(at, Vector3(0.06, sy, sa) if side else Vector3(sa, sy, 0.06), frame)
+	put.call(0.0, h / 2, w + 0.12, 0.07)
+	put.call(0.0, -h / 2, w + 0.12, 0.09)
+	var n := maxi(1, int(round(w / 1.3)))
+	for i in n + 1:
+		put.call(-w / 2 + w * i / n, 0.0, 0.07, h)
+
+
+## A coloured band along the north, east and west walls (like them, seen from the inside only).
+func _band(y: float, h: float, col: Color) -> void:
+	var sz: Vector3 = zones[_id].size
+	for i in [0, 1, 3]:
+		var q := QuadMesh.new()
+		q.size = Vector2(sz.x if i == 0 else sz.z, h)
+		var mi := town._mesh(_root, q, town._std(col, 0.9), [Vector3(sz.x / 2, y, 0.007), Vector3(sz.x - 0.007, y, sz.z / 2), Vector3.ZERO, Vector3(0.007, y, sz.z / 2)][i])
+		mi.rotation.y = [0.0, -PI / 2, PI, PI / 2][i]
+
+
+## A sign hung over an aisle, with its word on both sides.
+func _aisle(x: float, z: float, word: String, col: Color) -> void:
+	var n := _wall("hang_sign", 4, x, z, col)
+	if n != null:
+		for k in 2:
+			Kit.words(n, word, Vector3(0, -0.42, 0.034 if k == 0 else -0.034), 0.19, Color("39415e"), 0.0 if k == 0 else PI, Color("fff6e4"))
 
 
 ## Lines on a plain floor, so that it reads as tiles.
@@ -474,28 +520,49 @@ func _room_home(hero_name: String) -> void:
 
 
 func _room_mart(_h: String) -> void:
-	_shell(12.0, 9.0, 3.1, "", Color("efefe9"), "", Color("f4f6f8"), 6.0, "Mimasu Mart", 0.42, Color("f6f6f6"))
-	_tiles(12.0, 9.0, Color("cfcfc8"))
+	_shell(12.0, 9.0, 3.1, "", Color("f1ede4"), "", Color("e6ebe6"), 6.0, "Mimasu Mart", 0.34, Color("f2f2ee"))
+	_tiles(12.0, 9.0, Color("d3cdc0"))
 	for x in [2.5, 6.0, 9.5]:
 		for z in [2.6, 6.2]:
-			_lamp(x, z, 3.1, Color("f2f6ff"), 0.62, 8.0)
+			_lamp(x, z, 3.1, Color("fff6e6"), 0.46, 8.0)
+	_band(2.86, 0.16, Color("2fbf6a"))
+	_band(2.72, 0.08, Color("ffffff"))
+	_band(2.62, 0.10, Color("ff8a3d"))
 	# the fridges along the north wall
 	for i in 7:
 		_pen(1.0 + i * 1.5, 0.36)
 		_prop("cooler")
 	_k.solid(Vector3(6.0, 1.05, 0.36), Vector3(10.6, 2.1, 0.7))
-	# three rows of shelves
-	for x in [2.2, 4.6, 7.0]:
-		_shelf(x, 4.3, 3.6, PI / 2, 1.55)
-	_shelf(0.3, 4.4, 4.6, PI / 2, 1.9, false)
-	# the counter by the door, the till, the hot case, cigarettes behind
-	_counter(9.9, 5.2, 3.4, PI / 2, Color("f0f0ee"), Color("2fbf6a"), 0.95, 0.75)
+	# three double rows of shelves, an offer at each end, and one along the west wall
+	var goods := [[["goods_chips", "goods_candy", "goods_chips"], ["goods_candy", "goods_chips", "goods_bread"]],
+		[["goods_noodles", "goods_bread", "goods_noodles"], ["goods_bread", "goods_noodles", "goods_candy"]],
+		[["goods_drinks", "goods_home", "goods_drinks"], ["goods_home", "goods_drinks", "goods_chips"]]]
+	for i in 3:
+		var x: float = [2.2, 4.6, 7.0][i]
+		for side in 2:
+			for k in 3:
+				_put(goods[i][side][k], x, 0.0, 3.1 + k * 1.2, PI / 2 if side == 0 else -PI / 2)
+		_put("shelf_end", x, 0.0, 6.12)
+		_put("shelf_end", x, 0.0, 2.48, PI)
+		_k.solid(Vector3(x, 0.78, 4.3), Vector3(0.92, 1.56, 4.44))
+		_aisle(x, 4.3, ["SNACKS", "NOODLES", "DRINKS"][i], [Color("ff8a3d"), Color("f2606a"), Color("4f9fe0")][i])
+	for k in 4:
+		_put(["goods_home", "goods_candy", "goods_noodles", "goods_home"][k], 0.02, 0.0, 2.6 + k * 1.2, PI / 2)
+	_k.solid(Vector3(0.24, 0.75, 4.4), Vector3(0.46, 1.5, 4.8))
+	# the counter by the door, the till, the hot case, shelves behind
+	_pen(9.9, 5.2, -PI / 2)
+	_prop("mart_counter")
+	_sol(Vector3.ZERO, Vector3(3.4, 0.95, 0.75))
 	_pen(9.9, 5.2, PI / 2)
-	_prop("till", Vector3(0.9, 0.95, 0))
-	_prop("hot_case", Vector3(-0.8, 0.95, 0), Color.WHITE, Vector3.ONE, PI)
-	_shelf(11.7, 5.2, 3.2, -PI / 2, 2.1, false, [Color("f4f1e8"), Color("c8332b"), Color("26282e"), Color("c9a53a"), Color("2b5fc8")])
-	# magazines along the front window, the copier and the cash machine
-	_shelf(2.6, 8.68, 3.4, PI, 1.25, false, [Color("ff3d8b"), Color("27e0ff"), Color("ffb32b"), Color("f4f1e8"), Color("b56bff")])
+	_prop("till", Vector3(-1.05, 0.95, 0))
+	_prop("hot_case", Vector3(0.72, 0.95, 0), Color.WHITE, Vector3.ONE, PI)
+	_put("back_shelf", 11.98, 0.0, 5.2, -PI / 2)
+	_k.solid(Vector3(11.8, 1.05, 5.2), Vector3(0.36, 2.1, 3.2))
+	# magazines under the front window, baskets by the door, the copier and the cash machine
+	_put("magazine_rack", 2.6, 0.0, 8.98, PI)
+	_k.solid(Vector3(2.6, 0.62, 8.74), Vector3(3.4, 1.25, 0.48))
+	_put("basket_stack", 4.72, 0.0, 8.7)
+	_k.solid(Vector3(4.72, 0.3, 8.7), Vector3(0.46, 0.6, 0.36))
 	_pen(9.3, 8.5, PI)
 	_prop("copier")
 	_sol(Vector3.ZERO, Vector3(0.9, 1.1, 0.7))
@@ -503,8 +570,13 @@ func _room_mart(_h: String) -> void:
 	_pen(10.6, 8.5, PI)
 	_prop("atm")
 	_sol(Vector3.ZERO, Vector3(0.7, 1.6, 0.6))
-	_poster(1, 2.2, 1.9, 1.6, 0.9, Color("ff7a2e"), true)
-	_words("OPEN 24 HOURS", 11.96, 1.9, 2.2, 0.2, Color("ffffff"), -PI / 2)
+	_pane(2, 2.6, 2.02, 3.9, 1.25, Color("23955a"))
+	_pane(2, 9.2, 2.2, 3.9, 0.9, Color("23955a"))
+	_hang(1, 2.1, 1.75, 1.5, "in_onigiri")
+	_hang(1, 7.85, 1.75, 1.35, "in_coffee")
+	_hang(3, 3.2, 2.05, 1.1, "in_coffee")
+	_hang(3, 5.6, 2.05, 1.1, "in_onigiri")
+	_wall("wall_clock", 1, 3.2, 2.3)
 	_person("daichi", "Daichi Mori", 10.9, 5.2, "clerk of Mimasu Mart", "the new clerk at the till of Mimasu Mart, the convenience store",
 		{"skin": "#eec39a", "hair": "#1f1a17", "style": "short", "shirt": "#2fbf6a", "pants": "#2b2f3a", "dress": false})
 	_spot("shelves", 3.4, 4.3, "E · Look along the shelves", "Look along the shelves.", "walk along the shelves of the convenience store, looking for something to buy", "Shelves of snacks, instant noodles, bread, toiletries and small things for every need.", 1.6)
@@ -774,42 +846,57 @@ func _room_sento(_h: String) -> void:
 
 
 func _room_clinic(_h: String) -> void:
-	_shell(9.0, 7.0, 2.8, "", Color("e9ece9"), "", Color("f2f7f4"), 4.5, "Hinode Clinic", 0.42, Color("f6f6f6"))
-	_tiles(9.0, 7.0, Color("c4ccc6"), 0.5)
-	_lamp(2.5, 4.6, 2.8, Color("f4fbff"), 0.8, 8.0)
-	_lamp(6.5, 4.6, 2.8, Color("f4fbff"), 0.8, 8.0)
-	_lamp(6.4, 1.4, 2.8, Color("f4fbff"), 0.7, 6.0)
-	# reception and the waiting chairs
-	_counter(1.9, 3.3, 3.0, 0.0, Color("f0f0ee"), Color("3dbf7a"), 1.05, 0.6)
-	_put("desk_pc", 1.4, 1.05, 3.3, PI)
+	_shell(9.0, 7.0, 2.8, "", Color("ece9df"), "", Color("e3f0ea"), 4.5, "Hinode Clinic", 0.34, Color("f4f4f0"))
+	_tiles(9.0, 7.0, Color("d2cfc0"), 0.5)
+	_wainscot(0.92, Color("f6f3ea"), Color("e3b985"))
+	_lamp(2.5, 4.6, 2.8, Color("fff6e8"), 0.55, 8.0)
+	_lamp(6.5, 4.6, 2.8, Color("fff6e8"), 0.55, 8.0)
+	_lamp(6.4, 1.4, 2.8, Color("fff6e8"), 0.5, 6.0)
+	# reception and the waiting chairs, a table with magazines and toys, the aquarium
+	_pen(1.9, 3.36)
+	_prop("clinic_desk")
+	_sol(Vector3.ZERO, Vector3(3.05, 1.05, 0.62))
+	_put("desk_pc", 1.35, 1.05, 3.28, PI)
+	_aisle(1.9, 3.7, "RECEPTION", Color("3dbf7a"))
 	for i in 4:
 		_chair(0.5, 4.5 + i * 0.6, PI / 2, Color("3dbf7a"))
 	for i in 3:
 		_chair(1.6 + i * 0.6, 6.55, PI, Color("3dbf7a"))
-	_table(1.4, 5.3, 0.6, 0.9, 0.42, Color("e4e6e8"), 0.0, false)
-	_k.box(Vector3(1.4, 0.46, 5.3), Vector3(0.3, 0.03, 0.4), Color("ff7ab8"))
+	_put("kids_table", 1.45, 0.0, 5.3, PI / 2)
+	_put("aquarium", 6.6, 0.0, 6.72, PI)
+	_k.solid(Vector3(6.6, 0.6, 6.72), Vector3(1.06, 1.2, 0.46))
 	_plant(8.5, 6.4, 1.1)
-	# a wall between the waiting room and the doctor's room, with a curtain for a door
-	_k.box(Vector3(2.9, 0.7, 2.9), Vector3(5.4, 1.4, 0.08), Color("e4ebe7"))
-	_k.box(Vector3(2.9, 1.42, 2.9), Vector3(5.5, 0.05, 0.12), Color("3dbf7a"))
+	_window(1, 4.75, 1.62, 0.9, Color("9fe0c4"))
+	_hang(3, 5.4, 1.75, 0.68, "in_heart")
+	_hang(2, 2.2, 1.75, 0.68, "in_wash")
+	_wall("wall_clock", 2, 6.6, 2.0)
+	# a low wall between the waiting room and the doctor's room, with frosted panes
+	for i in 4:
+		_pen(0.875 + i * 1.35, 2.9)
+		_prop("clinic_screen", Vector3.ZERO, Color.WHITE, Vector3(1.35, 1, 1))
 	_k.solid(Vector3(2.9, 0.7, 2.9), Vector3(5.4, 1.4, 0.12))
-	_k.box(Vector3(8.4, 0.7, 2.9), Vector3(1.2, 1.4, 0.08), Color("e4ebe7"))
+	_pen(8.4, 2.9)
+	_prop("clinic_screen", Vector3.ZERO, Color.WHITE, Vector3(1.2, 1, 1))
 	_k.solid(Vector3(8.4, 0.7, 2.9), Vector3(1.2, 1.4, 0.12))
-	# the doctor's room: the couch, the desk, the cabinet, the chart
+	# the doctor's room: the couch, the drip, the scale, the basin, the desk, the cabinet, films on the lit board
 	_pen(3.2, 0.6)
 	_prop("exam_couch")
 	_sol(Vector3.ZERO, Vector3(2.0, 0.7, 0.75))
-	_table(6.4, 0.55, 1.5, 0.7, 0.74, Color("d8c8a8"))
+	_put("iv_stand", 1.85, 0.0, 0.5)
+	_put("height_scale", 0.45, 0.0, 0.34)
+	_hang(0, 1.15, 1.72, 0.55, "in_eyes")
+	_hang(3, 1.6, 1.72, 0.62, "in_wash")
+	_put("clinic_sink", 4.85, 0.0, 0.27)
+	_k.solid(Vector3(4.85, 0.43, 0.27), Vector3(0.74, 0.86, 0.5))
+	_wall("wall_mirror", 0, 4.85, 1.72)
+	_put("doctor_desk", 6.4, 0.0, 0.42)
+	_k.solid(Vector3(6.4, 0.37, 0.42), Vector3(1.54, 0.74, 0.7))
 	_chair(6.4, 1.3, PI, Color("26282e"))
 	_stool(5.0, 1.4, Color("3dbf7a"), 0.5)
-	_put("desk_pc", 6.1, 0.74, 0.52)
-	_shelf(8.7, 1.4, 1.8, -PI / 2, 1.9, false, [Color("f4f1e8"), Color("9fd0ff"), Color("bfe6d0"), Color("c8483c")])
-	_poster(0, 1.1, 1.7, 0.6, 0.9, Color("f6f6f2"))
-	for i in 5:
-		_poster(0, 1.1, 2.02 - i * 0.16, 0.44 - i * 0.07, 0.06, Color("26282e"))
-	_poster(3, 1.4, 1.7, 0.9, 0.7, Color("f2c8b8"))
-	_poster(2, 7.2, 1.7, 1.3, 0.9, Color("bfe6d0"))
-	_words("HINODE CLINIC", 1.9, 0.6, 3.62, 0.16, Color("1f8a5a"))
+	_put("desk_pc", 5.98, 0.74, 0.40)
+	_wall("xray_box", 0, 6.75, 1.78)
+	_put("med_cabinet", 8.98, 0.0, 1.4, -PI / 2)
+	_k.solid(Vector3(8.78, 0.95, 1.4), Vector3(0.42, 1.9, 1.8))
 	_person("saeko", "Dr. Seiji Mizuno", 6.4, 1.75, "doctor of Hinode Clinic", "the only doctor of the small Hinode Clinic, which keeps late hours",
 		{"skin": "#f6d3b3", "hair": "#2b2b33", "style": "short", "shirt": "#f4f8ff", "pants": "#3a4a5a", "dress": false})
 	_spot("reception", 1.9, 4.2, "E · Ask at the reception", "Ask at the reception to see the doctor.", "ask at the reception of the small clinic to see the doctor", "A quiet neighbourhood clinic that keeps late hours; a bell on the counter, a few green chairs, old magazines.", 1.4)
@@ -817,34 +904,35 @@ func _room_clinic(_h: String) -> void:
 
 
 func _room_koban(_h: String) -> void:
-	_shell(6.0, 5.0, 2.7, "", Color("d4d7d4"), "", Color("eceeec"), 3.0, "the Lantern Street police box", 0.42, Color("f2f2f2"))
-	_tiles(6.0, 5.0, Color("b4b8b4"), 0.5)
-	_lamp(3.0, 2.4, 2.7, Color("f4fbff"), 1.0, 8.0)
-	_counter(3.0, 2.2, 2.6, 0.0, Color("8a8f96"), Color("3a3d44"), 0.85, 0.8)
-	_k.box(Vector3(2.4, 0.93, 2.2), Vector3(0.5, 0.04, 0.36), Color("f4f1e8"))
-	_k.box(Vector3(3.6, 0.95, 2.1), Vector3(0.26, 0.1, 0.22), Color("26282e"))
-	_put("desk_lamp", 3.95, 0.85, 2.3, 0.6)
+	_shell(6.0, 5.0, 2.7, "", Color("dcd8cc"), "", Color("dfe6ee"), 3.0, "the Lantern Street police box", 0.34, Color("f0f0ee"))
+	_tiles(6.0, 5.0, Color("bfbbae"), 0.5)
+	_wainscot(0.92, Color("c4d0e0"), Color("3f5c8a"))
+	_lamp(3.0, 2.4, 2.7, Color("fff6e8"), 0.7, 8.0)
+	_pen(3.0, 2.2)
+	_prop("koban_desk")
+	_sol(Vector3.ZERO, Vector3(2.6, 0.85, 0.8))
+	_put("desk_lamp", 4.05, 0.85, 2.3, 0.6)
 	_chair(4.0, 1.15, 0.7, Color("26282e")) # (pushed back: he is on his feet)
-	_chair(2.3, 3.2, PI, Color("5a5d63"))
-	_chair(3.7, 3.2, PI, Color("5a5d63"))
-	# lockers, a filing cabinet, the map of the district lit from behind, the notice board
+	_chair(2.3, 3.2, PI, Color("5a6f94"))
+	_chair(3.7, 3.2, PI, Color("5a6f94"))
+	# lockers, a filing cabinet, the map of the district, the notice board
 	_pen(0.35, 1.0, PI / 2)
 	_prop("lockers", Vector3.ZERO, Color("8fa6c4"), Vector3(1.6 / 1.76, 1, 1))
 	_sol(Vector3.ZERO, Vector3(1.6, 1.9, 0.5))
 	_pen(5.65, 0.9, -PI / 2)
 	_prop("file_cabinet")
 	_sol(Vector3.ZERO, Vector3(0.9, 1.3, 0.55))
-	_poster(0, 3.0, 1.75, 2.4, 1.3, Color("dfe8d8"), true)
-	for i in 6:
-		_k.box(Vector3(2.0 + i * 0.36, 1.75, 0.045), Vector3(0.03, 1.2, 0.01), Color("8a9a8a"))
-	for i in 4:
-		_k.box(Vector3(3.0, 1.3 + i * 0.3, 0.045), Vector3(2.3, 0.03, 0.01), Color("8a9a8a"))
-	_k.box(Vector3(3.3, 1.6, 0.05), Vector3(0.1, 0.1, 0.02), Color("ff3a2e"), 0.0, true)
-	_poster(1, 3.2, 1.6, 1.6, 1.0, Color("b08a5a"))
-	for i in 6:
-		_poster(1, 2.6 + (i % 3) * 0.5, 1.82 - (i / 3) * 0.44, 0.36, 0.36, Color("f4f1e8"))
-	_k.box(Vector3(0.6, 0.5, 4.3), Vector3(0.5, 1.0, 0.5), Color("5a5d63"))
-	_words("KOBAN", 3.0, 2.45, 0.06, 0.16, Color("26282e"))
+	_hang(0, 3.0, 1.62, 2.25, "in_district")
+	_hang(1, 2.85, 1.62, 1.65, "in_notices")
+	_wall("wall_clock", 0, 4.9, 2.1)
+	_window(3, 2.55, 1.68, 0.48, Color("6f8fc4"))
+	# what people lost, cones for the street, tea for the night
+	_put("lost_found", 0.02, 0.0, 3.95, PI / 2)
+	_k.solid(Vector3(0.2, 0.7, 3.95), Vector3(0.38, 1.4, 1.0))
+	_put("traffic_cones", 4.45, 0.0, 4.72)
+	_put("tea_corner", 5.73, 0.0, 4.35, -PI / 2)
+	_k.solid(Vector3(5.73, 0.4, 4.35), Vector3(0.48, 0.8, 0.78))
+	_words("KOBAN", 3.0, 2.46, 0.06, 0.16, Color("3f5c8a"))
 	_person("daigo", "Officer Daigo Hara", 3.0, 1.35, "police officer of the Lantern Street police box", "the police officer on night duty at the police box by the station; he has walked this beat for years",
 		{"skin": "#eec39a", "hair": "#1f1a17", "style": "short", "shirt": "#2f4a8a", "pants": "#1f2a44", "dress": false, "hat": "cap"})
 	_spot("desk", 3.0, 3.2, "E · Speak at the desk", "Go up to the desk to report something.", "go up to the desk of the police box to report something or ask for help", "A small neighbourhood police box: one desk, a telephone, a lost-and-found ledger, an officer who has heard it all.", 1.4)
