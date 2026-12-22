@@ -360,52 +360,71 @@ func _room_mart(_h: String) -> void:
 
 
 func _room_bar(_h: String) -> void:
-	_shell(9.0, 7.0, 2.8, "wood_b", Color("8a6a4a"), "wood_a", Color("6a4a32"), 4.5, "Blue Hour Bar", 0.22, Color("2a1f18"))
-	_lamp(2.2, 1.9, 2.6, Color("ffb070"), 1.1, 6.0, false)
-	_lamp(6.0, 1.9, 2.6, Color("ffb070"), 1.1, 6.0, false)
-	_lamp(6.9, 5.2, 2.6, Color("ff5a3a"), 0.9, 6.0, false)
-	_lamp(1.6, 5.4, 2.6, Color("5a7bff"), 0.6, 5.0, false)
+	_shell(15.0, 11.0, 2.9, "wood_b", Color("8a6a4a"), "wood_a", Color("6a4a32"), 7.5, "Blue Hour Bar", 0.22, Color("2a1f18"))
+	for q in [[2.4, 1.9, "ffb070", 1.1], [6.4, 1.9, "ffb070", 1.1], [11.8, 2.0, "ff5a3a", 0.8], [2.2, 5.6, "5a7bff", 0.7], [6.0, 6.8, "ffb070", 0.7],
+			[10.4, 5.8, "ffb070", 0.7], [13.0, 8.6, "ff5a3a", 0.7], [3.0, 9.0, "5a7bff", 0.6]]:
+		_lamp(q[0], q[1], 2.7, Color(str(q[2])), q[3], 6.0, false)
 	# the counter with its stools, the bottles behind it in their own light
-	_counter(4.2, 1.95, 6.4, 0.0, Color("3a2618"), Color("1b120c"), 1.08, 0.7)
-	for i in 6:
+	_counter(4.7, 1.95, 7.4, 0.0, Color("3a2618"), Color("1b120c"), 1.08, 0.7)
+	for i in 7:
 		_stool(1.5 + i * 1.08, 2.75, Color("7a2a22"), 0.74, PI)
-	_pen(4.2, 0.2)
-	_b(Vector3(0, 1.5, 0), Vector3(6.4, 1.9, 0.3), Color("24170f"))
+	_pen(4.7, 0.2)
+	_b(Vector3(0, 1.5, 0), Vector3(7.4, 1.9, 0.3), Color("24170f"))
 	for row in 3:
-		_b(Vector3(0, 0.95 + row * 0.5, 0.17), Vector3(6.2, 0.04, 0.2), Color("ffd08a"), true)
-		var a := -3.0
-		while a < 3.0:
+		_b(Vector3(0, 0.95 + row * 0.5, 0.17), Vector3(7.2, 0.04, 0.2), Color("ffd08a"), true)
+		var a := -3.5
+		while a < 3.5:
 			var bc: Color = [Color("3f8a5a"), Color("c98a3a"), Color("8a3f3a"), Color("d8d8e8"), Color("2f4a8a"), Color("7a4a2a")][_rng.randi() % 6]
 			var bh := 0.26 + _rng.randf() * 0.12
 			_c(Vector3(a, 0.97 + row * 0.5 + bh / 2, 0.19), 0.04, bh, bc, false, 6)
 			a += 0.14 + _rng.randf() * 0.08
-	_k.solid(Vector3(4.2, 1.2, 0.2), Vector3(6.4, 2.4, 0.4))
-	for i in 3:
-		_k.cyl(Vector3(2.4 + i * 1.7, 1.18, 1.9), 0.05, 0.16, Color("f0d8a0"))
-	_pen(7.9, 1.2)
+	_k.solid(Vector3(4.7, 1.2, 0.2), Vector3(7.4, 2.4, 0.4))
+	for i in 4:
+		_k.cyl(Vector3(2.2 + i * 1.7, 1.18, 1.9), 0.05, 0.16, Color("f0d8a0"))
+	_pen(9.0, 0.9)
 	_c(Vector3(0, 0.55, 0), 0.3, 1.1, Color("6a4a2a"))                           # a beer keg and crates
 	_b(Vector3(0.1, 0.18, 0.75), Vector3(0.5, 0.34, 0.36), Color("c9a53a"))
 	_sol(Vector3.ZERO, Vector3(0.7, 1.1, 0.7))
-	# two tables in the back
-	for q in [[1.7, 5.3], [6.9, 5.3]]:
-		_table(q[0], q[1], 0.9, 0.9, 0.72, Color("4a3020"))
-		_chair(q[0] - 0.75, q[1], PI / 2, Color("3a2618"))
-		_chair(q[0] + 0.75, q[1], -PI / 2, Color("3a2618"))
+	# the room: tables for two along the walls, tables for four in the middle, two more beside the counter
+	var wood := Color("4a3020")
+	var seat := Color("3a2618")
+	for q in [[1.6, 5.2], [1.6, 7.6], [13.4, 5.4], [13.4, 7.8], [11.0, 1.7], [13.3, 1.7]]: # for two
+		_table(q[0], q[1], 0.8, 0.8, 0.72, wood)
+		_chair(q[0], q[1] - 0.72, 0.0, seat)
+		_chair(q[0], q[1] + 0.72, PI, seat)
 		_k.cyl(Vector3(q[0], 0.86, q[1]), 0.07, 0.2, Color("ff9a4a"), true, Basis(), 8)
+	for q in [[4.6, 5.6], [4.4, 8.6], [10.4, 5.4], [10.6, 8.5]]: # for four
+		_table(q[0], q[1], 1.3, 0.9, 0.72, wood)
+		for sx in [-0.38, 0.38]:
+			_chair(q[0] + sx, q[1] - 0.78, 0.0, seat)
+			_chair(q[0] + sx, q[1] + 0.78, PI, seat)
+		_k.cyl(Vector3(q[0], 0.86, q[1]), 0.07, 0.2, Color("ff9a4a"), true, Basis(), 8)
+		_k.cyl(Vector3(q[0] + 0.35, 0.82, q[1] + 0.15), 0.035, 0.14, Color("c98a3a"))
+	_table(1.5, 9.9, 0.9, 0.9, 0.72, wood)                                        # the corner table
+	_chair(1.5 + 0.78, 9.9, -PI / 2, seat)
+	_chair(1.5, 9.9 - 0.78, 0.0, seat)
+	_k.cyl(Vector3(1.5, 0.86, 9.9), 0.07, 0.2, Color("5a7bff"), true, Basis(), 8)
+	_plant(14.3, 10.3, 1.1)
+	_plant(0.7, 3.9, 0.9)
 	# red lanterns, a lucky cat, the menu on wooden slats
-	for x in [1.0, 4.5, 8.0]:
-		_k.cyl(Vector3(x, 2.25, 3.6), 0.18, 0.42, Color("ff3a22"), true)
-		_k.cyl(Vector3(x, 2.52, 3.6), 0.08, 0.06, Color("15100c"))
-	_k.cyl(Vector3(7.1, 1.25, 1.85), 0.1, 0.22, Color("f4f1e8"))
-	_k.cyl(Vector3(7.1, 1.41, 1.85), 0.08, 0.1, Color("f4f1e8"))
+	for x in [1.5, 4.5, 7.5, 10.5, 13.5]:
+		_k.cyl(Vector3(x, 2.3, 3.9), 0.18, 0.42, Color("ff3a22"), true)
+		_k.cyl(Vector3(x, 2.57, 3.9), 0.08, 0.06, Color("15100c"))
+	for x in [4.5, 10.5]:
+		_k.cyl(Vector3(x, 2.3, 7.2), 0.18, 0.42, Color("ff3a22"), true)
+		_k.cyl(Vector3(x, 2.57, 7.2), 0.08, 0.06, Color("15100c"))
+	_k.cyl(Vector3(8.1, 1.25, 1.85), 0.1, 0.22, Color("f4f1e8"))
+	_k.cyl(Vector3(8.1, 1.41, 1.85), 0.08, 0.1, Color("f4f1e8"))
 	for i in 7:
-		_poster(1, 2.6 + i * 0.3, 1.8, 0.2, 0.7, Color("d9c3a0"))
+		_poster(1, 3.4 + i * 0.3, 1.8, 0.2, 0.7, Color("d9c3a0"))
 	_poster(3, 3.2, 1.7, 1.4, 0.9, Color("27408a"), true)
+	_poster(2, 3.0, 1.6, 1.6, 1.0, Color("8a3f3a"))
+	_poster(2, 11.6, 1.6, 1.2, 0.9, Color("c98a3a"))
 	_words("BLUE HOUR", 0.06, 1.7, 3.2, 0.26, Color("cfe0ff"), PI / 2)
-	_person("hugo", "Hugo Tanabe", 6.9, 2.85, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
+	_person("hugo", "Hugo Tanabe", 7.98, 2.85, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#4a4f5a", "pants": "#23252b", "dress": false, "beard": true})
-	_spot("counter", 3.1, 3.2, "E · Sit at the counter", "Sit at the counter and order a drink.", "sit down at the counter of the bar and order a drink", "A long dark counter, back-lit bottles, a few regulars; whoever tends the bar tonight hears everything.", 1.5)
-	_spot("table", 1.7, 4.3, "E · Take the corner table", "Take the table in the corner.", "sit down at the quiet corner table of the bar", "A small table in the blue corner, away from the counter; a place for a private talk or for watching the room.", 1.3)
+	_spot("counter", 3.1, 3.3, "E · Sit at the counter", "Sit at the counter and order a drink.", "sit down at the counter of the bar and order a drink", "A long dark counter, back-lit bottles, a few regulars; whoever tends the bar tonight hears everything.", 1.5)
+	_spot("table", 2.4, 9.0, "E · Take the corner table", "Take the table in the corner.", "sit down at the quiet corner table of the bar", "A small table in the blue corner of a room full of tables, away from the counter; a place for a private talk or for watching the room.", 1.3)
 
 
 func _room_laundry(_h: String) -> void:

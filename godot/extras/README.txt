@@ -100,6 +100,15 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+THINGS THAT WENT THROUGH EACH OTHER, AND A BIGGER BAR (0.20.1)
+  - The four houses with a fire escape up their front (Kumo Ramen, Hoshi Tailor, Taka Grill, Nami Sushi) keep
+    that corner free: the awning and the sign are shorter and stand beside it, the sign down the corner hangs on
+    the other corner, and no balcony, air conditioner, drainpipe, drinks machine or plant is in its way.
+  - Momo Bakery has no awning behind its scaffold, and the scaffold stands clear of the sign on the wall.
+  - Street lamps and the poles of the overhead wires stand at the kerb, no longer through the awnings.
+  - Blue Hour Bar is a bigger room (15 × 11 m): the long counter with seven stools, eleven tables with chairs
+    (for two along the walls, for four in the middle, two beside the counter, the corner table).
+
 RUNS AGAINST THE CLOCK (0.20.0)
   - Three flags stand in the street, each the start of a run: Street Dash (easy: the crate, the low wall of your
     house, the rail, the alley, under the duct), Scaffold and Ridge (medium: up the scaffold, over the bakery and

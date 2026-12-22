@@ -438,7 +438,7 @@ func _place(t: Dictionary) -> void:
 		mat.set_shader_parameter("shop", Color(0.02, 0.02, 0.025))
 	var walls := _mesh(g, _walls(w, dp, wall_h), mat, Vector3.ZERO)
 	walls.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	_relief(g, w, dp, wall_h, base_h, 3.1 if is_urban else 2.9, st, r, tc)
+	_relief(g, w, dp, wall_h, base_h, 3.1 if is_urban else 2.9, st, r, tc, (1.0 if face == 1 else -1.0) if t.get("escape", false) else 0.0)
 	var roof_c := Color("eef3f7") if th.get("snowy", false) else Color(str(t.get("roof", "#8a4a3a")))
 	var label := _label_of(t)
 	if is_urban:
@@ -455,14 +455,19 @@ func _place(t: Dictionary) -> void:
 			_box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _std(Color("3a3d44"), 0.7, 0.3))
 		_mesh(g, _unit_sphere, _emit(Color("ff2a2a"), 4.0), Vector3(w / 2 - 0.3, wall_h + 0.4, -dp / 2 + 0.3), Vector3.ONE * 0.09)
 		# the shop: an awning, a glass door, the name in neon
-		if look != "konbini":
-			var aw := _box(g, Vector3(w - 0.7, 0.07, 1.4), Vector3(0, 3.15, dp / 2 + 0.62), _std(tc, 0.8))
+		# (a house with a fire escape up its front keeps that corner – the north one – free of awning, sign and all;
+		# a house behind a scaffold has no awning)
+		var esc := 3.35 if t.get("escape", false) else 0.0
+		var esc_side := 1.0 if face == 1 else -1.0
+		var esc_x := -esc_side * esc / 2.0
+		if look != "konbini" and not t.get("scaffold", false):
+			var aw := _box(g, Vector3(w - 0.7 - esc, 0.07, 1.4), Vector3(esc_x, 3.15, dp / 2 + 0.62), _std(tc, 0.8))
 			aw.rotation.x = 0.3
 		if look != "closed":
 			_box(g, Vector3(1.7, 2.6, 0.12), Vector3(0, 1.3, dp / 2 + 0.02), _std(Color("0c0e13"), 0.4))
 			_box(g, Vector3(1.4, 2.3, 0.06), Vector3(0, 1.25, dp / 2 + 0.08), _emit(shop_c.lerp(Color("ffe2b0"), 0.5), 1.4))
 		_box(g, Vector3(2.2, 0.12, 0.8), Vector3(0, 0.06, dp / 2 + 0.4), _std(Color("55585f")))
-		_sign(g, label, st.sign, minf(w - 0.6, 12.0), Vector3(0, 4.35, dp / 2 + 0.12), true, 1.15)
+		_sign(g, label, st.sign, minf(w - 0.6 - esc, 12.0), Vector3(esc_x, 4.35, dp / 2 + 0.12), true, 1.15)
 		if look != "closed":
 			_light(g, Vector3(0, 2.2, dp / 2 + 2.2), shop_c.lerp(Color("ffe2b0"), 0.5), 1.3, 8.0)
 		# a sign down the corner, letter under letter
@@ -472,6 +477,8 @@ func _place(t: Dictionary) -> void:
 				letters += ch + "\n"
 		if wall_h > 9.0 and letters != "":
 			var side := -1.0 if r.randf() < 0.5 else 1.0
+			if esc > 0.0:
+				side = -esc_side
 			var blade := Node3D.new()
 			blade.position = Vector3(side * (w / 2 + 0.1), 0, dp / 2 + 0.55)
 			blade.rotation.y = PI / 2 * side
@@ -498,9 +505,13 @@ func _place(t: Dictionary) -> void:
 		# a drinks machine, a plant
 		if r.randf() < 0.75 or look == "laundry":
 			var vx := (-1.0 if r.randf() < 0.5 else 1.0) * minf(w / 2 - 1.0, 2.8 + r.randf() * 2.0)
+			if esc > 0.0 and vx * esc_side > w / 2 - esc - 0.6:
+				vx = -vx
 			_vending(g, Vector3(vx, 0, dp / 2 + 0.42), r)
 		if r.randf() < 0.6:
 			var px2 := (-1.0 if r.randf() < 0.5 else 1.0) * (w / 2 - 0.5)
+			if esc > 0.0:
+				px2 = -esc_side * (w / 2 - 0.5)
 			_mesh(g, _unit_cyl, _std(Color("5a4636")), Vector3(px2, 0.25, dp / 2 + 0.5), Vector3(0.3, 0.5, 0.3))
 			_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(px2, 0.85, dp / 2 + 0.5), Vector3(0.42, 0.5, 0.42))
 	else:
@@ -571,7 +582,7 @@ func _place(t: Dictionary) -> void:
 ## What stands out from the front of a house, so that it is not a flat box: ledges under each floor, balconies with
 ## railings, air conditioners and a drainpipe in a city; shutters, sills and flower boxes elsewhere. The windows are where
 ## the wall's own drawing has them (columns of col_w metres, floors of floor_h metres above base_h).
-func _relief(g: Node3D, w: float, dp: float, wall_h: float, base_h: float, floor_h: float, st: Dictionary, r: RandomNumberGenerator, tc: Color) -> void:
+func _relief(g: Node3D, w: float, dp: float, wall_h: float, base_h: float, floor_h: float, st: Dictionary, r: RandomNumberGenerator, tc: Color, esc_side := 0.0) -> void:
 	var col_w := 2.4
 	var z := dp / 2.0
 	var y0 := base_h
@@ -582,7 +593,7 @@ func _relief(g: Node3D, w: float, dp: float, wall_h: float, base_h: float, floor
 	if st.urban:
 		for row in range(rows + 1):
 			_box(g, Vector3(w + 0.16, 0.14, 0.22), Vector3(0, y0 + row * floor_h + 0.06, z + 0.08), ledge)
-		_mesh(g, _unit_cyl, metal, Vector3(-w / 2 + 0.25, wall_h / 2, z + 0.1), Vector3(0.07, wall_h, 0.07))
+		_mesh(g, _unit_cyl, metal, Vector3((w / 2 - 0.25) * (1.0 if esc_side < 0.0 else -1.0), wall_h / 2, z + 0.1), Vector3(0.07, wall_h, 0.07)) # (the drainpipe: not where a fire escape is)
 	for row in rows:
 		for col in cols:
 			var u := (col + 0.5) * col_w
@@ -594,6 +605,8 @@ func _relief(g: Node3D, w: float, dp: float, wall_h: float, base_h: float, floor
 			var wh := floor_h * 0.5
 			if st.urban:
 				var k := r.randf()
+				if esc_side != 0.0 and x * esc_side > w / 2 - 3.7: # (where the fire escape is: nothing sticks out of the wall)
+					k = 1.0
 				if row > 0 and k < 0.22: # a balcony
 					_box(g, Vector3(ww + 0.5, 0.1, 0.85), Vector3(x, wy - 0.12, z + 0.42), ledge)
 					_box(g, Vector3(ww + 0.5, 0.05, 0.04), Vector3(x, wy + 0.85, z + 0.83), metal)
@@ -898,7 +911,7 @@ func _wires(roads: Array) -> void:
 			var a: float = (r.x1 if pass_i == 0 else r.z1) + 5.0
 			var end: float = (r.x2 if pass_i == 0 else r.z2) - 2.0
 			while a < end:
-				var p := Vector2(a, r.z1 - 1.0) if pass_i == 0 else Vector2(r.x2 + 1.0, a)
+				var p := Vector2(a, r.z1 - 0.45) if pass_i == 0 else Vector2(r.x2 + 0.45, a) # (at the kerb: clear of the awnings)
 				if not _in_box(p.x, p.y, 0.4):
 					pts.append(p)
 					_mesh(self, _unit_cyl, pole_mat, Vector3(p.x, 4.0, p.y), Vector3(0.1, 8.0, 0.1))
@@ -930,7 +943,7 @@ func _lamps(roads: Array, rnd: RandomNumberGenerator, W0: float, D0: float) -> v
 		var a := 6.0
 		while a < ln - 2.5:
 			var side := 1.0 if k % 2 else -1.0
-			var off: float = ((r.z2 - r.z1) if horiz else (r.x2 - r.x1)) / 2.0 + 1.2
+			var off: float = ((r.z2 - r.z1) if horiz else (r.x2 - r.x1)) / 2.0 + 0.5 # (at the kerb: clear of the awnings)
 			var p := Vector3(r.x1 + a, 0, (r.z1 + r.z2) / 2 + side * off) if horiz else Vector3((r.x1 + r.x2) / 2 + side * off, 0, r.z1 + a)
 			var arm := Vector3(0, 0, -side) if horiz else Vector3(-side, 0, 0)
 			var ok := p.x > 3.0 and p.x < W0 - 3.0 and p.z > 3.0 and p.z < D0 - 3.0 and not _in_box(p.x, p.z, 1.0)

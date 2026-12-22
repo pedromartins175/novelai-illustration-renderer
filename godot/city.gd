@@ -92,7 +92,7 @@ static func world(hero_name := "") -> Dictionary:
 			n = hero_name + "'s home"
 		tiles.append({"id": l.id, "n": n, "ic": "", "c": l.c, "d": "", "s": "m", "lvl": 1, "x": x0 / k, "y": l.z0 / kz, "w": depth / k, "h": (l.z1 - l.z0) / kz,
 			"foot": {"x1": 0.0, "x2": 1.0, "y1": 0.0, "y2": 1.0}, "kind": "shop", "roof": l.get("roof", "#3d4656"), "wall": "plaster", "solid": true, "face": face, "bare_roof": l.get("bare_roof", false),
-			"floors": l.floors, "style": l.get("style", ""), "dz": "", "biz": false})
+			"floors": l.floors, "style": l.get("style", ""), "escape": l.has("side") and int(l.floors) == 2 and str(l.get("style", "")) in ["", "closed"] and l.id != "bakery", "scaffold": l.id == "bakery", "dz": "", "biz": false})
 	return {"id": "lantern-street", "name": STREET, "level": "town", "theme": "city", "designed": true,
 		"th": {"build": "modern", "road": "asphalt", "ground": ["#a9adb3", "#b3b7bd", "#9ea2a8"], "edge": "", "sea": false, "snowy": false, "trees": ["street"]},
 		"tiles": tiles, "portal": null, "chest": null,

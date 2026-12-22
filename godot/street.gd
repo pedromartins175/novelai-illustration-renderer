@@ -166,7 +166,7 @@ func _parkour_home() -> void:
 	_k.solid(Vector3(79.98, 2.64, 65.5), Vector3(1.0, 0.12, 2.1))
 	# a scaffold in front of the bakery (it is being done up): four floors of planks, each reached from the one below
 	var sx0 := 78.95
-	var sx1 := 80.3
+	var sx1 := 80.1 # (clear of the sign on the wall behind it)
 	for px in [sx0, sx1]:
 		for pz in [72.0, 74.5, 77.0]:
 			_k.cyl(Vector3(px, 5.0, pz), 0.04, 10.0, steel)
