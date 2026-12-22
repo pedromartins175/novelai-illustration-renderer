@@ -285,6 +285,26 @@ func _picture(parent: Node3D, art: String, max_w: float, both := false, max_h :=
 	return true
 
 
+## An awning over a shop front: cloth in a bright shade of the shop's colour, pulled out of its case on two arms.
+## It is made of lengths of about a metre, so it fits any house. "pos": the middle of its case, on the wall.
+func _awning(parent: Node3D, w: float, pos: Vector3, tc: Color) -> void:
+	var col := Color.from_hsv(tc.h, clampf(tc.s * 1.1, 0.58, 0.82), clampf(tc.v * 1.1, 0.86, 0.96))
+	var h := Node3D.new()
+	h.position = pos
+	parent.add_child(h)
+	var n := maxi(1, int(round(w)))
+	var cloth: Array[Transform3D] = []
+	for i in n:
+		cloth.append(Transform3D(Basis.from_scale(Vector3(w / n, 1, 1)), Vector3(-w / 2 + w / n * (i + 0.5), 0, 0)))
+	if not AnimeProps.many(h, "awning_mid", cloth, col):
+		_box(h, Vector3(w, 0.07, 1.4), Vector3(0, -0.27, 0.6), _std(col, 0.8)).rotation.x = 0.3
+		return
+	var arms: Array[Transform3D] = []
+	for x in ([-w / 2, 0.0, w / 2] if w > 6.5 else [-w / 2, w / 2]):
+		arms.append(Transform3D(Basis(), Vector3(x, 0, 0)))
+	AnimeProps.many(h, "awning_end", arms)
+
+
 func _post(parent: Node3D, t: Dictionary, color: Color, pos: Vector3) -> void:
 	var g := Node3D.new()
 	g.position = pos
@@ -452,8 +472,7 @@ func _place(t: Dictionary) -> void:
 		var esc_side := 1.0 if face == 1 else -1.0
 		var esc_x := -esc_side * esc / 2.0
 		if look != "konbini" and not t.get("scaffold", false):
-			var aw := _box(g, Vector3(w - 0.7 - esc, 0.07, 1.4), Vector3(esc_x, 3.15, dp / 2 + 0.62), _std(tc, 0.8))
-			aw.rotation.x = 0.3
+			_awning(g, w - 0.7 - esc, Vector3(esc_x, 3.42, dp / 2 + 0.03), tc)
 		if look != "closed":
 			_box(g, Vector3(1.7, 2.6, 0.12), Vector3(0, 1.3, dp / 2 + 0.02), _std(Color("0c0e13"), 0.4))
 			_box(g, Vector3(1.4, 2.3, 0.06), Vector3(0, 1.25, dp / 2 + 0.08), _emit(shop_c.lerp(Color("ffe2b0"), 0.5), 1.4))
@@ -533,10 +552,13 @@ func _place(t: Dictionary) -> void:
 				_box(g, Vector3(0.7, 1.6, 0.7), Vector3(w * 0.28, wall_h + rise * 0.7, -dp * 0.2), _std((st.wall as Color).darkened(0.3)))
 		# the door under a little roof, a lantern, the name on a board, a barrel and a crate
 		if st.roof != "ruin":
-			var cn := _box(g, Vector3(2.1, 0.09, 1.0), Vector3(0, 2.62, dp / 2 + 0.42), _std(roof_c, 0.85))
-			cn.rotation.x = 0.32
-			for sx in [-1.0, 1.0]:
-				_box(g, Vector3(0.09, 2.5, 0.09), Vector3(sx * 0.95, 1.25, dp / 2 + 0.78), _std(st.trim))
+			if look == "bar":
+				_awning(g, 2.7, Vector3(0, 3.02, dp / 2 + 0.03), tc)
+			else:
+				var cn := _box(g, Vector3(2.1, 0.09, 1.0), Vector3(0, 2.62, dp / 2 + 0.42), _std(roof_c, 0.85))
+				cn.rotation.x = 0.32
+				for sx in [-1.0, 1.0]:
+					_box(g, Vector3(0.09, 2.5, 0.09), Vector3(sx * 0.95, 1.25, dp / 2 + 0.78), _std(st.trim))
 		_box(g, Vector3(1.5, 2.4, 0.14), Vector3(0, 1.2, dp / 2 + 0.02), _std(st.trim))
 		_box(g, Vector3(1.25, 2.2, 0.08), Vector3(0, 1.1, dp / 2 + 0.08), _std(Color("1b1410") if th.get("build", "") == "japanese" else (st.trim as Color).lightened(0.25), 0.7))
 		if th.get("build", "") == "japanese" or look in ["bar", "sento"]:

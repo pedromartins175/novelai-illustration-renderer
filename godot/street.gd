@@ -18,6 +18,7 @@ var _k: Kit
 var _kits: Array = []
 var _sig := {"ns_g": [], "ns_y": [], "ns_r": [], "ew_g": [], "ew_y": [], "ew_r": [], "w_ns_g": [], "w_ns_r": [], "w_ew_g": [], "w_ew_r": []}
 var _steam: Array = []
+var _swings: Array = []
 
 
 const ROAD_DEEP := 0.16
@@ -339,6 +340,10 @@ func _process(_dt: float) -> void:
 			"w_ew_r": on = ew != "g"
 		for m in _sig[key]:
 			(m as StandardMaterial3D).emission_energy_multiplier = 4.0 if on else 0.06
+	for i in _swings.size():
+		if _swings[i] != null:
+			var ms := Time.get_ticks_msec() / 1000.0
+			(_swings[i] as Node3D).rotation.x = sin(ms * 1.9 + i * 1.3) * (0.05 + 0.04 * sin(ms * 0.31 + i * 2.0))
 	for s in _steam:
 		(s as Node3D).position.y = (s as Node3D).get_meta("y0") + sin(Time.get_ticks_msec() / 700.0 + (s as Node3D).position.x) * 0.05
 
@@ -694,15 +699,10 @@ func _shrine() -> void:
 	for i in 10:
 		_k.box(Vector3(47.0, 2.9 + (i % 2) * 0.24, 100.7 + i * 0.155), Vector3(0.03, 0.2, 0.13), Color("d9b98a"))
 	_k.solid(Vector3(54.8, 2.6, 100.6), Vector3(0.6, 1.2, 0.6))
-	# the water basin under its little roof, below
+	# the water basin under its little roof, below: water runs out of a bamboo pipe into it
 	var bp := Vector3(55.3, 0, 108.4)
-	_k.box(bp + Vector3(0, 0.35, 0), Vector3(1.4, 0.7, 0.8), Color("8f8f88"))
-	_k.box(bp + Vector3(0, 0.71, 0), Vector3(1.2, 0.02, 0.6), Color("5ab8d8"), 0.0, true)
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			_k.cyl(bp + Vector3(sx * 0.85, 1.1, sz * 0.55), 0.05, 2.2, Color("5a4030"))
-	_k.box(bp + Vector3(0, 2.3, 0), Vector3(2.3, 0.1, 1.7), Color("3a3f48"))
-	_k.cyl(bp + Vector3(0.3, 0.78, 0), 0.015, 0.5, Color("c9a86a"), false, Basis(Vector3.FORWARD, PI / 2))
+	AnimeProps.place(self, "temizuya", bp)
+	Water.basin(self, bp + Vector3(0, 0.63, 0), Vector2(1.12, 0.54), bp + Vector3(-0.36, 1.03, -0.05))
 	_k.solid(bp + Vector3(0, 0.6, 0), Vector3(1.5, 1.2, 0.9))
 	# a red fence along both sides
 	for sx in [-1.0, 1.0]:
@@ -732,63 +732,61 @@ func _stone_lantern(p: Vector3) -> void:
 	town._light(self, p + Vector3(0, 1.5, 0.4), Color("ffc880"), 1.3, 6.5)
 
 
+## A slope you can walk on, from the middle of its upper end to the middle of its lower one.
+func _ramp(a: Vector3, b: Vector3, w: float) -> void:
+	var body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(w, 0.08, a.distance_to(b))
+	shape.shape = bs
+	body.add_child(shape)
+	var bz := (b - a).normalized()
+	var by := bz.cross(Vector3.RIGHT).normalized()
+	body.transform = Transform3D(Basis(Vector3.RIGHT, by, bz), (a + b) / 2.0 - by * 0.04)
+	add_child(body)
+
+
 # ---- the little park ----
 func _park() -> void:
 	town._box(self, Vector3(14.0, 0.04, 12.4), Vector3(98.5, 0.02, 104.2), _mat("sand_a", Color("d8cdb0"), Color("b0a078")))
-	var green := Color("3f7a52")
 	# a low fence all around, open towards the cross street
+	var posts: Array[Transform3D] = []
+	var bays: Array[Transform3D] = []
 	for seg in [[Vector3(98.5, 0, 97.9), 14.2, true], [Vector3(91.4, 0, 104.2), 12.6, false], [Vector3(105.6, 0, 104.2), 12.6, false], [Vector3(94.0, 0, 110.5), 5.2, true], [Vector3(103.2, 0, 110.5), 4.8, true]]:
 		var c: Vector3 = seg[0]
 		var ln: float = seg[1]
-		_k.box(c + Vector3(0, 0.75, 0), Vector3(ln if seg[2] else 0.06, 0.06, 0.06 if seg[2] else ln), green)
-		_k.box(c + Vector3(0, 0.4, 0), Vector3(ln if seg[2] else 0.06, 0.06, 0.06 if seg[2] else ln), green)
-		var n := int(ln / 1.3)
+		var n := maxi(1, int(round(ln / 1.2)))
+		var b0 := Basis() if seg[2] else Basis(Vector3.UP, PI / 2)
 		for i in n + 1:
 			var o := -ln / 2 + ln * i / n
-			_k.box(c + (Vector3(o, 0.4, 0) if seg[2] else Vector3(0, 0.4, o)), Vector3(0.08, 0.8, 0.08), green)
-	# the swings
+			posts.append(Transform3D(Basis(), c + b0 * Vector3(o, 0, 0)))
+			if i < n:
+				bays.append(Transform3D(b0 * Basis.from_scale(Vector3(ln / n, 1, 1)), c + b0 * Vector3(o + ln / n / 2, 0, 0)))
+	AnimeProps.many(self, "park_post", posts)
+	AnimeProps.many(self, "park_fence", bays)
+	# the swings, their seats stirring a little in the wind
 	var sp := Vector3(95.2, 0, 101.4)
-	_k.cyl(sp + Vector3(0, 2.3, 0), 0.05, 3.4, Color("c8483c"), false, Basis(Vector3.FORWARD, PI / 2))
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			_k.cyl(sp + Vector3(sx * 1.7, 1.15, sz * 0.5), 0.045, 2.5, Color("c8483c"), false, Basis(Vector3.RIGHT, -sz * 0.42))
+	AnimeProps.place(self, "swing_set", sp)
 	for sx in [-0.7, 0.7]:
-		_k.box(sp + Vector3(sx, 0.5, 0), Vector3(0.5, 0.04, 0.2), Color("26282e"))
-		for q in [-0.22, 0.22]:
-			_k.box(sp + Vector3(sx + q, 1.4, 0), Vector3(0.015, 1.8, 0.015), Color("8a8f96"))
-	# the slide
+		_swings.append(AnimeProps.place(self, "swing_seat", sp + Vector3(sx, 2.3, 0), 0.0, Vector3.ONE, Color("ffc93c") if sx < 0 else Color("3f9bf0")))
+	# the slide: a small tower with a roof; you can stand on its deck and walk on the chute
 	var sl := Vector3(102.2, 0, 101.2)
-	_k.box(sl + Vector3(0, 1.5, 0), Vector3(1.0, 0.08, 1.0), Color("3f8fd8"))
+	AnimeProps.place(self, "slide_tower", sl)
+	_k.solid(sl + Vector3(0, 0.75, 0), Vector3(1.1, 1.5, 1.1))
 	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			_k.cyl(sl + Vector3(sx * 0.45, 0.75, sz * 0.45), 0.04, 1.5, Color("f0b23e"))
-		_k.box(sl + Vector3(sx * 0.48, 1.85, 0), Vector3(0.04, 0.6, 1.0), Color("f0b23e"))
-		_k.box(sl + Vector3(sx * 0.36, 0.86, 1.95), Vector3(0.06, 0.22, 3.3), Color("c8483c"), 0.0, false, 0.47)
-	_k.box(sl + Vector3(0, 0.78, 1.95), Vector3(0.7, 0.04, 3.3), Color("d8dde2"), 0.0, false, 0.47)
-	for i in 5:
-		_k.box(sl + Vector3(0, 0.25 + i * 0.28, -0.6 - (4 - i) * 0.08), Vector3(0.6, 0.04, 0.1), Color("f0b23e"))
-	_k.solid(sl + Vector3(0, 1.0, 0), Vector3(1.0, 2.0, 1.0))
-	# the sandpit, the climbing frame, a horse on a spring
-	var sb := Vector3(102.6, 0, 107.2)
-	for q in [[Vector3(0, 0.12, -1.3), Vector3(2.8, 0.24, 0.16)], [Vector3(0, 0.12, 1.3), Vector3(2.8, 0.24, 0.16)], [Vector3(-1.3, 0.12, 0), Vector3(0.16, 0.24, 2.6)], [Vector3(1.3, 0.12, 0), Vector3(0.16, 0.24, 2.6)]]:
-		_k.box(sb + q[0], q[1], Color("8a6a48"))
-	_k.box(sb + Vector3(0, 0.07, 0), Vector3(2.5, 0.06, 2.5), Color("e8dcb8"))
-	_k.cyl(sb + Vector3(0.4, 0.22, 0.3), 0.14, 0.26, Color("c8483c"), false, Basis(), 8, 1.2)
-	_k.cyl(sb + Vector3(-0.5, 0.2, -0.4), 0.3, 0.22, Color("dccfa8"), false, Basis(), 8, 0.4)
+		_k.solid(sl + Vector3(sx * 0.53, 1.9, 0), Vector3(0.08, 0.76, 1.0))
+	_k.solid(sl + Vector3(0, 3.4, 0), Vector3(1.72, 0.08, 1.72))
+	_k.solid(sl + Vector3(0, 3.6, 0), Vector3(0.72, 0.4, 0.72))
+	_ramp(sl + Vector3(0, 1.505, 0.5), sl + Vector3(0, 0.36, 2.72), 0.72)
+	_ramp(sl + Vector3(0, 0.36, 2.72), sl + Vector3(0, 0.25, 3.45), 0.72)
+	_ramp(sl + Vector3(0, 0.25, 3.45), sl + Vector3(0, -0.03, 3.85), 0.72) # (so that you can also run up it from below)
+	# the sandpit, the climbing frame (with a deck on top), a horse and a duck on their springs
+	AnimeProps.place(self, "sandpit", Vector3(102.6, 0.03, 107.2))
 	var jg := Vector3(95.4, 0, 106.6)
-	for ix in 3:
-		for iz in 3:
-			_k.cyl(jg + Vector3(-1.0 + ix, 1.1, -1.0 + iz), 0.035, 2.2, [Color("3f8fd8"), Color("f0b23e"), Color("c8483c")][(ix + iz) % 3])
-	for lv in 3:
-		for i in 3:
-			_k.cyl(jg + Vector3(0, 0.7 + lv * 0.72, -1.0 + i), 0.03, 2.0, Color("3f8fd8"), false, Basis(Vector3.FORWARD, PI / 2))
-			_k.cyl(jg + Vector3(-1.0 + i, 0.7 + lv * 0.72, 0), 0.03, 2.0, Color("f0b23e"), false, Basis(Vector3.RIGHT, PI / 2))
+	AnimeProps.place(self, "jungle_gym", jg)
 	_k.solid(jg + Vector3(0, 1.1, 0), Vector3(2.1, 2.2, 2.1))
-	var hr := Vector3(99.0, 0, 104.6)
-	_k.cyl(hr + Vector3(0, 0.2, 0), 0.1, 0.4, Color("26282e"), false, Basis(), 8)
-	_k.box(hr + Vector3(0, 0.55, 0), Vector3(0.26, 0.3, 0.8), Color("ff8a4a"))
-	_k.box(hr + Vector3(0, 0.82, 0.36), Vector3(0.22, 0.34, 0.26), Color("ff8a4a"))
-	_k.cyl(hr + Vector3(0, 0.78, 0.2), 0.02, 0.5, Color("26282e"), false, Basis(Vector3.FORWARD, PI / 2))
+	AnimeProps.place(self, "rock_horse", Vector3(99.3, 0, 105.2), 0.35)
+	AnimeProps.place(self, "rock_duck", Vector3(98.0, 0, 105.9), 0.1)
 	# benches, the lamp, the drinks machine, a clock on a pole
 	for b in [[Vector3(92.3, 0, 104.4), PI / 2], [Vector3(98.6, 0, 98.6), 0.0]]:
 		var bp: Vector3 = b[0]
@@ -803,9 +801,8 @@ func _park() -> void:
 	AnimeProps.place(self, "vending_blue", vm)
 	_k.solid(vm + Vector3(0, 0.9, 0), Vector3(1.0, 1.85, 0.7))
 	town._light(self, vm + Vector3(0, 1.2, 1.0), Color("cfe6ff"), 1.0, 5.0)
-	_k.cyl(Vector3(96.9, 1.6, 110.5), 0.05, 3.2, Color("3f7a52"))
-	_k.cyl(Vector3(96.9, 3.3, 110.5), 0.3, 0.12, Color("f4f1e8"), true, Basis(Vector3.RIGHT, PI / 2), 14)
-	Kit.words(self, "Hidamari Park", Vector3(96.9, 2.5, 110.58), 0.16, Color("f4f1e8"))
+	AnimeProps.place(self, "park_clock", Vector3(96.9, 0, 110.5))
+	Kit.words(self, "Hidamari Park", Vector3(96.9, 2.62, 110.62), 0.18, Color("7a4a2a"), 0.0, Color("fff6e2"))
 	_person("noel", "Noel Ibarra", 93.2, 104.2, "street musician", "a street musician; he practises his guitar in Hidamari Park after dark because the neighbours of his flat complain",
 		{"skin": "#c89468", "hair": "#3a2a1c", "fem": false, "style": "long", "shirt": "#8a3f3a", "pants": "#3b4a6b", "dress": false, "beard": true}, "on a bench in Hidamari Park")
 	_spot("swing", Vector3(95.2, 0, 102.5), "E · Sit on the swing", "Sit down on a swing.", "sit down on a swing in the small park and rock slowly", "Hidamari Park, a pocket of sand between the buildings: two swings, a slide, a climbing frame, empty at this hour.", 1.4)
