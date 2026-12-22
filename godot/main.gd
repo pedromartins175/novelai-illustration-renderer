@@ -738,10 +738,12 @@ func _models_begin() -> void:
 		var n := str(folk[id].n)
 		for title in ["Dr. ", "Officer "]:
 			n = n.trim_prefix(title)
-		if files.has(n.to_lower()):
-			model_queue.append([str(id), files[n.to_lower()]])
-		elif _npc_file(str(id)) != "":
-			model_queue.append([str(id), _npc_file(str(id))])
+		var own := str(files.get(n.to_lower(), ""))
+		var town_one := _npc_file(str(id))
+		if own != "" and (town_one == "" or own.get_extension().to_lower() == "glb"): # (the town's own models come before an old .vrm of that name)
+			model_queue.append([str(id), own])
+		elif town_one != "":
+			model_queue.append([str(id), town_one])
 	model_count = model_queue.size()
 	if model_count > 0:
 		_flash("Reading %d models from %s …" % [model_count, models_dir], 6.0)
@@ -1087,7 +1089,9 @@ func _ledge(reach: float, passed := false) -> Dictionary:
 	var land: float = fh.position.y if not fh.is_empty() else hero.position.y
 	if zone == "street":
 		land = maxf(land, Street.height(far.x, far.z))
-	return {"top": ty, "rel": ty - hero.position.y, "n": n, "edge": edge, "thin": land < ty - 0.3, "land": land, "far": Vector3(far.x, land, far.z)}
+	# (over it only where there is room to come down: with a wall right behind, you get up onto it instead)
+	var room := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(edge.x, ty + 0.35, edge.z) + n * 0.1, Vector3(far.x, ty + 0.35, far.z) - n * 0.25, 1)).is_empty()
+	return {"top": ty, "rel": ty - hero.position.y, "n": n, "edge": edge, "thin": land < ty - 0.3 and room, "land": land, "far": Vector3(far.x, land, far.z)}
 
 
 func _pk_begin(lg: Dictionary) -> void:

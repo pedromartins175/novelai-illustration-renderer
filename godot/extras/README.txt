@@ -100,6 +100,13 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+THE TOWN'S MODELS FIRST, PICTURES INDOORS (0.28.0)
+  - With an "npc" folder in the models folder everyone of the town wears a model from it, also those who have a
+    .vrm file of their own name. A .glb with a person's name still goes before both. Your own model is untouched.
+  - Over something low you only vault where there is room behind it; with a wall right behind you get up onto it.
+  - A drawn menu at Kumo Ramen, paintings at the Blue Hour Bar, a rainbow sign inside Niji Karaoke; the tree at
+    Midori Records no longer stands in front of its door.
+
 A DRAWN TOWN (0.27.0)
   - Walls, roofs, floors and ground are drawn too: flat colours in a few tones and thin lines, no photographs.
   - The road lies a step (16 cm) lower than the pavement, with a kerb of light stones along it. Everything on the

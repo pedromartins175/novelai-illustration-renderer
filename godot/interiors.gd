@@ -236,6 +236,40 @@ func _poster(wall: int, a: float, y: float, w: float, h: float, col: Color, glow
 		1: _k.box(Vector3(sz.x - out, y, a), Vector3(0.03, h, w), col, 0.0, glow)
 
 
+## A drawing on a wall (signs/<name>.png, made by tools/signs), "w" metres wide: a picture in its frame, or a sign lit from inside.
+func _hang(wall: int, a: float, y: float, w: float, art: String, lit := false) -> void:
+	var tex: Texture2D = load("res://signs/%s.png" % art)
+	var sz: Vector3 = zones[_id].size
+	var q := QuadMesh.new()
+	q.size = Vector2(w, w * tex.get_height() / tex.get_width())
+	var rot: float = [0.0, -PI / 2, PI, PI / 2][wall]
+	for i in 5: # (its own outline in the dark a few times behind it: the thickness)
+		var front := i == 4
+		var out := 0.012 + i * 0.010
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		if front and not lit:
+			var m := StandardMaterial3D.new()
+			m.albedo_texture = tex
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+			m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			m.emission_enabled = true # (a little light of its own, or a dim room swallows it)
+			m.emission_texture = tex
+			m.emission_energy_multiplier = 0.28
+			mi.material_override = m
+		else:
+			var m := ShaderMaterial.new()
+			m.shader = town._sign_code
+			m.set_shader_parameter("art", tex)
+			m.set_shader_parameter("back", 0.0 if front else 1.0)
+			mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = [Vector3(a, y, out), Vector3(sz.x - out, y, a), Vector3(a, y, sz.z - out), Vector3(out, y, a)][wall]
+		mi.rotation.y = rot
+		_root.add_child(mi)
+
+
 func _words(text: String, x: float, y: float, z: float, hgt: float, col: Color, rot := 0.0) -> void:
 	Kit.words(_root, text, Vector3(x, y, z), hgt, col, rot)
 
@@ -392,11 +426,12 @@ func _room_bar(_h: String) -> void:
 	for x in [4.5, 10.5]:
 		_put("lantern", x, 2.3, 7.2, 0.0, Color("ff5a40"), Vector3.ONE * 1.4)
 	_put("lucky_cat", 8.1, 1.08, 1.9)
-	for i in 7:
-		_poster(1, 3.4 + i * 0.3, 1.8, 0.2, 0.7, Color("d9c3a0"))
+	_hang(1, 2.3, 1.75, 1.5, "in_moon")
+	_hang(1, 4.5, 1.72, 0.95, "in_koi")
+	_hang(1, 6.6, 1.75, 1.3, "in_cat")
+	_hang(1, 8.8, 1.75, 1.5, "in_alley")
 	_poster(3, 3.2, 1.7, 1.4, 0.9, Color("27408a"), true)
-	_poster(2, 3.0, 1.6, 1.6, 1.0, Color("8a3f3a"))
-	_poster(2, 11.6, 1.6, 1.2, 0.9, Color("c98a3a"))
+	_hang(2, 3.0, 1.7, 1.0, "in_sax")
 	_words("BLUE HOUR", 0.06, 1.7, 3.2, 0.26, Color("cfe0ff"), PI / 2)
 	_person("hugo", "Hugo Tanabe", 7.98, 2.85, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#4a4f5a", "pants": "#23252b", "dress": false, "beard": true})
@@ -466,8 +501,7 @@ func _room_ramen(_h: String) -> void:
 	_pen(7.55, 4.6, -PI / 2)
 	_prop("ticket_machine")
 	_sol(Vector3.ZERO, Vector3(0.75, 1.7, 0.55))
-	for i in 8:
-		_poster(3, 1.0 + i * 0.36, 1.95, 0.24, 0.8, Color("f1e6cc"))
+	_hang(3, 2.25, 1.85, 2.7, "in_menu")
 	_k.box(Vector3(5.8, 2.1, 5.7), Vector3(1.5, 0.5, 0.03), Color("27408a"))
 	_table(1.3, 5.0, 1.0, 0.8, 0.72, Color("7a5636"))
 	_chair(0.55, 5.0, PI / 2, Color("5a3d28"))
@@ -542,9 +576,8 @@ func _room_karaoke(_h: String) -> void:
 	_pen(0.4, 3.2, PI / 2)
 	_prop("drink_bar", Vector3(-0.5, 0.95, 0))
 	_prop("glass_set", Vector3(0.45, 0.95, 0))
-	_poster(1, 2.0, 1.7, 2.2, 1.1, Color("ff7ab8"), true)
+	_hang(1, 2.0, 1.75, 2.5, "in_niji", true)
 	_k.cyl(Vector3(4.5, 2.6, 3.6), 0.22, 0.3, Color("e8e8f8"), true, Basis(), 12)
-	_words("NIJI KARAOKE", 8.94, 1.7, 2.0, 0.24, Color("2a1030"), -PI / 2)
 	_person("leo", "Leo Navarro", 7.2, 3.85, "front desk of Niji Karaoke", "the night clerk at the front desk of Niji Karaoke, a music student",
 		{"skin": "#c89468", "hair": "#2b2b33", "style": "short", "shirt": "#b56bff", "pants": "#23252b", "dress": false})
 	_spot("room", 4.5, 1.6, "E · Take a room and sing", "Take a room and sing.", "take a karaoke room and sing", "Five small rooms behind padded doors, each with a screen, two microphones and a tambourine; who is in the next room is anyone's guess.", 1.7)
