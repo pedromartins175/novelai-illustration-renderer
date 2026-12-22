@@ -211,8 +211,17 @@ func _task_show() -> void:
 		if _leaving or g.people.has(CID): # (the one before him is still on his way out: he is gone now)
 			_cust_gone()
 		if not shift.has("cust"):
-			var me: Dictionary = g.rescues._look()
-			shift["cust"] = {"n": g.rescues._name(), "look": me.look, "text": me.text}
+			var seen: Array = shift.get("keys", [])
+			var kn: Dictionary = g.known.pick_customer(seen) if g.known else {}
+			if kn.is_empty():
+				var me: Dictionary = g.rescues._look()
+				kn = {"n": g.rescues._name(), "look": me.look, "text": me.text}
+				kn["key"] = "n:" + str(kn.n)
+			elif kn.has("res"): # (someone of the street: he is not at his usual place meanwhile)
+				g.known.hide(str(kn.res))
+			seen.append(str(kn.key))
+			shift["keys"] = seen
+			shift["cust"] = kn
 		_cust_put(at, true)
 	else:
 		_marker = Node3D.new()
@@ -237,7 +246,7 @@ func _task_show() -> void:
 func _cust_put(at: Vector3, calling: bool) -> void:
 	var c: Dictionary = shift.cust
 	var fresh: bool = not g.people.has(CID)
-	g.folk[CID] = {"id": CID, "n": c.n, "x": at.x, "z": at.z, "y": at.y, "zone": str(shift.place), "look": c.look,
+	g.folk[CID] = {"id": CID, "key": str(c.key), "kind": "customer", "n": c.n, "x": at.x, "z": at.z, "y": at.y, "zone": str(shift.place), "look": c.look,
 		"about": "%s, a customer at %s this morning" % [c.text, place_name(str(shift.place))], "where": "inside " + place_name(str(shift.place))}
 	var list: Array = g.last.get("people", [])
 	for i in range(list.size() - 1, -1, -1):
@@ -252,6 +261,10 @@ func _cust_put(at: Vector3, calling: bool) -> void:
 
 
 func _cust_gone() -> void:
+	if g.known:
+		for id in g.known.hidden.keys(): # (someone of the street who was the customer is back at his place)
+			if g.rescues == null or g.rescues.cur.is_empty() or str(g.rescues.cur.get("res", "")) != str(id):
+				g.known.unhide(str(id))
 	g.folk.erase(CID)
 	var list: Array = g.last.get("people", [])
 	for i in range(list.size() - 1, -1, -1):
@@ -279,7 +292,11 @@ func _done() -> void:
 	var tk: Array = _tasks()[int(shift.i)]
 	if shift.has("cust"):
 		(shift.done as Array).append(str(tk[3]) % str(shift.cust.n))
-		(shift.names as Array).append("%s is %s" % [shift.cust.n, shift.cust.text])
+		var before: String = g.known.line(str(shift.cust.key)).strip_edges() if g.known else ""
+		(shift.names as Array).append("%s is %s%s" % [shift.cust.n, shift.cust.text, (" (" + before.trim_suffix(".") + ")") if before != "" else ""])
+		if g.known:
+			g.known.served(shift.cust, place_name(str(shift.place)))
+		shift["res_out"] = str(shift.cust.get("res", ""))
 		# (served: he goes out by the door)
 		var door: Vector3 = g.zones[str(shift.place)].spawn
 		shift.cust["out"] = true

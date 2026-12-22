@@ -147,6 +147,7 @@ var rescues: Rescues            # someone up on a roof who needs help (rescue.gd
 var courses: Courses            # runs against the clock (course.gd)
 var day: DayCycle               # the game's own clock: day, part of the day, weather (day.gd)
 var work: Work                  # the job and the money (work.gd)
+var known: Known                # who she knows, and what has passed between them (known.gd)
 var street: Street
 var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
@@ -224,6 +225,9 @@ func _ready() -> void:
 		work = Work.new()
 		add_child(work)
 		work.setup(self)
+		known = Known.new()
+		add_child(known)
+		known.setup(self, hud.root)
 		_start_native()
 		if args.has("job"): # (for trying it out: --job=mart[,n] – that job, the shift on, n things done already)
 			var jb: PackedStringArray = str(args.job).split(",")
@@ -556,7 +560,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · T write · Tab story · N weather · G let time pass (sitting) · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · T write · Tab story · N weather · G let time pass (sitting) · K people · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -678,6 +682,8 @@ func _start_native() -> void:
 		courses.spots()
 	if work:
 		work.spots()
+	if known:
+		known.rebuild()
 	if day and not day.frozen:
 		day._show()
 	_models_begin()
@@ -862,7 +868,11 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 	var e := {"t": "turn", "kind": kind, "text": text}
 	if event != "":
 		e["event"] = event
-		e["about"] = (about + " " + day.line()) if day and native else about
+		if day and native: # (the clock's line always goes along; the page takes 900 characters, and 260 of the event)
+			var cl: String = day.line()
+			e["about"] = (about.left(895 - cl.length()).strip_edges() + " " + cl) if about.length() + cl.length() > 895 else (about + " " + cl)
+		else:
+			e["about"] = about
 	Bridge.push(e)
 	story.waiting = true
 	story["sent_len"] = text.length()
@@ -1263,7 +1273,9 @@ func _act() -> void:
 		return
 	if near_kind == "npc" and folk.has(near_id):
 		var p: Dictionary = folk[near_id]
-		_turn("do", "Talk to %s." % p.n, "walk up to %s, %s, and start talking with them" % [p.n, p.where], "%s is %s.%s" % [p.n, p.about, sky])
+		_turn("do", "Talk to %s." % p.n, "walk up to %s, %s, and start talking with them" % [p.n, p.where], "%s is %s.%s%s" % [p.n, p.about, known.line(known.key_for(near_id)) if known else "", sky])
+		if known and Bridge.is_linked():
+			known.talked(near_id)
 	elif near_kind == "seat":
 		if seated.is_empty(): _sit_down(near_seat)
 		else: _stand_up()
@@ -1315,6 +1327,8 @@ func _on_story(d: Dictionary) -> void:
 			day.load_state()
 		if work:
 			work.load_state()
+		if known:
+			known.load_state()
 		if rescues:
 			rescues.load_book()
 		var keep := hero.position
@@ -1524,7 +1538,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1556,6 +1570,7 @@ func _on_got(d: Dictionary) -> void:
 				_turn("say", str(d.dbg.say))
 			if d.dbg.has("rescue"): # (for tests: {kind, lot} someone in trouble at once · "late" his time is up · "key" R · "soon" the next call is due)
 				if typeof(d.dbg.rescue) == TYPE_DICTIONARY:
+					rescues.want_res = str(d.dbg.rescue.get("res", ""))
 					rescues.spawn(str(d.dbg.rescue.get("kind", "")), str(d.dbg.rescue.get("lot", "")), d.dbg.rescue.get("any", true))
 				elif str(d.dbg.rescue) == "late" and not rescues.cur.is_empty():
 					rescues.cur.left = 0.0
@@ -1576,6 +1591,8 @@ func _on_got(d: Dictionary) -> void:
 						day.calls_left = int(d.dbg.day.calls)
 				elif str(d.dbg.day) == "g": day.wait_on()
 				elif str(d.dbg.day) == "sky": day.next_sky()
+			if d.dbg.has("known"): # (for tests: "k" the list)
+				if str(d.dbg.known) == "k": known.toggle()
 			if d.dbg.has("work"): # (for tests: {job, money, misses} set)
 				for f in ["job", "money", "misses", "debt"]:
 					if d.dbg.work.has(f):
@@ -1792,6 +1809,8 @@ func _physics_process(dt: float) -> void:
 		day.tick(dt)
 	if work and native:
 		work.tick(dt)
+	if known and native:
+		known.tick(dt)
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
 	var typing: bool = story_input != null and story_input.has_focus() # (you are writing: the keys are letters)
@@ -2223,6 +2242,8 @@ func _process_native(now: float) -> void:
 	for id in people: # (some are only there after dark)
 		if folk.get(id, {}).get("night", false):
 			(people[id].node as Node3D).visible = night
+		if known and known.hidden.has(id): # (somewhere else just now: at your counter, or up on a roof)
+			(people[id].node as Node3D).visible = false
 	pr.visible = text != "" and not story_input.has_focus()
 	if pr.visible and pr.text != text:
 		pr.text = text
@@ -2314,6 +2335,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_R:
 				if native and rescues and not story_input.has_focus():
 					rescues.toggle()
+			KEY_K:
+				if native and known and not story_input.has_focus():
+					known.toggle()
 			KEY_G:
 				if native and day and not story_input.has_focus():
 					day.wait_on()

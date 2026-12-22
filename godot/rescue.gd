@@ -42,6 +42,7 @@ var seen_text := ""            # (what of the story came by here: names in it ar
 var asked := false
 var counts := {"calls": 0, "met": 0, "missed": 0}
 var arrow: Arrow
+var want_res := ""             # (for tests: this person of the street is the next to call)
 var _call_t := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -264,6 +265,17 @@ func spawn(kind := "", lot := "", anywhere := false) -> bool:
 			cur["thing"] = {"what": th[0], "his": th[1], "pos": at, "got": false, "shown": false}
 			cur["pos"] = Vector3(sx, Street.height(sx, sz), sz)
 			cur["face"] = -PI / 2.0 if west else PI / 2.0 # (looking up at the house)
+		# now and then it is someone of the street she knows by sight (he is not at his usual place meanwhile)
+		var res := want_res
+		want_res = ""
+		if res == "" and lot == "" and g.known and _rng.randf() < 0.25:
+			res = g.known.pick_caller()
+		if res != "" and g.folk.has(res) and g.known:
+			cur["res"] = res
+			cur["n"] = str(g.folk[res].n)
+			cur["look"] = g.folk[res].look
+			cur["text"] = str(g.folk[res].about)
+			g.known.hide(res)
 		_build()
 		counts.calls += 1
 		_call_t = 0.6
@@ -292,7 +304,7 @@ func _build() -> void:
 	if cur.is_empty():
 		return
 	var p: Vector3 = cur.pos
-	g.folk[ID] = {"id": ID, "n": cur.n, "x": p.x, "z": p.z, "y": p.y, "zone": "street", "look": cur.look, "rescue": true,
+	g.folk[ID] = {"id": ID, "n": cur.n, "x": p.x, "z": p.z, "y": p.y, "zone": "street", "look": cur.look, "rescue": true, "key": str(cur.res) if cur.has("res") else "n:" + str(cur.n), "kind": "rescued",
 		"about": _about(), "where": ("in the street in front of %s" % cur.place) if cur.kind == "lost" else ("up on %s" % cur.on)}
 	var list: Array = g.last.get("people", [])
 	for i in range(list.size() - 1, -1, -1):
@@ -365,6 +377,8 @@ func rebuild() -> void:
 
 func _remove() -> void:
 	_thing_clear()
+	if cur.has("res") and g.known:
+		g.known.unhide(str(cur.res))
 	cur = {}
 	g.folk.erase(ID)
 	var list: Array = g.last.get("people", [])
@@ -394,8 +408,8 @@ func _before() -> String:
 	if book.is_empty():
 		return ""
 	var parts: Array = []
-	for b in book.slice(maxi(0, book.size() - 3)):
-		parts.append("%s (%s, %s – %s)" % [b.n, b.look, str(b.note), "she got to him" if b.end == "met" else "she never went"])
+	for b in book.slice(maxi(0, book.size() - 2)):
+		parts.append("%s (%s – %s)" % [b.n, str(b.note), "she got to him" if b.end == "met" else "she never went"])
 	return " Others who called for help from the roofs before, in this story: " + "; ".join(parts) + "."
 
 
@@ -408,6 +422,8 @@ func act() -> bool:
 		return true
 	var h := int(round(float(cur.high)))
 	var open := " Who he is, how he came to be in this fix, how the two of them get on and how it ends is for the story to say – it need not end well."
+	if cur.has("res"):
+		open = " He is no stranger: she knows him from the street.%s How he came to be in this fix, how the two of them get on now and how it ends is for the story to say – it need not end well." % (g.known.line(str(cur.res)) if g.known else "")
 	if cur.kind == "lost" and not cur.thing.got:
 		cur.thing.shown = true
 		g._turn("do", "Talk to %s." % cur.n,
@@ -444,6 +460,8 @@ func act() -> bool:
 	counts.met += 1
 	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "met"})
 	_save()
+	if g.known:
+		g.known.rescued(cur, "met", note)
 	_build() # (no mark over him any more)
 	if not str(cur.on).begins_with("the scaffold"): # (that roof has had its moment in the story now)
 		g._roof_seen(str(cur.lot))
@@ -466,6 +484,8 @@ func _missed() -> void:
 	counts.missed += 1
 	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "missed"})
 	_save()
+	if g.known:
+		g.known.rescued(cur, "missed", note)
 	_remove()
 	wait = _rng.randf_range(180.0, 300.0)
 	if g.day:
@@ -480,6 +500,8 @@ func drop_unanswered() -> void:
 	counts.missed += 1
 	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "missed"})
 	_save()
+	if g.known:
+		g.known.rescued(cur, "missed", note)
 	_remove()
 	if g.day:
 		g.day.night["missed"] = int(g.day.night.get("missed", 0)) + 1

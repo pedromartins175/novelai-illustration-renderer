@@ -289,7 +289,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.10.0';
+const SCRIPT_VERSION = '1.10.1';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -1030,7 +1030,7 @@ async function fightLine(raw: any) {
   const clean = (v: any, n: number) => String(v || '').replace(/[\[\]{}<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
   const foes = clean(raw.foes, 120);
   const act = clean(raw.act, 140); // 🎯 an attempt that is not a fight: "persuade Tom to let her into the prison"
-  const event = clean(raw.event, 160); // 🗺 something the protagonist simply does: "go to the Casino"
+  const event = clean(raw.event, 260); // 🗺 something the protagonist simply does: "go to the Casino"
   if (!foes && !act && !event) { await showMapAnswer(id, { err: 'no opponent given' }); return; }
   if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off in the Illustrator settings' }); return; }
   try {
@@ -1039,7 +1039,7 @@ async function fightLine(raw: any) {
     const who = hero || 'the protagonist';
     const facts = event ? [
       'The protagonist now does this: ' + event + '.',
-      clean(raw.about, 200) ? 'About it: ' + clean(raw.about, 200) : '',
+      clean(raw.about, 900) ? 'About it: ' + clean(raw.about, 900) : '', // (the game window hands over who is met, what has passed between them, the day and the weather)
       clean(raw.hint, 200) ? 'Where the scene should go: ' + clean(raw.hint, 200) : '',
     ].filter(Boolean).join('\n') : act ? [
       who + ' tried to ' + act + ' and ' + (raw.won ? 'SUCCEEDED' : raw.gaveUp ? 'GAVE UP' : 'FAILED') + (clean(raw.how, 80) ? ', ' + clean(raw.how, 80) : '') + '.',

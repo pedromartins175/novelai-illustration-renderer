@@ -100,6 +100,20 @@ not slide (add one named "sprint" and it is used for sprinting).
 A curve is run as a curve: the way you go turns at a limited rate, the body faces it and leans in; turning right
 round, you brake and swing about first.
 
+PEOPLE YOU KNOW (0.24.0)
+  - The game keeps what has passed between her and everyone she deals with – as far as it saw it: how often they
+    talked, that she climbed up to him one night, that she serves him at work, that he called and she did not come.
+    The latest of it is handed to the story whenever the two meet again. K shows the list.
+  - The men she got to at night are about in the street on the following afternoons (three at a time, out of the
+    latest six) and can be talked to; they also come in as customers. So do a few people of the street and
+    customers of before.
+  - About one call in four at night comes from someone of the street she knows (Tomas Abe, Jun Park, Kazu Ibe,
+    Noel Ibarra, Marcus Vance): he is not at his usual place meanwhile, and the story is told she knows him.
+    Someone she did not go to is not seen by day again.
+  - The story now gets much more of what the game tells it: up to 900 characters about a turn, and 260 of the
+    turn itself (it was 200 and 160, which cut off the day, the weather and most of what a rescue is about).
+    This needs the Living World script 1.10.1 in NovelAI (import it anew) and Living Map 1.8.2 (updates itself).
+
 WORK AND MONEY (0.23.0)
   - Four places take you on: Mimasu Mart, Kumo Ramen, Awa Coin Laundry and Blue Hour Bar (which serves lunch).
     Go in and press E at the counter ("Ask for work here"): one turn tells the story, and the job is yours.

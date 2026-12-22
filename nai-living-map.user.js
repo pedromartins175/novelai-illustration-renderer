@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.8.1
+// @version      1.8.2
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -3172,7 +3172,7 @@
     const hint = S.takeHint(); // 💡 the hint rides along
     const id = 't' + Date.now().toString(36);
     const back = () => { if (hint) S.GM_setValue('sceneHint', hint); S.sendTurn(S.liveViewer(), plain, kind); };
-    if (!S.sendCastRequest({ fightline: { id, event: String(ev.event).slice(0, 160), about: String(ev.about || '').slice(0, 200), hint } })) { if (hint) S.GM_setValue('sceneHint', hint); return S.sendTurn(S.liveViewer(), plain, kind); }
+    if (!S.sendCastRequest({ fightline: { id, event: String(ev.event).slice(0, 260), about: String(ev.about || '').slice(0, 900), hint } })) { if (hint) S.GM_setValue('sceneHint', hint); return S.sendTurn(S.liveViewer(), plain, kind); }
     let n = 0;
     const timer = setInterval(() => {
       n++;
