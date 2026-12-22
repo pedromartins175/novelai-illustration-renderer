@@ -18,7 +18,9 @@ void vertex() {
 	}
 	vn = normalize(MODELVIEW_NORMAL_MATRIX * NORMAL);
 }
+uniform float near = 0.0; // closer to the camera than this it is not drawn
 void fragment() {
+	if (near > 0.0 && -VERTEX.z < near) { discard; }
 	vec3 c = pow(COLOR.rgb, vec3(2.2));
 	NORMAL = normalize(vn);
 	ROUGHNESS = 1.0;
@@ -49,7 +51,9 @@ void vertex() {
 	float d = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	VERTEX += NORMAL * clamp(d * 0.0016, 0.004, 0.022) * width;
 }
+uniform float near = 0.0; // closer to the camera than this it is not drawn
 void fragment() {
+	if (near > 0.0 && -VERTEX.z < near) { discard; }
 	ALBEDO = vec3(0.022, 0.02, 0.05);
 }
 "
@@ -116,6 +120,15 @@ static func line_material() -> ShaderMaterial:
 	return _line
 
 
+## The same for things that would fill the picture when the camera backs into them (the awnings).
+static func _near(m: ShaderMaterial, key: String) -> ShaderMaterial:
+	key += "|near"
+	if not _tinted.has(key):
+		_tinted[key] = m.duplicate()
+		(_tinted[key] as ShaderMaterial).set_shader_parameter("near", 2.4)
+	return _tinted[key]
+
+
 ## Puts one into the scene, standing on "pos". Null when there is none (the plain shapes are drawn then).
 static func place(parent: Node3D, name: String, pos: Vector3, rot := 0.0, scl := Vector3.ONE, tint := Color.WHITE) -> Node3D:
 	var m := meshes(name)
@@ -153,7 +166,10 @@ static func many(parent: Node3D, name: String, at: Array[Transform3D], tint := C
 			mm.set_instance_transform(k, at[k])
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
+		mi.set_meta("at", at) # (where they stand, for tools/props/audit.gd)
 		mi.material_override = material(name, tint) if i == 0 else line_material()
+		if name.begins_with("awning"):
+			mi.material_override = _near(mi.material_override, tint.to_html(false) if i == 0 else "line")
 		if i == 1:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(mi)

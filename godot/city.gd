@@ -97,7 +97,7 @@ static func world(hero_name := "") -> Dictionary:
 		"th": {"build": "modern", "road": "asphalt", "ground": ["#a9adb3", "#b3b7bd", "#9ea2a8"], "edge": "", "sea": false, "snowy": false, "trees": ["street"]},
 		"tiles": tiles, "portal": null, "chest": null,
 		"roads": [{"x": 72.0 / k, "y": 12.0 / kz, "w": 6.0 / k, "h": 103.0 / kz}, {"x": 40.0 / k, "y": 9.5 / kz, "w": 70.0 / k, "h": 5.0 / kz}, {"x": 40.0 / k, "y": 112.5 / kz, "w": 70.0 / k, "h": 5.0 / kz}],
-		"trees": [{"x": 70.6 / k, "y": 44.2 / kz, "s": 0.9, "type": "street"}, {"x": 79.4 / k, "y": 62.0 / kz, "s": 0.9, "type": "street"}, {"x": 70.6 / k, "y": 96.0 / kz, "s": 0.8, "type": "planter"}, {"x": 79.4 / k, "y": 26.75 / kz, "s": 0.8, "type": "planter"}]}
+		"trees": [{"x": 69.9 / k, "y": 110.1 / kz, "s": 0.9, "type": "street"}, {"x": 80.4 / k, "y": 110.1 / kz, "s": 0.9, "type": "street"}, {"x": 62.5 / k, "y": 110.2 / kz, "s": 0.9, "type": "street"}, {"x": 62.4 / k, "y": 16.0 / kz, "s": 0.9, "type": "street"}]} # (at the corners: clear of the shop fronts and their awnings)
 
 
 static func people() -> Array:

@@ -1,11 +1,13 @@
 class_name Kit
 extends RefCounted
+
 ## Furniture and street things out of many small boxes and cylinders, drawn as one mesh (each has its own colour).
 ## "glow" parts shine by themselves (screens, lamps, signs). Solids are what you bump into.
 
 const GLOW_CODE := "shader_type spatial;\nuniform float energy = 2.0;\nvoid fragment() {\n\tvec3 c = pow(COLOR.rgb, vec3(2.2));\n\tALBEDO = c * 0.3;\n\tEMISSION = c * energy;\n\tROUGHNESS = 0.6;\n}\n"
 
 static var _glow_shader: Shader
+static var seen = null         # (tools/props/audit.gd: where every box and cylinder is)
 
 var _st := SurfaceTool.new()
 var _sg := SurfaceTool.new()
@@ -46,6 +48,8 @@ func box(c: Vector3, s: Vector3, col: Color, rot := 0.0, glow := false, tilt := 
 		_ng += 1
 	else:
 		_n += 1
+	if seen != null:
+		seen.append([c, Basis(Vector3.UP, rot).x.abs() * s.x + Vector3(0, s.y, 0) + Basis(Vector3.UP, rot).z.abs() * s.z])
 	var b := Basis(Vector3.UP, rot)
 	if tilt != 0.0:
 		b = b * Basis(Vector3.RIGHT, tilt)
@@ -83,6 +87,8 @@ func cyl(c: Vector3, r: float, hgt: float, col: Color, glow := false, basis := B
 		_ng += 1
 	else:
 		_n += 1
+	if seen != null:
+		seen.append([c, basis.x.abs() * r * 2.0 + basis.y.abs() * hgt + basis.z.abs() * r * 2.0])
 	st.set_color(col)
 	var up := basis * Vector3(0, hgt / 2.0, 0)
 	for i in sides:

@@ -66,16 +66,16 @@ func build(t: Town) -> void:
 	_parkour_home()
 	_parkour_city()
 	_dress()
+	_furnish()
 	_kits.append(_k)
 	_k.commit(self, 2.4)
 	_yatai()
 	_from_packs()
-	_own_props()
 	walk.append_array([Rect2(46.0, 7.7, 58.0, 7.9), Rect2(70.3, 5.5, 9.4, 2.4), Rect2(80.0, 47.6, 16.4, 2.4),
 		Rect2(45.6, 110.9, 60.0, 7.0), Rect2(46.0, 95.9, 10.0, 7.2), Rect2(49.0, 103.0, 4.0, 4.1), Rect2(45.6, 106.9, 10.9, 4.1), Rect2(91.9, 98.4, 13.2, 12.6)])
-	town._trees([{"x": 42.8 / 1.5, "y": 97.0 / 1.25, "s": 1.5, "type": "pine"}, {"x": 43.0 / 1.5, "y": 102.5 / 1.25, "s": 1.3, "type": "pine"}, {"x": 59.3 / 1.5, "y": 97.5 / 1.25, "s": 1.5, "type": "pine"},
-		{"x": 59.2 / 1.5, "y": 103.5 / 1.25, "s": 1.2, "type": "sakura"}, {"x": 43.8 / 1.5, "y": 108.0 / 1.25, "s": 1.1, "type": "sakura"}, {"x": 51.0 / 1.5, "y": 92.4 / 1.25, "s": 1.7, "type": "pine"}, {"x": 46.6 / 1.5, "y": 92.8 / 1.25, "s": 1.4, "type": "pine"}, {"x": 55.6 / 1.5, "y": 92.6 / 1.25, "s": 1.5, "type": "pine"},
-		{"x": 92.6 / 1.5, "y": 99.2 / 1.25, "s": 1.0, "type": "oak"}, {"x": 104.6 / 1.5, "y": 104.6 / 1.25, "s": 0.9, "type": "sakura"}, {"x": 107.4 / 1.5, "y": 100.0 / 1.25, "s": 1.1, "type": "oak"}, {"x": 90.2 / 1.5, "y": 110.0 / 1.25, "s": 0.8, "type": "street"}])
+	town._trees([{"x": 41.9 / 1.5, "y": 97.0 / 1.25, "s": 1.5, "type": "pine"}, {"x": 42.5 / 1.5, "y": 102.5 / 1.25, "s": 1.3, "type": "pine"}, {"x": 58.7 / 1.5, "y": 97.5 / 1.25, "s": 0.95, "type": "pine"},
+		{"x": 58.55 / 1.5, "y": 103.5 / 1.25, "s": 0.8, "type": "sakura"}, {"x": 43.8 / 1.5, "y": 108.0 / 1.25, "s": 1.1, "type": "sakura"}, {"x": 51.0 / 1.5, "y": 91.9 / 1.25, "s": 1.7, "type": "pine"}, {"x": 46.2 / 1.5, "y": 92.0 / 1.25, "s": 1.4, "type": "pine"}, {"x": 56.0 / 1.5, "y": 92.0 / 1.25, "s": 1.5, "type": "pine"},
+		{"x": 92.6 / 1.5, "y": 99.2 / 1.25, "s": 1.0, "type": "oak"}, {"x": 104.6 / 1.5, "y": 104.6 / 1.25, "s": 0.9, "type": "sakura"}, {"x": 107.9 / 1.5, "y": 100.0 / 1.25, "s": 1.1, "type": "oak"}, {"x": 90.2 / 1.5, "y": 110.0 / 1.25, "s": 0.8, "type": "street"}])
 
 
 ## A box you can stand on and get up onto, with a strip of yellow tape along the edge that faces "tape" (0 none,
@@ -206,19 +206,15 @@ func _parkour_city() -> void:
 ## banner on a pole, lanterns on wires across the street, covers in the road. Nothing of it is solid, and all of it
 ## keeps clear of the ways up.
 func _dress() -> void:
-	var rng := RandomNumberGenerator.new()
 	for l in City.LOTS:
 		if not l.has("side"):
 			continue
-		rng.seed = hash("dress" + str(l.id))
 		var west: bool = l.side == "w"
 		var out := 1.0 if west else -1.0
 		var front := 69.6 if west else 80.4
 		var mid: float = (float(l.z0) + float(l.z1)) / 2.0
 		var style := str(l.get("style", ""))
 		var col := Color(str(l.c))
-		var escape: bool = int(l.floors) == 2 and style in ["", "closed"] and l.id != "bakery"
-		var free_from: float = float(l.z0) + (3.6 if escape else 0.6) # (north of this the fire escape has the wall)
 		if l.id == "bakery" or style in ["house"]:
 			continue
 		if style in ["", "bar"]: # an open shop: the curtain over its door
@@ -227,14 +223,6 @@ func _dress() -> void:
 				_k.box(Vector3(front + out * 0.2, 2.32, cz), Vector3(0.02, 0.52, 0.44), col.darkened(0.45))
 				_k.box(Vector3(front + out * 0.212, 2.18, cz), Vector3(0.012, 0.1, 0.3), col.lightened(0.55))
 			_k.box(Vector3(front + out * 0.2, 2.6, mid), Vector3(0.04, 0.04, 1.6), Color("2a1c10"))
-		if style != "closed" and rng.randf() < 0.8: # a board on the pavement, two leaves leaning together
-			var bz := clampf(mid + (1.9 if rng.randf() < 0.5 else -1.9), free_from + 0.4, float(l.z1) - 0.8)
-			var bx := front + out * 1.05
-			AnimeProps.place(self, "board_stand", Vector3(bx, 0, bz), PI / 2, Vector3.ONE, col.lerp(Color.WHITE, 0.6))
-		if rng.randf() < 0.65: # a banner on a pole
-			var nz := clampf(mid + (2.7 if rng.randf() < 0.5 else -2.7), free_from + 0.3, float(l.z1) - 0.5)
-			var nx := front + out * 1.1
-			AnimeProps.place(self, "banner_pole", Vector3(nx, 0, nz), -PI / 2, Vector3.ONE, col.lerp(Color("f4f1e8"), 0.1))
 	# lanterns on wires across the street
 	var red: Array[Transform3D] = []
 	var pale: Array[Transform3D] = []
@@ -270,8 +258,8 @@ func _parkour_home() -> void:
 	var steel := Color("8a8f96")
 	var plank := Color("b08a5a")
 	# your own house: the low wall in front (to go over), the little roof over the door, the roof itself
-	_k.solid(Vector3(78.9, 0.55, 62.4), Vector3(0.25, 1.1, 3.8))
-	_k.solid(Vector3(78.9, 0.55, 68.6), Vector3(0.25, 1.1, 3.8))
+	_k.solid(Vector3(79.2, 0.55, 62.4), Vector3(0.25, 1.1, 3.8))
+	_k.solid(Vector3(79.2, 0.55, 68.6), Vector3(0.25, 1.1, 3.8))
 	_k.solid(Vector3(79.98, 2.64, 65.5), Vector3(1.0, 0.12, 2.1))
 	# a scaffold in front of the bakery (it is being done up): four floors of planks, each reached from the one below
 	var sx0 := 78.95
@@ -360,27 +348,95 @@ func _from_packs() -> void:
 		body.position = Vector3(0, size.y / 2.0, 0)
 		body.add_child(shape)
 		n.add_child(body)
-	for p in [Vector3(70.6, 0, 27.2), Vector3(79.4, 0, 41.0), Vector3(70.6, 0, 82.0), Vector3(79.4, 0, 94.6), Vector3(71.0, 0, 15.4)]:
-		Assets.place(self, "ProvincialCity/Prefabs/Trash_Can", p, 0.0, 0.85)
-	Assets.place(self, "ProvincialCity/Prefabs/Fire_Hydrant", Vector3(79.3, 0, 19.0), 0.0, 0.75)
-	Assets.place(self, "ProvincialCity/Prefabs/Fire_Hydrant", Vector3(70.7, 0, 109.5), 0.0, 0.75)
-	Assets.place(self, "ProvincialCity/Prefabs/Mailbox_01", Vector3(79.6, 0, 63.4), -PI / 2, 1.25)
-	Assets.place(self, "ProvincialCity/Prefabs/Garbage_Container", Vector3(95.2, 0, 49.6), PI, 1.3)
+	for q in _bins: # (Street._furnish keeps a place for them)
+		Assets.place(self, "ProvincialCity/Prefabs/Trash_Can", q, 0.0, 0.85)
+	Assets.place(self, "ProvincialCity/Prefabs/Fire_Hydrant", Vector3(78.35, 0, 27.2), 0.0, 0.75)
+	Assets.place(self, "ProvincialCity/Prefabs/Fire_Hydrant", Vector3(71.65, 0, 109.0), 0.0, 0.75)
+	Assets.place(self, "ProvincialCity/Prefabs/Mailbox_01", Vector3(79.66, 0, 63.4), -PI / 2, 1.25)
+	Assets.place(self, "ProvincialCity/Prefabs/Garbage_Container", Vector3(95.95, 0, 49.6), PI, 1.3)
 	Assets.place(self, "TownCity/Prefabs/Environment/Tree_01_A", Vector3(100.6, 0, 107.6), 0.4, 4.6)
 	Assets.place(self, "TownCity/Prefabs/Environment/Tree_01_C", Vector3(93.0, 0, 108.9), 1.9, 4.0)
 	Assets.place(self, "TownCity/Prefabs/Props/Umbrella_01_A", Vector3(101.0, 0, 99.2), 0.0, 2.3)
 
 
-## Bicycles parked along the houses,
-## recycling bins at the mouths of the gaps between them. Nothing of it is solid.
-func _own_props() -> void:
+# What stands on the pavement in front of each house, and about where (z). It all stands in one row along the wall.
+const FURNITURE := {
+	"ramen": [["vending_red", 24.6]],
+	"books": [["vending_mint", 41.6]],
+	"laundry": [["bins", 47.0], ["vending_mint", 53.4], ["board", 48.8], ["bin", 54.4]],
+	"tailor": [["shrub", 62.0]], "cafe": [["board", 65.2], ["shrub", 63.7], ["vending_red", 69.9]],
+	"karaoke": [["bicycle", 73.2], ["banner", 78.2], ["vending_blue", 80.0]], "pharmacy": [["bin", 82.2], ["bicycle", 87.6]],
+	"grill": [["board", 95.0], ["shrub", 96.4]], "flats_w": [["bicycle", 99.4], ["vending_mint", 105.2], ["shrub", 107.3]],
+	"records": [["shrub", 18.8], ["board", 20.4], ["bicycle", 24.9]], "mart": [["bins", 38.2], ["bin", 28.2]],
+	"sushi": [["vending_mint", 45.7]], "arcade": [["vending_blue", 52.0], ["banner", 57.3]],
+	"tea": [["banner", 85.0], ["vending_red", 86.0]], "camera": [["board", 89.2], ["bicycle", 93.6]],
+	"flats_e": [["shrub", 96.2], ["bicycle", 98.4], ["vending_mint", 105.0]],
+}
+# the prop; how much of the wall it takes; how far its middle is from the wall
+const PIECE := {"vending_red": ["vending_red", 1.04, 0.42], "vending_blue": ["vending_blue", 1.04, 0.42], "vending_mint": ["vending_mint", 1.04, 0.42],
+	"shrub": ["shrub_pot", 0.92, 0.55], "bicycle": ["bicycle", 1.95, 0.55], "board": ["board_stand", 0.62, 0.42], "banner": ["banner_pole", 0.72, 0.42],
+	"bins": ["bin_pair", 1.40, 0.42], "bin": ["", 0.65, 0.45]}
+var _bins: Array[Vector3] = []
+
+
+## The pavement: every piece gets a stretch of wall of its own. Doors, fire escapes, drainpipes, the places where people stand
+## and the narrow stretches (poles, crates) are kept free; a piece that finds no room near its place is left out.
+func _furnish() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("own props")
-	for q in [[70.12, 36.6, 0], [70.12, 73.0, 0], [70.12, 83.0, 1], [70.12, 99.5, 0], [79.88, 25.3, 1], [79.88, 93.7, 0], [79.88, 98.0, 0]]:
-		AnimeProps.place(self, "bicycle", Vector3(q[0], Street.height(q[0], q[1]), q[1]), PI / 2 + (PI if int(q[2]) == 1 else 0.0) + rng.randf_range(-0.12, 0.12), Vector3.ONE,
-			[Color("4f8ad6"), Color("e2585c"), Color("54b39c"), Color("f0b84a")][rng.randi() % 4])
-	for q in [[70.08, 43.6, PI / 2], [79.92, 87.25, -PI / 2], [71.4, 15.9, PI]]:
-		AnimeProps.place(self, "bin_pair", Vector3(q[0], Street.height(q[0], q[1]), q[1]), q[2])
+	for l in City.LOTS:
+		if not FURNITURE.has(l.id):
+			continue
+		var west: bool = l.side == "w"
+		var wall := 69.6 if west else 80.4
+		var out := 1.0 if west else -1.0
+		var mid: float = (float(l.z0) + float(l.z1)) / 2.0
+		var col := Color(str(l.c))
+		var door := 1.45 if str(l.get("style", "")) == "konbini" else 1.15
+		var taken: Array = [[mid - door, mid + door]]
+		if int(l.floors) == 2 and str(l.get("style", "")) in ["", "closed"]: # (the fire escape, at the north corner)
+			taken.append([float(l.z0), float(l.z0) + 3.6])
+		for p in City.PEOPLE:
+			if (float(p.x) < 75.0) == west:
+				taken.append([float(p.z) - 0.45, float(p.z) + 0.45])
+		if not west:
+			for z in [59.23, 80.23, 101.23]: # the poles of the wires
+				taken.append([z - 0.5, z + 0.5])
+			taken.append([77.8, 79.8]) # the crates
+		for w in FURNITURE[l.id]:
+			var piece: Array = PIECE[w[0]]
+			var half: float = float(piece[1]) / 2.0
+			var at := NAN
+			for i in 61: # the nearest free place, up to 3 m either way
+				var z: float = float(w[1]) + (i + 1) / 2 * 0.1 * (1.0 if i % 2 else -1.0)
+				if z - half < float(l.z0) + 0.42 or z + half > float(l.z1) - 0.42:
+					continue
+				if taken.all(func(t): return z + half + 0.12 <= t[0] or z - half - 0.12 >= t[1]):
+					at = z
+					break
+			if is_nan(at):
+				push_warning("no room for %s at %s" % [w[0], l.id])
+				continue
+			taken.append([at - half, at + half])
+			var pos := Vector3(wall + out * float(piece[2]), 0, at)
+			var rot := PI / 2 if west else -PI / 2 # (its front to the street)
+			match str(w[0]):
+				"bin":
+					_bins.append(pos)
+				"shrub":
+					AnimeProps.place(self, piece[0], pos, rng.randf() * 0.2, Vector3(0.95, 1.1, 0.95))
+				"bicycle":
+					AnimeProps.place(self, piece[0], pos, rot + (PI if rng.randf() < 0.5 else 0.0) + rng.randf_range(-0.04, 0.04), Vector3.ONE,
+						[Color("4f8ad6"), Color("e2585c"), Color("54b39c"), Color("f0b84a")][rng.randi() % 4])
+				"board":
+					AnimeProps.place(self, piece[0], pos, PI / 2, Vector3.ONE, col.lerp(Color.WHITE, 0.6))
+				"banner":
+					AnimeProps.place(self, piece[0], pos, -PI / 2, Vector3.ONE, col.lerp(Color("f4f1e8"), 0.1))
+				_:
+					AnimeProps.place(self, piece[0], pos, rot)
+					if str(w[0]).begins_with("vending"):
+						_k.solid(pos + Vector3(0, 0.925, 0), Vector3(0.68, 1.85, 1.0))
+						town._light(self, pos + Vector3(out, 1.2, 0), Color("cfe6ff"), 1.0, 5.0)
 
 
 func _spot(sid: String, pos: Vector3, label: String, text: String, event: String, about: String, r := 1.9, extra := {}) -> void:
@@ -586,8 +642,8 @@ func _alley() -> void:
 	town._light(self, Vector3(86.5, 2.3, 47.9), Color("ffc070"), 1.8, 7.0)
 	# what a kitchen puts out the back: bins, crates of bottles, gas, the fan and its pipe, a mop
 	for i in 3:
-		AnimeProps.place(self, "bin", Vector3(82.6 + i * 0.85, 0, 47.55), i * 0.4, Vector3.ONE, [Color("5b8fc0"), Color("5fa071"), Color("8d97ad")][i])
-	_k.solid(Vector3(83.45, 0.5, 47.55), Vector3(2.5, 1.0, 0.7))
+		AnimeProps.place(self, "bin", Vector3(82.5 + i * 0.95, 0, 47.55), i * 0.4, Vector3.ONE, [Color("5b8fc0"), Color("5fa071"), Color("8d97ad")][i])
+	_k.solid(Vector3(83.45, 0.5, 47.55), Vector3(2.65, 1.0, 0.7))
 	for i in 5:
 		AnimeProps.place(self, "crate_beer", Vector3(88.5 + (i % 2) * 0.05, i * 0.3, 47.5), 0.0, Vector3.ONE, Color("f0b84a") if i % 2 else Color("e2585c"))
 	_k.solid(Vector3(88.5, 0.8, 47.5), Vector3(0.6, 1.6, 0.5))
@@ -602,8 +658,8 @@ func _alley() -> void:
 	AnimeProps.place(self, "aircon", Vector3(84.5, 2.1, 50.2), PI, Vector3(0.75, 0.75, 0.55))
 	_k.cyl(Vector3(82.0, 2.0, 50.4), 0.05, 4.0, Color("5a5d63"))
 	_k.cyl(Vector3(90.0, 1.8, 50.34), 0.04, 3.6, Color("5a5d63"), false, Basis(Vector3.FORWARD, PI / 2))
-	for i in 4:
-		AnimeProps.place(self, "card_box", Vector3(91.6 + i * 0.36, (i % 2) * 0.386, 50.0), PI + [0.06, -0.1, -0.05, 0.12][i])
+	for q in [[91.0, 0.0, 0.05], [91.76, 0.0, -0.06], [92.52, 0.0, 0.04], [91.38, 0.386, 0.10]]: # (three side by side, one on top)
+		AnimeProps.place(self, "card_box", Vector3(q[0], q[1], 50.0), PI + q[2])
 	_k.box(Vector3(94.6, 0.2, 49.7), Vector3(0.6, 0.4, 0.5), Color("3f6a8a"))
 	_cat(Vector3(94.6, 0.4, 49.7), 2.4)
 	_k.box(Vector3(87.2, 0.02, 49.2), Vector3(1.6, 0.012, 0.9), Color("15171c"))                   # a puddle
@@ -762,7 +818,7 @@ func _park() -> void:
 		_k.solid(bp + Vector3(0, 0.4, 0), Vector3(0.6, 0.8, 1.8) if absf(sin(b[1])) > 0.7 else Vector3(1.8, 0.8, 0.6))
 		for along in [-0.5, 0.5]:
 			seats.append({"zone": "street", "pos": bp + Vector3(along, 0, 0.03).rotated(Vector3.UP, b[1]), "h": 0.47, "rot": float(b[1]), "out": 0.62, "what": "bench"})
-	_k.box(Vector3(92.42, 0.62, 104.9), Vector3(0.14, 0.34, 0.9), Color("7a4a2a"), 0.3)            # a guitar case against the bench
+	_k.box(Vector3(92.34, 0.62, 105.75), Vector3(0.14, 0.34, 0.9), Color("7a4a2a"), 0.3)            # a guitar case against the bench
 	AnimeProps.place(self, "park_lamp", Vector3(98.8, 0, 103.0))
 	town._light(self, Vector3(98.8, 3.8, 103.0), Color("ffe6c0"), 2.6, 14.0)
 	var vm := Vector3(104.3, 0, 98.6)

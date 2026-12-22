@@ -522,12 +522,16 @@ func _place(t: Dictionary) -> void:
 			var vx := (-1.0 if r.randf() < 0.5 else 1.0) * minf(w / 2 - 1.0, 2.8 + r.randf() * 2.0)
 			if esc > 0.0 and vx * esc_side > w / 2 - esc - 0.6:
 				vx = -vx
-			_vending(g, Vector3(vx, 0, dp / 2 + 0.42), r)
+			if not sunk: # (a street laid out by hand furnishes its own pavement: Street._furnish)
+				_vending(g, Vector3(vx, 0, dp / 2 + 0.42), r)
+			else:
+				r.randi()
 		if r.randf() < 0.6:
 			var px2 := (-1.0 if r.randf() < 0.5 else 1.0) * (w / 2 - 0.5)
 			if esc > 0.0:
 				px2 = -esc_side * (w / 2 - 0.5)
-			if AnimeProps.place(g, "shrub_pot", Vector3(px2, 0, dp / 2 + 0.5), r.randf() * 0.2, Vector3(0.95, 1.1, 0.95)) == null:
+			var turn := r.randf() * 0.2
+			if not sunk and AnimeProps.place(g, "shrub_pot", Vector3(px2, 0, dp / 2 + 0.5), turn, Vector3(0.95, 1.1, 0.95)) == null:
 				_mesh(g, _unit_cyl, _std(Color("5a4636")), Vector3(px2, 0.25, dp / 2 + 0.5), Vector3(0.3, 0.5, 0.3))
 				_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(px2, 0.85, dp / 2 + 0.5), Vector3(0.42, 0.5, 0.42))
 	else:
@@ -574,9 +578,9 @@ func _place(t: Dictionary) -> void:
 			_light(g, Vector3(0, 2.4, dp / 2 + 1.6), Color("ff5a3a"), 2.0, 9.0)
 		if look == "house": # a low wall and a gate in front
 			for sx in [-1.0, 1.0]:
-				_box(g, Vector3(w / 2 - 1.2, 1.1, 0.25), Vector3(sx * (w / 4 + 0.6), 0.55, dp / 2 + 1.5), _photo("stone_a", Color("f4f0e8")))
-				_box(g, Vector3(0.3, 1.35, 0.3), Vector3(sx * 1.2, 0.68, dp / 2 + 1.5), _std(Color("8d8d88")))
-			if AnimeProps.place(g, "shrub_pot", Vector3(-w / 2 + 1.4, 0, dp / 2 + 0.8), 0.1, Vector3(1.15, 1.15, 1.15)) == null:
+				_box(g, Vector3(w / 2 - 1.2, 1.1, 0.25), Vector3(sx * (w / 4 + 0.6), 0.55, dp / 2 + 1.2), _photo("stone_a", Color("f4f0e8")))
+				_box(g, Vector3(0.3, 1.35, 0.3), Vector3(sx * 1.2, 0.68, dp / 2 + 1.2), _std(Color("8d8d88")))
+			if not sunk and AnimeProps.place(g, "shrub_pot", Vector3(-w / 2 + 1.4, 0, dp / 2 + 0.56), 0.1, Vector3(0.95, 1.1, 0.95)) == null:
 				_mesh(g, _unit_sphere, _std(Color("2f6a2f")), Vector3(-w / 2 + 1.4, 0.7, dp / 2 + 0.85), Vector3(0.7, 0.7, 0.6))
 		var danger: bool = t.get("dz", "") in ["on", "quest"]
 		var lc: Color = Color("ff4a3a") if danger else st.lantern
@@ -584,8 +588,9 @@ func _place(t: Dictionary) -> void:
 		_light(g, Vector3(1.25, 2.0, dp / 2 + 0.9), lc, 1.7, 8.0)
 		_sign(g, label, st.sign, minf(w - 0.6, 9.0), Vector3(0, 3.62 if ResourceLoader.exists("res://signs/%s.png" % t.id) else 3.35, dp / 2 + 0.38), false, 0.85, str(t.id), look)
 		var bx := (-1.0 if r.randf() < 0.5 else 1.0) * minf(w / 2 - 0.8, 2.3 + r.randf() * 1.5)
-		_mesh(g, _unit_cyl, _std(Color("7a5232")), Vector3(bx, 0.45, dp / 2 + 0.5), Vector3(0.36, 0.9, 0.36))
-		_box(g, Vector3(0.7, 0.7, 0.7), Vector3(bx + 0.85, 0.35, dp / 2 + 0.55), _std(Color("8a6a3c"))).rotation.y = 0.3
+		if not sunk: # (on the drawn street they would stand in the flower boxes under the windows)
+			_mesh(g, _unit_cyl, _std(Color("7a5232")), Vector3(bx, 0.45, dp / 2 + 0.5), Vector3(0.36, 0.9, 0.36))
+			_box(g, Vector3(0.7, 0.7, 0.7), Vector3(bx + 0.85, 0.35, dp / 2 + 0.55), _std(Color("8a6a3c"))).rotation.y = 0.3
 	if int(t.get("lvl", 1)) > 2 and st.roof != "ruin":
 		for sx in [-1.0, 1.0]:
 			var bh2 := minf(3.2, wall_h * 0.3)
