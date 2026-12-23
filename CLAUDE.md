@@ -92,6 +92,10 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 
 **Conferir quando ele jogar:** se o turno dura mesmo 3–4 minutos; se os braços carregando o cesto ficam bem com os modelos dele (`.vrm`/`.glb`).
 
+**Conferir quando ele jogar (0.37–0.39):** se a IA julga as conversas de modo justo; quantas cenas de virada dão certo; o ritmo dos níveis e dos atributos; com que frequência ele convida; o violão do Noel (som sintético).
+
+**Pequenas sobras:** o Lorebook Builder pode propor mudanças nas entradas da categoria "Bonds" (devia pular); fechar o jogo no meio de um encontro deixa "Right now" na entrada até abrir de novo; K abre na primeira pessoa, não na página dela; aviso do táxi diz "near Blue Hour Bar" mesmo se ficou na última casa.
+
 **Confirmar com o usuário:** fachadas de loja com o Meshy – combinado antes do estilo anime.
 
 **Só oferecido, sem resposta:** aceno dos resgatados com modelo; tecla para zerar os "telhados já vistos";
