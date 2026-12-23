@@ -9,7 +9,7 @@ uniform float k = 0.0;
 void fragment() {
 	vec2 q = (UV - 0.5) * vec2(1.75, 1.6);
 	float r = length(q);
-	COLOR = vec4(0.03, 0.0, 0.03, smoothstep(1.12 - 0.62 * k, 1.42 - 0.35 * k, r) * min(1.0, k * 1.6) * 0.93);
+	COLOR = vec4(0.03, 0.0, 0.03, smoothstep(1.05 - 0.78 * k, 1.35 - 0.40 * k, r) * min(1.0, k * 1.6) * 0.95);
 }
 "
 var f: Fights
@@ -132,7 +132,7 @@ func _place(q: Dictionary, dt: float) -> void:
 	(q.node as Node3D).global_position = at
 	# (there at once, large; it draws together until the blow lands)
 	var k := clampf(float(q.t) / maxf(0.1, minf(foe.warn, 0.7)), 0.0, 1.0)
-	var s := lerpf(1.55, 0.95, smoothstep(0.0, 0.35, k))
+	var s := lerpf(1.3, 0.85, smoothstep(0.0, 0.35, k))
 	if q.red:
 		s *= 1.0 + 0.16 * sin(q.t * 38.0)
 	(q.node as Node3D).scale = Vector3.ONE * s * _far(at)
@@ -140,23 +140,23 @@ func _place(q: Dictionary, dt: float) -> void:
 
 ## (it stays large enough to be seen when the camera stands far off)
 func _far(at: Vector3) -> float:
-	return clampf(f.g.cam.global_position.distance_to(at) / 7.0, 0.75, 1.9)
+	return clampf(f.g.cam.global_position.distance_to(at) / 7.0, 0.55, 1.8)
 
 
 ## Where something lands: "hit" hers, "hurt" on her, "block", "parry".
 func spark(at: Vector3, what: String) -> void:
 	var n := Node3D.new()
 	match what:
-		"hit": _bit(n, _star(6, 0.28, 0.6), Color(1.0, 0.86, 0.45), 1.7, 0.42, 5)
-		"hurt": _bit(n, _star(6, 0.30, 0.6), Color(1.0, 0.45, 0.35), 1.5, 0.42, 5)
-		"block": _bit(n, _star(8, 0.75), Color(0.75, 0.82, 0.95, 0.8), 1.0, 0.2, 5)
+		"hit": _bit(n, _star(6, 0.24, 0.55), Color(1.0, 0.86, 0.45, 0.95), 1.6, 0.25, 5)
+		"hurt": _bit(n, _star(6, 0.30, 0.6), Color(1.0, 0.45, 0.35, 0.95), 1.5, 0.27, 5)
+		"block": _bit(n, _star(8, 0.42, 0.7), Color(0.8, 0.88, 1.0, 0.9), 1.2, 0.2, 5)
 		"parry":
-			_bit(n, _star(12, 0.35, 0.55), Color(0.55, 0.85, 1.0), 2.2, 0.75, 5)
-			_bit(n, _star(4, 0.12), Color(1, 1, 1), 2.4, 0.95, 6)
+			_bit(n, _star(12, 0.35, 0.55), Color(0.55, 0.85, 1.0), 1.8, 0.34, 5)
+			_bit(n, _star(4, 0.12), Color(1, 1, 1), 2.0, 0.5, 6)
 	f.g.people_root.add_child(n)
 	n.global_position = at
 	n.scale = Vector3.ONE * 0.5
-	_sparks.append([n, 0.0, 0.26 if what == "parry" else 0.16])
+	_sparks.append([n, 0.0, 0.24 if what == "parry" else 0.12])
 
 
 func tick(dt: float) -> void:

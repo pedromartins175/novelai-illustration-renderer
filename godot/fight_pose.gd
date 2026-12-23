@@ -44,6 +44,8 @@ const HELD := {
 	"Fight_Alert": [-0.06, 0.0, 0.0, -0.15, 0.55, 0.45, -0.15, 0.55, 0.45, -0.12, 0.10, 0.14, 0.10, -0.12, 0.0],
 	"Fight_Limp": [0.42, 0.15, 0.0, -0.55, 1.75, -0.05, 0.05, 0.3, 0.15, -0.1, 0.3, 0.1, 0.1, 0.35, 0.0],
 	"Fight_Balance": [-0.30, 0.0, 0.0, -1.6, 0.25, 1.1, -1.6, 0.25, 1.1, -0.30, 0.35, 0.10, 0.45, -0.1, 0.0],
+	"Fight_Cower": [0.62, 0.0, 0.0, -1.35, 2.0, -0.05, -1.30, 2.05, -0.05, -1.95, 2.35, -1.80, 2.30, 0.55, 0.0], # (the one he threatens: low, his arms before him…)
+	"Fight_Warn": [0.30, 0.10, 0.0, -1.35, 2.0, 0.0, -2.55, 0.35, 0.25, -1.75, 2.15, -1.60, 2.10, -0.1, 0.0],   # (…and an arm up: look out)
 	"Fight_Down": [0.0, 0.1, -1.0, -0.6, 0.4, 1.0, -0.3, 0.5, 0.9, -0.25, 0.55, -0.05, 0.15, 0.0, 0.0],
 }
 
@@ -90,6 +92,10 @@ static func of(name: String, at: float, hit: float, ln: float, now: float, tired
 			"Fight_Dazed":
 				p[ROLL] = 0.10 * sin(now * 4.2)
 				p[LEAN] += 0.07 * sin(now * 3.1)
+			"Fight_Cower":
+				p[LEAN] += 0.012 * sin(now * 23.0)
+			"Fight_Warn":
+				p[RA] += 0.25 * sin(now * 13.0)
 			"Fight_Threat":
 				p[LEAN] += 0.07 * sin(now * 2.3)
 				p[LA] += 0.16 * maxf(0.0, sin(now * 4.6))

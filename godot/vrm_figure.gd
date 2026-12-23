@@ -30,6 +30,10 @@ var _k := 1.0
 var _fights := {}     # the file's animations of a fight, kept apart from all others: "Fight_…" → {an, len, hit (when it lands), pace}
 var _fan := -1        # which move is being shown (fgt_n)
 var _fight_on := false
+var _from := PackedVector4Array() # the pose it was in when the move began, and how far it has left it (0 → 1)
+var _from_y := Vector3.ZERO
+var _mix := 1.0
+var _mix_for := 0.1
 var _tips := {}       # "hand_l" … → bone
 
 ## Bone names of the usual skeletons (Mixamo – also Meshy's –, Rigify, Unreal, Unity), without prefix, case, "_", "." or spaces.
@@ -404,32 +408,26 @@ func _fight_clip(dt: float) -> bool:
 	rotation.x = 0.0
 	rotation.z = lerpf(rotation.z, 0.0, minf(1.0, dt * 10.0))
 	_fph += dt
+	# (the change into it is made here, bone by bone from the pose it was in: _hold_arms)
+	if _now != an or _fan != fgt_n and at >= 0.0:
+		_from = PackedVector4Array()
+		for b in _sk.get_bone_count():
+			var r := _sk.get_bone_pose_rotation(b)
+			_from.append(Vector4(r.x, r.y, r.z, r.w))
+		_from_y = _sk.get_bone_pose_position(_bones["hips"]) if _bones.has("hips") else Vector3.ZERO
+		_mix = 0.0
+		_mix_for = 0.06 if FightPose.BLOWS.has(fgt) or fgt in ["Fight_Block", "Fight_Parry", "Fight_Dodge"] else (0.3 if fgt in ["Fight_GetUp", "Fight_Alert", "Fight_Limp"] else 0.11)
+		_ap.play(an, 0.0)
+		_now = an
+	_fan = fgt_n
+	_mix += dt / _mix_for
 	if at < 0.0:
-		if _now != an:
-			_ap.play(an, 0.16)
-			_now = an
-			_fan = fgt_n
 		_ap.speed_scale = 0.0 if dt <= 0.0 else (clampf(absf(fgt_pace) / float(_fights[q[0]].pace), 0.5, 2.6) if fgt != "Fight_Threat" else 1.0)
 		return true
-	if _now != an or _fan != fgt_n:
-		_hold = 0.06 if FightPose.BLOWS.has(fgt) else (0.22 if fgt in ["Fight_GetUp", "Fight_Alert"] else 0.1)
-		if _now == an:
-			_ap.seek(at, true)
-		else:
-			_ap.play(an, _hold)
-			_ap.seek(at, true)
-		_now = an
-		_fan = fgt_n
-	elif not _ap.is_playing():
+	if not _ap.is_playing():
 		_ap.play(an, 0.0)
-		_ap.seek(at, true)
-	# (it is steered to where the move is: by its pace while it blends in, then exactly)
-	_hold = maxf(0.0, _hold - dt)
-	if _hold > 0.0:
-		_ap.speed_scale = clampf(1.0 + (at - _ap.current_animation_position) * 12.0, 0.05, 6.0)
-	else:
-		_ap.speed_scale = 0.0
-		_ap.seek(at, true)
+	_ap.speed_scale = 0.0
+	_ap.seek(at, true)
 	return true
 
 
@@ -671,6 +669,12 @@ func _turn(bone: String, rot: Basis) -> void:
 
 ## Carrying something: the forearms forward, whatever the rest of the body does.
 func _hold_arms() -> void:
+	if _fight_on and _mix < 1.0 and _sk != null and _from.size() == _sk.get_bone_count():
+		var w := smoothstep(0.0, 1.0, _mix)
+		for b in _from.size():
+			_sk.set_bone_pose_rotation(b, Quaternion(_from[b].x, _from[b].y, _from[b].z, _from[b].w).slerp(_sk.get_bone_pose_rotation(b), w))
+		if _bones.has("hips"):
+			_sk.set_bone_pose_position(_bones["hips"], _from_y.lerp(_sk.get_bone_pose_position(_bones["hips"]), w))
 	if _fight_on and fgt != "" and _sk != null and _bones.has("spine") and not fgt in ["Fight_Down", "Fight_GetUp"]:
 		# (over the file's animation: it breathes, and stoops the more it has taken)
 		var sb: int = _bones["spine"]

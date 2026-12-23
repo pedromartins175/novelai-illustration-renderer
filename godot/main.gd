@@ -2509,10 +2509,11 @@ func _process(dt: float) -> void:
 		var nm := node.get_node_or_null("Name") as Label3D
 		if nm:
 			nm.no_depth_test = native and near_kind == "npc" and near_id == str(id) # (whom E is about: no lantern hides his name)
-			nm.visible = to_me.length() < (42.0 if (a.q.get("foe", false) or a.q.get("goal", false) or with_you) else 17.0)
+			nm.visible = to_me.length() < (42.0 if (a.q.get("foe", false) or a.q.get("goal", false) or with_you) else 17.0) and not (fight and fight.on())
 		var mark := node.get_node_or_null("Mark") as Label3D
 		if mark:
 			mark.position.y = 2.7 + sin(now * 3.0) * 0.1
+			mark.visible = not (fight and fight.on())
 	if town.portal_ring:
 		town.portal_ring.rotation.y = now * 0.9
 	if native:
@@ -2711,7 +2712,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				if native and not story_input.has_focus():
 					_help((hud.help as Label).text == KEYS)
 			KEY_F:
-				if native and dates and not story_input.has_focus() and pk == "" and not (known and known.is_open()):
+				if native and dates and not story_input.has_focus() and pk == "" and not (known and known.is_open()) and not (fight and fight.on()):
 					dates.open_menu()
 			KEY_G:
 				if native and day and not story_input.has_focus():
@@ -2778,7 +2779,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			var blow: bool = fight != null and native and e.pressed and fight.press(e.button_index)
 			if fight and not e.pressed:
 				fight.release(e.button_index)
-			if blow and not drag.is_empty(): # (a punch while the guard is up: the camera goes on turning with the button that turns it)
+			if blow and not drag.is_empty() and Input.is_mouse_button_pressed(drag.button) and drag.button != e.button_index: # (a punch while the guard is up: the camera goes on turning with the button that turns it)
 				return
 			if not e.pressed and drag.has("fight") and drag.button != e.button_index:
 				return

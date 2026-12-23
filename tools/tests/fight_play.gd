@@ -338,7 +338,7 @@ func rules() -> void:
 	g.rescues.toggle()
 	# runs and dates
 	g.courses.begin(0); await steps(5)
-	g.hero.position = F.dummy.position + Vector3(0, 0.05, 1.2); await steps(5)
+	g.hero.position = F.dummy.position + Vector3(-1.2, 0.05, 0); await steps(5)
 	ok(F.foes.is_empty() and not F.engaged(), "a run against the clock past the dummy: no fight")
 	g.courses.stop(); await steps(3)
 	for i in 4:
@@ -350,8 +350,8 @@ func rules() -> void:
 	F.data.taught = false
 	F.still = false
 	F.log = {}
-	g.hero.position = Vector3(84.9, 10.8, 65.0); await steps(10)
-	g.hero.position = F.dummy.position + Vector3(0, 0.05, 1.2); g.heading = PI; g.yaw = 0.0
+	g.hero.position = Vector3(83.0, 10.8, 65.0); await steps(10)
+	g.hero.position = F.dummy.position + Vector3(-1.2, 0.05, 0); g.heading = PI / 2.0; g.yaw = PI / 2.0
 	await steps(6)
 	var texts: Array = [F.teaching()]
 	ok(F.lesson == 0 and F.engaged() and not F.on(), "beside the dummy the first time: \"%s\"" % texts[0])
@@ -374,7 +374,7 @@ func rules() -> void:
 		await physics_frame
 	key(KEY_A, true); await tap(KEY_SPACE); key(KEY_A, false); await secs(0.4)
 	ok(n("dodged") == 1 and F.lesson == 4, "the lower one (red) dodged: \"%s\"" % F.teaching())
-	g.hero.position = F.dummy.position + Vector3(0, 0.05, 1.2)
+	g.hero.position = F.dummy.position + Vector3(-1.2, 0.05, 0)
 	await secs(4.0)
 	ok(F.lesson == -1 and F.data.taught, "…and that was it; it does not teach again")
 	F.breath = 4.0
@@ -459,7 +459,7 @@ func roofs() -> void:
 	g.hero.position = Vector3(84.9, 10.8, 72.0); g.heading = PI; g.go_speed = 0.0; g.go_dir = Vector3.ZERO; g.vy = 0.0
 	g.yaw = 0.0
 	key(KEY_W, true); await secs(1.4); key(KEY_W, false)
-	ok(g.hero.position.z < 65.4 and absf(g.hero.position.y - g.street.DECK_Y) < 0.1, "along the ridge from the bakery she walks onto the platform (%.1f, %.1f, %.2f)" % [g.hero.position.x, g.hero.position.z, g.hero.position.y])
+	ok(g.hero.position.z < 63.5 and absf(g.hero.position.y - g.street.DECK_Y) < 0.1 and F.foes.is_empty(), "along the ridge from the bakery she walks onto the platform, past the dummy (%.1f, %.1f, %.2f)" % [g.hero.position.x, g.hero.position.z, g.hero.position.y])
 
 
 func _on_roof(p: Vector3, b: Dictionary) -> bool:
@@ -642,7 +642,7 @@ func real() -> void:
 		longest = dt
 		if how == "win":
 			ok(res in ["down", "gone"], "a whole fight in real time (%.0f s, %.0f steps a second): won, he is %s; %s" % [dt, frames / dt, res, str(F.log)])
-			ok(lag.size() > 0 and lag.all(func(x): return x > 0.11 and x < 0.185), "first punches land %s s after the press" % str(lag.map(func(x): return snappedf(x, 0.001))))
+			ok(lag.size() > 0 and lag.all(func(x): return x > 0.11 and x < 0.185), "first punches land %s s after the press" % str(lag.slice(0, 8).map(func(x): return snappedf(x, 0.001))))
 		else:
 			ok(res == "" or res == "lost", "one in which she does nothing (%.0f s): %s" % [dt, res if res != "" else "?"])
 			var guard := 0

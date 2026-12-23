@@ -85,6 +85,10 @@ func _mesh(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, scl := Vecto
 	return mi
 
 
+# (house: which of the blocks on its roof stands elsewhere than the dice say, and where)
+const ASIDE := {"bakery": [1, 82.3, 75.9], "tailor": [1, 62.7, 60.9]}
+
+
 func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
 	return _mesh(parent, _unit_box, mat, pos, size)
 
@@ -464,6 +468,8 @@ func _place(t: Dictionary) -> void:
 				_box(g, Vector3(w - 0.9, 0.03, 0.09), Vector3(0, 0.4 + i * 0.3, dp / 2 + 0.06), _std(Color("3f4249"), 0.5, 0.6))
 		for i in (0 if t.get("bare_roof", false) else r.randi_range(1, 3)):
 			var on_roof := _box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _photo("concrete_a", Color("d9d6d2")))
+			if ASIDE.has(str(t.id)) and int(ASIDE[str(t.id)][0]) == i: # (out of the way of a run: course.gd)
+				on_roof.position = g.transform.affine_inverse() * Vector3(ASIDE[str(t.id)][1], on_roof.position.y, ASIDE[str(t.id)][2])
 			var firm := StaticBody3D.new() # (solid, like all that stands on a roof: nobody walks or is thrown through it)
 			var fs := CollisionShape3D.new()
 			var fb := BoxShape3D.new()

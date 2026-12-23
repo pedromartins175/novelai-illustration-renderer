@@ -643,6 +643,11 @@ func tick(dt: float) -> void:
 		fig.wave = 1.0 if calling and cur.kind in ["stuck", "lost"] and away > 3.0 else (0.45 if calling and cur.kind == "hurt" and away > 3.0 else 0.0)
 		if cur.kind == "threatened": # (an arm up: look out)
 			fig.wave = 1.0 if held and g.fight.warns > 0.0 else (0.45 if calling and not held and away > 3.0 else 0.0)
+			if fig is VrmFigure: # (their files have nothing of the kind)
+				fig.cower = 0.0
+				fig.crouch = 0.0
+				fig.wave = 0.0
+				fig.fgt = ("Fight_Warn" if g.fight.warns > 0.0 else "Fight_Cower") if held else ""
 			if held:
 				var by: Vector3 = g.fight.up()[0].p - cur.pos
 				cur.face = atan2(by.x, by.z)

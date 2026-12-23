@@ -9,7 +9,8 @@ extends Node
 const ID := "foe."
 const NEAR := 7.0              # so near (and on the same roof) the mouse and Space mean the fight
 const CLOSE := 4.4             # …and so near she goes on guard and faces him, unless she sprints
-const BY_DUMMY := 2.7
+const TO_DUMMY := 1.5          # beside the dummy: so near and it begins …
+const BY_DUMMY := 3.0          # … and it lasts until she is so far away
 const GONE := 8.0              # so long away from him and it was given up
 const BUFFER := 0.2            # a press this early still counts
 const HOLD := 0.28             # the left button held so long: the strong kick
@@ -41,8 +42,8 @@ const DODGE_M := 2.0
 const SAFE := 0.29
 # the men who do such a thing: their model (npc/thug_<name>.glb), what the story is told of them, the colours of the simple figure
 const MEN := {
-	"casual": ["a broad man in dark, worn everyday clothes", "#2a2c34", "#1f2127"], "floral": ["a man in a dark shirt with a flower pattern", "#3a2540", "#1d1f26"],
-	"notie": ["a man in a dark shirt, without a tie", "#1f2636", "#1b1d23"], "khaki": ["a man in dark work clothes", "#3a382c", "#26251f"], "suit": ["a man in a dark suit", "#17181d", "#17181d"]}
+	"casual": ["a heavy man in a black T-shirt", "#1b1c22", "#26272c"], "floral": ["a man in a dark shirt with a pattern of red flowers", "#4a1f26", "#1d1f26"],
+	"notie": ["a man in a dark red shirt", "#5a1620", "#1b1d23"], "khaki": ["a man in a dark blue jacket", "#1e2740", "#1b2030"], "suit": ["a man in a black suit", "#17181d", "#17181d"]}
 const HALVES := {"mart": [Rect2(80.4, 27.0, 9.0, 5.3), Rect2(80.4, 33.7, 9.0, 5.8)]} # (a duct runs across it: one side of it)
 
 var g: Node
@@ -268,7 +269,7 @@ func on() -> bool:
 
 
 func dummy_near() -> bool:
-	return dummy != null and g.zone == "street" and absf(g.hero.position.y - dummy.position.y) < 1.2 and _flat(g.hero.position - dummy.position) < BY_DUMMY
+	return dummy != null and g.zone == "street" and absf(g.hero.position.y - dummy.position.y) < 1.2 and _flat(g.hero.position - dummy.position) < (BY_DUMMY if foes.any(func(f): return f.type == "dummy") else TO_DUMMY)
 
 
 static func _flat(v: Vector3) -> float:
@@ -710,7 +711,7 @@ func _begin(f: Dictionary, st: String, ln := 0.0) -> void:
 	f.landed = false
 	if not st in ["hit"]:
 		f.open = st in ["edge", "dazed", "parried"]
-	if st == "circle":
+	if st in ["hit", "blow"]:
 		f.blocks = 0
 
 
@@ -1238,8 +1239,7 @@ func _lost() -> void:
 	if g.sound: g.sound.hit("fall")
 	for f in foes:
 		if f.type != "dummy":
-			_begin(f, "circle")
-			f.gap = 99.0
+			_begin(f, "alert", 99.0) # (he stands over her)
 
 
 static func takes(money: int) -> int:
@@ -1314,7 +1314,7 @@ func _dummy() -> void:
 func _practise() -> void:
 	if dummy == null or not is_instance_valid(dummy):
 		return
-	var there: bool = dummy_near() and up().is_empty() and _free_hero() and not (g.dates and g.dates.st == "on")
+	var there: bool = dummy_near() and not _on and _free_hero() and not (g.dates and g.dates.st == "on")
 	var has := foes.any(func(f): return f.type == "dummy")
 	if there and not has:
 		var f := _add("dummy", dummy.position, dummy.position + Vector3(0, 0, 1))
@@ -1401,7 +1401,8 @@ func _swing(f: Dictionary, dt: float) -> void:
 
 
 # ---- the camera ----
-## How much further back it stands, so that both are in the picture (it never turns by itself).
+## How much further back it stands, so that both are in the picture (it never turns by itself). Close together, it comes
+## in a little from where it stands on the roofs.
 func cam_out(dt: float) -> float:
 	var want := 0.0
 	if engaged() or (_on and act == "down"):
@@ -1409,7 +1410,7 @@ func cam_out(dt: float) -> float:
 		for f in foes:
 			if not f.st in ["down", "leave", "giveup", "getup"] and _flat(f.p - g.hero.position) < NEAR + 1.0:
 				far = maxf(far, _flat(f.p - g.hero.position))
-		want = clampf(0.3 + (far - 1.2) * 0.42, 0.0, 2.6)
+		want = clampf((far - 2.4) * 0.6, -0.8, 2.4)
 	_cam = lerpf(_cam, want, minf(1.0, dt * 1.8))
 	return _cam
 
@@ -1432,8 +1433,8 @@ func demo(how: String) -> void:
 	var a := how.split(",")
 	if a[0] in ["train", "teach"]:
 		data.taught = a[0] == "train"
-		g.hero.position = dummy.position + Vector3(0.25, 0.05, 1.15)
-		g.heading = PI
+		g.hero.position = dummy.position + Vector3(-1.15, 0.05, 0.25)
+		g.heading = PI / 2.0
 		if a.size() > 1: # (…,2: that lesson)
 			get_tree().create_timer(0.3).timeout.connect(func():
 				lesson = int(a[1])

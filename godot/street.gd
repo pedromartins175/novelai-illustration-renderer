@@ -7,7 +7,7 @@ extends Node3D
 const ROOF_Y := 26.3
 const DECK := Rect2(82.4, 61.3, 5.0, 4.1)  # the wooden platform on the ridge of her own roof (for the washing; the dummy stands there)
 const DECK_Y := 10.66
-const DUMMY := Vector3(84.9, 0, 62.35)
+const DUMMY := Vector3(86.5, 0, 63.5)     # (beside the way along the ridge to the next house, not in it)
 
 var town: Town
 var zones := {}
