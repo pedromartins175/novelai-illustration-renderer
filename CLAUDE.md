@@ -19,6 +19,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Todos os NPCs são homens.
 - Modelos do Meshy, `.vrm`, pacotes AnimPic e gravações de som ficam só no PC dele. **Este repositório é público: nunca enviar.**
 - Parkour: poucas teclas, sem stamina, sem dano de queda; toda borda sólida é agarrável; rotas sinalizadas só por pistas discretas.
+- Relações (0.37+): pertencem à HISTÓRIA (raiz dada pelo script), não ao nome dela. Uma conversa = E até ela se afastar (6 m), mudar de lugar, falar com outro ou 90 s sem turno; julgada uma vez.
+  Nível só sobe por cena de virada, só cai por algo grave; sem números nem barras na tela; nunca "juntos" sem escolha do jogador. Nada no jogo espera por uma resposta do script.
 - Percursos sem medalhas e sem contar nada à história.
 - Turno de trabalho: 5–6 clientes sorteados com pedidos (4 se começar tarde); vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
@@ -29,6 +31,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 | Ligação com o navegador (porta 47811) | `bridge.gd`, `nai-godot-bridge.user.js` na raiz |
 | Corpos e animações | `figure.gd` (boneco simples), `vrm_figure.gd` (.vrm e .glb) |
 | Relógio, trabalho e dinheiro, memória das pessoas, NPCs andando | `day.gd`, `work.gd`, `known.gd`, `roam.gd` |
+| Relações: confiança e sentimento por pessoa, conversas julgadas pela IA, cenas de virada, segredos, Lorebook (protocolo em `tools/dev/bonds.md`) | `bonds.gd` |
+| Livro das pessoas (K) e o balão de pensamento sobre quem tem algo a dizer | `bond_view.gd` |
 | Pedidos dos clientes no turno (os quatro trabalhos são dados em `JOBS`), marcas e cartões na tela | `orders.gd`, `order_board.gd` |
 | Resgates, percursos | `rescue.gd`, `course.gd` |
 | Cidade: planta e pessoas, casas, objetos da rua, salas | `city.gd`, `town.gd`, `street.gd`, `interiors.gd` |
@@ -49,12 +53,12 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 tools/dev/setup.sh                      # baixa o Godot e importa o projeto; imprime o export GODOT=…
 tools/dev/shot.sh /tmp/a.png --zone=mart --pos=6,7.4 --look=0,0.45,4.5 --mood=day     # foto rápida
 DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário (--wait=6; ~2 min por foto; precisa do pacote mesa-vulkan-drivers)
-tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 25 minutos
+tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 40 minutos
 ```
-- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15). Rode **uma por vez** (mesma porta).
+- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (69; fala com um script simulado e, no fim, pela ponte real). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
-- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`…) estão em `_ready()` de `main.gd`.
+- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--bonds=demo` com `--list=hugo`…) estão em `_ready()` de `main.gd`.
 
 ## Publicar
 1. Commit; `git fetch`; `git merge origin/main`, mantendo o que veio de outra sessão.

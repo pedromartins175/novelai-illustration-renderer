@@ -144,7 +144,7 @@ func _ready() -> void:
 	two.add_theme_constant_override("separation", 0)
 	_book.add_child(two)
 	var l := _side(two, true)
-	l.custom_minimum_size.x = 396
+	l.custom_minimum_size.x = 404
 	var r := _side(two, false)
 	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var lv := VBoxContainer.new()
@@ -156,11 +156,11 @@ func _ready() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	_left = _scroll(lv)
-	_rows = _left.get_child(0)
+	_rows = _left.get_child(0).get_child(0)
 	_rows.add_theme_constant_override("separation", 3)
 	lv.add_child(_text("K closes · W S or a click: who", 16, SOFT))
 	_right = _scroll(r)
-	_page = _right.get_child(0)
+	_page = _right.get_child(0).get_child(0)
 	_page.add_theme_constant_override("separation", 7)
 
 
@@ -221,7 +221,12 @@ func _scroll(to: Control) -> ScrollContainer:
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.mouse_filter = Control.MOUSE_FILTER_PASS
-	s.add_child(v)
+	var m := MarginContainer.new() # (room for the bar beside what is written)
+	m.add_theme_constant_override("margin_right", 16)
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m.mouse_filter = Control.MOUSE_FILTER_PASS
+	m.add_child(v)
+	s.add_child(m)
 	return s
 
 

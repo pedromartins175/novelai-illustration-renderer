@@ -875,7 +875,9 @@ func dbg(d: Dictionary) -> void:
 	if d.has("crowd"):
 		for i in int(d.crowd):
 			var me: Dictionary = g.rescues._look()
-			var n: String = g.rescues._name() + (" %d" % i)
+			var n: String = g.rescues._name()
+			if g.known.book.has("n:" + n):
+				n += " %d" % i
 			g.known._entry("n:" + n, n, me.look, me.text, "customer")
 			g.known.note("n:" + n, "she served him at Mimasu Mart, where she works")
 			of("n:" + n).trust = i % 3
