@@ -16,11 +16,11 @@ const JOBS := {
 		["point", "Fetch the bowls from the kitchen", Vector2(6.9, 1.5), "carried the bowls out from the kitchen"],
 		["cust", "Bring %s his bowl", Vector2(4.8, 4.2), "brought %s his bowl"],
 		["point", "Wipe down the table", Vector2(2.3, 5.0), "wiped down the tables"]]},
-	"laundry": {"as": "as the attendant of Awa Coin Laundry", "desk": Vector2(3.2, 5.0), "tasks": [
-		["cust", "Help %s with a machine", Vector2(2.3, 1.9), "helped %s with a machine that would not start"],
-		["point", "Empty the lint traps of the dryers", Vector2(5.5, 1.4), "emptied the lint traps of the dryers"],
-		["cust", "Give %s change for the machines", Vector2(6.6, 3.5), "gave %s change for the machines"],
-		["point", "Fold the forgotten washing", Vector2(4.6, 4.3), "folded washing someone had forgotten"]]},
+	"laundry": {"as": "as the attendant of Awa Coin Laundry", "desk": Vector2(10.6, 2.3), "tasks": [
+		["cust", "Help %s with a machine", Vector2(2.3, 2.6), "helped %s with a machine that would not start"],
+		["point", "Empty the lint traps of the dryers", Vector2(5.3, 1.6), "emptied the lint traps of the dryers"],
+		["cust", "Give %s change for the machines", Vector2(8.1, 2.0), "gave %s change for the machines"],
+		["point", "Fold the forgotten washing", Vector2(5.2, 5.6), "folded washing someone had forgotten"]]},
 	"bar": {"as": "in the dining room of Blue Hour Bar, which serves lunch before it becomes a bar at night", "desk": Vector2(9.7, 3.7), "tasks": [
 		["point", "Lay the tables", Vector2(7.5, 6.9), "laid the tables"],
 		["cust", "Serve %s his lunch", Vector2(12.4, 5.4), "served %s his lunch"],

@@ -26,6 +26,9 @@ var shown := -1                 # native: how much of the story the window has s
 
 
 func _ready() -> void:
+	for a in OS.get_cmdline_user_args(): # (only a picture is taken: the door stays free for a game or a test that runs beside it)
+		if a.begins_with("--shot"):
+			return
 	listening = _server.listen(PORT, "127.0.0.1") == OK
 	if not listening:
 		push_warning("Living Map 3D: port %d is taken – is the game window already open?" % PORT)

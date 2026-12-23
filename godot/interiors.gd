@@ -13,6 +13,8 @@ var spots: Array = []
 var people: Array = []
 var seats: Array = []   # where you can sit down: {zone, pos, h (the top of the seat), rot (the way you face; NAN: as you came), out}
 var rooms := {}
+var marks := {}         # room → name → {pos: where one stands (in the world), face: the way one looks there, top: where a thing is put down}: what work.gd goes by
+var machines := {}      # room → name → [its node, the prop when it stands still, the prop when it runs]
 var _k: Kit
 var _o := Vector3.ZERO
 var _id := ""
@@ -105,6 +107,30 @@ func _spot(sid: String, x: float, z: float, label: String, text: String, event: 
 
 func _person(pid: String, n: String, x: float, z: float, job: String, about: String, look: Dictionary) -> void:
 	people.append({"id": pid, "n": n, "x": _o.x + x, "z": _o.z + z, "y": _o.y, "zone": _id, "job": job, "about": about, "look": look, "where": "inside " + _name})
+
+
+## A place that has a name, for the work done here: where one stands, which way one looks, where a thing is put down.
+func _mark(key: String, x: float, z: float, face := 0.0, top := Vector3.INF) -> void:
+	if not marks.has(_id):
+		marks[_id] = {}
+	marks[_id][key] = {"pos": _o + Vector3(x, 0, z), "face": face, "top": _o + (top if top != Vector3.INF else Vector3(x, 0, z))}
+
+
+## A machine that can be set running (machine()), standing by the pen.
+func _machine(key: String, idle: String, busy: String) -> void:
+	var n := AnimeProps.place(_root, idle, _p, _r)
+	if not machines.has(_id):
+		machines[_id] = {}
+	machines[_id][key] = [n, idle, busy]
+
+
+func machine(room: String, key: String, on: bool) -> void:
+	var m: Array = machines.get(room, {}).get(key, [])
+	if m.is_empty() or m[0] == null:
+		return
+	var ms := AnimeProps.meshes(m[2] if on else m[1])
+	for i in mini((m[0] as Node3D).get_child_count(), ms.size()):
+		((m[0] as Node3D).get_child(i) as MeshInstance3D).mesh = ms[i]
 
 
 ## A ready-made model from the player's asset pack, if they have it (see Assets): standing at x, z of the room.
@@ -652,44 +678,51 @@ func _room_bar(_h: String) -> void:
 
 
 func _room_laundry(_h: String) -> void:
-	_shell(9.0, 6.0, 2.9, "", Color("dfe5ea"), "", Color("eef4f8"), 4.5, "Awa Coin Laundry", 0.42, Color("f4f4f4"))
-	_tiles(9.0, 6.0, Color("b8c4cc"), 0.5)
-	_lamp(2.5, 3.0, 2.9, Color("eaf4ff"), 0.85, 8.0)
-	_lamp(6.5, 3.0, 2.9, Color("eaf4ff"), 0.85, 8.0)
-	# washers along the west wall, dryers (two high) along the north
-	for i in 5:
-		_pen(0.42, 0.9 + i * 0.95, PI / 2)
-		_prop("washer_on" if i % 2 == 0 else "washer")
-	_k.solid(Vector3(0.42, 0.55, 2.8), Vector3(0.84, 1.1, 4.8))
+	_shell(14.0, 10.0, 3.1, "", Color("dfe5ea"), "", Color("eef4f8"), 7.0, "Awa Coin Laundry", 0.42, Color("f4f4f4"))
+	_tiles(14.0, 10.0, Color("b8c4cc"), 0.5)
+	for q in [[3.5, 3.0], [10.5, 3.0], [3.5, 7.2], [10.5, 7.2]]:
+		_lamp(q[0], q[1], 3.1, Color("eaf4ff"), 0.7, 8.0)
+	# washers along the west wall, dryers (two high) along the north: the lower ones are those one works with
+	for i in 6:
+		var z := 1.6 + i * 0.95
+		_pen(0.42, z, PI / 2)
+		_machine("washer.%d" % i, "washer", "washer_on")
+		_mark("washer.%d" % i, 1.45, z, -PI / 2, Vector3(0.42, 1.0, z))
+	_k.solid(Vector3(0.42, 0.55, 3.98), Vector3(0.84, 1.1, 5.7))
 	for i in 4:
+		var x := 3.2 + i * 1.05
 		for lv in 2:
-			_pen(3.0 + i * 1.05, 0.42, 0.0, lv * 1.05)
-			_prop("dryer_on" if (i + lv) % 3 == 0 else "dryer")
-	_k.solid(Vector3(4.6, 1.05, 0.42), Vector3(4.2, 2.1, 0.84))
-	# the folding table, the bench, a basket cart, the soap and change machines
-	_asset("ProvincialCity/Prefabs/Trash_Can", 8.5, 0.5, 0.0, 0.7)
-	_table(4.6, 3.2, 2.2, 0.9, 0.85, Color("e4e6e8"))
-	_k.box(Vector3(4.2, 0.93, 3.2), Vector3(0.5, 0.12, 0.4), Color("f2a7c3"))
-	_k.box(Vector3(5.0, 0.9, 3.15), Vector3(0.4, 0.07, 0.34), Color("5a79b8"))
-	_pen(7.6, 5.55, PI)
-	_b(Vector3(0, 0.42, 0), Vector3(2.2, 0.07, 0.42), Color("3f9fd8"))
-	_b(Vector3(-0.9, 0.2, 0), Vector3(0.06, 0.4, 0.36), Color("2b2d33"))
-	_b(Vector3(0.9, 0.2, 0), Vector3(0.06, 0.4, 0.36), Color("2b2d33"))
-	_sol(Vector3.ZERO, Vector3(2.2, 0.45, 0.42))
-	_pen(2.2, 4.4, 0.4)
-	_prop("laundry_cart")
-	_pen(8.62, 1.4, -PI / 2)
+			_pen(x, 0.42, 0.0, lv * 1.05)
+			if lv == 0:
+				_machine("dryer.%d" % i, "dryer", "dryer_on")
+			else:
+				_prop("dryer_on" if i % 3 == 1 else "dryer")
+		_mark("dryer.%d" % i, x, 1.45, PI, Vector3(x, 0.5, 0.42))
+	_k.solid(Vector3(4.775, 1.05, 0.42), Vector3(4.2, 2.1, 0.84))
+	# the folding table
+	_table(5.2, 4.6, 2.6, 1.0, 0.85, Color("e4e6e8"))
+	_mark("fold", 5.2, 5.6, PI, Vector3(5.2, 0.85, 4.6))
+	# the attendant's counter, its shelf of finished parcels
+	_counter(10.6, 3.2, 3.4, 0.0, Color("3f9fd8"), Color("f4f8fb"), 1.0, 0.65)
+	_mark("desk", 10.6, 2.3, 0.0, Vector3(10.6, 1.0, 3.2))
+	for i in 3:
+		_mark("cust.%d" % i, 9.7 + i * 0.9, 4.15, PI, Vector3(9.7 + i * 0.9, 1.0, 3.2))
+	_shelf(10.6, 0.35, 3.0, 0.0, 1.7, false, [Color("f4f8fb"), Color("9fd0ff"), Color("f2a7c3")])
+	_mark("shelf", 10.6, 1.35, PI, Vector3(10.6, 1.0, 0.35))
+	_pen(8.1, 0.42)
 	_prop("soap_machine")
 	_sol(Vector3.ZERO, Vector3(0.8, 1.8, 0.6))
-	_pen(8.72, 2.6, -PI / 2)
-	_b(Vector3(0, 1.1, 0), Vector3(0.5, 0.8, 0.36), Color("8a8f96"))
-	_b(Vector3(0, 1.25, 0.19), Vector3(0.3, 0.16, 0.02), Color("3dff9e"), true)
-	_poster(1, 4.2, 1.6, 1.3, 0.9, Color("c9a86a"))
-	for i in 5:
-		_poster(1, 3.75 + i * 0.22, 1.6 + (i % 2) * 0.12, 0.16, 0.22, [Color("f4f1e8"), Color("ffe08a"), Color("f2a7c3")][i % 3])
-	_words("WASH 300 · DRY 100", 4.6, 2.5, 0.06, 0.18, Color("2b5fc8"))
-	_spot("wash", 1.5, 2.8, "E · Do your laundry", "Put a load of laundry into a machine.", "put a load of laundry into a washing machine at the coin laundry and wait for it", "Coin machines that hum and tumble; the wait is long, and the laundry is where neighbours end up talking.", 1.5)
-	_spot("bench", 7.6, 4.8, "E · Sit on the bench", "Sit on the bench and wait.", "sit down on the bench in the coin laundry and wait, watching the machines turn", "A blue bench under white light, the smell of soap, rain on the window.", 1.3)
+	_mark("soap", 8.1, 1.45, PI, Vector3(8.1, 1.0, 0.42))
+	# where one waits: a long bench along the east wall
+	_pen(13.5, 7.2, -PI / 2)
+	_b(Vector3(0, 0.42, 0), Vector3(4.2, 0.07, 0.42), Color("3f9fd8"))
+	_sol(Vector3.ZERO, Vector3(4.2, 0.45, 0.42))
+	for i in 4:
+		_mark("wait.%d" % i, 12.85, 5.7 + i * 1.0, -PI / 2, Vector3(13.5, 0.455, 5.7 + i * 1.0))
+	_pen(3.0, 8.3, 0.4)
+	_prop("laundry_cart")
+	_spot("wash", 1.6, 8.2, "E · Do your laundry", "Put a load of laundry into a machine.", "put a load of laundry into a washing machine at the coin laundry and wait for it", "Coin machines that hum and tumble; the wait is long, and the laundry is where neighbours end up talking.", 1.5)
+	_spot("bench", 12.6, 7.2, "E · Sit on the bench", "Sit on the bench and wait.", "sit down on the bench in the coin laundry and wait, watching the machines turn", "A blue bench under white light, the smell of soap, rain on the window.", 1.3)
 
 
 func _room_ramen(_h: String) -> void:
