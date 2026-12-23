@@ -9,7 +9,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const errs=[]; P.on('pageerror',e=>errs.push(e.message));
   let dbg=null, replies=[], bodies=[], seq=0;
   await P.exposeFunction('__nodePost',(data)=>new Promise((res,rej)=>{ if(dbg){ const o=JSON.parse(data); o.dbg=dbg; dbg=null; data=JSON.stringify(o); } bodies.push(data); if(bodies.length>600) bodies.shift();
-    const r=http.request({host:'127.0.0.1',port:47811,path:'/sync',method:'POST',headers:{'Content-Type':'application/json','X-NAI-Bridge':'1','Content-Length':Buffer.byteLength(data)}},(x)=>{let t='';x.on('data',c=>t+=c);x.on('end',()=>{ replies.push(t); seq++; if(replies.length>600) replies.shift(); res(t); });}); r.on('error',rej); r.setTimeout(3000,()=>r.destroy(new Error('timeout'))); r.end(data); }));
+    const r=http.request({host:'127.0.0.1',port:47811,path:'/sync',method:'POST',headers:{'Content-Type':'application/json','X-NAI-Bridge':'1','Content-Length':Buffer.byteLength(data)}},(x)=>{let t='';x.on('data',c=>t+=c);x.on('aborted',()=>{console.log('   (an answer was cut off)');rej(new Error('cut off'));});x.on('end',()=>{ replies.push(t); seq++; if(replies.length>600) replies.shift(); res(t); });}); r.on('error',rej); r.setTimeout(3000,()=>r.destroy(new Error('timeout'))); r.end(data); }));
   await P.evaluate(()=>{ window.__godotXhr=(o)=>window.__nodePost(o.data).then(t=>o.onload({status:200,responseText:t}),()=>o.onerror()); });
   const st=()=>P.evaluate(()=>window.__NAIIL.godot.state());
   await P.waitForTimeout(6000);
@@ -65,7 +65,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
     await quiet(); for(const c of custs) known0.has(c)||0; }
   const familiar=custs.filter((c,i)=>known0.has(c)||custs.indexOf(c)<i);
   ok(custs.length>=16&&custs.length<=24&&familiar.length>=1,'over four shifts, '+familiar.length+' of the '+custs.length+' customers were people she knew ('+custs.join(', ')+')');
-  await P.waitForTimeout(6000); ok(K().hidden.length===0,'…and nobody of the street is left away from his place');
+  await P.waitForTimeout(6000); ok(K().hidden.length===0,'…and nobody of the street is left away from his place ('+JSON.stringify([K().hidden,W().on,(W().shift||{men:[]}).men.map(m=>[m.n,m.st]),(W().shift||{}).total])+')');
   dbg={known:'k'}; await P.waitForTimeout(900); k=K(); { let all=k.text; for(const q of ['juno','tomas','kazu','noel','mariko',...k.text.split('\n').map(l=>l.split(' | ')[1]).filter(Boolean).map(n=>'n:'+n)]){ dbg={known:q}; await P.waitForTimeout(400); all+=K().text; } k={...K(),text:all}; }
   console.log('   K:',k.open,k.text.length,(k.text.match(/== .*/g)||[]).length,(k.text.match(/.*(served him|climbed up).*/gi)||[]).slice(0,4).join(' / '));
   ok(k.open&&/People you know/.test(k.text)&&k.text.includes('Marcus Vance')&&/she served him at Mimasu Mart/i.test(k.text)&&/one night she climbed up to him/i.test(k.text),'K: the people she knows, each with what has passed ('+k.n+' people)');
