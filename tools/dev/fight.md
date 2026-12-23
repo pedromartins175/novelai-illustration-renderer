@@ -1,0 +1,78 @@
+# Combate nos telhados – desenho (0.40, depois 0.41)
+
+Decidido com o usuário em 23/12/2026. **A 0.41 só começa depois que ele jogar a 0.40.**
+Sem armas, sem sangue: socos e chutes, dela e deles. Ninguém cai do telhado. Nada de barras, números ou pontos na tela.
+
+## 0.40 – o que entra
+1. **Golpes dela**, em qualquer luta (telhado ou boneco de treino).
+2. **Boneco de treino** no telhado da casa dela; na primeira vez ensina os botões, um de cada vez.
+3. **Resgate "threatened"**: cerca de 1 em cada 3 chamados (nunca o primeiro da história), com uma pista no aviso. **Um** adversário comum.
+4. **Perder custa dinheiro.**
+
+Fica para a 0.41: 2–3 adversários, tipos pesado e rápido, conversar antes, fuga pela porta do telhado, golpes da Coragem
+(voadora, chute da parede, rasteira do deslize, contra-ataque girando, golpe final em câmera lenta), inimigos que voltam.
+O código da 0.40 já trata os adversários como **lista**, com um dicionário por tipo, para a 0.41 só acrescentar.
+
+## Controles (só valem com um adversário de pé a até ~7 m, no mesmo telhado, ou junto do boneco)
+| Ação | Tecla |
+|---|---|
+| Soco, em sequência (3) | Clique esquerdo |
+| Chute forte: empurra e quebra a guarda | Segurar o esquerdo (~0,28 s) |
+| Guarda; no momento certo, apara | Botão direito |
+| Esquiva | Espaço + direção (sem direção: para trás) |
+| Pulo | Shift + Espaço |
+
+- Fora da luta tudo continua como está (clique anda, Espaço pula, Q dá o dash).
+- Arrastar o mouse continua girando a câmera **também na luta**. O soco sai no aperto do botão, não na soltura, para não parecer atrasado;
+  arrastar com o esquerdo depois disso gira a câmera sem dar chute. Com o direito apertado ela se guarda e a câmera também gira.
+- Um clique na história, em painel ou campo de texto nunca é golpe.
+- Comando dado um pouco cedo fica guardado (~0,2 s) e sai assim que der. Esquiva e guarda cancelam o fim de um soco; golpe já lançado não se cancela.
+
+## Regras
+- **Mira:** sem trava. Ela se vira sozinha para o adversário que está na direção do WASD (relativa à câmera); sem direção, o mais perto. O golpe desliza até ~1,2 m para alcançar.
+- **Câmera:** abre devagar para caber ela e os adversários; não gira sozinha.
+- **Vez de atacar:** um por vez; os outros rodeiam.
+- **Aviso:** brilho no punho (ou no pé) + som antes do golpe. **Branco** = dá para aparar. **Vermelho** = só esquivar. O aviso dura 0,45–0,7 s. Forma e som também diferem, não só a cor.
+- **Aparar** = guarda apertada até 0,2 s antes do contato: ele cambaleia e fica aberto. Guarda segurada = o golpe entra fraco e empurra. Vermelho atravessa a guarda.
+- **Fôlego dela:** uns 4 golpes. Postura mais curvada, borda da tela escurece, respiração. Recupera depois de ~4 s sem apanhar.
+- **Ele:** uns 6–8 socos ou o equivalente; mostra pelo corpo (cambaleia, mão no rosto, respira curvado).
+- **Beirada:** ninguém cai. Empurrado até a borda, ele perde o equilíbrio, volta para dentro e fica aberto a um golpe. Ela também é segurada por dentro da borda **enquanto luta**; se quiser sair pulando, pode.
+- **Fim dele:** nocauteado no chão, ou desiste e vai embora mancando (sorteio; quem apanhou pouco no fim desiste). Depois de um tempo longe da vista, some.
+- **Fugir:** ela se afasta (outro telhado ou a rua) por ~8 s e a luta acabou sem vencedor; a pessoa ainda precisa dela, ele fica.
+- **Perder:** ela cai, a tela escurece, acorda no mesmo telhado (os dois já foram), sem número na tela. Levam **20% do dinheiro dela, no mínimo ¥1.000 e no máximo ¥5.000, nunca mais do que ela tem**. A noite continua.
+- **Dificuldade:** uma só, que se ajusta discretamente (perdeu: aviso mais longo e intervalo maior; ganhou sem apanhar: o contrário, pouco). Guardada por história.
+- **A pessoa ameaçada** fica encolhida num canto, não se machuca nem apanha. Às vezes avisa com um gesto. Nenhuma fala pronta.
+- **Coisas do telhado:** caixas d'água, dutos e muros continuam sólidos para todos; empurrado contra um deles, ele fica tonto um instante.
+
+## História
+- O jogo dá fatos; quem são, o que querem e o que acontece depois é da IA. Nada interrompe a luta e nada espera por ela.
+- **Um turno, no fim**, quando ela fala com o resgatado (E): quem ele é, que um homem o ameaçava (aparência), como terminou (nocauteado / foi embora), se ela apanhou.
+- Perdeu: um turno quando acorda (o que levaram, em ienes; que os dois não estão mais lá). Não venceu e foi embora: conta como hoje um chamado sem resposta, com o fato de que ela esteve lá.
+- Vitória: confiança e Coragem (via `traits.did("rescue")` e `bonds`), sem prêmio em dinheiro. O registro (`known`) guarda o tipo "threatened".
+- Limites de texto: 260 (event) e 900 (about).
+
+## Modelos
+- Os adversários usam `npc/thug_<casual|floral|notie|khaki|suit>.glb` (roupa escura) da pasta do usuário; se faltar, o modelo comum; se faltar também, o boneco simples com roupa escura.
+  Nunca o mesmo corpo da pessoa ameaçada. Policial, cozinheiro e zelador nunca são adversários.
+- As animações ficam nos próprios arquivos (Protagonist.glb e npc/*.glb) com o prefixo `Fight_`. **Sem elas a luta tem de funcionar e ser legível**: `figure.gd` e os esqueletos `.vrm`/`.glb` ganham poses por código.
+
+| Nome | Ela | Eles |
+|---|---|---|
+| `Fight_Walk`, `Fight_Back` | sim | sim (parado em guarda = 1º quadro de um golpe) |
+| `Fight_Jab_L`, `Fight_Jab_R`, `Fight_Upper` | sequência de 3 | – |
+| `Fight_Kick` | chute forte | chute (vermelho) |
+| `Fight_Hook`, `Fight_Straight` | – | gancho e direto (brancos) |
+| `Fight_Block` | guarda | guarda |
+| `Fight_Parry`, `Fight_Dodge` | sim | – |
+| `Fight_Hit_Body`, `Fight_Hit_Face` | sim | sim |
+| `Fight_Down` | derrota | nocaute |
+| `Fight_Balance`, `Fight_GetUp`, `Fight_Limp`, `Fight_Threat`, `Fight_Alert` | – | beirada, levantar, ir embora, ameaçando a pessoa, encarando |
+
+O momento do contato de cada golpe é medido na própria animação (mão ou pé mais longe do quadril) e ela toca mais depressa ou devagar para casar com o tempo da regra.
+
+## Som
+`sound.gd`, sintético como o resto: soco, chute, bloqueio, aparar (metálico curto), aviso branco (agudo), aviso vermelho (grave), esquiva, queda.
+
+## Testes
+`--fight=start|train|edge|win|lose` para fotos e uma suíte `gfight` que joga por script: sequência, chute, guarda, aparar, esquiva, vermelho, beirada (ninguém cai em 200 empurrões, em todos os telhados usados),
+derrota com 0 / ¥800 / ¥4.000 / ¥60.000, fuga, turno único no fim, clique fora da luta igual a antes, Espaço igual a antes, percurso e encontro não abrem luta.
