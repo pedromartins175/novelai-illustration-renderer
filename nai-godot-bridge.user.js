@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map – Godot bridge
 // @namespace    https://novelai.net/
-// @version      1.3.0
+// @version      1.4.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
@@ -73,6 +73,41 @@
     pic.busy = false;
   };
   const picJobs = () => { let drawing = false, err = ''; try { if (S.jobs) for (const j of S.jobs.values()) { if (j.state === 'loading') drawing = true; else if (j.state === 'error' && !err) err = String(j.msg || ''); } } catch (e) { /* no jobs */ } return { drawing, err: drawing ? '' : err }; };
+  // 🤝 What the game asks the NovelAI side (Living World 1.11+) outside of a turn: { t:'ask', id, what, … } goes there as a
+  // { bizbond } request, one at a time and never while a turn is being written; the answer goes back in "answers" until the
+  // game says it has it ("got": [ids]). A game window that never asks sees nothing new of this but the story's id.
+  const ASK = { wait: 75000, hello: 20000, noPanel: 6000, keep: 300000 };
+  const ask = { q: [], now: null, out: [], known: [], n: 0, story: '', turnAt: 0, turnLen: 0, moved: 0 };
+  const askDone = (e, data) => { ask.out.push({ id: e.id, data, at: Date.now() }); if (ask.out.length > 24) ask.out.shift(); };
+  const askReset = () => { ask.q.length = 0; ask.now = null; ask.out.length = 0; ask.known.length = 0; ask.turnAt = 0; };
+  const askTake = (r, text) => {
+    if (Array.isArray(r.got) && r.got.length) { const g = r.got.map(String); ask.out = ask.out.filter((a) => !g.includes(a.id)); }
+    for (const e of r.events || []) { if (!e || e.t !== 'ask' || !e.id || !e.what || ask.known.includes(String(e.id))) continue;
+      const f = Object.assign({}, e, { id: String(e.id), at: Date.now() }); delete f.t;
+      if (f.what === 'mark') f.tail = text.replace(/\s+/g, ' ').trim().slice(-300); // the talk begins HERE – by the time it is this one's turn, the story may have gone on
+      ask.known.push(f.id); if (ask.known.length > 200) ask.known.shift(); ask.q.push(f); if (ask.q.length > 40) askDone(ask.q.shift(), { err: 'too many requests' }); }
+  };
+  const askStory = () => { let k = ''; try { k = (S.storyKey && S.storyKey()) || ''; if (!S.storyKeySolid) k = ''; } catch (e) { k = ''; }
+    k = String(k).replace(/^id:/, '');
+    if (k && ask.story && k !== ask.story) { for (const e of (ask.now ? [ask.now] : []).concat(ask.q)) askDone(e, { err: 'another story was opened' }); ask.q.length = 0; ask.now = null; ask.turnAt = 0; }
+    if (k) ask.story = k; return k; };
+  const askPump = (text) => {
+    const now = Date.now();
+    ask.out = ask.out.filter((a) => now - a.at < ASK.keep);
+    if (ask.now) { const e = ask.now, a = S.readMapAnswer && S.readMapAnswer(e.nid);
+      if (a) { askDone(e, a); ask.now = null; } else if (now - e.sent > (e.what === 'hello' ? ASK.hello : ASK.wait)) { askDone(e, { err: 'timeout' }); ask.now = null; }
+      return; }
+    if (ask.turnAt) { // a turn goes first: until its text is in the story (the map script reads its own answer from the same place)
+      if (!ask.moved && text.length !== ask.turnLen) ask.moved = now;
+      if (ask.moved ? now - ask.moved < 1500 : now - ask.turnAt < 32000) return;
+      ask.turnAt = 0; }
+    const e = ask.q[0]; if (!e) return;
+    const nid = 'gb' + (++ask.n) + '-' + now.toString(36), body = Object.assign({}, e, { id: nid }); delete body.at;
+    if (e.what === 'judge') { const next = ask.q.find((x) => x.what === 'mark'); if (next) body.end = next.tail; } // (another talk has begun since)
+    let ok = false; try { ok = !!(S.sendCastRequest && S.sendCastRequest({ bizbond: body })); } catch (err) { console.error('[NovelAI Godot bridge]', err); }
+    if (ok) { ask.q.shift(); e.nid = nid; e.sent = now; ask.now = e; }
+    else { if (!e.tried) e.tried = now; if (now - e.tried > ASK.noPanel) { ask.q.shift(); askDone(e, { err: 'no panel' }); } } // (the panel is redrawn now and then)
+  };
   const tickNative = async () => {
     const text = String((S.storyText && S.storyText()) || ''), now = Date.now();
     if (text.length !== nat.len) { nat.len = text.length; nat.at = now; }
@@ -82,10 +117,12 @@
     if (settled && text.length !== nat.shown) body.story.tail = text.slice(-6000);
     if (nat.err) { body.turnError = nat.err; nat.err = ''; }
     if (nat.taken) { body.taken = nat.taken; nat.taken = null; } // (the game asked which of its names the story has already)
+    body.storyId = askStory(); // (known for sure, else "")
+    askPump(text); if (ask.out.length) body.answers = ask.out.map((a) => ({ id: a.id, data: a.data }));
     if (now - pic.checked > 700) { pic.checked = now; picLook(); }
     body.pic = Object.assign({ id: pic.id }, picJobs());
     if (pic.jpg && nat.picHas !== pic.id && now - pic.sentAt > 3000) { body.image = { id: pic.id, jpg: pic.jpg, w: pic.w, h: pic.h }; pic.sentAt = now; }
-    const r = await post(body);
+    const r = await post(body); askTake(r, text);
     if (typeof r.pic === 'string') nat.picHas = r.pic; st.sent++; st.lastOk = Date.now(); st.mode = r.mode || 'map';
     if (typeof r.shown === 'number') nat.shown = r.shown;
     if (Array.isArray(r.names) && r.names.length) { const hay = text.toLowerCase(); nat.taken = r.names.slice(0, 400).map(n => String(n)).filter(n => /^[A-Za-z]{2,24}$/.test(n) && new RegExp('\\b' + n.toLowerCase() + '\\b').test(hay)); }
@@ -93,7 +130,7 @@
       try { const kind = e.kind === 'say' ? 'say' : 'do', viewer = S.liveViewer && S.liveViewer();
         const ok = e.event && S.sendLively ? S.sendLively(String(e.text), kind, { event: String(e.event), about: String(e.about || '') }) : S.sendTurn(viewer, String(e.text), kind);
         if (!ok) nat.err = 'Can\'t find the ✍️ Your turn box on the NovelAI page – open your story and keep the script\'s 🎨 Illustration panel open.';
-        else { nat.at = Date.now(); }
+        else { nat.at = Date.now(); ask.turnAt = nat.at; ask.turnLen = text.length; ask.moved = 0; }
       } catch (err) { console.error('[NovelAI Godot bridge]', err); nat.err = 'The turn could not be sent: ' + (err && err.message || err); } }
   };
   const tick = async () => {
@@ -116,7 +153,7 @@
       }
       const at0 = v3 ? { x: v3.pos.x, y: v3.pos.y } : null;
       const r = await post(body); st.sent++; st.mode = r.mode || 'map';
-      if (st.mode === 'native') { if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected. It has its own street: what you do there becomes a turn of this story.'); } st.lastOk = Date.now(); st.needWorld = true; st.applied = null; st.busy = false; return; }
+      if (st.mode === 'native') { if (!st.connected) { askReset(); askTake(r, String((S.storyText && S.storyText()) || '')); } if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected. It has its own street: what you do there becomes a turn of this story.'); } st.lastOk = Date.now(); st.needWorld = true; st.applied = null; st.busy = false; return; }
       if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; S.map3dHold = true; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected: the town is shown there. Walk there or here – E, the people and the doors work in both.'); }
       st.lastOk = Date.now();
       if (r.need === 'world') st.needWorld = true;
@@ -150,6 +187,6 @@
   setInterval(tick, BR.every);
   setInterval(chip, 1500);
   S.godot = { state: () => Object.assign({ on: cfg.on }, st), url: BR.url };
-  S.parts.godot = '1.2.0';
+  S.parts.godot = '1.4.0';
   }
 })();
