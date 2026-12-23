@@ -6,8 +6,8 @@ extends Node
 ## has gathered a small thought (a drawn cloud) is over him, and the next talk is a turning point – the story is told so, and it can
 ## go wrong. Eight of the people have something they will only tell bit by bit; that is kept in the story's Lorebook.
 ##
-## All of it belongs to the STORY (NovelAI's story id), not to the heroine's name: one section of lantern_bonds.cfg
-## each, together with the book of known.gd. Without the script's new part (no answer to "hello") only facts count.
+## All of it belongs to the STORY, not to the heroine's name: one section of lantern_bonds.cfg each, under the id of the
+## story it began in (the script tells it as "root": a new chapter is a new story to NovelAI, but the same bonds), together with the book of known.gd. Without the script's new part (no answer to "hello") only facts count.
 ## The way to the script and back is written down in tools/dev/bonds.md.
 
 const FILE := "user://lantern_bonds.cfg"
@@ -18,7 +18,6 @@ const FACTS := {"served": 0.5, "rescued": 2.0, "waited": -0.5, "left": -1.0} # (
 const SMALL := 0.5             # a talk nobody judged, once a day
 const FAR := 6.0               # so far away the talk is over
 const IDLE := 90.0             # …or after so long without a word
-const MARK_WAIT := 6.0         # a turn waits so long at most for the script to note where the talk begins
 const TRUST := ["stranger", "acquaintance", "friend", "close friend", "confidant"]
 const HEART := ["", "interested in you", "flirting with you", "in love with you"]
 const REL := ["They hardly know each other", "They are acquaintances", "They are friends", "They are close friends", "They are each other's confidants and tell each other everything"]
@@ -31,14 +30,17 @@ var book := {}                 # key (as in known.gd) → what there is between 
 var cur := {}                  # the talk that is on: {key, id, n, kind, turns, last, where, step, n_step, facts}
 var due: Array = []            # talks that are over and not judged yet
 var hello := ""                # "" not asked · "asked" · "ok" the script knows the way · "old" it does not
+var ai := true                 # (the script may be there with its AI switched off)
+var story_id := ""             # the story that is open in NovelAI (its bonds may have begun in another: roots)
+var _page_new := false         # the bridge is one that carries questions
 var hinted := false
 var old_people := {}           # (tests: the old book, by heroine)
 var _no_save := false
 var _hero := ""
 var _dirty := 0.0
-var _q: Array = []             # what is still to be asked
-var _out := {}                 # what is being asked just now
-var _held: Array = []          # turns that wait a moment
+var _q: Array = []             # what is still to be asked when nothing else is on
+var _out := {}                 # id → what has been asked and not answered yet
+var _marks := 0
 var _hello_id := ""
 var _hello_at := -1000.0
 var _lost_at := -1.0           # when the link was lost
@@ -55,6 +57,7 @@ var _picked: Array = []
 
 func setup(game: Node) -> void:
 	g = game
+	randomize()
 	_run = "g%x" % (randi() % 0xffffff)
 	_no_save = g.test_mode
 	if not _no_save and store.load(FILE) != OK and FileAccess.file_exists(FILE):
@@ -91,13 +94,20 @@ func body(d: Dictionary) -> void:
 		for a in d.answers:
 			if typeof(a) == TYPE_DICTIONARY:
 				_answered(str(a.get("id", "")), a.data if typeof(a.get("data")) == TYPE_DICTIONARY else {"err": "empty"})
+	_page_new = d.has("storyId")
 	var who := _who()
 	var id := ""
 	for ch in str(d.get("storyId", "")).left(80):
 		if ch.is_valid_identifier() or ch.is_valid_int() or ch == "-":
 			id += ch
-	var to := id
-	if id == "":
+	var to := ""
+	var anew := false
+	if id != "":
+		to = str(_dict(store.get_value("roots", "of", {})).get(id, id))
+		if id != story_id:
+			anew = story_id != "" and hello != "" # (its script tells where this one's bonds began)
+			story_id = id
+	else:
 		if _real(sid) and d.has("storyId"): # (not sure just now: it stays the story it was)
 			to = sid
 		elif d.has("storyId") and _now() - _first_body < 20.0:
@@ -112,6 +122,12 @@ func body(d: Dictionary) -> void:
 		g.known.changed()
 	elif who == "-" and _real(sid) and not store.has_section_key("moved", who) and _now() - _first_body > 20.0:
 		_claim(true)
+	if anew:
+		if _linked():
+			_say_hello()
+		else:
+			_hello_id = ""
+			_hello_at = -1000.0
 
 
 func _open(to: String) -> void:
@@ -122,7 +138,6 @@ func _open(to: String) -> void:
 	due = []
 	_q = []
 	_out = {}
-	_held = []
 	_steps = {}
 	_lore = []
 	_secrets = []
@@ -139,6 +154,46 @@ func _open(to: String) -> void:
 	if other: # (what the window knew of the other story's text says nothing about this one)
 		g.story.shown = -1
 		g.story.waiting = false
+
+
+## The script says in which story these bonds began: from now on they are kept under that one. What has gathered since
+## goes along; the talk that is on goes on.
+func _rooted(d: Dictionary) -> void:
+	var to := str(d.get("root", ""))
+	if to == "" or story_id == "" or not _real(sid):
+		return
+	var roots := _dict(store.get_value("roots", "of", {}))
+	if to == sid:
+		return
+	roots[story_id] = to
+	store.set_value("roots", "of", roots)
+	var was := sid
+	if was != story_id: # (what was open belongs to yet another story: that stays as it is)
+		_open(to)
+		return
+	var people: Dictionary = g.known.book
+	var had := book
+	sid = to
+	if store.has_section(to):
+		book = _dict(store.get_value(to, "bonds", {}))
+		g.known.book = _dict(store.get_value(to, "people", {}))
+		for k in people:
+			if not g.known.book.has(k):
+				g.known.book[k] = people[k]
+		for k in had:
+			if not book.has(k):
+				book[k] = had[k]
+	if store.has_section(was):
+		store.erase_section(was)
+	if store.has_section("moved"):
+		for who in store.get_section_keys("moved"):
+			if str(store.get_value("moved", who, "")) == was:
+				store.set_value("moved", who, to)
+	_claim()
+	for k in book:
+		_changed(k)
+	_put()
+	g.known.changed()
 
 
 static func _dict(v: Variant) -> Dictionary:
@@ -321,12 +376,12 @@ func begin(id: String, plain := false) -> bool:
 	if not was:
 		if not cur.is_empty():
 			_end()
-		_judge_due()
+		_judge_due(true)
 		if plain and not due.is_empty(): # (the story is still at the last one)
 			return false
 		cur = {"key": key, "id": id, "n": str(f.get("n", "")), "kind": "work" if Orders.mine(id) else "talk", "turns": 0, "last": _now(), "facts": "",
 			"where": str(f.get("where", "")), "step": "", "n_step": 0}
-		ask("mark", {})
+		_mark()
 	if not plain and not str(cur.kind).begins_with("turn-"):
 		var r := ready(key)
 		if r != "":
@@ -337,6 +392,13 @@ func begin(id: String, plain := false) -> bool:
 				cur.step = str(s.text)
 				cur.n_step = int(s.n)
 	return was
+
+
+## The script notes the end of the story as it is now: here a talk begins, or what is to be judged ends. (Asked before the
+## turn that follows; the page remembers the place at once, whenever the script gets to it.)
+func _mark() -> void:
+	_marks += 1
+	ask("mark", {}, func(d: Dictionary): if d.get("ok", false): _rooted(d))
 
 
 func _where(id: String) -> Vector3:
@@ -357,7 +419,7 @@ func _end() -> void:
 	cur = {}
 	if int(t.turns) == 0:
 		return
-	if hello == "ok":
+	if hello == "ok" and ai:
 		for o in due: # (cannot be told apart from this one any more)
 			_unjudged(o)
 		t["at"] = _now()
@@ -372,41 +434,27 @@ func before_turn() -> void:
 	if not cur.is_empty():
 		cur.turns = int(cur.turns) + 1
 		cur.last = _now()
-	elif not due.is_empty():
-		due[0]["after"] = true
-	_judge_due()
-
-
-## Whether that turn has to wait until the script has noted where the story stands.
-func hold(e: Dictionary) -> bool:
-	if hello != "ok":
-		return false
-	var until := 0.0
-	if _asking("mark"):
-		until = _now() + MARK_WAIT
-	elif _asking("judge") and (str(_out.get("what", "")) != "judge" or _now() - float(_out.at) < 1.2):
-		until = _now() + 1.2
-	if until <= 0.0 and _held.is_empty():
-		return false
-	_held.append({"e": e, "until": until, "mark": _asking("mark")})
-	return true
+	_judge_due(true)
+	if cur.is_empty() and _out.values().any(func(q): return q.what == "judge" and int(q.marks) == _marks): # (what follows is no longer that talk)
+		_mark()
 
 
 func _asking(what: String) -> bool:
-	return str(_out.get("what", "")) == what or _q.any(func(q): return q.what == what)
+	return _q.any(func(q): return q.what == what) or _out.values().any(func(q): return q.what == what)
 
 
-func _judge_due() -> void:
+func _judge_due(at_once := false) -> void:
 	if due.is_empty() or g.story.waiting or not _linked():
 		return
+	if _now() < float(due[0].get("again", 0.0)) and not at_once: # (asked in vain a moment ago)
+		return
 	var t: Dictionary = due.pop_front()
+	t["marks"] = _marks
 	var key: String = t.key
 	var facts := "They talked %s." % t.where if str(t.where) != "" else ""
 	if str(t.kind) == "work":
 		facts += " She was at work; he was a customer there."
 	facts += " " + str(t.facts) if str(t.facts) != "" else ""
-	if t.get("after", false):
-		facts += " The end of the text may be about what she did after that: only what passed between the two of them counts."
 	if not ask("judge", {"name": t.n, "role": role(key), "bond": relation(key), "kind": t.kind, "facts": facts.strip_edges().left(300), "step": t.step}, _judged.bind(t)):
 		_unjudged(t)
 
@@ -420,7 +468,15 @@ func role(key: String) -> String:
 ## The script's word on a talk.
 func _judged(d: Dictionary, t: Dictionary) -> void:
 	if not d.get("ok", false):
+		t["tries"] = int(t.get("tries", 0)) + 1
+		if "tokens" in str(d.get("err", "")) and int(t.tries) <= 2 and int(t.marks) == _marks and cur.is_empty() and due.is_empty():
+			t["again"] = _now() + 60.0 # (the AI's allowance is used up just now: once more in a while)
+			t["at"] = _now()
+			due = [t]
+			return
 		_unjudged(t)
+		return
+	if d.get("little", false): # (there was no scene to speak of: all stays as it was)
 		return
 	var key: String = t.key
 	var e := of(key)
@@ -468,7 +524,7 @@ func _judged(d: Dictionary, t: Dictionary) -> void:
 		if tv != 0 or hv != 0:
 			e.why = why
 			e.why_d = _day()
-	if EIGHT.has(key) and not e.secret and not _secrets.has(key) and (why != "" or tv != 0 or hv != 0):
+	if EIGHT.has(key) and (not e.secret or e.extra.has("remake")) and not _secrets.has(key) and (why != "" or tv != 0 or hv != 0):
 		_secrets.append(key)
 	_changed(key)
 	touch()
@@ -479,7 +535,7 @@ func _unjudged(t: Dictionary) -> void:
 	var e := of(t.key)
 	_today(e)
 	if str(t.kind).begins_with("turn-"):
-		if hello == "old" and ready(t.key) == str(t.kind).trim_prefix("turn-"):
+		if (hello == "old" or not ai) and ready(t.key) == str(t.kind).trim_prefix("turn-"):
 			_up(t.key, str(t.kind).trim_prefix("turn-"), "")
 	elif not e.got.has("talk"):
 		e.got["talk"] = true
@@ -540,7 +596,9 @@ func _fall(key: String, m: String, why: String) -> void:
 	else:
 		g.known.note(key, why)
 	if e.secret and int(e.shown) < 4: # (what he has not told yet has to fit what has happened)
-		ask("secret", _secret_of(key, true), Callable(), true)
+		e.extra["remake"] = true
+		if not _secrets.has(key):
+			_secrets.append(key)
 		_steps.erase(key)
 	_changed(key)
 
@@ -589,38 +647,41 @@ func _turning(key: String) -> String:
 
 
 # ---- the way to the script and back ----
-## Asks the script something; the answer comes to "then" ({err: …} when none came). "idle": only when nothing else is on.
+## Asks the script something; the answer comes to "then" ({err: …} when none came), it may be long in coming: nothing waits
+## for it. What is asked goes out in this order; "idle": only when nothing else is on.
 func ask(what: String, fields: Dictionary, then := Callable(), idle := false) -> bool:
 	if hello != "ok":
 		return false
 	_made += 1
-	var q := {"id": "%s-%d" % [_run, _made], "what": what, "f": fields, "then": then, "idle": idle, "at": 0.0}
-	var i := _q.size()
-	while not idle and i > 0 and _q[i - 1].idle:
-		i -= 1
-	_q.insert(i, q)
-	_pump()
+	var q := {"id": "%s-%d" % [_run, _made], "what": what, "f": fields, "then": then, "at": 0.0}
+	if idle:
+		_q.append(q)
+	else:
+		_send(q)
 	return true
 
 
+func _send(q: Dictionary) -> void:
+	q.at = _now()
+	q["marks"] = _marks
+	_out[q.id] = q
+	var e := {"t": "ask", "id": q.id, "what": q.what}
+	e.merge(q.f)
+	Bridge.push(e)
+
+
 func _quiet() -> bool:
-	return cur.is_empty() and due.is_empty() and _held.is_empty() and not g.story.waiting and not (g.story_input as LineEdit).has_focus()
+	return cur.is_empty() and due.is_empty() and _out.is_empty() and not g.story.waiting and not (g.story_input as LineEdit).has_focus()
 
 
 func _pump() -> void:
-	if not _out.is_empty():
-		if _now() - float(_out.at) < (10.0 if _out.what == "mark" else 100.0):
-			return
-		var o := _out
-		_out = {}
-		_done(o, {"err": "timeout"})
-	if not _out.is_empty() or _q.is_empty() or not _linked() or (_q[0].idle and not _quiet()):
-		return
-	_out = _q.pop_front()
-	_out.at = _now()
-	var e := {"t": "ask", "id": _out.id, "what": _out.what}
-	e.merge(_out.f)
-	Bridge.push(e)
+	for id in _out.keys():
+		if _out.has(id) and _now() - float(_out[id].at) > 200.0: # (the page itself gives up long before)
+			var o: Dictionary = _out[id]
+			_out.erase(id)
+			_done(o, {"err": "timeout"})
+	if not _q.is_empty() and _linked() and _quiet():
+		_send(_q.pop_front())
 
 
 func _done(o: Dictionary, d: Dictionary) -> void:
@@ -632,14 +693,18 @@ func _answered(id: String, d: Dictionary) -> void:
 	if id == _hello_id and id != "":
 		if d.get("ok", false):
 			hello = "ok"
-		elif hello != "ok":
+			ai = bool(d.get("ai", true))
+			_rooted(d)
+		elif str(d.get("err", "")) == "timeout":
 			hello = "old"
+		else: # (the panel is closed, the story was changed just then: asked again soon)
+			_hello_id = ""
+			_hello_at = _now() - 170.0
 		return
-	if str(_out.get("id", "")) == id and id != "":
-		var o := _out
-		_out = {}
+	if _out.has(id):
+		var o: Dictionary = _out[id]
+		_out.erase(id)
 		_done(o, d)
-		_pump()
 
 
 func _say_hello() -> void:
@@ -665,14 +730,14 @@ func _link(dt: float) -> void:
 	_was_linked = on
 	if not on:
 		return
-	if hello == "asked" and _now() - _hello_at > 20.0:
+	if hello == "asked" and _now() - _hello_at > (80.0 if _page_new else 20.0): # (a page that carries questions says so itself when nobody answers)
 		hello = "old"
+	if (hello == "old" or _hello_id == "") and _now() - _hello_at > 180.0 and _quiet():
+		_say_hello()
 	if hello == "old":
 		if not hinted and _now() > float(g.flash_until) + 1.5 and not g.story.waiting:
 			hinted = true
 			g._flash("For the story to decide how people come to feel about you, import LIVING WORLD 1.11 anew in NovelAI and update the Godot bridge script. Until then only what you do counts.", 12.0)
-		if _now() - _hello_at > 180.0 and _quiet():
-			_say_hello()
 
 
 # ---- the Lorebook ----
@@ -716,7 +781,7 @@ func _keys_of(key: String) -> Array:
 
 
 func _lore_next() -> void:
-	if hello != "ok" or not _quiet() or not _out.is_empty() or not _q.is_empty():
+	if hello != "ok" or not _quiet() or not _q.is_empty():
 		return
 	if not _lore.is_empty():
 		var key: String = _lore.pop_front()
@@ -725,11 +790,13 @@ func _lore_next() -> void:
 			if d.get("ok", false) and book.has(key):
 				book[key].lore = sig
 				touch(), true)
-	elif not _secrets.is_empty():
+	elif not _secrets.is_empty() and ai:
 		var k: String = _secrets.pop_front()
-		ask("secret", _secret_of(k), func(d: Dictionary):
-			if d.get("ok", false) and book.has(k):
+		ask("secret", _secret_of(k, of(k).extra.has("remake")), func(d: Dictionary):
+			if d.get("ok", false) and book.has(k): # (else it is asked again after the next talk)
 				book[k].secret = true
+				book[k].extra["steps"] = int(_num(d.get("steps", 4)))
+				book[k].extra.erase("remake")
 				touch(), true)
 
 
@@ -750,7 +817,7 @@ func _steps_look() -> void:
 			continue
 		var n := int(book[key].shown) + 1
 		var s: Dictionary = _steps.get(key, {})
-		if n > int(book[key].trust) + 1 or (int(s.get("n", 0)) == n and _now() - float(s.at) < 45.0):
+		if n > int(book[key].trust) + 1 or n > int(book[key].extra.get("steps", 4)) or (int(s.get("n", 0)) == n and _now() - float(s.at) < 45.0):
 			continue
 		var near := false
 		for id in g.people:
@@ -763,7 +830,7 @@ func _steps_look() -> void:
 				_steps[key] = {"n": n, "text": _tidy(d.get("text", ""), 300), "at": _now()}
 			else:
 				_steps[key] = {"n": n, "text": "", "at": _now()}
-				if str(d.get("err", "")) != "timeout" and book.has(key): # (the entry is gone: it is made anew after the next talk)
+				if not str(d.get("err", "")) in ["timeout", "no panel", "too many requests", "another story was opened"] and book.has(key): # (the entry is gone: it is made anew after the next talk)
 					book[key].secret = false)
 		return
 
@@ -773,7 +840,7 @@ func tick(dt: float) -> void:
 	_link(dt)
 	_look_up()
 	if not cur.is_empty():
-		if g.story.waiting or (g.story_input as LineEdit).has_focus() or not _held.is_empty():
+		if g.story.waiting or (g.story_input as LineEdit).has_focus():
 			cur.last = _now()
 		elif _now() - float(cur.last) > IDLE:
 			_end()
@@ -781,8 +848,6 @@ func tick(dt: float) -> void:
 	if not due.is_empty() and _now() - float(due[0].at) > 240.0: # (the story never came back)
 		_unjudged(due.pop_front())
 	_pump()
-	if not _held.is_empty() and ((_held[0].mark and not _asking("mark")) or _now() >= float(_held[0].until)):
-		Bridge.push(_held.pop_front().e)
 	_tick -= dt
 	if _tick <= 0.0:
 		_tick = 0.5
@@ -820,8 +885,11 @@ func dbg(d: Dictionary) -> void:
 			_picked.append(str(g.known.pick_customer([]).get("key", "")))
 	if d.has("idle") and not cur.is_empty():
 		cur.last = _now() - IDLE - 1.0
-	if d.has("late") and not _out.is_empty():
-		_out.at = _now() - 1000.0
+	if d.has("late"):
+		for q in _out.values():
+			q.at = _now() - 1000.0
+	if d.has("retry") and not due.is_empty():
+		due[0]["again"] = 0.0
 
 
 func demo() -> void:
@@ -855,7 +923,7 @@ func demo() -> void:
 func state() -> Dictionary:
 	var e := {}
 	for k in book:
-		if e.size() < 24 and (not str(k).begins_with("n:") or int(book[k].trust) > 0 or book.size() < 24):
+		if not str(k).begins_with("n:") or e.size() < 24:
 			var b: Dictionary = book[k]
 			e[k] = {"t": int(b.trust), "h": int(b.heart), "pt": snappedf(b.pt, 0.01), "ph": snappedf(b.ph, 0.01), "r": ready(k), "shown": int(b.shown), "sec": b.secret, "why": b.why, "likes": b.likes}
-	return {"sid": sid, "hello": hello, "cur": cur.duplicate(), "due": due.size(), "q": _q.size(), "out": str(_out.get("what", "")), "held": _held.size(), "n": book.size(), "e": e, "signs": g.known.view.signs(), "hinted": hinted, "picked": _picked}
+	return {"sid": sid, "hello": hello, "cur": cur.duplicate(), "due": due.size(), "q": _q.size(), "out": _out.values().map(func(q): return q.what), "story": story_id, "n": book.size(), "e": e, "signs": g.known.view.signs(), "hinted": hinted, "picked": _picked}

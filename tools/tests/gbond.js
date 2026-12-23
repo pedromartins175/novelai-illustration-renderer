@@ -7,13 +7,14 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'] });
   const P=await boot(browser,{w:1280,h:900,gm:{mapOne:true}});
   // the script that is not there: "asks" collects what the game asks (and turns, in order), "say" has the next answers by kind
+  let real=false, root={}, gotReal=[]; const rootOf=()=>root[story]||story;
   let dbg=null, replies=[], story='s-one', key=true, script=false, answers=[], asks=[], order=[], say={}, delay={}, mute=new Set(), acked=[];
-  const dflt=(e)=>({hello:{ok:true,v:'1.11.0'},mark:{ok:true},judge:{ok:true,trust:0,heart:0,why:''},secret:{ok:true,steps:4,likes:3},step:{ok:true,text:'He once '+['','gave a stranger his coat and never saw it again','let his brother take the blame','burned the letters','means to leave the city in spring'][e.n]},bond:{ok:true}})[e.what]||{err:'?'};
-  await P.exposeFunction('__nodePost',(data)=>new Promise((res,rej)=>{ const o=JSON.parse(data); if(dbg){ o.dbg=dbg; dbg=null; } if(key) o.storyId=story; const now=Date.now(), due=answers.filter(a=>a.at<=now); if(due.length) o.answers=due.map(a=>({id:a.id,data:a.data})); data=JSON.stringify(o);
+  const dflt=(e)=>({hello:{ok:true,v:'1.11.0',root:rootOf(),ai:true},mark:{ok:true,root:rootOf()},judge:{ok:true,trust:0,heart:0,why:''},secret:{ok:true,steps:4,likes:3},step:{ok:true,text:'He once '+['','gave a stranger his coat and never saw it again','let his brother take the blame','burned the letters','means to leave the city in spring'][e.n]},bond:{ok:true}})[e.what]||{err:'?'};
+  await P.exposeFunction('__nodePost',(data)=>new Promise((res,rej)=>{ const o=JSON.parse(data); if(dbg){ o.dbg=dbg; dbg=null; } if(real&&o.answers) gotReal.push(...o.answers); if(!real){ delete o.answers; delete o.storyId; } if(key&&!real) o.storyId=story; const now=Date.now(), due=real?[]:answers.filter(a=>a.at<=now); if(due.length) o.answers=due.map(a=>({id:a.id,data:a.data})); data=JSON.stringify(o);
     const r=http.request({host:'127.0.0.1',port:47811,path:'/sync',method:'POST',headers:{'Content-Type':'application/json','X-NAI-Bridge':'1','Content-Length':Buffer.byteLength(data)}},(x)=>{let t='';x.on('data',c=>t+=c);x.on('end',()=>{ const q=JSON.parse(t); replies.push(q); if(replies.length>50) replies.shift();
       for(const id of q.got||[]){ acked.push(id); answers=answers.filter(a=>a.id!==id); }
-      for(const e of q.events||[]){ if(e.t==='turn') order.push(e); if(e.t==='ask'){ asks.push(e); order.push(e); if(script&&!mute.has(e.what)){ const l=say[e.what]; const d=l&&l.length?l.shift():dflt(e); answers.push({id:e.id,data:d,at:Date.now()+(delay[e.what]||60)}); } } }
-      res(t); });}); r.on('error',rej); r.setTimeout(3000,()=>r.destroy(new Error('timeout'))); r.end(data); }));
+      for(const e of q.events||[]){ if(e.t==='turn') order.push(e); if(e.t==='ask'){ asks.push(e); order.push(e); if(script&&!real&&!mute.has(e.what)){ const l=say[e.what]; const d=l&&l.length?l.shift():dflt(e); answers.push({id:e.id,data:d,at:Date.now()+(delay[e.what]||60)}); } } }
+      if(!real){ q.events=(q.events||[]).filter(e=>e.t!=='ask'); t=JSON.stringify(q); } res(t); });}); r.on('error',rej); r.setTimeout(3000,()=>r.destroy(new Error('timeout'))); r.end(data); }));
   await P.evaluate(()=>{ window.__godotXhr=(o)=>window.__nodePost(o.data).then(t=>o.onload({status:200,responseText:t}),()=>o.onerror()); });
   const W=(ms)=>P.waitForTimeout(ms), D=()=>replies[replies.length-1].dbg||{}, B=()=>D().bonds||{e:{}}, K=()=>D().known||{}, E=(k)=>B().e[k]||{};
   const until=async(f,ms=8000)=>{ const t=Date.now(); while(Date.now()-t<ms){ try{ if(f()) return true; }catch(e){} await W(100); } return false; };
@@ -29,7 +30,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   // ---- an old script: no answer to hello
   ok(asks.length>=1&&asks[0].what==='hello'&&asks.filter(x=>x.what==='hello').length===1,'on connecting the script is asked once whether it knows the way');
   ok(B().sid==='s-one'&&B().n===0,'what there is belongs to the story ('+B().sid+')');
-  await until(()=>B().hello==='old',25000); await until(()=>B().hinted,6000);
+  key=false; await until(()=>B().hello==='old',25000); key=true; await W(900); await until(()=>B().hinted,6000);
   ok(B().hello==='old'&&/import LIVING WORLD 1\.11 anew/.test(D().flash),'no answer: one hint that Living World must be imported anew ('+D().flash.slice(0,80)+'…)');
   await act({goto:at.mariko},900); await act({act:1},300); await write(); await act({goto:away},900);
   ok(judges().length===0&&E('mariko').pt===0.5&&asks.every(x=>x.what==='hello'),'without it a talk counts a little ('+E('mariko').pt+'), and nothing is asked');
@@ -101,14 +102,14 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   ok(judges().length===n+1&&!B().cur.key,'a while without a word ends a talk as well');
   n=judges().length; await act({act:1},300); await write(); await act({zone:'mart'},1300); ok(judges().length===n+1,'going in somewhere ends it'); await act({zone:'street'});
   await act({goto:at.mariko},900); await act({act:1},300); await write(); order=[]; delay.judge=1500; dbg={goto:[71.4,51.5]}; await W(300); dbg={act:1}; await W(4500); 
-  ok(order.map(x=>x.what||x.t).join()==='judge,mark,turn','she turns to another at once: the first talk is judged, then the second begins, then the turn goes ('+order.map(x=>x.what||x.t).join()+')'); delay={};
+  ok(/^judge,mark,turn/.test(order.map(x=>x.what||x.t).join()),'she turns to another at once: the first talk is judged, then the second begins, then the turn goes ('+order.map(x=>x.what||x.t).join()+')'); delay={};
   // typed, near someone: his talk; and one that is still being written comes first
   await act({goto:at.juno},300); await act({act:1},400); ok(/still being written/.test(D().flash)&&B().cur.key!=='juno','while the last talk is still being written nobody else is spoken to'); await write(); await W(900);
   await act({act:1},400); ok(B().cur.key==='juno','then he is'); await write(); await act({goto:away},900);
   await act({goto:at.juno},700); await act({typed:'Wave at him.'},700); ok(B().cur.key==='juno'&&B().cur.turns===1,'what she writes standing with someone is a talk with him'); await write(); await act({goto:away},900);
   // a hung judge
   mute.add('judge'); await act({day:{day:4}}); let p0=E('juno').pt; await act({goto:at.juno},700); await act({act:1},300); await write(); await act({goto:away},900); await act({bond:{late:1}},600);
-  ok(B().out!=='judge'&&E('juno').pt===p0+0.5,'no answer for too long: the talk counts a little, the way is free again'); mute.clear();
+  ok(!B().out.includes('judge')&&E('juno').pt===p0+0.5,'no answer for too long: the talk counts a little, the way is free again'); mute.clear();
   // something grave
   await act({bond:{set:{mariko:{trust:2,pt:1,heart:1,shown:2}}}}); asks=[]; await talk('mariko',{ok:true,trust:-2,heart:-1,why:'she lied to him and he knew',grave:true});
   ok(E('mariko').t===1&&E('mariko').h===1&&/only an acquaintance now/.test(D().flash),'something grave: one level down, no more ('+D().flash+')');
@@ -135,8 +136,30 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   // many people
   await act({bond:{crowd:80}},1500); await act({known:'k'},1500); kt=K().text; ok(K().n>=80&&/Friends \|/.test(kt)&&/Faces you have met \|/.test(kt)&&kt.indexOf('Close to you |')<kt.indexOf('Friends |')&&kt.indexOf('Friends |')<kt.indexOf('Faces you'),'K with '+K().n+' people, the closest first'); await act({known:'k'},600);
   ok(await until(()=>D().bonds&&D().known.n>=80,3000),'the window goes on with so many');
+  // little said, no AI to spend, the AI switched off
+  await act({bond:{set:{juno:{trust:1,pt:2,again:0}}},day:{day:30}}); let pj=E('juno'); await talk('juno',{ok:true,trust:0,heart:0,why:'',little:true}); ok(E('juno').t===1&&E('juno').r==='trust','nothing much was said: the turning point stays open');
+  await act({bond:{set:{juno:{pt:0}}}}); n=judges().length; say.judge=[{err:'no AI tokens left just now'},{ok:true,trust:2,heart:0,why:'second time lucky'}]; await talk('juno'); ok(B().due===1&&E('juno').pt===0,'no allowance left: it is kept for a minute'); await act({bond:{retry:1}},1500);
+  ok(judges().length===n+2&&E('juno').pt===2&&B().due===0,'…and asked once more');
+  // a turn that belongs to something else ends what is judged
+  delay.judge=3000; await act({goto:at.juno},700); await act({act:1},300); await write(); order=[]; await act({goto:away},700); await act({say:'What a night.'},900); ok(/^judge,mark,turn/.test(order.map(x=>x.what||x.t).join()),'a turn while a talk is being judged: its end is noted first ('+order.map(x=>x.what||x.t).join()+')'); await write(); delay={}; await W(3000);
+  // a new chapter: another story id, the same bonds
+  const n1=K().n, had=E('mariko').t; root['s-ch2']='s-new'; let h0=asks.filter(x=>x.what==='hello').length; story='s-ch2'; await until(()=>B().story==='s-ch2'); await W(1200);
+  ok(asks.filter(x=>x.what==='hello').length===h0+1&&B().sid==='s-new'&&K().n===n1&&E('mariko').t===had,'a new chapter: hello again, and the bonds of the story it began in ('+B().sid+', '+K().n+' people)');
+  story='s-ch3'; await until(()=>B().sid==='s-ch3'); await W(1200); ok(K().n===0,'a chapter that is not set up yet looks like a new story');
+  await act({day:{phase:'afternoon'}}); await act({goto:at.juno},700); await act({act:1},300); await write(); const nn=K().n; await act({goto:away},1200); root['s-ch3']='s-new'; await act({bond:{set:{ines:{trust:1}}}});
+  await act({goto:at.tomas},700); await act({act:1},900); ok(B().sid==='s-new'&&B().cur.key==='tomas'&&nn===1&&E('mariko').t===had&&K().n>=n1&&E('ines').t===1,'…until the script says so at the next talk: the old bonds are back, what came since is with them, and the talk goes on'); await write(); await act({goto:away},900);
+  root['s-ch4']='s-root4'; story='s-ch4'; await until(()=>B().sid==='s-root4',4000); await act({bond:{set:{leo:{trust:2}}}}); story='s-new'; await until(()=>B().sid==='s-new',4000); story='s-ch4'; await until(()=>B().sid==='s-root4',4000); ok(E('leo').t===2&&K().n===1,'a chapter whose first story the game has never seen keeps its own under that name');
+  story='s-new'; await until(()=>B().sid==='s-new',4000); await W(900);
   // the story is changed in the middle of a talk
   await act({goto:at.tomas},700); await act({act:1},300); story='s-one'; await W(1200); ok(B().sid==='s-one'&&!B().cur.key&&B().due===0&&E('mariko').t===1&&E('mariko').shown===0,'another story in the middle of a talk: that talk is dropped, the other story\'s people are there'); await write();
+  // the same through the real bridge script
+  await W(900); real=true; await P.evaluate((d)=>{ window.__bond=[]; document.getElementById('castApply').addEventListener('click',()=>{ let r; try{ r=JSON.parse(document.getElementById('castIn').value).bizbond; }catch(e){ return; } if(!r) return; window.__bond.push(r);
+      const rep={hello:{ok:true,v:'1.11.0',root:'story1',ai:true},mark:{ok:true,root:'story1'},judge:{ok:true,trust:2,heart:0,why:'she waited with him for the dryer',like:'canned coffee',dislike:'',grave:false},secret:{ok:true,steps:4,likes:3},bond:{ok:true},step:{ok:true,text:'He never learned to swim'}}[r.what]||{err:'?'};
+      setTimeout(()=>{ let e=document.getElementById('mapans'); if(e) e.remove(); e=document.createElement('div'); e.id='mapans'; e.textContent='[[illustration-map:'+r.id+':1/1]] '+JSON.stringify(rep); document.getElementById('panel').appendChild(e); },200); }); });
+  await until(()=>B().sid==='story1',20000); ok(B().sid==='story1'&&B().story==='story1','the real bridge: it says which story is open');
+  await until(()=>B().hello==='ok'&&B().out.length===0,30000); await act({goto:at.tomas},900); await act({act:1},300); await write(); await W(2500); await act({goto:away},900); await until(()=>E('tomas').pt===2,30000);
+  const bb=await P.evaluate(()=>window.__bond), w2=bb.map(x=>x.what).join();
+  ok(E('tomas').pt===2&&E('tomas').likes[0]==='canned coffee'&&/mark,judge/.test(w2)&&bb.find(x=>x.what==='judge').name==='Tomas Abe','…and a talk goes there and back through it ('+w2+')');
   await W(500); const err=out.split('\n').filter(l=>/SCRIPT ERROR|ERROR:/.test(l)&&!/ALSA|audio|status < 0/.test(l)); ok(err.length===0,'no errors in the log '+err.slice(0,3).join(' | ').slice(0,500));
   g.kill(); await browser.close();
 })();

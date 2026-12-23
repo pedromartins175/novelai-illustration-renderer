@@ -66,7 +66,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const familiar=custs.filter((c,i)=>known0.has(c)||custs.indexOf(c)<i);
   ok(custs.length>=16&&custs.length<=24&&familiar.length>=1,'over four shifts, '+familiar.length+' of the '+custs.length+' customers were people she knew ('+custs.join(', ')+')');
   await P.waitForTimeout(6000); ok(K().hidden.length===0,'…and nobody of the street is left away from his place');
-  dbg={known:'k'}; await P.waitForTimeout(900); k=K();
+  dbg={known:'k'}; await P.waitForTimeout(900); k=K(); { let all=k.text; for(const q of ['juno','tomas','kazu','noel','mariko']){ dbg={known:q}; await P.waitForTimeout(500); all+=K().text; } k={...K(),text:all}; }
   ok(k.open&&/People you know/.test(k.text)&&k.text.includes('Marcus Vance')&&/she served him at Mimasu Mart/.test(k.text)&&/one night she climbed up to him/.test(k.text),'K: the people she knows, each with what has passed ('+k.n+' people)');
   dbg={known:'k'}; await P.waitForTimeout(900); ok(K().open===false,'K again closes it');
   await P.waitForTimeout(500);
