@@ -140,9 +140,11 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 	var key: String = str(cur.res) if cur.has("res") else "n:" + str(cur.n)
 	if how == "missed" and not book.has(key):
 		return # (a stranger nobody came for: he is not seen again)
+	if how == "lost" and not book.has(key) and not cur.has("res"):
+		return
 	var e := _entry(key, str(cur.n), cur.look, str(cur.text), "resident" if cur.has("res") else "rescued")
 	if how == "met":
-		note(key, "one night she climbed up to him when he was %s" % note_text)
+		note(key, "one night she climbed up to him when he was %s%s" % [note_text, " and drove the other man off with her fists" if str(cur.get("kind", "")) == "threatened" else ""])
 		g.traits.did("rescue", str(cur.n))
 		g.bonds.fact(key, "rescued", "you climbed up to him when he was %s" % note_text)
 		if not cur.has("res"):
@@ -153,6 +155,8 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 			var bs: Array = backs()
 			while bs.size() > BACK: # (six at most are about by day: the one longest ago is not seen any more)
 				book[bs.pop_back()].back = false
+	elif how == "lost":
+		note(key, "one night he was %s; she came up to help him and was beaten down herself" % note_text)
 	else:
 		note(key, "one night he was %s and called for help, and she did not come" % note_text)
 		g.favours.bad("someone called for help and she did not get to him")

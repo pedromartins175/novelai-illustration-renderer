@@ -222,7 +222,7 @@ func bed() -> void:
 	if g.rescues and not g.rescues.cur.is_empty() and g.rescues.cur.st == "calling": # (someone was still calling: he is left to himself)
 		left = " When she lay down, a man was still calling for help from %s; she did not go." % str(g.rescues.cur.on if g.rescues.cur.kind != "lost" else "the street in front of " + str(g.rescues.cur.place))
 		g.rescues.drop_unanswered()
-	var told := "Tonight nobody called for help." if calls_made == 0 else "Tonight %d %s for help from the roofs: she went to %d, and %d went unanswered." % [calls_made, "man called" if calls_made == 1 else "men called", int(night.met), int(night.missed)]
+	var told := "Tonight nobody called for help." if calls_made == 0 else "Tonight %d %s for help from the roofs: she went to %d, and %d went unanswered.%s" % [calls_made, "man called" if calls_made == 1 else "men called", _went(), int(night.missed), _beaten()]
 	var next_day := day + 1
 	var about := "%s%s She sleeps now. The night is over; what the story tells next is the morning of day %d, a %s." % [told, left, next_day, WEEK[(next_day - 1) % 7]]
 	g._turn("do", "Go to bed.", "lie down in her own bed at home and sleep until morning", about)
@@ -238,6 +238,16 @@ func _morning() -> void:
 	if g.work:
 		g.work.new_day()
 	g._flash("Day %d, %s.%s" % [day, weekday(), " Your day off." if day_off() else ""], 5.0)
+
+
+## Those she came to tonight, also where she lost the fight for him.
+func _went() -> int:
+	return int(night.met) + int(night.get("lost", 0))
+
+
+func _beaten() -> String:
+	var n := int(night.get("lost", 0))
+	return "" if n == 0 else " On one of the roofs she was beaten and robbed." if n == 1 else " On %d of the roofs she was beaten and robbed." % n
 
 
 ## The picture goes dark for a moment while the time passes.
@@ -275,7 +285,7 @@ func tick(dt: float) -> void:
 			# (no bed tonight: the morning comes all the same, and the story hears of it)
 			var next_day := day + 1
 			g._turn("do", "Stay up until morning.", "stay out all night without sleeping, until it gets light",
-				"She never went to bed. Tonight %d called for help from the roofs: she went to %d, and %d went unanswered. It is now the morning of day %d, a %s; how tired she is and what that does to her day is for the story to say." % [calls_made, int(night.met), int(night.missed), next_day, WEEK[(next_day - 1) % 7]])
+				"She never went to bed. Tonight %d called for help from the roofs: she went to %d, and %d went unanswered.%s It is now the morning of day %d, a %s; how tired she is and what that does to her day is for the story to say." % [calls_made, _went(), int(night.missed), _beaten(), next_day, WEEK[(next_day - 1) % 7]])
 			_morning()
 	elif t >= float(LONG[phase]):
 		if phase == "morning" and g.work and g.work.on_shift() and t < float(LONG.morning) + 240.0: # (a shift that is on is given time to end)
@@ -286,4 +296,4 @@ func tick(dt: float) -> void:
 ## (for tests)
 func state() -> Dictionary:
 	return {"day": day, "wd": weekday(), "phase": phase, "part": part_name(), "t": snappedf(t, 0.1), "sky": sky, "calls": calls_left, "made": calls_made,
-		"met": int(night.met), "missed": int(night.missed), "quiet": quiet_said, "label": label.text, "line": line(), "off": day_off()}
+		"met": int(night.met), "missed": int(night.missed), "lost": int(night.get("lost", 0)), "quiet": quiet_said, "label": label.text, "line": line(), "off": day_off()}

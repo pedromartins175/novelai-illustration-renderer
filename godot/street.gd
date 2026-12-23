@@ -5,6 +5,9 @@ extends Node3D
 ## Like the rooms, it says where you can walk, what you can do (spots) and who is there (people).
 
 const ROOF_Y := 26.3
+const DECK := Rect2(82.4, 61.3, 5.0, 4.1)  # the wooden platform on the ridge of her own roof (for the washing; the dummy stands there)
+const DECK_Y := 10.66
+const DUMMY := Vector3(84.9, 0, 62.35)
 
 var town: Town
 var zones := {}
@@ -261,6 +264,7 @@ func _parkour_home() -> void:
 	_k.solid(Vector3(79.2, 0.55, 62.4), Vector3(0.25, 1.1, 3.8))
 	_k.solid(Vector3(79.2, 0.55, 68.6), Vector3(0.25, 1.1, 3.8))
 	_k.solid(Vector3(79.98, 2.64, 65.5), Vector3(1.0, 0.12, 2.1))
+	_deck()
 	# a scaffold in front of the bakery (it is being done up): four floors of planks, each reached from the one below
 	var sx0 := 78.95
 	var sx1 := 80.1 # (clear of the sign on the wall behind it)
@@ -293,6 +297,38 @@ func _parkour_home() -> void:
 	for q in [[Vector3(78.7, 0, 78.4), 0.9], [Vector3(78.75, 0, 79.3), 0.6]]:
 		AnimeProps.place(self, "crate_wood", q[0], 0.0, Vector3.ONE * q[1])
 		_k.solid(q[0] + Vector3(0, q[1] / 2, 0), Vector3.ONE * q[1])
+
+
+## A platform for drying the washing, as old houses have on their roofs: planks on posts over the ridge. She gets there
+## along the ridge from the bakery's side (level with it), or up over its edge.
+func _deck() -> void:
+	var post := Color("7a5534")
+	var c := DECK.get_center()
+	var ridge := 10.6
+	var fall := 4.2 / 4.5 # (how steep the roof is)
+	_k.solid(Vector3(c.x, DECK_Y - 0.06, c.y), Vector3(DECK.size.x, 0.12, DECK.size.y))
+	var n := 14
+	for i in n: # the planks, each a little its own colour
+		var w := DECK.size.x / n
+		_k.box(Vector3(DECK.position.x + (i + 0.5) * w, DECK_Y - 0.03, c.y), Vector3(w - 0.025, 0.06, DECK.size.y), Color("b98f5e").lerp(Color("a2784a"), fposmod(i * 0.37, 1.0)))
+	for z in [DECK.position.y + 0.12, c.y, DECK.end.y - 0.12]: # beams under them, posts down to the tiles, a brace each side
+		_k.box(Vector3(c.x, DECK_Y - 0.13, z), Vector3(DECK.size.x, 0.12, 0.1), post)
+		for sx in [-1.0, 1.0]:
+			var x: float = c.x + sx * (DECK.size.x / 2.0 - 0.15)
+			var foot: float = ridge - absf(x - 84.9) * fall
+			_k.box(Vector3(x, (DECK_Y - 0.1 + foot) / 2.0, z), Vector3(0.1, DECK_Y - 0.1 - foot, 0.1), post)
+			_k.box(Vector3(c.x + sx * 1.3, ridge - 1.3 * fall / 2.0 - 0.05, z), Vector3(0.08, 1.3 * fall, 0.08), post)
+	for sx in [-1.0, 1.0]:
+		_k.box(Vector3(c.x + sx * (DECK.size.x / 2.0 - 0.15), DECK_Y - 0.75, c.y), Vector3(0.06, 0.08, DECK.size.y - 0.2), post)
+	# the pole with the washing along its far side, a lantern at the corner
+	for z in [DECK.position.y + 0.15, DECK.end.y - 0.15]:
+		_k.box(Vector3(DECK.end.x - 0.08, DECK_Y + 1.0, z), Vector3(0.08, 2.0, 0.08), post)
+	_k.cyl(Vector3(DECK.end.x - 0.08, DECK_Y + 1.92, c.y), 0.025, DECK.size.y + 0.3, Color("c9b27a"), false, Basis(Vector3.RIGHT, PI / 2), 8)
+	for q in [[-1.25, 0.8, 1.0, "f4f1ea"], [-0.2, 0.9, 0.62, "9fc0dc"], [0.85, 0.7, 0.85, "e9b7a4"]]:
+		_k.box(Vector3(DECK.end.x - 0.08, DECK_Y + 1.9 - float(q[2]) / 2.0, c.y + float(q[0])), Vector3(0.03, q[2], q[1]), Color(str(q[3])))
+	_k.box(Vector3(DECK.position.x + 0.1, DECK_Y + 0.55, DECK.position.y + 0.15), Vector3(0.07, 1.1, 0.07), post)
+	AnimeProps.place(self, "lantern", Vector3(DECK.position.x + 0.1, DECK_Y + 1.08, DECK.position.y + 0.15), 0.0, Vector3.ONE, Color("ffd9a0"))
+	town._light(self, Vector3(DECK.position.x + 0.5, DECK_Y + 1.7, DECK.position.y + 0.6), Color("ffd9a8"), 1.8, 7.0)
 
 
 func set_mood(glow: float, time: String) -> void:

@@ -1,7 +1,7 @@
 class_name Sound
 extends Node
 ## What you hear: the street and the rooms around you, your steps, jumps and landings. The built-in sounds are
-## made by tools/make_sounds.py (arithmetic, no recordings).
+## made by tools/make_sounds.py and tools/make_fight_sounds.py (arithmetic, no recordings).
 ## Your own files replace them: put a folder "sounds" next to the game or in your models folder, with files named
 ## like the built-in ones (land_hard.mp3, amb_city_night.ogg …). All the files that begin with a name replace all
 ## the built-in ones of that name.
@@ -11,6 +11,7 @@ extends Node
 ## name → how many built-in variants there are
 const SETS := {"amb_city_day": 0, "amb_city_night": 0, "amb_rain": 0, "amb_room": 0, "amb_wind": 0,
 	"step": 4, "call": 0, "ring": 0, "finish": 0, "jump": 0, "dash": 0, "land_hard": 0, "land": 2, "guitar": 0,
+	"hit_punch": 3, "hit_kick": 0, "hit_block": 0, "hit_parry": 0, "hit_swing": 0, "hit_dodge": 0, "hit_fall": 0, "warn_white": 0, "warn_red": 0, "breath": 0,
 	"voice_jump": -1, "voice_land": -1, "voice_hard": -1, "voice_dash": -1} # (-1: none built in, only your own files)
 const AMB := ["amb_city_day", "amb_city_night", "amb_rain", "amb_room", "amb_wind"]
 
@@ -204,6 +205,15 @@ func land(fall: float) -> void:
 func dash() -> void:
 	_play("dash", 0.7)
 	_say("voice_dash", 0.6, 0.6)
+
+
+## Of a fight (fight.gd): punch, kick, block, parry, swing, dodge, fall – and the two warnings, high for white and low for red.
+const FIGHT := {"punch": 0.7, "kick": 0.85, "block": 0.6, "parry": 0.7, "swing": 0.35, "dodge": 0.5, "fall": 0.85, "white": 0.75, "red": 0.95, "breath": 0.4}
+
+
+func hit(what: String) -> void:
+	var name := ("warn_" if what in ["white", "red"] else ("" if what == "breath" else "hit_")) + what
+	_play(name, float(FIGHT[what]), 1.0, 0.0 if what in ["white", "red"] else 0.07)
 
 
 ## A guitar, soft, from where he sits.

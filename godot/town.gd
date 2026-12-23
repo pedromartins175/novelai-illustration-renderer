@@ -463,7 +463,15 @@ func _place(t: Dictionary) -> void:
 			for i in 9:
 				_box(g, Vector3(w - 0.9, 0.03, 0.09), Vector3(0, 0.4 + i * 0.3, dp / 2 + 0.06), _std(Color("3f4249"), 0.5, 0.6))
 		for i in (0 if t.get("bare_roof", false) else r.randi_range(1, 3)):
-			_box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _photo("concrete_a", Color("d9d6d2")))
+			var on_roof := _box(g, Vector3(1.0 + r.randf() * 1.6, 0.9 + r.randf() * 0.9, 1.0 + r.randf()), Vector3((r.randf() - 0.5) * (w - 3.0), wall_h + 0.7, (r.randf() - 0.5) * (dp - 3.0)), _photo("concrete_a", Color("d9d6d2")))
+			var firm := StaticBody3D.new() # (solid, like all that stands on a roof: nobody walks or is thrown through it)
+			var fs := CollisionShape3D.new()
+			var fb := BoxShape3D.new()
+			fb.size = on_roof.scale
+			fs.shape = fb
+			firm.position = on_roof.position
+			firm.add_child(fs)
+			g.add_child(firm)
 		_mesh(g, _unit_sphere, _emit(Color("ff2a2a"), 4.0), Vector3(w / 2 - 0.3, wall_h + 0.4, -dp / 2 + 0.3), Vector3.ONE * 0.09)
 		# the shop: an awning, a glass door, the name in neon
 		# (a house with a fire escape up its front keeps that corner – the north one – free of awning, sign and all;

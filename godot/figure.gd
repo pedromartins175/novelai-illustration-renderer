@@ -50,6 +50,17 @@ var _hd := 0.0
 var _cw := 0.0
 var _wv := 0.0
 var _fs := 0.0
+# in a fight (fight.gd): the move it is in ("" none), how far on it is, when it lands, when it is over (seconds)
+var fgt := ""
+var fgt_n := 0        # (goes up with every new move, so that the same one twice begins anew)
+var fgt_at := 0.0
+var fgt_hit := 0.13
+var fgt_len := 0.3
+var fgt_pace := 0.0   # stepping about on guard (m/s; minus: backwards)
+var fgt_tired := 0.0  # 0 → 1: how much it has taken
+var _fw := 0.0
+var _fp := PackedFloat32Array()
+var _fph := 0.0
 var shimmy := 0.0 # hanging from an edge and moving along it: -1 to its left, 1 to its right
 
 
@@ -270,9 +281,69 @@ func build(look: Dictionary) -> void:
 		scale = Vector3.ONE * 0.94
 
 
+## A hand or a foot, where it is in the world ("hand_l", "hand_r", "foot_l", "foot_r": its own left and right).
+func tip(what: String) -> Vector3:
+	if _body == null:
+		return global_position + Vector3(0, 1.2 if what.begins_with("hand") else 0.4, 0)
+	match what: # (it faces +Z: the joints called "_l" are on its right)
+		"hand_l": return _el_r.global_transform * Vector3(0, -0.29, 0)
+		"hand_r": return _el_l.global_transform * Vector3(0, -0.29, 0)
+		"foot_l": return _knee_r.global_transform * Vector3(0, -0.42, 0.06)
+	return _knee_l.global_transform * Vector3(0, -0.42, 0.06)
+
+
+## With which hand or foot it does that.
+func blow_tip(blow: String) -> String:
+	return "foot_r" if blow == "Fight_Kick" else "hand_r"
+
+
+## The pose of the move it is in, on its way there from the one before. True: there is some of it to show.
+func _fight_step(dt: float) -> bool:
+	if fgt == "":
+		_fw = move_toward(_fw, 0.0, dt * 7.0)
+		return _fw > 0.0
+	_fph += dt * TAU * clampf(absf(fgt_pace), 0.6, 5.0) / 1.25
+	var want := FightPose.of(fgt, fgt_at, fgt_hit, fgt_len, Time.get_ticks_msec() / 1000.0, fgt_tired, fgt_pace, _fph)
+	if _fp.size() != FightPose.SIZE or _fw <= 0.0:
+		_fp = want
+	else:
+		var k := minf(1.0, dt * (45.0 if FightPose.BLOWS.has(fgt) else 18.0))
+		for i in FightPose.SIZE:
+			_fp[i] = lerpf(_fp[i], want[i], k)
+	_fw = move_toward(_fw, 1.0, dt * 10.0)
+	return true
+
+
+func _fight_show() -> void:
+	var p := _fp
+	var tw := p[FightPose.TWIST]
+	var lean := p[FightPose.LEAN]
+	var lie := -p[FightPose.TILT]
+	var b := Basis.from_euler(Vector3(lean - 1.5 * lie, tw, p[FightPose.ROLL]))
+	var hip := lerpf(0.9 - FightPose.drop(p), 0.15, lie)
+	var stood := _body.position
+	_body.quaternion = _body.quaternion.slerp(b.get_rotation_quaternion(), _fw)
+	_body.position = stood.lerp(Vector3(0, hip, 0) - b * Vector3(0, 0.9, 0), _fw)
+	for q in [[_arm_r, _el_r, FightPose.LA, 1.0], [_arm_l, _el_l, FightPose.RA, -1.0]]:
+		var up := p[q[2]] - lean * (1.0 - lie)
+		var out: float = p[q[2] + 2] * q[3]
+		var ab := Basis(Vector3.UP, -tw * (1.0 - lie) + out * absf(sin(up))) * Basis(Vector3.BACK, out * absf(cos(up))) * Basis(Vector3.RIGHT, up)
+		(q[0] as Node3D).quaternion = (q[0] as Node3D).quaternion.slerp(ab.get_rotation_quaternion(), _fw)
+		(q[1] as Node3D).rotation.x = lerpf((q[1] as Node3D).rotation.x, -p[q[2] + 1], _fw)
+	for q in [[_hip_r, _knee_r, FightPose.LT], [_hip_l, _knee_l, FightPose.RT]]:
+		(q[0] as Node3D).rotation.x = lerpf((q[0] as Node3D).rotation.x, p[q[2]] - lean * (1.0 - lie), _fw)
+		(q[1] as Node3D).rotation.x = lerpf((q[1] as Node3D).rotation.x, p[q[2] + 1], _fw)
+	_head.rotation.y = lerpf(_head.rotation.y, -tw * 0.85, _fw)
+	_head.rotation.x = lerpf(_head.rotation.x, p[FightPose.HEAD] - lean * 0.5, _fw)
+
+
 func tick(dt: float, moving: bool, fast: bool) -> void:
 	if _body == null:
 		return
+	if _fw > 0.0: # (what a fight turned that the rest does not know of)
+		for n in [_arm_l, _arm_r, _hip_l, _hip_r, _head]:
+			(n as Node3D).rotation = Vector3.ZERO
+		_body.position = Vector3.ZERO
 	_move = lerpf(_move, 1.0 if moving else 0.0, minf(1.0, dt * 9.0))
 	var m := _move
 	_cr = lerpf(_cr, maxf(crouch, land * 0.75), minf(1.0, dt * (9.0 if land <= 0.0 else 22.0)))
@@ -460,5 +531,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -0.5, _hd)
 		_el_l.rotation.x = lerpf(_el_l.rotation.x, -1.0, _hd)
 		_el_r.rotation.x = lerpf(_el_r.rotation.x, -1.0, _hd)
+	if _fight_step(dt):
+		_fight_show()
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03

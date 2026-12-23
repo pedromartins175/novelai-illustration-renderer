@@ -162,6 +162,7 @@ func _open(to: String) -> void:
 	g.dates.take(_dict(store.get_value(sid, "dates", {})))
 	g.favours.take(_dict(store.get_value(sid, "favours", {})))
 	g.traits.take(_dict(store.get_value(sid, "traits", {})))
+	g.fight.take(_dict(store.get_value(sid, "fight", {})))
 	_all_due()
 	g.known.changed()
 	if other: # (what the window knew of the other story's text says nothing about this one)
@@ -196,6 +197,7 @@ func _rooted(d: Dictionary) -> void:
 	var had := book
 	var apart := _dict(store.get_value(to, "dates", {}))
 	var had_t := _dict(store.get_value(to, "traits", {}))
+	var had_f := _dict(store.get_value(to, "fight", {}))
 	sid = to
 	if store.has_section(to):
 		book = _dict(store.get_value(to, "bonds", {}))
@@ -214,6 +216,8 @@ func _rooted(d: Dictionary) -> void:
 				store.set_value("moved", who, to)
 	g.dates.join(apart)
 	g.traits.join(had_t)
+	if not had_f.is_empty():
+		g.fight.join(had_f)
 	_claim()
 	for k in book:
 		_changed(k)
@@ -245,7 +249,7 @@ func _claim(nameless := false) -> void:
 	else:
 		people = _dict(store.get_value(from, "people", {}))
 		had = _dict(store.get_value(from, "bonds", {}))
-		for f in ["dates", "traits", "favours"]: # (her bag, what she is known for: they go along to the story that is being opened)
+		for f in ["dates", "traits", "favours", "fight"]: # (her bag, what she is known for: they go along to the story that is being opened)
 			if store.has_section_key(from, f) and not store.has_section_key(sid, f):
 				store.set_value(sid, f, store.get_value(from, f))
 		if store.has_section(from):
@@ -294,6 +298,7 @@ func _write() -> void:
 	store.set_value(sid, "people", (g.known.book as Dictionary).duplicate(true))
 	store.set_value(sid, "dates", (g.dates.data as Dictionary).duplicate(true))
 	store.set_value(sid, "traits", (g.traits.data as Dictionary).duplicate(true))
+	store.set_value(sid, "fight", (g.fight.data as Dictionary).duplicate(true))
 	store.set_value(sid, "favours", (g.favours.data as Dictionary).duplicate(true))
 	if not _no_save and store.save(FILE + ".new") == OK: # (never half a file, whatever happens meanwhile)
 		DirAccess.rename_absolute(FILE + ".new", FILE)

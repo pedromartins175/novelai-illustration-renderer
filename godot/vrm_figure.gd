@@ -27,6 +27,10 @@ var _pace := {}       # the speed (m/s) each of the file's walking animations wa
 var _now := ""        # the file's animation that is playing
 var _ease := 0.0      # just left an animation of the file: the limbs go over to the poses made by hand, not at once
 var _k := 1.0
+var _fights := {}     # the file's animations of a fight, kept apart from all others: "Fight_…" → {an, len, hit (when it lands), pace}
+var _fan := -1        # which move is being shown (fgt_n)
+var _fight_on := false
+var _tips := {}       # "hand_l" … → bone
 
 ## Bone names of the usual skeletons (Mixamo – also Meshy's –, Rigify, Unreal, Unity), without prefix, case, "_", "." or spaces.
 const BONE_NAMES := {
@@ -181,6 +185,9 @@ func adopt(model: Dictionary) -> bool:
 		var best := {}
 		for an in _ap.get_animation_list():
 			var low := str(an).to_lower()
+			if "fight_" in low: # (they are named for what they are, and are never a walk, a dash or a fall)
+				_fights["Fight_" + str(an).substr(low.find("fight_") + 6)] = {"an": str(an)}
+				continue
 			var kind := ""
 			if low.begins_with("sit") or "_sit" in low or "seated" in low: kind = "sit"
 			elif "vault" in low: kind = "vault"
@@ -248,6 +255,7 @@ func adopt(model: Dictionary) -> bool:
 						var v: Vector3 = a.track_get_key_value(t, kf)
 						# (a jump of the file must not lift the hips as well: the game does the rising)
 						a.track_set_key_value(t, kf, Vector3(first.x, minf(v.y, first.y) if kind in ["jump", "fall"] else v.y, first.z))
+		_fight_read(hips_name)
 	if _clips.has("hang"):
 		var ha := _ap.get_animation(_clips["hang"])
 		var sum := 0.0
@@ -262,6 +270,195 @@ func adopt(model: Dictionary) -> bool:
 	_t = randf() * 9.0
 	tick(0.0, false, false)
 	return true
+
+
+## The file's animations of a fight: the hips stay over the feet, and when each blow lands is read from the hand or foot.
+func _fight_read(hips_name: String) -> void:
+	for n in _fights:
+		var q: Dictionary = _fights[n]
+		var a := _ap.get_animation(q.an)
+		q["len"] = a.length
+		q["pace"] = 1.0
+		if n in ["Fight_Walk", "Fight_Back", "Fight_Limp"]:
+			q.pace = maxf(0.3, _made_for(a))
+		a.loop_mode = Animation.LOOP_LINEAR if n in ["Fight_Walk", "Fight_Back", "Fight_Limp", "Fight_Threat"] else Animation.LOOP_NONE
+		for t in a.get_track_count():
+			if a.track_get_type(t) == Animation.TYPE_POSITION_3D and hips_name != "" and str(a.track_get_path(t)).ends_with(":" + hips_name):
+				var home := _sk.get_bone_rest(_bones["hips"]).origin
+				for k in a.track_get_key_count(t):
+					a.track_set_key_value(t, k, Vector3(home.x, (a.track_get_key_value(t, k) as Vector3).y, home.z))
+		q["hit"] = 0.0
+		if FightPose.BLOWS.has(n):
+			var got := _lands(a, ["foot_l", "foot_r"] if n == "Fight_Kick" else ["hand_l", "hand_r"])
+			q["hit"] = got[0]
+			q["tip"] = got[1]
+
+
+## When a blow lands (seconds into its animation): the hand or the foot is farthest from the hips then, and in front. [when, which]
+func _lands(a: Animation, with: Array) -> Array:
+	var on := {} # (bone → its tracks)
+	for t in a.get_track_count():
+		var path := str(a.track_get_path(t))
+		var b := _sk.find_bone(path.get_slice(":", path.get_slice_count(":") - 1))
+		if b >= 0 and a.track_get_type(t) in [Animation.TYPE_ROTATION_3D, Animation.TYPE_POSITION_3D]:
+			if not on.has(b): on[b] = {}
+			on[b][a.track_get_type(t)] = t
+	var to_fig := _to_fig()
+	var best := -1e9
+	var at := a.length * 0.4
+	var which: String = with[-1]
+	for w in with:
+		var chain: Array = []
+		var b2 := _tip_bone(w)
+		while b2 >= 0:
+			chain.push_front(b2)
+			b2 = _sk.get_bone_parent(b2)
+		for i in 61:
+			var time := a.length * i / 60.0
+			var x := Transform3D.IDENTITY
+			var hip := Vector3.ZERO
+			for b in chain:
+				var rest := _sk.get_bone_rest(b)
+				var r := rest.basis.get_rotation_quaternion()
+				var o := rest.origin
+				if on.has(b):
+					if on[b].has(Animation.TYPE_ROTATION_3D): r = a.rotation_track_interpolate(on[b][Animation.TYPE_ROTATION_3D], time)
+					if on[b].has(Animation.TYPE_POSITION_3D): o = a.position_track_interpolate(on[b][Animation.TYPE_POSITION_3D], time)
+				x = x * Transform3D(Basis(r), o)
+				if b == int(_bones.get("hips", -1)):
+					hip = to_fig * x.origin
+			var d := to_fig * x.origin - hip
+			var far := Vector2(d.x, d.z).length() * signf(d.z) + 0.5 * d.y
+			if far > best:
+				best = far
+				at = time
+				which = w
+	return [at, which]
+
+
+func _tip_bone(what: String) -> int:
+	if not _tips.has(what):
+		var left := what.ends_with("_l")
+		var side := "left" if left else "right"
+		var s1 := "l" if left else "r"
+		var part := what.get_slice("_", 0)
+		var b: int = _bones.get(side + part.capitalize(), -1)
+		for i in (_sk.get_bone_count() if b < 0 else 0):
+			if _plain(_sk.get_bone_name(i)) in [side + part, part + s1, s1 + part]:
+				b = i
+				break
+		_tips[what] = b if b >= 0 else int(_bones.get(side + ("LowerArm" if part == "hand" else "LowerLeg"), -1))
+	return _tips[what]
+
+
+func blow_tip(blow: String) -> String:
+	return str(_fights[blow].tip) if _fights.has(blow) and _fights[blow].has("tip") else super.blow_tip(blow)
+
+
+func tip(what: String) -> Vector3:
+	if _sk == null or _tip_bone(what) < 0:
+		return super.tip(what)
+	return _sk.global_transform * _sk.get_bone_global_pose(_tip_bone(what)).origin
+
+
+## Which animation of the file shows the move it is in, and where in it that is: [name, seconds] ([] none: by hand).
+func _fight_at() -> Array:
+	var n := fgt
+	if n == "Fight_Idle": # (on guard: how a blow begins)
+		n = "Fight_Jab_L" if _fights.has("Fight_Jab_L") else "Fight_Straight"
+		return [n, 0.0] if _fights.has(n) else []
+	if n == "Fight_Dazed":
+		return ["Fight_Hit_Face", float(_fights["Fight_Hit_Face"].len) * (0.42 + 0.10 * sin(Time.get_ticks_msec() / 260.0))] if _fights.has("Fight_Hit_Face") else []
+	if not _fights.has(n):
+		return []
+	var q: Dictionary = _fights[n]
+	var ln: float = q.len
+	if FightPose.BLOWS.has(n):
+		# (not faster than twice its own pace: what was too long of the drawing back is left out)
+		var hit: float = q.hit
+		if fgt_at < fgt_hit:
+			return [n, lerpf(maxf(0.0, hit - fgt_hit * 2.0), hit, fgt_at / maxf(0.01, fgt_hit))]
+		return [n, minf(ln, hit + (fgt_at - fgt_hit) * minf(2.2, (ln - hit) / maxf(0.05, fgt_len - fgt_hit)))]
+	var k := clampf(fgt_at / maxf(0.05, fgt_len), 0.0, 1.0)
+	match n:
+		"Fight_Block": return [n, ln * (0.26 if fgt_len <= 0.0 else lerpf(0.26, 0.5, k))]
+		"Fight_Parry": return [n, ln * lerpf(0.36, 0.62, k)]
+		"Fight_Dodge": return [n, ln * lerpf(0.12, 0.5, k)]
+		"Fight_Hit_Face", "Fight_Hit_Body": return [n, ln * 0.13 + minf(fgt_at * 1.7, ln * 0.62 * maxf(k, 0.3))]
+		"Fight_Down": return [n, lerpf(ln * 0.16, ln * 0.97, clampf(fgt_at / 1.25, 0.0, 1.0))]
+		"Fight_Balance": return [n, clampf(fgt_at, 0.0, 1.35)]
+		"Fight_GetUp": return [n, ln * lerpf(0.04, 0.68, k)]
+		"Fight_Alert": return [n, minf(ln * 0.95, fgt_at)]
+	return [n, -1.0] # (a loop: it runs)
+
+
+func _fight_clip(dt: float) -> bool:
+	var q := _fight_at() if _ap != null else []
+	if q.is_empty():
+		return false
+	var an: String = _fights[q[0]].an
+	var at: float = q[1]
+	_fight_on = true
+	_proc = false
+	position.y = lerpf(position.y, 0.0, minf(1.0, dt * 12.0))
+	rotation.x = 0.0
+	rotation.z = lerpf(rotation.z, 0.0, minf(1.0, dt * 10.0))
+	_fph += dt
+	if at < 0.0:
+		if _now != an:
+			_ap.play(an, 0.16)
+			_now = an
+			_fan = fgt_n
+		_ap.speed_scale = 0.0 if dt <= 0.0 else (clampf(absf(fgt_pace) / float(_fights[q[0]].pace), 0.5, 2.6) if fgt != "Fight_Threat" else 1.0)
+		return true
+	if _now != an or _fan != fgt_n:
+		_hold = 0.06 if FightPose.BLOWS.has(fgt) else (0.22 if fgt in ["Fight_GetUp", "Fight_Alert"] else 0.1)
+		if _now == an:
+			_ap.seek(at, true)
+		else:
+			_ap.play(an, _hold)
+			_ap.seek(at, true)
+		_now = an
+		_fan = fgt_n
+	elif not _ap.is_playing():
+		_ap.play(an, 0.0)
+		_ap.seek(at, true)
+	# (it is steered to where the move is: by its pace while it blends in, then exactly)
+	_hold = maxf(0.0, _hold - dt)
+	if _hold > 0.0:
+		_ap.speed_scale = clampf(1.0 + (at - _ap.current_animation_position) * 12.0, 0.05, 6.0)
+	else:
+		_ap.speed_scale = 0.0
+		_ap.seek(at, true)
+	return true
+
+
+## The same by hand, for a model whose file has nothing for it.
+func _fight_hand() -> void:
+	var p := _fp
+	var tw := p[FightPose.TWIST]
+	var lean := p[FightPose.LEAN]
+	var lie := -p[FightPose.TILT]
+	var was := _k
+	_k = _fw
+	_turn("hips", Basis(Vector3.RIGHT, -1.5 * lie) * Basis(Vector3.BACK, p[FightPose.ROLL]))
+	_turn("spine", Basis(Vector3.UP, tw * 0.5) * Basis(Vector3.RIGHT, lean * 0.6))
+	_turn("chest", Basis(Vector3.UP, tw * 0.5) * Basis(Vector3.RIGHT, lean * 0.4))
+	_turn("neck", Basis(Vector3.UP, -tw * 0.35))
+	_turn("head", Basis(Vector3.UP, -tw * 0.5) * Basis(Vector3.RIGHT, p[FightPose.HEAD] - lean * 0.5))
+	for q in [["left", FightPose.LA, 1.0, _down_l], ["right", FightPose.RA, -1.0, _down_r]]:
+		var up := p[q[1]] - lean
+		var out: float = p[q[1] + 2] * q[2]
+		_turn(q[0] + "UpperArm", Basis(Vector3.UP, -tw * 0.8 + out * absf(sin(up))) * Basis(Vector3.BACK, out * absf(cos(up))) * Basis(Vector3.RIGHT, up) * Basis(Vector3.BACK, -float(q[3]) * float(q[2]) * 1.2))
+		_turn(q[0] + "LowerArm", Basis(Vector3.UP, -p[q[1] + 1] * float(q[2])))
+	for q in [["left", FightPose.LT], ["right", FightPose.RT]]:
+		_turn(q[0] + "UpperLeg", Basis(Vector3.RIGHT, p[q[1]]))
+		_turn(q[0] + "LowerLeg", Basis(Vector3.RIGHT, p[q[1] + 1]))
+	_k = was
+	if _bones.has("hips"):
+		var hb: int = _bones["hips"]
+		var h := _sk.get_bone_rest(hb).origin
+		_sk.set_bone_pose_position(hb, h - Vector3(0, h.y * lerpf(FightPose.drop(p) / 0.895, 0.86, lie) * _fw, 0))
 
 
 ## A model that is not a VRM comes in any size and place: it is made "height" metres tall, with its feet on the ground.
@@ -474,6 +671,13 @@ func _turn(bone: String, rot: Basis) -> void:
 
 ## Carrying something: the forearms forward, whatever the rest of the body does.
 func _hold_arms() -> void:
+	if _fight_on and fgt != "" and _sk != null and _bones.has("spine") and not fgt in ["Fight_Down", "Fight_GetUp"]:
+		# (over the file's animation: it breathes, and stoops the more it has taken)
+		var sb: int = _bones["spine"]
+		var br := sin(Time.get_ticks_msec() / 1000.0 * (2.6 + 2.6 * fgt_tired))
+		var bf: Basis = _sk.get_bone_global_pose(_sk.get_bone_parent(sb)).basis.orthonormalized() if _sk.get_bone_parent(sb) >= 0 else Basis()
+		var tilt := Basis(Vector3.RIGHT, 0.02 * br + (0.30 + 0.05 * br) * fgt_tired)
+		_sk.set_bone_pose_rotation(sb, (bf.inverse() * tilt * bf).get_rotation_quaternion() * _sk.get_bone_pose_rotation(sb))
 	if _hd < 0.01 or _sk == null:
 		return
 	for q in [["leftUpperArm", Basis(Vector3.RIGHT, -0.35) * Basis(Vector3.BACK, -_down_l)], ["rightUpperArm", Basis(Vector3.RIGHT, -0.35) * Basis(Vector3.BACK, _down_r)],
@@ -504,6 +708,16 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		return
 	if _sk == null:
 		return
+	var by_hand := false
+	if fgt != "":
+		if _fight_clip(dt):
+			return
+		by_hand = _fight_step(dt)
+	elif _fw > 0.0 or _fight_on: # (it is over)
+		by_hand = _fight_step(dt) and _proc
+		_fight_on = false
+		if _fw <= 0.0 and _bones.has("hips") and _proc:
+			_sk.set_bone_pose_rotation(_bones["hips"], _rest[_bones["hips"]])
 	rotation.z = lerpf(rotation.z, bank, minf(1.0, dt * 10.0))
 	# sitting: the hips come down onto the seat (wherever the pose itself has them)
 	_si = lerpf(_si, sit, minf(1.0, dt * 9.0))
@@ -563,7 +777,12 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 			_ap.seek(at, true)
 		_proc = false
 		return
-	if _ap != null:
+	if _ap != null and by_hand and fgt != "":
+		if not _proc:
+			_ap.pause()
+			_now = ""
+			_proc = true
+	elif _ap != null:
 		var clip := _clip_for(moving, fast)
 		if clip != "":
 			var once := clip == str(_clips.get("jump", "-"))
@@ -644,3 +863,5 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 		var hb: int = _bones["hips"]
 		var p := _sk.get_bone_rest(hb).origin
 		_sk.set_bone_pose_position(hb, p + Vector3(0, absf(c) * 0.025 * _move - 0.012 * _move - p.y * 0.19 * _cr, 0))
+	if by_hand:
+		_fight_hand()
