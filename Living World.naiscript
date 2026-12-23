@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: c130e94b-be14-4856-8569-72192c7b34df
 name: Living World
 createdAt: 1797480000000
-updatedAt: 1797912351101
-version: 1.10.1
+updatedAt: 1798009150432
+version: 1.11.0
 author: Story Illustrator
 description: The AI side of the living map, the fights and the business (the NovelAI Living Map, Battle and Business Violentmonkey add-ons). Reads the story and the Lorebook for them and keeps the saved game in the story. Needs the Story Illustrator.
 memoryLimit: 8
@@ -176,6 +176,7 @@ async function readLorebook(): Promise<LoreAny[]> {
   let entries: any[] = [];
   let categories: any[] = [];
   try {
+    await bondIdsRead();
     entries = (await api.v1.lorebook.entries()) || [];
     categories = (await api.v1.lorebook.categories()) || [];
   } catch (e) {
@@ -186,7 +187,7 @@ async function readLorebook(): Promise<LoreAny[]> {
   for (const c of categories) catName.set(c.id, String(c.name || ''));
   const out: LoreAny[] = [];
   for (const e of entries) {
-    if (!e || e.enabled === false || !String(e.text || '').trim()) continue;
+    if (!e || e.enabled === false || !String(e.text || '').trim() || isBondEntry(e)) continue; // (🤝 the bonds are neither people nor places)
     const text = String(e.text).trim();
     const cname = catName.get(e.category) || '';
     const name = String(e.displayName || (e.keys && e.keys[0]) || 'Unnamed').trim();
@@ -273,6 +274,7 @@ function stepName(system: string): string {
   if (/costume designer/.test(system)) return 'Outfit';
   if (/Lorebook/.test(system)) return 'Lorebook entry';
   if (/running summary/.test(system)) return 'Story summary';
+  if (/how two adults stand|one of its men keeps|mind of one man|handwritten note/.test(system)) return 'Bonds';
   return 'AI step';
 }
 async function tokenLine(): Promise<string> {
@@ -300,7 +302,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.10.1';
+const SCRIPT_VERSION = '1.11.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -2083,6 +2085,450 @@ async function bizFind(raw: any) {
 }
 
 // ---------------------------------------------------------------
+// 🤝 Bonds (the Living Map 3D game window): what grows between the protagonist and the people of the street. The game keeps
+// the facts and asks here, through the Godot bridge, what only the story can say: how a talk went, what a man keeps to
+// himself, whether he says yes. raw = { id, what, … } – see tools/dev/bonds.md. Two Lorebook entries per person, in a
+// category of their own: "<Name> – secret" (switched OFF, so the story does not read it) and "<Name> – bond" (ON).
+// ---------------------------------------------------------------
+const BOND_CAT = 'Bonds';
+const BOND_LIMIT = 62000;      // the bridge waits 75 s for an answer
+const BOND_NO_AI = 'no AI tokens left just now';
+const BOND_SECRET_RE = /^\s*Bond secret of\b/i;               // the first words of our entries – nothing without them is ever changed
+const BOND_BOND_RE = /^\s*World\s*:\s*the bond between\b/i;   // ("World:" and all on ONE line keeps it out of the pictures: the Story Illustrator would take it for a character otherwise)
+let bondIds: string[] | null = null;   // … or without having been made here (the player may have rewritten the first line)
+const isBondEntry = (e: any): boolean => {
+  const n = String((e && e.displayName) || '').trim(), t = String((e && e.text) || ''), made = !!bondIds && bondIds.includes(String(e && e.id));
+  return (/ – secret$/i.test(n) && (made || BOND_SECRET_RE.test(t))) || (/ – bond$/i.test(n) && (made || BOND_BOND_RE.test(t)));
+};
+async function bondIdsRead() { if (!bondIds) { const v: any = await api.v1.storyStorage.getOrDefault('lw-bondIds', null); if (!bondIds) bondIds = Array.isArray(v) ? v.map(String) : []; } }
+const bondText = (t: any, n: number) => bondCut(String(t || '').replace(/[*_`#]+/g, '').replace(/[“”„«»「」『』]/g, ' ').replace(/[\[\]{}<>"|]/g, ' ').replace(/\s+/g, ' ').trim(), n);
+// Not longer than n characters: whole sentences if that keeps most of it, else whole words.
+function bondCut(t: string, n: number): string {
+  if (t.length <= n) return t;
+  const s = t.slice(0, n);
+  const end = Math.max(...['. ', '! ', '? ', '… '].map((x) => s.lastIndexOf(x)), /[.!?…。]$/.test(s) ? n - 1 : -1, s.lastIndexOf('。'));
+  return end > n * 0.5 ? s.slice(0, end + 1) : s.replace(/\s+\S*$/, '');
+}
+const bondWords = (t: string, n: number) => { const w = t.split(' '); return w.length <= n ? t : w.slice(0, n).join(' ').replace(/[,;:–-]+$/, '') + '…'; };
+const bondNone = (t: string) => !t || /^\W*(none|nothing|no one|nobody|n\/?a|unknown|not shown|nada|nenhum[a]?|ninguna?)\b\W*/i.test(t) || !/[\p{L}\p{N}]/u.test(t);
+
+// "Label: value" lines, however they are dressed up: bold, bullets, JSON, two on one line.
+function bondLine(raw: string, label: string): string {
+  const all = 'trust|heart|why|like|dislike|grave|turned|shown|answer|taste|note';
+  const t = raw.replace(new RegExp('[|;,]\\s*(?=["*_]*(?:' + all + ')["*_]*\\s*[:=：])', 'gi'), '\n');
+  for (const l of t.split('\n')) {
+    const m = new RegExp('^[^\\p{L}\\p{N}]*(?:' + label + ')\\b["*_`\\s]*(?:\\([^)]*\\)\\s*)?(?:[:=：]|\\s[–—-]\\s|(?=[+−-]?\\d))\\s*(.*)$', 'iu').exec(l);
+    if (m) return m[1].replace(/^["'*_`\s]+|["'*_`,}\s]+$/g, '').trim();
+  }
+  return '';
+}
+function bondNum(t: string): number { // -2 … 2, or NaN
+  const w = /^\W*(?:zero|none|unchanged|no change|same|nothing)\b/i.test(t) ? 0 : NaN;
+  const m = /([+−–-]?)\s*(\d+)/.exec(t) || /(minus|plus)?\s*\b(one|two)\b/i.exec(t);
+  if (!m) return w;
+  const v = /one/i.test(m[2]) ? 1 : /two/i.test(m[2]) ? 2 : parseInt(m[2], 10);
+  if (v > 2) return NaN; // (some other scale: it is asked again)
+  return v && /^([−–-]|minus)$/i.test(m[1] || '') ? -v : v;
+}
+const bondYes = (t: string): boolean | null => (/^\W*(?:he (?:says|would say) )?(?:yes|true|sim|s[íi]|oui|ja|はい)(?![\p{L}])/iu.test(t) ? true : /^\W*(?:he (?:says|would say) )?(?:no|not|false|n[ãa]o|non|nein|いいえ)(?![\p{L}])/iu.test(t) ? false : null);
+
+// The secret entry, read line by line and forgiving: the player may have rewritten it.
+type BondSecret = { head: string; likes: string; dislikes: string; steps: string[]; notes: string };
+function bondParse(text: string): BondSecret {
+  const out: BondSecret = { head: '', likes: '', dislikes: '', steps: [], notes: '' };
+  const NUM: Record<string, number> = { one: 1, two: 2, three: 3, four: 4 };
+  let at = 'head';
+  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+    const l = line.replace(/^[\s*_•#>`"-]+/, '');
+    let m: RegExpExecArray | null, rest = line.trim();
+    if ((m = /^(?:he\s+)?(?:dis-?likes?|does\s?n.?t like|does not like)\b[*_"\s]*[:：–-]\s*(.*)$/i.exec(l))) { at = 'dislikes'; rest = m[1]; }
+    else if ((m = /^(?:he\s+)?likes?\b[*_"\s]*[:：–-]\s*(.*)$/i.exec(l))) { at = 'likes'; rest = m[1]; }
+    else if ((m = /^(?:step|part|stage|passo|etapa)\s*[#(]?\s*([1-4]|one|two|three|four)\b[)*_"\s]*[:：.)–—-]*\s*(.*)$/i.exec(l)) || (m = /^([1-4])\s*[.):]\s+(.*)$/.exec(l))) { at = 'step' + (NUM[m[1].toLowerCase()] || Number(m[1])); rest = m[2]; }
+    else if ((m = /^notes?\b[*_"\s]*[:：]\s*(.*)$/i.exec(l))) { at = 'notes'; rest = m[1]; }
+    if (at === 'head' || at === 'notes') { (out as any)[at] += (out as any)[at] ? '\n' + rest : rest; continue; }
+    if (rest === line.trim()) rest = l; // (a line that goes on, maybe with a bullet)
+    rest = rest.replace(/[*_]+/g, '').trim();
+    if (!rest) continue;
+    if (at === 'likes' || at === 'dislikes') out[at] += (out[at] ? ', ' : '') + rest;
+    else { const k = Number(at.slice(4)) - 1; out.steps[k] = (out.steps[k] ? out.steps[k] + ' ' : '') + rest; }
+  }
+  for (let k = 0; k < 4; k++) out.steps[k] = bondText(out.steps[k], 400);
+  out.head = out.head.trim(); out.notes = out.notes.trim();
+  return out;
+}
+const bondList = (t: string, n = 6) => String(t || '').split(/[,;、]|\s\/\s/).map((x) => bondText(x, 50).replace(/^(?:and|e|y)\s+|[.\s]+$/gi, '')).filter((x) => !bondNone(x)).slice(0, n);
+const bondHead = (name: string) => 'Bond secret of ' + name + ' – made by Living World for the game window. Keep this entry switched OFF: the story must not read it ahead of time. ' +
+  'You can rewrite everything below; only leave the words Likes, Dislikes and Step 1 to Step 4 at the start of their lines. Remarks of your own go under Notes.';
+const bondWrite = (s: BondSecret) => [s.head, 'Likes: ' + s.likes, 'Dislikes: ' + s.dislikes, ...[0, 1, 2, 3].map((k) => 'Step ' + (k + 1) + ': ' + (s.steps[k] || '')), s.notes ? 'Notes: ' + s.notes : ''].filter(Boolean).join('\n');
+const bondCount = (s: BondSecret) => s.steps.filter(Boolean).length;
+
+async function bondEntry(name: string, kind: 'secret' | 'bond'): Promise<any> {
+  const want = (name + ' – ' + kind).toLowerCase();
+  const all: any[] = (await api.v1.lorebook.entries()) || [];
+  return all.find((e) => isBondEntry(e) && String(e.displayName || '').trim().toLowerCase() === want) || null;
+}
+async function bondSecretOf(name: string): Promise<BondSecret | null> {
+  try { const e = await bondEntry(name, 'secret'); return e ? bondParse(e.text) : null; } catch (_) { return null; }
+}
+async function bondAllowed(): Promise<boolean> {
+  return !!(await api.v1.permissions.request('lorebookEdit', 'Living World keeps what grows between the protagonist and the people of the street in the Lorebook (category "' + BOND_CAT + '").'));
+}
+async function bondCreate(name: string, kind: 'secret' | 'bond', text: string, keys: string[]) {
+  const entry: any = { id: newEntryId(), displayName: name + ' – ' + kind, text, keys, enabled: kind === 'bond' };
+  const cat = await categoryIdByName(BOND_CAT);
+  if (cat) entry.category = cat;
+  const made: any = await api.v1.lorebook.createEntry(entry);
+  bondIds = [...(bondIds || []), typeof made === 'string' && made ? made : entry.id];
+  await api.v1.storyStorage.set('lw-bondIds', bondIds);
+}
+
+// Where the talk began (text before it), and whether NovelAI is writing right now.
+const BOND_MARK = 'lw-bondMark';
+let bondMarks = 0, storyGenAt = 0;
+const bondTail = (t: string) => normalizeWithMap(t).out.slice(-300);
+const bondStory = async () => (await storyLines()).join('\n');
+
+// One AI call, inside the time the bridge waits: after the picture and the business clock, and when there is allowance for it.
+async function bondAsk(system: string, user: string, max: number, temperature: number, until: number, reserve = 0): Promise<string> {
+  await waitMs(300);
+  while ((picBusy && Date.now() - picBusy < 90000 || bizClockRunning) && Date.now() < until - 22000) await waitMs(400);
+  for (;;) {
+    const left = await allowedOutput();
+    if (left === null || left >= max + reserve) break;
+    if (Date.now() > until - 15000) { if (left >= max) break; throw new Error(BOND_NO_AI); }
+    await waitMs(1500);
+  }
+  const response = await glmGenerate([{ role: 'system', content: system }, { role: 'user', content: user + '\n/nothink' }] as any, // (never with hidden thinking: it would eat the few tokens)
+    { model: String(await setting('il-glmModel')), temperature, max_tokens: max } as any, undefined, 'background');
+  return String((response && response.choices && response.choices[0] && response.choices[0].text) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').trim();
+}
+const BOND_AGAIN = '\n\nYour last answer could not be read. Answer again, with nothing but the lines asked for, each beginning with its English label and a colon.';
+const BOND_LANG = 'in the language the story is written in';
+
+type BondReq = { id: string; what: string; name: string; role: string; bond: string; kind: string; facts: string; hero: string; until: number; raw: any };
+
+// What the Lorebook says of him, short.
+async function bondPerson(name: string, n: number): Promise<string> {
+  try {
+    const e = findLore(await listLoreCharacters(), name);
+    if (!e) return '';
+    const p = /^\s*personality\s*:\s*(.+)$/im.exec(e.text);
+    return bondText(p ? p[1] : e.text.replace(/^\s*character\s*:[^\n]*\n?/i, ''), n);
+  } catch (_) { return ''; }
+}
+const bondWho = (r: BondReq, about: string) => r.name + ', a grown man' + (r.role ? ', ' + r.role : '') + (about ? '. ' + about.replace(/[.\s]+$/, '') : '') + '.';
+
+// ⚖️ How a scene went for him.
+const BOND_KIND: Record<string, string> = {
+  talk: 'a talk between the two', work: 'she served him, or dealt with him, at her work', date: 'the two went out together', gift: 'she gave him something',
+  'turn-trust': 'a talk in which he might let her closer than before', 'turn-heart': 'a moment in which what is between them might become more than it was',
+  confess: 'one of them tells the other what he or she feels', breakup: 'they speak about ending what they had together',
+};
+const BOND_TURNED: Record<string, string> = {
+  'turn-trust': 'yes if by the end he has really let her closer: he opened himself a little and she met it with care. no if it was cut short, brushed aside, met with hurt, or simply never came up',
+  'turn-heart': 'yes if by the end the text itself shows more between them than before, and neither turned it away. no if it was turned away, passed over, or never came up',
+  confess: 'yes only if by the end BOTH have said or plainly shown that they want to be together. no if one refused, asked for time, or left it unanswered',
+};
+const BOND_JUDGE_SYSTEM = 'You read a scene of a story and keep track of how two adults stand with each other. You are fair and sober: you go only by what the text shows, never by what might be hoped for, and most scenes change little. You answer in the exact format asked, nothing else.';
+function bondJudgePrompt(r: BondReq, piece: string, about: string, step: string, s: BondSecret | null, sure: boolean): string {
+  const her = r.hero || 'the protagonist', he = r.name, q = '"""';
+  const likes = s ? bondList(s.likes) : [], dislikes = s ? bondList(s.dislikes) : [];
+  return 'The two: ' + her + ', a woman, the protagonist of the story ("you", "I" or "she" in the text); and ' + bondWho(r, about) + '\n' +
+    'How they stood before this scene: ' + (r.bond || 'they hardly know each other') + '.\n' +
+    'What kind of scene it was: ' + (BOND_KIND[r.kind] || BOND_KIND.talk) + '.\n' +
+    (r.facts ? 'Facts: ' + r.facts + '\n' : '') +
+    (step ? 'Something about himself that he might let her see in this scene: ' + step + '\n' : '') +
+    (likes.length || dislikes.length ? 'His tastes, which she does not know from here: ' + (likes.length ? 'he likes ' + likes.join(', ') : '') + (likes.length && dislikes.length ? '; ' : '') + (dislikes.length ? 'he dislikes ' + dislikes.join(', ') : '') + '.\n' : '') +
+    '\n' + (sure ? 'The scene:' : 'The end of the story (judge only the last scene between the two):') + '\n' + q + '\n' + piece + '\n' + q + '\n\n' +
+    'How did this scene change how ' + he + ' feels about ' + her + '? Judge HIS side, from what is said and done in it.\n' +
+    'Trust, how far he relies on her and lets her in:\n' +
+    '0 = pleasant or ordinary: small talk, politeness, business, or little passed between them. This is the usual answer.\n' +
+    '+1 = she gave him a reason in this very scene: she truly listened, helped, kept her word, was honest, shared something of her own, made him laugh when he needed it; or he told her what he does not tell just anyone, and she took it well.\n' +
+    '-1 = she gave him a reason to step back: she was cold, careless with him, broke her word, pried, mocked him.\n' +
+    '+2 or -2 = rare, a scene he will not forget: she stood by him at a cost to herself; or she betrayed or humiliated him.\n' +
+    'Heart, whether he is drawn to her as a man to a woman:\n' +
+    '0 = whenever the text shows no such thing. Kindness, thanks, a warm or deep talk and worry for each other are trust, not heart.\n' +
+    '+1 = the text itself shows it: a look, a touch, a word or a silence that is clearly meant that way, and it was not unwelcome.\n' +
+    '-1 = he was turned away, or something cooled what he felt. +2 or -2 = rare: a declaration, a first kiss, a heart broken.\n' +
+    'If he is not in the scene or hardly speaks, both are 0. A long scene is not a better one.\n\n' +
+    'Answer with these lines:\n' +
+    'Trust: <-2, -1, 0, +1 or +2>\n' +
+    'Heart: <-2, -1, 0, +1 or +2>\n' +
+    'Why: <what decided it, a plain fact from the scene, at most 12 words, ' + BOND_LANG + '>\n' +
+    'Like: <a thing, place or pastime that the scene shows he enjoys, 1 to 4 words' + (likes.length ? ' – in the words above if it is one of his tastes' : '') + '; otherwise none>\n' +
+    'Dislike: <the same for one he cannot stand; otherwise none>\n' +
+    'Grave: <yes only if she did him a wrong that could end a friendship or a love: betrayal, cruelty, violence; otherwise no>' +
+    (BOND_TURNED[r.kind] ? '\nTurned: <' + BOND_TURNED[r.kind] + '>' : '') +
+    (step ? '\nShown: <yes if what he might let her see came out in the text, at least its core, by his words or before her eyes; no if it did not, or was only hinted at>' : '');
+}
+async function bondJudge(r: BondReq) {
+  const nothing: any = { ok: true, trust: 0, heart: 0, why: '', little: true }; // (little: there was no scene to judge)
+  const mark: any = await api.v1.storyStorage.getOrDefault(BOND_MARK, null), marks = bondMarks;
+  let full = '', piece = '', from = -1, seen = '', still = Date.now();
+  const cut = async () => {
+    full = await bondStory();
+    let end = full.length;
+    if (r.raw.end) { const p = tailPos(full, String(r.raw.end)); if (p >= 0) end = p; } // (the next talk has begun already)
+    else if (marks !== bondMarks) { const m: any = await api.v1.storyStorage.getOrDefault(BOND_MARK, null); const p = m && m.t ? tailPos(full, String(m.t)) : -1; if (p >= 0) end = p; }
+    from = mark ? tailPos(full, String(mark.t || '')) : -1;
+    piece = (from >= 0 ? full.slice(Math.min(from, end), end) : full.slice(Math.max(0, end - 1500), end)).trim();
+    full = full.slice(0, end);
+  };
+  const t0 = Date.now();
+  for (;;) { // the last words may still be on their way
+    await cut();
+    if (piece !== seen) { seen = piece; still = Date.now(); }
+    const calm = Date.now() - still, writing = storyGenAt > 0 && Date.now() - storyGenAt < 45000;
+    if (!writing && calm >= (piece.length < 80 ? 7000 : 2200)) break;
+    if (Date.now() - t0 > 30000) break;
+    await waitMs(600);
+  }
+  if (piece.length < 80) { await bondAnswer(r.id, nothing); return; }
+  const step = bondText(r.raw.step, 400), s = await bondSecretOf(r.name);
+  if (piece.length > 5000) piece = piece.slice(-5000).replace(/^\S*\s/, '');
+  const ask = bondJudgePrompt(r, piece, await bondPerson(r.name, 320), step, s, from >= 0);
+  for (let k = 0; k < 2; k++) {
+    const raw = await bondAsk(BOND_JUDGE_SYSTEM, ask + (k ? BOND_AGAIN : ''), 110, k ? 0.1 : 0.25, r.until);
+    const trust = bondNum(bondLine(raw, 'trust')), heart0 = bondNum(bondLine(raw, 'heart|romance'));
+    const turned = BOND_TURNED[r.kind] ? bondYes(bondLine(raw, 'turned')) : null;
+    if (isNaN(trust) || (BOND_TURNED[r.kind] && turned === null && k === 0)) continue;
+    const heart = isNaN(heart0) ? 0 : heart0;
+    const word = (l: string) => { const v = bondText(bondLine(raw, l), 50).replace(/[.\s]+$/, ''); return bondNone(v) ? '' : v.split(' ').slice(0, 6).join(' '); };
+    const out: any = { ok: true, trust, heart, why: bondWords(bondText(bondLine(raw, 'why|reason'), 140), 12), like: word('likes?'), dislike: word('dislikes?'),
+      grave: bondYes(bondLine(raw, 'grave')) === true && (trust < 0 || heart < 0) }; // (a grave wrong that hurt nothing is a misreading)
+    if (BOND_TURNED[r.kind]) out.turned = turned === true;
+    if (step) out.shown = bondYes(bondLine(raw, 'shown')) === true;
+    if (marks === bondMarks) await api.v1.storyStorage.set(BOND_MARK, { t: bondTail(full), at: Date.now() }); // never judged twice
+    await bondAnswer(r.id, out);
+    return;
+  }
+  throw new Error('the AI gave no usable answer');
+}
+
+// 🔒 What he keeps to himself, in four steps.
+const BOND_SECRET_SYSTEM = 'You are the author of an interactive story about grown-up people. You prepare what one of its men keeps to himself, so that it can come out bit by bit. You write plainly and concretely, like someone who knows him. You answer in the exact format asked, nothing else.';
+function bondSecretPrompt(c: { r: BondReq; about: string; lore: string; hero: string; world: string; people: string; sum: string; tail: string; others: string[]; kept: string[]; old: string[]; tastes: boolean }): string {
+  const { r } = c, her = r.hero || 'the protagonist', q = '"""', first = c.kept.length + 1;
+  return (c.world ? 'The world and the premise of the story:\n' + c.world + '\n\n' : '') +
+    'The protagonist: ' + her + (c.hero ? '. ' + c.hero : '') + '\n' +
+    'The man: ' + bondWho(r, c.lore) + (c.about ? ' ' + c.about : '') + '\n' +
+    (r.bond ? 'How the two stand now: ' + r.bond + '\n' : '') +
+    (c.people ? 'Others of the story: ' + c.people + '\n' : '') +
+    (c.sum ? '\nThe story so far, in short:\n' + q + '\n' + c.sum + '\n' + q + '\n' : '') +
+    (c.tail ? '\nThe end of the story:\n' + q + '\n' + c.tail + '\n' + q + '\n' : '') +
+    (c.others.length ? '\nWhat other men of the street keep to themselves – his must differ from these in subject, in feeling and in how it comes out:\n' + c.others.map((x) => '- ' + x).join('\n') + '\n' : '') +
+    (c.kept.length ? '\nOf his own secret this is out already and stays true:\n' + c.kept.map((x, k) => 'Step ' + (k + 1) + ': ' + x).join('\n') + '\n' : '') +
+    (c.old.length ? '\nThis was planned to follow, but the story has gone another way. Keep of it only what still fits:\n' + c.old.map((x) => '- ' + x).join('\n') + '\n' : '') +
+    '\n' + (c.kept.length ? 'Write how it goes on, step ' + first + (first < 4 ? ' to step 4' : '') + ' of 4.' : 'Write what ' + r.name + ' keeps to himself: ONE matter of his life, coming out in four steps, each when he trusts ' + her + ' a little more.') + '\n' +
+    (first <= 1 ? 'Step 1: something small she can notice or he lets slip – a habit, a thing he keeps, a place he avoids – that leaves a question open.\n' : '') +
+    (first <= 2 ? 'Step 2: he explains a part of it, less than all, and it costs him something to say.\n' : '') +
+    (first <= 3 ? 'Step 3: his own part in it: what he did, or did not do, and who was hurt or left waiting.\n' : '') +
+    'Step 4: the heart of it: what he still wants or fears today, and something about it that is open right now, that he could do or leave.\n' +
+    'Rules:\n' +
+    '- It grows out of his work and his everyday life, fits his age, and touches the premise of this story where that comes naturally. At most one other person of the story may have a part in it, called by the exact name given above.\n' +
+    '- Concrete: a thing one can hold, a name, a place, a date, a sum. No hints such as "his past" or "a dark secret" – say what it is.\n' +
+    '- The size of an ordinary life: something he is ashamed of, owes, misses, hides out of kindness, or has not dared. No crimes out of a thriller, no hidden identity, nothing sexual, no cruelty told in detail.\n' +
+    '- Leave out the first ideas anyone would have: a dead wife, gambling debts, a prison past, the dream of music given up.\n' +
+    '- Every step must fit in one scene on or near this street: something he can say, show her, or let her see. The steps are one story, each says more than the one before, and none repeats.\n' +
+    '- Write each as facts for the storyteller, 1 or 2 sentences, at most 35 words, about him, in the present tense: no spoken lines, and nothing about how ' + her + ' reacts.\n' +
+    '- Nothing may contradict what is given above.\n' +
+    (c.tastes ? 'Likes and dislikes: things two people can do or bring here and now: singing at the karaoke, the bathhouse and its cold milk, the arcade and its crane game, the bar, the oden stall at night, a bowl of ramen, the park, the shrine, the roof of Kaze Mansion with its view, a small thing from the convenience store (say which one). They must suit him, one of them should surprise, and no dislike is his own place of work.\n' : '') +
+    '\nAnswer with these lines. The labels stay in English, the rest is written ' + BOND_LANG + ':\n' +
+    (c.tastes ? 'Likes: <3 things, 1 to 5 words each, separated by commas>\nDislikes: <2 things, 1 to 5 words each, separated by commas>\n' : '') +
+    [1, 2, 3, 4].filter((n) => n >= first).map((n) => 'Step ' + n + ': <…>').join('\n');
+}
+async function bondSecret(r: BondReq) {
+  let entry = await bondEntry(r.name, 'secret');
+  const was = entry ? bondParse(entry.text) : null, remake = r.raw.remake === true && !!was;
+  if (was && !remake) { await bondAnswer(r.id, { ok: true, steps: bondCount(was), likes: bondList(was.likes).length, had: true }); return; }
+  if (!(await bondAiOn(r.id))) return;
+  if (!(await bondAllowed())) { await bondAnswer(r.id, { err: 'permission to edit the Lorebook was not granted' }); return; }
+  const have = Math.max(0, Math.min(4, Math.floor(Number(r.raw.have) || 0)));
+  if (remake && have >= 4) { await bondAnswer(r.id, { ok: true, steps: bondCount(was!), likes: bondList(was!.likes).length }); return; }
+  // what there is to go by
+  let world = '', people = '', hero = '';
+  const others: string[] = [];
+  try {
+    const all = await readLorebook();
+    for (const w of all.filter((e) => e.kind === 'world').slice(0, 4)) {
+      const OWN = /^\s*(?:premise|protagonist)[^:\n]*:.*$/gim, own = (w.text.match(OWN) || []).join(' ').trim(); // (the Lantern Street Builder's lines: what the author said comes first)
+      world += (world ? '\n' : '') + (own ? own.slice(0, 700) + ' ' : '') + loreBody({ ...w, text: w.text.replace(OWN, '') }).slice(0, own ? 600 : 800);
+    }
+    const chars = await listLoreCharacters(), me = findLore(chars, r.name), h = r.hero ? findLore(chars, r.hero) : null;
+    people = chars.filter((c) => c !== me && c !== h).slice(0, 20).map((c) => { const j = /^\s*role\s*:\s*(.+)$/im.exec(c.text); return c.name + (j ? ' (' + bondText(j[1], 70) + ')' : ''); }).join('; ');
+    if (h) hero = bondText(h.text.replace(/^\s*character\s*:[^\n]*\n?/i, '').replace(/^\s*(physical appearance|image tags|outfit[^:]*|usually found)\s*:.*$/gim, ''), 400);
+    for (const e of ((await api.v1.lorebook.entries()) || []) as any[]) {
+      if (!isBondEntry(e) || !/ – secret$/i.test(e.displayName) || (entry && e.id === entry.id)) continue;
+      const s = bondParse(e.text);
+      others.push(String(e.displayName).replace(/ – secret$/i, '') + ': ' + [bondText(s.steps[0], 90), bondText(s.steps[3], 130)].filter(Boolean).join(' … '));
+    }
+  } catch (_) { /* no lorebook to read */ }
+  const pts = await sumPoints();
+  const sum = pts.length ? String(pts[pts.length - 1].text || '').slice(0, 1200) : '';
+  const tail = (await bondStory()).slice(-(sum ? 1500 : 2500)), lore = await bondPerson(r.name, 500);
+  const got: BondSecret = was && remake ? { ...was, steps: was.steps.map((x, k) => (k < have ? x : '')) } : { head: bondHead(r.name), likes: '', dislikes: '', steps: ['', '', '', ''], notes: '' };
+  const old = remake ? was!.steps.slice(have).filter(Boolean) : [];
+  for (let k = 0; k < 2; k++) {
+    let kept = 0; while (kept < 4 && got.steps[kept]) kept++;
+    const tastes = !got.likes || !got.dislikes;
+    const raw = await bondAsk(BOND_SECRET_SYSTEM, bondSecretPrompt({ r, about: bondText(r.raw.about, 500), lore, hero, world, people, sum, tail, others: others.slice(-9), kept: got.steps.slice(0, kept), old, tastes }) + (k && !kept ? BOND_AGAIN : ''),
+      130 + 85 * (4 - kept), 0.9, r.until, k ? 0 : 130); // (some allowance is left for the turns, which matter more)
+    const a = bondParse(raw);
+    if (!got.likes) got.likes = bondList(a.likes, 4).join(', ');
+    if (!got.dislikes) got.dislikes = bondList(a.dislikes, 3).join(', ');
+    for (let n = kept; n < 4; n++) { const t = bondText(a.steps[n], 300); if (t.length < 20 || bondNone(t)) break; got.steps[n] = t; } // (whole up to where it broke off; the second call goes on from there)
+    if (bondCount(got) === 4) break;
+  }
+  if (bondCount(got) < 4) throw new Error('the AI gave no usable answer');
+  entry = await bondEntry(r.name, 'secret'); // (it may have been made, or changed, while the AI was writing)
+  if (entry && !remake) { const s = bondParse(entry.text); await bondAnswer(r.id, { ok: true, steps: bondCount(s), likes: bondList(s.likes).length, had: true }); return; }
+  if (entry) await api.v1.lorebook.updateEntry(entry.id, { text: bondWrite(got) } as any);
+  else await bondCreate(r.name, 'secret', bondWrite(got), []);
+  await bondAnswer(r.id, { ok: true, steps: 4, likes: bondList(got.likes).length });
+}
+
+// 📖 The entry the story reads: how the two stand, in the game's words, and what he has let her see so far.
+async function bondKeep(r: BondReq) {
+  const text = bondText(r.raw.text, 600), shown = Math.max(0, Math.min(4, Math.floor(Number(r.raw.shown) || 0)));
+  if (!text) { await bondAnswer(r.id, { err: 'nothing to write' }); return; }
+  const entry = await bondEntry(r.name, 'bond'), s = await bondSecretOf(r.name);
+  const MARK = ' has let her see: ', first = String((entry && entry.text) || '').split('\n')[0];
+  let steps = s ? s.steps.slice(0, shown).filter(Boolean).map((x) => bondText(x, 280)) : [];
+  if (!s && entry && shown && first.includes(MARK)) steps = first.slice(first.lastIndexOf(MARK) + MARK.length).split(/\s*\(\d\)\s+/).filter(Boolean).slice(0, shown); // (the secret entry was deleted: what came out stays)
+  const line = 'World: the bond between ' + r.name + ' and ' + (r.hero || 'the protagonist') + '. ' + text.replace(/([^.!?…])$/, '$1.') +
+    (s && shown < 4 && bondCount(s) > shown ? ' There is something he keeps from her' + (shown ? ' still' : '') + '; it stays untold for now.' : '') +
+    (steps.length ? ' ' + nameShort(r.name) + MARK + steps.map((x, k) => '(' + (k + 1) + ') ' + x).join(' ') : '');
+  const keys = [...new Set([...(Array.isArray(r.raw.keys) ? r.raw.keys : []), r.name, nameBare(r.name), nameShort(r.name)].map((k: any) => String(k || '').replace(/[,\n]/g, ' ').replace(/\s+/g, ' ').trim()).filter((k) => k.length > 1).map((k) => k.slice(0, 40)))].slice(0, 6);
+  // The player may write in it too: lines he added below stay, and his changes to the first line stay until something is really new.
+  const sigs: any = (await api.v1.storyStorage.getOrDefault('lw-bondSigs', null)) || {}, slot = r.name.toLowerCase();
+  if (entry && (sigs[slot] === line || first === line)) { await bondAnswer(r.id, { ok: true, same: true }); return; }
+  if (!(await bondAllowed())) { await bondAnswer(r.id, { err: 'permission to edit the Lorebook was not granted' }); return; }
+  if (entry) await api.v1.lorebook.updateEntry(entry.id, { text: [line, ...String(entry.text || '').split('\n').slice(1)].join('\n') } as any);
+  else await bondCreate(r.name, 'bond', line, keys);
+  sigs[slot] = line;
+  await api.v1.storyStorage.set('lw-bondSigs', sigs);
+  await bondAnswer(r.id, { ok: true });
+}
+const nameBare = (n: string) => n.replace(/^(?:dr|mr|mrs|ms|officer|doctor|captain|old|father|uncle)\.?\s+/i, '');
+const nameShort = (n: string) => nameBare(n).split(' ')[0];
+
+// 💬 What he says to something she asks or gives.
+const BOND_DECIDE: Record<string, { ask: string; answer: string }> = {
+  invite: { ask: 'She asks him to spend some time with her. Does he say yes?\nWeigh what his day is like: his work, how tired he is, his mood after what just happened, whether the thing she proposes is to his taste. Between friends a yes is the normal answer when nothing speaks against it, and a no has a real reason of his own; with someone he hardly knows, or after a hurt, he thinks twice.', answer: 'yes if he comes, no if not' },
+  confess: { ask: 'It is about being together as a couple. Does he want that with her, now?\nWeigh how far his feelings have really come, what stands in his way, and what the story has shown of the two. A yes must have grown from the story; when in doubt he asks for time, and that is a no.', answer: 'yes if he wants to be together with her, no if not or not yet' },
+  gift: { ask: 'She gives him this. How does he take it?\nWeigh what kind of man he is, what it says that she of all people gives it, and what he likes and dislikes. Most gifts are simply kind; only something that is really his gladdens him more than that, and only something that goes against him bothers him.', answer: 'yes if he accepts it, no if he hands it back' },
+  makeup: { ask: 'After what stands between them, she comes to put it right. Does he let it be good again?\nWeigh how badly he was hurt, whether she has shown that she understands it, how long he holds on to things, and what they were to each other before. He owes her nothing, and he is no stone either.', answer: 'yes if he makes peace with her, no if not yet' },
+};
+const BOND_DECIDE_SYSTEM = 'You are the mind of one man in a story. You decide as he would, from his character, his day and what has happened, not to please anyone; he is free to refuse. You answer in the exact format asked, nothing else.';
+function bondDecidePrompt(r: BondReq, about: string, tail: string, s: BondSecret | null): string {
+  const her = r.hero || 'the protagonist', q = '"""', d = BOND_DECIDE[r.kind] || BOND_DECIDE.invite;
+  const likes = s ? bondList(s.likes) : [], dislikes = s ? bondList(s.dislikes) : [];
+  return 'The man: ' + bondWho(r, about) + '\n' +
+    (likes.length ? 'He likes: ' + likes.join(', ') + '.\n' : '') + (dislikes.length ? 'He dislikes: ' + dislikes.join(', ') + '.\n' : '') +
+    'She: ' + her + ', a grown woman, the protagonist of the story ("you", "I" or "she" in the text).\n' +
+    'How the two stand: ' + (r.bond || 'they hardly know each other') + '.\n\n' +
+    (tail ? 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' : '') +
+    'Now: ' + (r.facts || 'she turns to him') + '\n' + d.ask + '\n\n' +
+    'Answer with these lines:\n' +
+    'Why: <what decides it for him, a plain fact about him, at most 14 words, ' + BOND_LANG + '; no spoken words>\n' +
+    'Answer: <' + d.answer + '>' +
+    (r.kind === 'gift' ? '\nTaste: <1 if it is really something for him, 0 if it is simply kind, -1 if it goes against his taste>' : '');
+}
+async function bondDecide(r: BondReq) {
+  const ask = bondDecidePrompt(r, await bondPerson(r.name, 420), (await bondStory()).slice(-2200), await bondSecretOf(r.name));
+  for (let k = 0; k < 2; k++) {
+    const raw = await bondAsk(BOND_DECIDE_SYSTEM, ask + (k ? BOND_AGAIN : ''), 80, k ? 0.3 : 0.7, r.until);
+    const t = bondLine(raw, 'taste'), n = bondNum(t);
+    const taste = /^\W*(?:dis-?likes?|hates?)\b/i.test(t) ? -1 : /^\W*(?:likes?|loves?)\b/i.test(t) ? 1 : isNaN(n) ? NaN : Math.sign(n);
+    let yes = bondYes(bondLine(raw, 'answer|decision'));
+    if (yes === null) yes = raw.split('\n').map((l) => bondYes(l)).find((x) => x !== null) ?? null; // (only the word)
+    if (yes === null && r.kind === 'gift' && !isNaN(taste)) yes = true;
+    if (yes === null) continue;
+    const out: any = { ok: true, yes, why: bondWords(bondText(bondLine(raw, 'why|reason'), 160), 14) };
+    if (r.kind === 'gift') out.taste = isNaN(taste) ? 0 : taste;
+    await bondAnswer(r.id, out);
+    return;
+  }
+  throw new Error('the AI gave no usable answer');
+}
+
+// ✉️ A few lines in his own hand.
+const BOND_NOTE: Record<string, string> = {
+  invite: 'He asks her to spend some time with him. The note must make plain what for, and when and where if the facts say so.',
+  sorry: 'He is sorry for what the facts tell, and says so without making excuses. He asks for nothing she would have to give at once.',
+  end: 'He ends what was between them as a couple. The note leaves no doubt about it and gives his reason, without cruelty.',
+};
+const BOND_NOTE_SYSTEM = 'You write a short handwritten note as one man of a story would write it. You answer with the note alone.';
+function bondNotePrompt(r: BondReq, about: string, tail: string): string {
+  const her = r.hero || 'the protagonist', q = '"""';
+  return 'The man who writes: ' + bondWho(r, about) + '\nHe writes to ' + her + ', a grown woman, the protagonist of the story.\n' +
+    'How the two stand: ' + (r.bond || 'they hardly know each other') + '.\n\n' +
+    (tail ? 'The end of the story:\n' + q + '\n' + tail + '\n' + q + '\n\n' : '') +
+    (r.facts ? 'Facts: ' + r.facts + '\n' : '') + (BOND_NOTE[r.kind] || BOND_NOTE.invite) + '\n\n' +
+    'Write the note he leaves at her door, ' + BOND_LANG + ', at most 40 words.\n' +
+    '- In his own voice: a man of his age and trade, writing by hand and in passing. Plain words, as he talks; no poetry, no fine phrases about hearts, stars or fate.\n' +
+    '- One small thing in it that only he would mention, from his work or from what has happened between them. Nothing that has not happened, no plans or names beyond the facts.\n' +
+    '- As close as the two really are, not closer.\n' +
+    '- Signed the way he would sign to her. No title, no quotation marks, nothing before or after the note.';
+}
+async function bondNote(r: BondReq) {
+  const ask = bondNotePrompt(r, await bondPerson(r.name, 420), (await bondStory()).slice(-1800));
+  for (let k = 0; k < 2; k++) {
+    const raw = await bondAsk(BOND_NOTE_SYSTEM, ask + (k ? '\n\nYour last answer was no such note. Write only the note.' : ''), 100, 0.85, r.until);
+    const t = bondText(raw.replace(/^\W*(?:here(?:'s| is)[^\n]*:\s*\n|(?:the\s+)?note\b[^\n:]{0,20}:\s*)/i, ''), 420);
+    if (t.length < 12 || t.split(' ').length > 75) continue; // (a letter, not a note)
+    await bondAnswer(r.id, { ok: true, text: t.split(' ').length > 50 ? bondCut(t, t.split(' ').slice(0, 50).join(' ').length) : t });
+    return;
+  }
+  throw new Error('the AI gave no usable answer');
+}
+
+// The panel shows one answer at a time and the page looks twice a second: ours never pushes away one just given to the map.
+async function bondAnswer(id: string, data: any) {
+  while (Date.now() - lwAnswerAt < 1300) await waitMs(200);
+  await busSend({ type: 'suite:answer', id, data });
+}
+async function bondAiOn(id: string): Promise<boolean> {
+  if ((await setting('il-engine')) !== 'none') return true;
+  await bondAnswer(id, { err: 'the AI is switched off in the Illustrator settings' });
+  return false;
+}
+async function bizBond(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  if (!id) return;
+  const what = String(raw.what || '');
+  try {
+    await bondIdsRead();
+    if (what === 'hello') { await bondAnswer(id, { ok: true, v: SCRIPT_VERSION, ai: (await setting('il-engine')) !== 'none' }); return; }
+    if (what === 'mark') { // (tail: the end of the story when the talk began, seen by the bridge – the turn may be in the story already)
+      const full = await bondStory(), p = raw.tail ? tailPos(full, String(raw.tail)) : -1;
+      bondMarks++;
+      await api.v1.storyStorage.set(BOND_MARK, { t: bondTail(p >= 0 ? full.slice(0, p) : full), at: Date.now() });
+      await bondAnswer(id, { ok: true });
+      return;
+    }
+    const r: BondReq = { id, what, name: bondText(raw.name, 60), role: bondText(raw.role, 120), bond: bondText(raw.bond, 300).replace(/[.\s]+$/, ''), kind: String(raw.kind || '').toLowerCase().replace(/[^a-z-]/g, ''),
+      facts: bondText(raw.facts, what === 'judge' ? 300 : 400), hero: await protagonist(), until: Date.now() + BOND_LIMIT, raw };
+    if (!r.name) { await bondAnswer(id, { err: 'no name given' }); return; }
+    if (what === 'step') {
+      const s = await bondSecretOf(r.name), n = Math.floor(Number(raw.n));
+      const text = s && n >= 1 && n <= 4 ? s.steps[n - 1] : '';
+      await bondAnswer(id, text ? { ok: true, text } : { err: s ? 'there is no step ' + n + ' in the entry' : 'there is no secret entry' });
+      return;
+    }
+    if (what === 'secret') { await bondSecret(r); return; }
+    if (what === 'bond') { await bondKeep(r); return; }
+    const f = what === 'judge' ? bondJudge : what === 'decide' ? bondDecide : what === 'note' ? bondNote : null;
+    if (!f) { await bondAnswer(id, { err: 'unknown request' }); return; }
+    if (await bondAiOn(id)) await f(r);
+  } catch (e: any) {
+    const m = String(e && e.message ? e.message : e);
+    logError('bonds, ' + what, e);
+    await bondAnswer(id, { err: /^Out of AI tokens/i.test(m) ? BOND_NO_AI : m.slice(0, 120) });
+  }
+}
+
+// ---------------------------------------------------------------
 // UI  (registered FIRST, so the button appears even if something later fails)
 // ---------------------------------------------------------------
 function logError(where: string, e: any) {
@@ -2124,7 +2570,8 @@ async function status(text: string) {
   try { await api.v1.ui.updateParts([{ id: 'lw-status', text } as any]); } catch (_) { /* sidebar closed */ }
   await busSend({ type: 'suite:status', text });
 }
-async function showMapAnswer(id: string, data: any) { await busSend({ type: 'suite:answer', id, data }); }
+let lwAnswerAt = 0;
+async function showMapAnswer(id: string, data: any) { lwAnswerAt = Date.now(); await busSend({ type: 'suite:answer', id, data }); }
 async function pushCastData() {
   let bq: any[] = [];
   try { bq = ((await api.v1.storyStorage.getOrDefault('il-bizQ', null)) || []).slice(-6); } catch (_) { bq = []; }
@@ -2216,6 +2663,7 @@ async function lwHandle(req: any) {
       if (left.length !== qu.length) { await api.v1.storyStorage.set('il-bizQ', left); await pushCastData(); }
       return;
     }
+    if (req.bizbond) { bizBond(req.bizbond); return; } // 🤝 (not waited for: the picture's messages must get through meanwhile)
     if (req.bizidea) { await bizIdea(req.bizidea); return; }
     if (req.bizfind) { await bizFind(req.bizfind); return; }
     if (req.bizfac) { await bizFac(req.bizfac); return; }
@@ -2327,7 +2775,7 @@ async function afterPicture() {
     await api.v1.ui.register([{ type: 'sidebarPanel', id: 'lw-sidebar', name: 'Living World', content: [
       { type: 'text', text: '🗺 **Living World** ' + SCRIPT_VERSION, markdown: true, noTemplate: true },
       { type: 'text', id: 'lw-status', text: 'Ready.', noTemplate: true },
-      { type: 'text', markdown: true, noTemplate: true, text: 'The AI side of the 🗺 map, the ⚔️ fights and the 🏯 business (the **NovelAI Living Map**, **Battle** and **Business** ' +
+      { type: 'text', markdown: true, noTemplate: true, text: 'The AI side of the 🗺 map, the ⚔️ fights, the 🏯 business and the 🤝 bonds of the game window (the **NovelAI Living Map**, **Battle** and **Business** ' +
         'Violentmonkey add-ons). It reads the story for them and has its own AI allowance. Nothing to do here – the map talks to it through the Story Illustrator.' },
     ] } as any]);
   } catch (e) { logError('the Living World panel', e); }
@@ -2349,8 +2797,14 @@ async function afterPicture() {
 
 try {
   api.v1.hooks.register('onGenerationEnd', () => {
+    storyGenAt = 0;
     (async () => { try { await afterPicture(); await bizClock(); } catch (e) { logError('the business clock', e); } })();
   });
 } catch (e) {
   logError('the business clock hook', e);
+}
+try {
+  api.v1.hooks.register('onGenerationRequested', () => { storyGenAt = Date.now(); }); // 🤝 a scene is judged once it is written to its end
+} catch (e) {
+  logError('the bonds hook', e);
 }
