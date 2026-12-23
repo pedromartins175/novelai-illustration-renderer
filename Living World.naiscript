@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: c130e94b-be14-4856-8569-72192c7b34df
 name: Living World
 createdAt: 1797480000000
-updatedAt: 1798044738998
-version: 1.12.0
+updatedAt: 1798067310622
+version: 1.13.0
 author: Story Illustrator
 description: The AI side of the living map, the fights and the business (the NovelAI Living Map, Battle and Business Violentmonkey add-ons). Reads the story and the Lorebook for them and keeps the saved game in the story. Needs the Story Illustrator.
 memoryLimit: 8
@@ -302,7 +302,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.12.0';
+const SCRIPT_VERSION = '1.13.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -1037,6 +1037,24 @@ async function fightPrep(raw: any) {
   }
 }
 
+// Who tells the story: "you", or she/he? NovelAI's own lines and ours have to agree, and a story that has mixed the two already
+// must not flip with every line: what was found is kept, and changes only when the text has clearly changed.
+async function narration(hero: string): Promise<string> {
+  let was = '';
+  try { was = String((await api.v1.storyStorage.getOrDefault('lw-person', '')) || ''); } catch (_) { /* none yet */ }
+  try {
+    const told = (await storyLines()).filter((t) => !/^>/.test(t)).join('\n').slice(-12000).replace(/["“][^"“”\n]*["”]/g, ' '); // (what people say to each other does not count)
+    const you = (told.match(/\b(you|your|yours|yourself)\b/gi) || []).length;
+    const name = hero ? hero.split(/\s+/)[0].replace(/[^\p{L}\p{N}]/gu, '') : '';
+    const other = (told.match(/\b(she|her|hers|herself)\b/gi) || []).length + (name ? told.split(name).length - 1 : 0);
+    const k = was ? 3 : 1;
+    if (you >= 3 && you > other * (was === 'third' ? k : 1)) was = 'you';
+    else if (other >= 3 && other > you * (was === 'you' ? k : 1)) was = 'third';
+    if (was) await api.v1.storyStorage.set('lw-person', was);
+  } catch (_) { /* as it was */ }
+  return was;
+}
+
 async function fightLine(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
@@ -1050,6 +1068,7 @@ async function fightLine(raw: any) {
     const hero = await protagonist();
     const tail = (await storyLines()).join('\n').slice(-1500);
     const who = hero || 'the protagonist';
+    const person = await narration(hero);
     const facts = event ? [
       'The protagonist now does this: ' + event + '.',
       clean(raw.about, 900) ? 'About it: ' + clean(raw.about, 900) : '', // (the game window hands over who is met, what has passed between them, the day and the weather)
@@ -1079,7 +1098,7 @@ async function fightLine(raw: any) {
           (event ? 'What happens next:\n' : act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + costPart + '\n\n' +
           (costs.length ? 'First write one line: Setback: <its number> | <2 to 4 words naming it, e.g. Bruised ribs, Lost purse, Locked out>\nThen, on the next line, the passage.\n' : '') +
           'Write 1 or 2 sentences (at most ' + (costs.length ? 55 : turning ? 60 : 45) + ' words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
-          '- Use the same narration as the story so far: the same person ("you" or "she/he"), the same tense, the same tone.\n' +
+          '- Use the same narration as the story so far: ' + (person === 'you' ? 'the protagonist is always "you", never "she" or "he" or a name' : person === 'third' ? 'the protagonist is always ' + (hero ? hero + ' or ' : '') + '"she" (or "he"), never "you"' : 'the same person ("you" or "she/he")') + ', the same tense, the same tone.\n' +
           (event ? '- Tie it to what was just happening: how the protagonist breaks off or finishes what they were doing, why they go or do it now, a small detail of the way, the first impression on getting there.\n' +
             '- Keep to the characters of the story. No new named characters, no spoken lines in quotation marks, and stop at the moment it is done (on arriving) – do not tell what happens next.\n'
           : act ? '- Be concrete: what the protagonist did and what came of it. If it succeeded, the thing is achieved – e.g. the guard is persuaded, steps aside, and she walks into the prison. If it failed, show how it was refused or went wrong.\n' +
@@ -1106,9 +1125,13 @@ async function fightLine(raw: any) {
     if (sentences) line = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim(); // whole sentences only, two at most
     else line = '';
     if (line.length < 15 || line.length > 420) { await showMapAnswer(id, { err: 'the AI gave no usable text' }); return; }
+    if (Number(raw.until) > 0 && Date.now() > Number(raw.until)) { await showMapAnswer(id, { err: 'too late' }); return; } // (whoever asked has sent it another way by now)
     if (!(await api.v1.permissions.request('documentEdit', 'Story Illustrator adds what happens to the story.'))) { await showMapAnswer(id, { err: 'permission to edit the story was not granted' }); return; }
     await api.v1.document.appendParagraph({ text: line } as any);
     await api.v1.storage.set('il-turnHint', '');
+    // NovelAI lets a script go on with the story three times, then no more until the player has used a button of that same script –
+    // and nobody ever touches this one's. Who asks with "cont" presses the Story Illustrator's ▶ Continue story instead.
+    if (raw.cont) { await showMapAnswer(id, { ok: true, line, cont: true }); return; }
     await showMapAnswer(id, pick ? { ok: true, line, pick, name } : { ok: true, line });
     await continueStory();
   } catch (e: any) {

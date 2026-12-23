@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map – Godot bridge
 // @namespace    https://novelai.net/
-// @version      1.4.0
+// @version      1.5.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
@@ -57,7 +57,7 @@
   // 📖 The game window with its own town ("native"): nothing of the map goes there. It sends what you do as a turn of the
   // story ({t:'turn', kind:'do'|'say', text, event?, about?}); this script puts it in ✍️ Your turn (with event/about the AI
   // writes it into the story itself), and tells the game window the new text of the story once it has stopped growing.
-  const nat = { len: -1, at: 0, shown: -1, err: '' };
+  const nat = { len: -1, end: null, txt: '', at: 0, shown: -1, err: '', note: '' };
   // 🖼 The picture of the scene: the 🎨 renderer draws it as always (nothing changes in what it draws or when); the newest one
   // is sent to the game window once, as a JPEG no wider than 1280. { pic: {id, drawing, err}, image?: {id, jpg, w, h} }
   const pic = { url: '', id: '', jpg: '', w: 0, h: 0, busy: false, sentAt: 0, checked: 0, n: 0 };
@@ -97,6 +97,7 @@
     if (ask.now) { const e = ask.now, a = S.readMapAnswer && S.readMapAnswer(e.nid);
       if (a) { askDone(e, a); ask.now = null; } else if (now - e.sent > (e.what === 'hello' ? ASK.hello : ASK.wait)) { askDone(e, { err: 'timeout' }); ask.now = null; }
       return; }
+    if (turn.q.length || (turn.now && turn.now.phase === 'ask')) return;
     if (ask.turnAt) { // a turn goes first: until its text is in the story (the map script reads its own answer from the same place)
       if (!ask.moved && text.length !== ask.turnLen) ask.moved = now;
       if (ask.moved ? now - ask.moved < 1500 : now - ask.turnAt < 32000) return;
@@ -109,13 +110,72 @@
     if (ok) { ask.q.shift(); e.nid = nid; e.sent = now; ask.now = e; }
     else { if (!e.tried) e.tried = now; if (now - e.tried > ASK.noPanel) { ask.q.shift(); askDone(e, { err: 'no panel' }); } } // (the panel is redrawn now and then)
   };
+  // ✍️ What you do in the game window goes to the story one thing at a time: the next one waits until the last is written to its end.
+  //   'ask': Living World writes your move into the story ({fightline} with cont: it does not go on by itself) → 'gen': ▶ Continue
+  //   story is pressed here, once, and NovelAI writes → done, when the text has stopped growing. body.busy tells the game window
+  //   so; body.stalled that nothing came ({why}) – it offers to press ▶ Continue story again ({t:'continue'}).
+  const TURN = { ask: 45000, gen: 30000, quiet: 2200, last: 150000 };
+  const turn = { q: [], now: null, stalled: null, n: 0 };
+  // The text that came after `was` (a story as it stood before): found by its words, never by its length – NovelAI takes the top of a
+  // long story off the page while the end grows. null: nothing of it is there any more.
+  const since = (was, now) => {
+    const a = String(was).replace(/\s+/g, ' ').trim(), b = String(now).replace(/\s+/g, ' ').trim();
+    if (!a) return b;
+    for (const n of [300, 150, 70, 35]) { const t = a.slice(-n), at = b.lastIndexOf(t); if (at >= 0) return b.slice(at + t.length).trim(); }
+    return null;
+  };
+  const pressContinue = () => { const c = S.findTurnControls && S.findTurnControls(S.liveViewer && S.liveViewer()); if (!c || !c.cont) return false; c.cont.click(); return true; };
+  const NO_BOX = 'Can\'t find the ✍️ Your turn box on the NovelAI page – open your story and keep the script\'s 🎨 Illustration panel open.';
+  const turnEnd = (why) => { const t = turn.now; turn.now = null; if (why) { turn.stalled = { id: t.n, why }; } };
+  const turnPlain = (t, text) => { // the move as it is, through ✍️ Your turn: the Story Illustrator adds it and goes on itself
+    if (!S.sendTurn(S.liveViewer && S.liveViewer(), t.text, t.kind)) { nat.err = NO_BOX; turnEnd(''); return; }
+    t.phase = 'gen'; t.base = text; t.own = t.text.length + 60; t.at = Date.now(); t.moved = 0; t.plain = true; };
+  const turnStart = (t, text) => {
+    turn.now = t; turn.stalled = null; t.n = ++turn.n; t.at = t.born = Date.now(); t.last = text; t.changed = t.at;
+    ask.turnAt = t.at; ask.turnLen = text.length; ask.moved = 0; nat.at = t.at;
+    if (t.cont) { t.phase = 'gen'; t.base = text; t.own = 0; if (!pressContinue()) { nat.err = NO_BOX; turnEnd(''); } return; }
+    if (!t.event || !S.sendCastRequest || !S.scriptAtLeast || !S.scriptAtLeast(3, 34) || !(S.findTurnControls && S.findTurnControls(S.liveViewer && S.liveViewer()))) { turnPlain(t, text); return; }
+    const hint = S.takeHint ? S.takeHint() : ''; t.phase = 'ask'; t.id = 'gt' + t.n + '-' + t.at.toString(36); t.hint = hint;
+    if (!S.sendCastRequest({ fightline: { id: t.id, event: t.event.slice(0, 260), about: t.about.slice(0, 900), hint, cont: 1, until: t.at + TURN.ask - 3000 } })) { if (hint) S.GM_setValue('sceneHint', hint); turnPlain(t, text); }
+  };
+  const turnTake = (r) => { for (const e of r.events || []) {
+    if (e.t === 'continue') { if (!turn.now) { turn.stalled = null; turn.q.unshift({ cont: true, text: '', event: '', about: '' }); } continue; }
+    if (e.t !== 'turn' || !String(e.text || '').trim()) continue;
+    if (turn.q.length < 12) turn.q.push({ kind: e.kind === 'say' ? 'say' : 'do', text: String(e.text), event: String(e.event || ''), about: String(e.about || '') }); } };
+  const turnPump = (text) => {
+    const now = Date.now(), t = turn.now;
+    if (!t) { if (turn.q.length) turnStart(turn.q.shift(), text); return; }
+    if (text !== t.last) { t.last = text; t.changed = now; }
+    if (t.phase === 'ask') {
+      const a = S.readMapAnswer && S.readMapAnswer(t.id);
+      if (a && a.ok) { t.phase = 'gen'; t.at = now; t.line = String(a.line || ''); t.base = null; t.press = !!a.cont; }
+      else if (a || now - t.at > TURN.ask) { if (a && /out of ai tokens/i.test(String(a.err))) nat.note = 'tokens'; if (t.hint) S.GM_setValue('sceneHint', t.hint); turnPlain(t, text); }
+      return;
+    }
+    if (t.base === null) { // the move is in the story: from here on the rest is NovelAI's
+      const seen = t.line && since(t.line, text) !== null; if (!seen && now - t.at < 3000) return;
+      t.base = text; t.own = 0;
+      if (t.press) { t.at = now; if (!pressContinue()) { turnEnd('no button'); return; } }
+      else { const more = t.line ? since(t.line, text) : ''; t.moved = more && more.length > 20 ? now : 0; } // (a Living World before 1.13 goes on by itself)
+      return;
+    }
+    const more = since(t.base, text);
+    if (t.plain && !t.first && text !== t.base) t.first = now; // (your own line comes in at one stroke: whatever changes after that is NovelAI writing, however short)
+    if (!t.moved && ((t.first && t.changed > t.first + 150) || (more === null ? text !== t.base : more.length > t.own))) t.moved = now;
+    if (t.moved && now - t.changed > TURN.quiet) { turnEnd(''); return; }
+    if (!t.moved && !t.press && !t.plain && !t.cont && now - t.at > 9000) { t.press = true; t.at = now; pressContinue(); return; } // (…or could not: NovelAI let it do so three times only)
+    if (!t.moved && now - Math.max(t.at, t.changed) > TURN.gen) { turnEnd('nothing came'); return; }
+    if (now - t.born > TURN.last + TURN.ask) turnEnd('');
+  };
   const tickNative = async () => {
     const text = String((S.storyText && S.storyText()) || ''), now = Date.now();
-    if (text.length !== nat.len) { nat.len = text.length; nat.at = now; }
+    if (text !== nat.txt) { nat.txt = text; nat.len = text.length; nat.at = now; }
     const settled = now - nat.at > 2200;
     const cd = (S.readCastData && S.readCastData()) || (S.lb && S.lb.castData) || null;
     const body = { v: 1, seq: ++st.seq, native: true, ready: !!(S.findTurnControls && S.findTurnControls(S.liveViewer && S.liveViewer())), heroName: (cd && cd.hero) || '', story: { len: text.length, settled } };
-    if (settled && text.length !== nat.shown) body.story.tail = text.slice(-6000);
+    if (settled && text && (text.length !== nat.shown || (nat.end !== null && text.slice(-120) !== nat.end))) body.story.tail = text.slice(-6000); // (…and the same length may still be another text)
+    turnPump(text); body.busy = !!turn.now || turn.q.length > 0; if (turn.stalled) body.stalled = turn.stalled;
+    if (nat.note) { body.note = nat.note; nat.note = ''; }
     if (nat.err) { body.turnError = nat.err; nat.err = ''; }
     if (nat.taken) { body.taken = nat.taken; nat.taken = null; } // (the game asked which of its names the story has already)
     body.storyId = askStory(); // (known for sure, else "")
@@ -125,14 +185,9 @@
     if (pic.jpg && nat.picHas !== pic.id && now - pic.sentAt > 3000) { body.image = { id: pic.id, jpg: pic.jpg, w: pic.w, h: pic.h }; pic.sentAt = now; }
     const r = await post(body); askTake(r, text);
     if (typeof r.pic === 'string') nat.picHas = r.pic; st.sent++; st.lastOk = Date.now(); st.mode = r.mode || 'map';
-    if (typeof r.shown === 'number') nat.shown = r.shown;
+    if (typeof r.shown === 'number') nat.shown = r.shown; nat.end = typeof r.end === 'string' ? r.end : null;
     if (Array.isArray(r.names) && r.names.length) { const hay = text.toLowerCase(); nat.taken = r.names.slice(0, 400).map(n => String(n)).filter(n => /^[A-Za-z]{2,24}$/.test(n) && new RegExp('\\b' + n.toLowerCase() + '\\b').test(hay)); }
-    for (const e of r.events || []) { if (e.t !== 'turn' || !String(e.text || '').trim()) continue;
-      try { const kind = e.kind === 'say' ? 'say' : 'do', viewer = S.liveViewer && S.liveViewer();
-        const ok = e.event && S.sendLively ? S.sendLively(String(e.text), kind, { event: String(e.event), about: String(e.about || '') }) : S.sendTurn(viewer, String(e.text), kind);
-        if (!ok) nat.err = 'Can\'t find the ✍️ Your turn box on the NovelAI page – open your story and keep the script\'s 🎨 Illustration panel open.';
-        else { nat.at = Date.now(); ask.turnAt = nat.at; ask.turnLen = text.length; ask.moved = 0; }
-      } catch (err) { console.error('[NovelAI Godot bridge]', err); nat.err = 'The turn could not be sent: ' + (err && err.message || err); } }
+    turnTake(r);
   };
   const tick = async () => {
     if (!cfg.on || st.busy) return;
@@ -154,7 +209,7 @@
       }
       const at0 = v3 ? { x: v3.pos.x, y: v3.pos.y } : null;
       const r = await post(body); st.sent++; st.mode = r.mode || 'map';
-      if (st.mode === 'native') { if (!st.connected) { askReset(); askTake(r, String((S.storyText && S.storyText()) || '')); } if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected. It has its own street: what you do there becomes a turn of this story.'); } st.lastOk = Date.now(); st.needWorld = true; st.applied = null; st.busy = false; return; }
+      if (st.mode === 'native') { if (!st.connected) { askReset(); askTake(r, String((S.storyText && S.storyText()) || '')); turnTake(r); } if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected. It has its own street: what you do there becomes a turn of this story.'); } st.lastOk = Date.now(); st.needWorld = true; st.applied = null; st.busy = false; return; }
       if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; S.map3dHold = true; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected: the town is shown there. Walk there or here – E, the people and the doors work in both.'); }
       st.lastOk = Date.now();
       if (r.need === 'world') st.needWorld = true;
@@ -188,6 +243,6 @@
   setInterval(tick, BR.every);
   setInterval(chip, 1500);
   S.godot = { state: () => Object.assign({ on: cfg.on }, st), url: BR.url };
-  S.parts.godot = '1.4.0';
+  S.parts.godot = '1.5.0';
   }
 })();

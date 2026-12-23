@@ -53,6 +53,6 @@ let bad=0; const ok=(c,m,x)=>{ if(!c) bad++; ok0(c,m+(c||x===undefined?'':'  →
   console.log('— a game window from before (no asks)');
   const n=(await got()).length, s=await page.evaluate(()=>window.__sent.length); await ev({t:'turn',kind:'say',text:'Good evening.'}); await page.waitForTimeout(3500);
   ok(await page.evaluate(()=>window.__sent.length)===s+1&&(await got()).length===n&&!(await page.evaluate(()=>window.__game.bodies.at(-1).answers)),'a turn is sent as ever, nothing is asked');
-  ok(await page.evaluate(()=>window.__NAIIL.parts.godot)==='1.4.0','bridge 1.4.0');
+  ok(await page.evaluate(()=>window.__NAIIL.parts.godot)==='1.5.0','bridge 1.5.0');
   console.log(bad?bad+' FAILED':'all passed'); await browser.close(); srv.close(); process.exit(bad?1:0);
 })();

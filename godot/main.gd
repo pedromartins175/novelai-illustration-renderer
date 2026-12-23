@@ -3,6 +3,7 @@ extends Node3D
 ## pressed (E, a click on a person). Everything of the game itself – the story, the people, fights, quests – stays in
 ## the browser: this is the eye and the legs.
 
+const StoryText := preload("res://story_text.gd")
 const K := 1.5
 const KZ := 1.25
 const WALK := 5.0         # how you move by default: an easy run (the speed a running animation is usually made for)
@@ -174,7 +175,7 @@ const NPC_MODEL := {"goro": "cook", "benji": "cook", "kazu": "cook", "daigo": "p
 const NPC_ANY := ["casual", "floral", "notie", "khaki", "suit"] # (strangers: customers, the men on the roofs)
 var flash_text := ""
 var flash_until := 0.0
-var story := {"shown": -1, "waiting": false, "ready": false, "since": 0.0}
+var story := {"shown": -1, "tail": "", "waiting": false, "ready": false, "since": 0.0} # (tail: the end of the story as the window knows it)
 var story_panel: PanelContainer
 var pic_tex: ImageTexture        # 🖼 the picture NovelAI drew for the scene (it comes from the browser)
 var pic_mode := 1                # 1: with the story / in the corner · 2: big · 0: hidden
@@ -187,6 +188,7 @@ var pic_state := ""
 var story_log: RichTextLabel
 var story_input: LineEdit
 var story_wait: Label
+var story_more: Button
 var last: Dictionary = {}
 
 
@@ -657,6 +659,12 @@ func _setup_hud() -> void:
 	story_wait.add_theme_color_override("font_color", Color("ffe08a"))
 	story_wait.visible = false
 	box.add_child(story_wait)
+	story_more = Button.new()
+	story_more.text = "▶ Let the story go on"
+	story_more.focus_mode = Control.FOCUS_NONE
+	story_more.visible = false
+	story_more.pressed.connect(_go_on)
+	box.add_child(story_more)
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	story_input = LineEdit.new()
@@ -1053,6 +1061,8 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 	if bonds == null or not native or not bonds.hold(e):
 		Bridge.push(e)
 	story.waiting = true
+	story["began"] = false
+	story["stalled"] = false
 	story["sent_len"] = text.length()
 	story.since = Time.get_ticks_msec() / 1000.0
 
@@ -1586,20 +1596,60 @@ func _on_story(d: Dictionary) -> void:
 	if tail != "" and rescues:
 		rescues.saw(tail)
 	if int(story.shown) < 0:
-		story.shown = ln
-		if tail.strip_edges() != "":
+		story.tail = ""
+	if ln > 0 and tail.strip_edges() != "" and (st.get("settled", false) or int(story.shown) < 0):
+		if story.tail == "" and (int(story.shown) < 0 or ln <= int(story.shown)): # (where the story stands when the window comes to it: its last line)
 			var lines := tail.strip_edges().split("\n")
 			_story_add("[i][color=#b9c0d4]… " + lines[lines.size() - 1].replace("[", "[lb]") + "[/color][/i]")
-	elif ln < int(story.shown):
+		else:
+			var fresh: String = StoryText.fresh(story.tail, tail) if story.tail != "" else tail.substr(maxi(0, tail.length() - (ln - int(story.shown)))).strip_edges()
+			if fresh != "":
+				_story_add(fresh.replace("[", "[lb]"))
+				_story_open()
+				if not d.has("busy") and (fresh.length() > int(story.get("sent_len", 0)) + 60 or Time.get_ticks_msec() / 1000.0 - float(story.since) > 25.0):
+					story.waiting = false # (a bridge before 1.5: the answer is there, not only your own line)
+		story.tail = tail
 		story.shown = ln
-	elif st.get("settled", false) and ln > int(story.shown):
-		var fresh := tail.substr(maxi(0, tail.length() - (ln - int(story.shown)))).strip_edges()
+	elif int(story.shown) < 0:
 		story.shown = ln
-		if fresh != "":
-			_story_add(fresh.replace("[", "[lb]"))
-			_story_open()
-			if fresh.length() > int(story.get("sent_len", 0)) + 60 or Time.get_ticks_msec() / 1000.0 - float(story.since) > 25.0:
-				story.waiting = false # (the answer is there, not only your own line)
+	_on_turn(d, st.get("settled", false))
+
+
+## How far the page is with what you did (bridge 1.5): "busy" from the moment it has it until NovelAI has written on; "stalled": it did not.
+func _on_turn(d: Dictionary, settled: bool) -> void:
+	if not d.has("busy"):
+		return
+	story["busy"] = bool(d.busy)
+	var now := Time.get_ticks_msec() / 1000.0
+	if typeof(d.get("stalled")) == TYPE_DICTIONARY and int(d.stalled.get("id", 0)) != int(story.get("stall_id", 0)):
+		story["stall_id"] = int(d.stalled.get("id", 0))
+		story.waiting = false
+		story["stalled"] = true
+		_story_add("[color=#ffcf8a]What you did is in the story, but NovelAI did not write on.[/color]")
+		_story_open()
+	if str(d.get("note", "")) == "tokens" and now - float(story.get("note_at", -999.0)) > 240.0:
+		story["note_at"] = now
+		_story_add("[color=#ffcf8a]Living World has used up its AI allowance: until it is back, what you do goes to the story in few words. Press Send once on the NovelAI page to get it back.[/color]")
+	if not story.waiting:
+		return
+	if story.busy:
+		story["began"] = true
+	elif story.get("began", false):
+		if settled:
+			story.waiting = false
+	elif now - float(story.since) > 14.0:
+		story.waiting = false
+		_story_add("[color=#ff9a8a]That did not reach the NovelAI page – do it once more.[/color]")
+
+
+## ▶ under the story, when NovelAI did not write on: asked once more.
+func _go_on() -> void:
+	Bridge.push({"t": "continue"})
+	story["stalled"] = false
+	story.waiting = true
+	story["began"] = false
+	story["sent_len"] = 0
+	story.since = Time.get_ticks_msec() / 1000.0
 
 
 func _mood_of(d: Dictionary) -> Dictionary:
@@ -1782,7 +1832,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"log": story_log.get_parsed_text().right(1600), "more": story_more.visible, "roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1812,6 +1862,10 @@ func _on_got(d: Dictionary) -> void:
 				_act()
 			if d.dbg.has("say"):
 				_turn("say", str(d.dbg.say))
+			if d.dbg.has("turn"): # ([text, event, about])
+				_turn("do", str(d.dbg.turn[0]), str(d.dbg.turn[1]), str(d.dbg.turn[2]))
+			if d.dbg.has("go_on"):
+				_go_on()
 			if d.dbg.has("typed"): # (…written in the line under the story)
 				story_input.text = str(d.dbg.typed)
 				_send_typed("do")
@@ -1871,6 +1925,7 @@ func _on_got(d: Dictionary) -> void:
 		_on_story(d)
 		bonds.body(d)
 		Bridge.shown = int(story.shown)
+		Bridge.end = str(story.tail).right(120)
 		Bridge.where = zone
 		Bridge.report_pos = false
 		Bridge.need_world = false
@@ -2602,10 +2657,11 @@ func _process_native(now: float) -> void:
 	var vw: float = get_viewport().get_visible_rect().size.x
 	hl.position.x = maxf(8.0, ((vw - 574.0) if story_panel.visible else vw) / 2.0 - hl.size.x / 2.0)
 	(hud.status as Label).visible = false
-	if story.waiting and now - float(story.since) > 150.0:
+	if story.waiting and now - float(story.since) > 150.0 and not (linked and story.get("busy", false)):
 		story.waiting = false
 		_story_add("[color=#ff9a8a]Nothing came back from NovelAI – look at the story page in the browser.[/color]")
 	story_wait.visible = story.waiting
+	story_more.visible = story.get("stalled", false) and linked
 	town.visible = true
 	people_root.visible = true
 	hero.visible = true

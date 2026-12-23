@@ -4,12 +4,12 @@ const ts=require((process.env.NODE_GLOBAL||'/home/claude/.npm-global/lib/node_mo
 const src=(f)=>fs.readFileSync(__dirname+'/../../'+f+'.novelai-script.ts','utf8');
 const tr=(f)=>ts.transpileModule(src(f),{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
 const JS={il:tr('story-illustrator'),lw:tr('living-world'),st:tr('story-tools')};
-const EXP={il:'applyCastEdit,castLine,listLoreCharacters,loreWorld,loreBody',lw:'bizClock,lwHandle,listLoreCharacters,readLorebook,bondParse,bondLine,bondNum,bondYes,isBondEntry',st:'sumPoints'};
+const EXP={il:'applyCastEdit,continueStory,sendTurn,castLine,listLoreCharacters,loreWorld,loreBody',lw:'bizClock,lwHandle,listLoreCharacters,readLorebook,bondParse,bondLine,bondNum,bondYes,isBondEntry',st:'sumPoints'};
 let bad=0; const ok=(c,m,x)=>{ if(!c) bad++; console.log((c?'PASS ':'FAIL ')+m+(c||x===undefined?'':'  → '+JSON.stringify(x))); };
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const mk=(o)=>({get:async k=>o[k],getOrDefault:async(k,d)=>k in o&&o[k]!==undefined&&o[k]!==null?o[k]:d,set:async(k,v)=>{o[k]=v===undefined?v:JSON.parse(JSON.stringify(v))},setIfAbsent:async(k,v)=>{if(!(k in o)){o[k]=v;return true}return false},remove:async k=>{delete o[k]},list:async()=>Object.keys(o)});
 function openStory(o){
-  const W={doc:(o.doc||[]).slice(),entries:o.entries||[],cats:o.cats||[],parts:{},asked:[],bus:[],hooks:{},stores:{},acct:{},answer:o.answer||(()=>'ok'),left:2048,allow:true,perms:0,uid:0,writes:[],f:{}};
+  const W={doc:(o.doc||[]).slice(),entries:o.entries||[],cats:o.cats||[],parts:{},asked:[],bus:[],hooks:{},stores:{},acct:{},answer:o.answer||(()=>'ok'),left:2048,allow:true,perms:0,uid:0,writes:[],f:{},gens:{},limit:0};
   const deliver=(d)=>{ const m={data:JSON.parse(JSON.stringify(d))}; for(const [,f] of W.bus) setTimeout(()=>{ try{ f(m); }catch(e){} }, 5); };
   for(const k of ['il','lw','st']){
     W.stores[k]={...((o.stores||{})[k]||{})}; W.acct[k]={}; const local=k;
@@ -22,7 +22,7 @@ function openStory(o){
         updateEntry:async(id,p)=>{ if(!W.allow) throw new Error('no permission'); const e=W.entries.find(x=>x.id===id); W.writes.push(['upd',e.displayName]); Object.assign(e,p); },
         createCategory:async(c)=>{ W.cats.push({...c}); return c.id; }},
       document:{scan:async()=>W.doc.map((t,i)=>({sectionId:'p'+i,section:{text:t}})),appendParagraph:async(p)=>{W.doc.push(p.text); if(W.onDoc) W.onDoc();}},
-      permissions:{request:async()=>{ W.perms++; if(W.permWait) await W.permWait; return W.allow; }},editor:{generate:async()=>{ if(W.write) await W.write(); }},
+      permissions:{request:async()=>{ W.perms++; if(W.permWait) await W.permWait; return W.allow; }},editor:{generate:async()=>{ W.gens[k]=(W.gens[k]||0)+1; if(W.limit&&W.gens[k]>W.limit) throw new Error('Generation limit reached without user interaction'); if(W.write) await W.write(k); }},
       messaging:{onMessage:(f)=>{W.bus.push([k,f])},broadcast:async(d)=>{deliver(d)}},
       generate:async(msgs,params,cb,mode)=>{ const t=msgs.map(m=>m.content).join('\n'); W.asked.push({who:k,t,params,mode}); if(W.delay) await wait(W.delay); return {choices:[{text:String(W.answer(t,k,W.asked.length))}]}; }}};
     W.f[k]=new Function('api',JS[k]+'\nreturn {'+EXP[k]+'};')(api);
@@ -54,7 +54,7 @@ if(require.main===module) (async()=>{
   await wait(400); const before=JSON.stringify(ENTRIES());
 
   console.log('— hello, mark, no scene');
-  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.12.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
+  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.13.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
   a=await W.ask('mark',{}); ok(a&&a.ok,'mark');
   a=await W.ask('judge',{...MARCUS,bond:'strangers',kind:'talk',facts:''}); ok(a&&a.ok&&a.trust===0&&a.heart===0&&a.why===''&&a.little===true,'judged before any new text: nothing, after '+W.took+' ms',a);
   ok(W.lwAsked().length===0,'…and without the AI');

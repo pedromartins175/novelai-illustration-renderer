@@ -5,7 +5,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   const g=spawn(GODOT,['--headless','--path',ROOT+'/godot','--','--test'],{stdio:['ignore','pipe','pipe']}); let out=''; g.stdout.on('data',d=>out+=d); g.stderr.on('data',d=>out+=d);
   await new Promise(r=>setTimeout(r,2500));
   const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'] });
-  const P=await boot(browser,{w:1280,h:900,gm:{mapOne:true}});
+  const P=await boot(browser,{w:1280,h:900,gm:{mapOne:true}}); await require('./oneboot.js').plainMoves(P);
   // the script that is not there: "asks" collects what the game asks (and turns, in order), "say" has the next answers by kind
   let real=false, root={}, gotReal=[]; const rootOf=()=>root[story]||story;
   let dbg=null, replies=[], story='s-one', key=true, script=false, answers=[], asks=[], order=[], say={}, delay={}, mute=new Set(), acked=[];
@@ -31,7 +31,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   ok(asks.length>=1&&asks[0].what==='hello'&&asks.filter(x=>x.what==='hello').length===1,'on connecting the script is asked once whether it knows the way');
   ok(B().sid==='s-one'&&B().n===0,'what there is belongs to the story ('+B().sid+')');
   key=false; await until(()=>B().hello==='old',25000); key=true; await W(900); await until(()=>B().hinted,6000);
-  ok(B().hello==='old'&&/import LIVING WORLD 1\.12 anew/.test(D().flash),'no answer: one hint that Living World must be imported anew ('+D().flash.slice(0,80)+'…)');
+  ok(B().hello==='old'&&/import LIVING WORLD 1\.13 anew/.test(D().flash),'no answer: one hint that Living World must be imported anew ('+D().flash.slice(0,80)+'…)');
   await act({goto:at.mariko},900); await act({act:1},300); await write(); await act({goto:away},900);
   ok(judges().length===0&&E('mariko').pt===0.5&&asks.every(x=>x.what==='hello'),'without it a talk counts a little ('+E('mariko').pt+'), and nothing is asked');
   await act({goto:at.mariko},900); await act({act:1},300); await write(); await act({goto:away},900);
@@ -103,7 +103,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   await act({day:{day:3}}); let n=judges().length; await act({goto:at.mariko},900); await act({act:1},300); await write(); await act({bond:{idle:1}},1500);
   ok(judges().length===n+1&&!B().cur.key,'a while without a word ends a talk as well');
   n=judges().length; await act({act:1},300); await write(); await act({zone:'mart'},1300); ok(judges().length===n+1,'going in somewhere ends it'); await act({zone:'street'});
-  await act({goto:at.mariko},900); await act({act:1},300); await write(); order=[]; delay.judge=1500; dbg={goto:[71.4,51.5]}; await W(300); dbg={act:1}; await W(4500); 
+  await act({goto:at.mariko},900); await act({act:1},300); await write(); order=[]; delay.judge=1500; dbg={goto:[71.4,51.5]}; await W(300); dbg={act:1}; await W(2700); 
   ok(/^judge,mark,turn/.test(order.map(x=>x.what||x.t).join()),'she turns to another at once: the first talk is judged, then the second begins, then the turn goes ('+order.map(x=>x.what||x.t).join()+')'); delay={};
   // typed, near someone: his talk; and one that is still being written comes first
   await act({goto:at.juno},300); await act({act:1},400); ok(/still being written/.test(D().flash)&&B().cur.key!=='juno','while the last talk is still being written nobody else is spoken to'); await write(); await W(900);
