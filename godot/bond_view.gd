@@ -468,7 +468,7 @@ func _show_page() -> void:
 		rs.border_color = ROSE
 		rb.add_theme_stylebox_override("panel", rs)
 		var since := int(b.extra.get("since", k.g.day.day))
-		rb.add_child(_text("You are together" + (" – since %s" % _ago(since) if since < int(k.g.day.day) else ""), 18, Color("7e1f40"), _bold))
+		rb.add_child(_text("You are together" + (" – since %s" % ("yesterday" if since == int(k.g.day.day) - 1 else "day %d" % since) if since < int(k.g.day.day) else ""), 18, Color("7e1f40"), _bold))
 		_page.add_child(rb)
 	if str(b.why) != "":
 		_head("Lately")

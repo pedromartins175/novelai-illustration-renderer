@@ -58,6 +58,9 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   ok(dateBad===0&&asks.every(x=>(x.facts||'').length<=400),'nothing told is ever longer than it may be ('+t.about.length+')'); await f('f'); await pick(/Say goodbye/); await write();
   // without any script
   script=false; await until(()=>T().st==='',30000);
+  // the AI switched off: nothing is asked, nothing is made up
+  say.hello=[{ok:true,v:'1.11.0',root:'s-noai',ai:false}]; story='s-noai'; await until(()=>B().sid==='s-noai'); await W(1500); await act({day:{phase:'morning',day:40}},600); await act({date:{luck:0.1}}); await act({bond:{set:{tomas:{trust:2}}}}); say.note=[{err:'the AI is switched off in the Illustrator settings'}]; await act({date:{offer:['tomas','note','night']}},2500); await by(78.9,65.5); await e(); ok(menu()[0]==='note'&&menu()[1]==='','the AI switched off: a note with the facts only'); await act({date:{note:false}},700); t=turnIs(); ok(/She will not go/.test(t.about)&&!/The note says/.test(t.about),'…declined: '+t.about.slice(0,110)); await write();
+  await act({day:{phase:'afternoon',day:41}},600); asks=[]; await by(72.0,51.5); await f('f'); await pick(/Invite/); await pick(/^Now/); await W(500); t=turnIs(); ok(T().st==='on'&&/He says yes\./.test(t.about)&&!asks.some(x=>x.what==='decide'),'…and he answers at once, the closer the likelier'); await write();
   await W(500); const err=out.split('\n').filter(l=>/SCRIPT ERROR|ERROR:/.test(l)&&!/ALSA|audio|status < 0/.test(l)); ok(err.length===0,'no errors in the log '+err.slice(0,3).join(' | ').slice(0,500));
   g.kill(); await browser.close();
 })();

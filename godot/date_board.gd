@@ -396,7 +396,7 @@ func _card() -> void:
 		t = "%s, next to your house" % str(Dates.WHEN[d.data.plan.when]).capitalize()
 	elif str(d.data.offer.get("how", "")) == "note" and int(d.data.offer.day) == int(d.g.day.day):
 		name = "A note at your door"
-		t = "From %s" % d.data.offer.n if d.data.offer.read else "Someone pushed it under the door"
+		t = "From %s" % d.data.offer.n if d.data.offer.read else "You have not read it yet"
 	if name == "":
 		return
 	draw_style_box(_hud, Rect2(x, y, 320, 58))

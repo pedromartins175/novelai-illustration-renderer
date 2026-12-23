@@ -894,7 +894,7 @@ func _offer(k: String, how: String, kind: String, when: String) -> void:
 				if board.note_open():
 					read()
 				_touch(), true)
-		g._flash("Someone has pushed a note under your door.", 6.0)
+		g._flash("Someone has left a note at your door.", 6.0)
 	_paper()
 	_touch()
 
@@ -933,6 +933,7 @@ func _paper() -> void:
 	g.people_root.add_child(node2)
 	var hit: Dictionary = g.hero.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(out + Vector3(0, 1.45, 0.0), out + Vector3(4.0, 1.45, 0.0), 1)) if g.is_inside_tree() else {}
 	node2.position = (hit.position if not hit.is_empty() else out + Vector3(1.55, 1.45, 0))
+	node2.position.x -= 0.17 # (the door stands out from the wall)
 	_papers.append(node2)
 
 
@@ -1349,6 +1350,9 @@ func demo(what: String) -> void:
 		"ask":
 			_offer("hugo", "street", "invite", "now")
 			data.offer.at = 0.0
+		"together":
+			g.bonds.of("mariko").together = true
+			g.bonds.of("mariko").extra["since"] = 8
 		"plan":
 			_plan("hugo", "night", false)
 
