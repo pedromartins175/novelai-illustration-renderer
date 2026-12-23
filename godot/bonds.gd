@@ -340,7 +340,7 @@ func fact(key: String, what: String, why := "") -> void:
 	if not e.got.has(what): # (once a day each)
 		e.got[what] = true
 		_gain(e, "trust", float(FACTS[what]), false)
-		if why != "" and absf(float(FACTS[what])) >= 1.0:
+		if why != "":
 			e.why = why
 			e.why_d = _day()
 	touch()
@@ -532,6 +532,17 @@ func role(key: String) -> String:
 	var f: Dictionary = g.folk.get(key, {})
 	var t := str(f.get("job", ""))
 	return (t if t != "" else str(g.known.book.get(key, {}).get("text", "someone she met"))).left(140)
+
+
+## …as part of a sentence: "He is the cook of …".
+func who_is(key: String) -> String:
+	var t := role(key)
+	if not g.folk.has(key) or str(g.folk[key].get("job", "")) == "":
+		return t
+	for w in ["regular", "police", "street", "neighbour"]:
+		if t.begins_with(w):
+			return "a " + t
+	return "the clerk at the " + t if t.begins_with("front desk") else ("an " + t if t.begins_with("apprentice") else "the " + t)
 
 
 ## The script's word on a talk.

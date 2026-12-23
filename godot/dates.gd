@@ -175,7 +175,7 @@ func _embody(zone: String, at: Vector3) -> void:
 	var f: Dictionary = g.folk.get(key, {})
 	var look: Dictionary = f.get("look", e.get("look", {}))
 	g.folk[ID] = {"id": ID, "key": key, "kind": str(e.get("kind", "resident")), "n": n, "x": at.x, "z": at.z, "y": at.y, "zone": zone, "look": look, "text": str(e.get("text", "")),
-		"about": g.bonds.role(key), "where": ""}
+		"about": g.bonds.who_is(key), "where": ""}
 	var list: Array = (g.last.get("people", []) as Array).filter(func(q): return str(q.get("id", "")) != ID)
 	list.append({"id": ID, "n": n, "x": at.x / g.K, "y": at.z / g.KZ, "look": look.duplicate(), "beast": "", "foe": false, "boss": false, "lore": true, "withYou": false, "goal": false, "free": true})
 	g.last["people"] = list
@@ -380,7 +380,7 @@ func _as_what(k: String) -> String:
 func tell(k: String, must: Array) -> String:
 	var room: int = 895 - (g.day.line() as String).length() - 1
 	var m := " ".join(must.filter(func(x): return str(x) != ""))
-	var who: String = g.bonds.role(k)
+	var who: String = g.bonds.who_is(k)
 	for w in [who, Bonds.cut(who, 60)]:
 		for i in [3, 2, 1, 0]:
 			var t := " ".join(["%s is %s." % [_nm(k), str(w).trim_suffix(".")], m, g.bonds.relation(k), g.known.facts(k, i)]).strip_edges()
@@ -542,10 +542,10 @@ func open_menu() -> void:
 	if int(e.trust) >= 1:
 		var given: bool = int(x.get("gift", 0)) == _day()
 		out.append({"t": "Give him something", "sub": "one gift a day" if given else ("nothing in your bag" if _bag().is_empty() else ""), "pic": "gift", "no": given or _bag().is_empty(), "do": func(): give_menu(id)})
-	if int(e.heart) >= 3 and not e.together:
+	if int(e.heart) >= 3 and not e.together and (id == ID or st != "on"):
 		var later: bool = int(x.get("told", -9)) > _day() - 2
 		out.append({"t": "Tell him how you feel", "sub": "not so soon again" if later else "", "pic": "heart", "no": later, "do": func(): confess(id)})
-	if e.together:
+	if e.together and (id == ID or st != "on"):
 		out.append({"t": "Break it off", "pic": "break", "do": func(): break_menu(id)})
 	if id == ID and st == "on":
 		out.append({"t": "Say goodbye", "sub": "" if done.size() < slots else "it was a full " + _outing(), "pic": "bye", "do": func(): goodbye()})
