@@ -54,6 +54,21 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+DATES, GIFTS, BEING TOGETHER (0.38.0)
+  - F next to someone you know well opens a small menu: talk, invite him out, give him something. Whether he comes
+    along is his to say: the AI answers for him, from your story.
+  - He may ask you, too: he comes up to you in the street, or leaves a note at your door.
+  - On a date he walks with you, and two or three places of the town can be done together (E): ramen, karaoke, the
+    arcade, the oden stall, the shrine, the swings, the view from Kaze Mansion and more. Each is a scene of the story.
+    F says goodbye. One date a day, in the afternoon or at night.
+  - At night someone may still call for help. If you go, he waits for a while.
+  - If you agree to meet and do not come, he remembers it. You can make it up to him.
+  - Gifts: Mimasu Mart (F at the shelves or the fridges) and the crane game at Pixel Den. Find out what he likes.
+  - When he is in love you can tell him how you feel; he may be the first to say it. Being together stands in K and in
+    the story's Lorebook. You can end it at any time.
+  - The scripts are those of 0.37 (Living World 1.11, Godot bridge 1.4). Without them all of this still works; then the
+    game itself says yes or no for him, without a reason.
+
 RELATIONS (0.37.0)
   - The people of the street come to feel something about you, and the story decides what: when a talk is over, the AI
     reads the scene once and says whether he trusts you more or less, and whether there is more to it. What you do
