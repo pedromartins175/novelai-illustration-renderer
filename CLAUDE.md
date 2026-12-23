@@ -1,0 +1,84 @@
+# Living Map 3D / Lantern Street – anotações do projeto
+
+Leia isto antes de mexer no jogo. O resto do repositório (scripts do NovelAI, app de desktop) está no `README.md`.
+Atualize este arquivo quando algo aqui mudar: decisões novas, pendências resolvidas, problemas descobertos.
+
+**O que é:** janela de jogo em Godot 4.5.1 (`godot/`) ligada ao NovelAI. Uma rua com casas e salas; de dia a protagonista trabalha e
+convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; quem escreve a história é a IA.
+
+## Como trabalhar com o usuário
+- Responder em português. A interface do jogo é em inglês.
+- Se ele pergunta ou avisa que vai pedir algo, responder primeiro e só executar quando ele pedir.
+- Qualidade importa mais que economia. Ele dá as ideias, a execução é nossa.
+- Toda versão publicada: mandar o link direto do zip e uma prévia tirada do jogo.
+- Meshy: dizer quantos créditos vai custar antes de gerar.
+
+## Decisões a respeitar
+- A IA cria o contexto da história: mandar fatos, não frases prontas. O jogo não julga se um resgate deu certo e não mostra pontos.
+- Objetos, paredes, chão e letreiros em estilo desenhado de anime. **Os NPCs não**: usam os modelos de meia-idade do usuário.
+- Todos os NPCs são homens.
+- Modelos do Meshy, `.vrm`, pacotes AnimPic e gravações de som ficam só no PC dele. **Este repositório é público: nunca enviar.**
+- Parkour: poucas teclas, sem stamina, sem dano de queda; toda borda sólida é agarrável; rotas sinalizadas só por pistas discretas.
+- Percursos sem medalhas e sem contar nada à história.
+
+## Arquivos (`godot/`)
+| Assunto | Arquivos |
+|---|---|
+| Movimento, câmera, HUD, argumentos de teste, aviso de versão | `main.gd` |
+| Ligação com o navegador (porta 47811) | `bridge.gd`, `nai-godot-bridge.user.js` na raiz |
+| Corpos e animações | `figure.gd` (boneco simples), `vrm_figure.gd` (.vrm e .glb) |
+| Relógio, trabalho e dinheiro, memória das pessoas, NPCs andando | `day.gd`, `work.gd`, `known.gd`, `roam.gd` |
+| Resgates, percursos | `rescue.gd`, `course.gd` |
+| Cidade: planta e pessoas, casas, objetos da rua, salas | `city.gd`, `town.gd`, `street.gd`, `interiors.gd` |
+| Móveis de caixas, props do Blender, água | `kit.gd`, `anime_props.gd`, `water.gd` |
+| Superfícies desenhadas | `*.gdshader`, `*.gdshaderinc` |
+| Modelos e sons do usuário | `assets.gd`, `sound.gd` |
+
+- Props: `tools/props/lotN.py` (Blender por script, `anime.py` e `kit.py` são a base) → `tools/props/out/*.glb` → copiar para `godot/props/`.
+- Letreiros, pôsteres e portas: `tools/signs/` → `godot/signs/`. `shop_art.py` precisa da fonte Fredoka (npm `@fontsource/fredoka`) instalada como "FredokaBold".
+- No Blender a frente é −y, que vira +z no Godot. As salas ficam em x 300 + 60·i, z 420.
+- `Kit.solid` só vale antes de `_k.commit`.
+- Limites de texto por turno: 260 (event) e 900 (about), em `nai-living-map.user.js` e `living-world.novelai-script.ts`.
+
+## Preparar e testar (Linux)
+```
+tools/dev/setup.sh                      # baixa o Godot e importa o projeto; imprime o export GODOT=…
+tools/dev/shot.sh /tmp/a.png --zone=mart --pos=6,7.4 --look=0,0.45,4.5 --mood=day     # foto rápida
+DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário (acrescente --wait=6)
+tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 20 minutos
+```
+- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (23) `gknown` (20) `groam` (15). Rode **uma por vez** (mesma porta).
+- Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
+  (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
+- Os outros argumentos de teste (`--phase`, `--job`, `--rescue`, `--course`, `--walkto`…) estão em `_ready()` de `main.gd`.
+
+## Publicar
+1. Commit; `git fetch`; `git merge origin/main`, mantendo o que veio de outra sessão.
+2. Subir a versão em **dois lugares**: `config/version` em `godot/project.godot` e `VERSION` em `godot/bridge.gd` (número seguinte ao de `origin/main`).
+3. Acrescentar a novidade em `godot/extras/README.txt`, testar com tudo junto e conferir uma foto.
+4. `git push origin HEAD:main`, nunca com `--force`. Recusado: voltar ao passo 1 com número novo.
+5. Todo push na `main` que mexe em `godot/` gera a release `godot-v<versão>` em cerca de 2 minutos; repetir o número troca o zip antigo. Zip:
+   `https://github.com/pedromartins175/novelai-illustration-renderer/releases/download/godot-v<versão>/LivingMap3D-Windows-<versão>.zip`
+
+## Trabalho em paralelo (agentes)
+Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o coordenador junta e publica**.
+- Modelagem: `tools/props`, `tools/signs`, `godot/props`, `godot/signs`, `interiors.gd`, `street.gd`, `anime_props.gd`, `water.gd`.
+- Jogo: `main.gd` e os demais `.gd`, scripts do navegador.
+- Revisão: joga a versão junta e procura defeitos, sem ter participado dela.
+- Dois agentes não rodam `tools/tests/run.sh` ao mesmo tempo.
+
+## Pendências
+**Abaixo do ideal:** uniforme do policial parece terno; roupa do zelador do santuário parece comum (depende de uma imagem nova que o usuário gera no Meshy).
+
+**Interiores ainda simples:** lavanderia, karaokê, recepção da casa de banho (oferecido, sem resposta). Casa, mercado, clínica e posto policial já foram refeitos.
+
+**Confirmar com o usuário:** fachadas de loja com o Meshy – combinado antes do estilo anime.
+
+**Só oferecido, sem resposta:** letreiro "BLUE HOUR" dentro do bar; aceno dos resgatados com modelo; tecla para zerar os "telhados já vistos";
+voz nos pulos; ajustar a duração das fases e os valores em ienes depois que ele jogar.
+
+## Limites conhecidos
+- Nunca testado aqui: NovelAI real, Windows, desempenho com placa de vídeo, sons de ouvido, os modelos e pacotes do usuário no lugar.
+- O mercado tem muito mais objetos desde a 0.34: se ficar lento, simplificar `goods_noodles` e `goods_drinks`.
+- Percursos nunca foram corridos inteiros em tempo real, só por trechos.
+- Benji não anda: não há espaço atrás da barraca. No ramen só o shoyu (¥900) é cobrado.
