@@ -128,7 +128,7 @@ func write() -> bool:
 func demo(how: String) -> void:
 	if how == "step":
 		data.p.charm = 7.5
-		get_tree().create_timer(2.0).timeout.connect(did.bind("karaoke"))
+		get_tree().create_timer(5.6).timeout.connect(did.bind("karaoke"))
 		return
 	data.p = {"start": {"charm": 2.0, "courage": 0.5, "empathy": 0.0}, "middle": {"charm": 21.0, "courage": 9.0, "empathy": 40.0}, "full": {"charm": 60.0, "courage": 60.0, "empathy": 60.0}}.get(how, data.p)
 	data.last = {"charm": {"t": "you sang at Niji Karaoke", "d": int(g.day.day) - 1}}

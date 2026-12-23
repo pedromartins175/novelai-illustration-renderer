@@ -1070,7 +1070,7 @@ func state() -> Dictionary:
 	var list: Array = []
 	for c in men:
 		list.append({"id": c.id, "n": c.n, "st": c.st, "kind": c.kind, "step": str(_step(c).get("t", "")), "x": snappedf(c.get("pos", org).x - org.x, 0.01), "z": snappedf(c.get("pos", org).z - org.z, 0.01), "at": c.at,
-			"sit": c.sit != "" and c.path.is_empty(), "pat": snappedf(c.pat, 0.1), "low": c.low, "left": snappedf(c.left, 0.1), "run": c.run, "station": c.station, "served": c.served, "lost": c.lost, "closed": c.closed, "want": c.want,
+			"sit": c.sit != "" and c.path.is_empty(), "pat": snappedf(c.pat, 0.1), "low": c.low, "left": ceilf(c.left * 10.0) / 10.0, "run": c.run, "station": c.station, "served": c.served, "lost": c.lost, "closed": c.closed, "want": c.want,
 			"about": str(g.folk.get(c.id, {}).get("about", ""))})
 	var can: Array = []
 	for a in acts():
