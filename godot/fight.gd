@@ -396,7 +396,7 @@ func _strike(what: String) -> void:
 			_aim = to.normalized()
 		else:
 			_aim = _dir
-		if what != "Fight_Kick" and t.st in ["alert", "circle", "close"] and to.length() < 2.4 and not still and (float(t.armour) > 0.0 or _dice() < float(t.k.guard)): # (he sees it coming)
+		if what != "Fight_Kick" and t.st in ["alert", "circle"] and float(t.gap) > 0.0 and to.length() < 2.4 and not still and (float(t.armour) > 0.0 or _dice() < float(t.k.guard)): # (he sees it coming)
 			_begin(t, "guard", _rng.randf_range(0.6, 1.0))
 	elif _dir != Vector3.ZERO:
 		_aim = _dir
@@ -877,22 +877,20 @@ func _lie(f: Dictionary) -> void:
 
 
 func _room(p: Vector3, face: float) -> Array:
-	for back in [0.0, 0.6, 1.2, 2.0, 3.0]:
-		for turn in [0.0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.3, -2.3, 3.14]:
-			var a: float = face + turn
-			var d := Vector3(sin(a), 0, cos(a))
-			var mid := _clamp(p, 0.9)
-			if back > 0.0:
-				var c := area.get_center()
-				mid = mid.move_toward(Vector3(c.x, p.y, c.y), back)
-			var ok := true
-			for s in [-1.05, -0.5, 0.0, 0.5, 0.95]:
-				var q: Vector3 = mid + d * s
-				if _clamp(q, 0.15) != q or not clear(q, 0.3):
-					ok = false
-					break
-			if ok:
-				return [mid, a]
+	for back in [0.0, 0.5, 1.0, 1.6, 2.4, 3.2]:
+		for way in ([0.0] if back == 0.0 else [PI, 2.3, -2.3, 1.57, -1.57, 0.8, -0.8, 0.0]):
+			var mid := _clamp(p + Vector3(sin(face + way), 0, cos(face + way)) * back, 0.45)
+			for turn in [0.0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.3, -2.3, 3.14]:
+				var a: float = face + turn
+				var d := Vector3(sin(a), 0, cos(a))
+				var ok := true
+				for s in [0.0, -1.05, 0.95, -0.55, 0.5]:
+					var q: Vector3 = mid + d * s
+					if _clamp(q, 0.15) != q or not clear(q, 0.3):
+						ok = false
+						break
+				if ok:
+					return [mid, a]
 	return [_clamp(p, 0.95), face]
 
 
