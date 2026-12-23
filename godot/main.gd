@@ -151,6 +151,7 @@ var courses: Courses            # runs against the clock (course.gd)
 var day: DayCycle               # the game's own clock: day, part of the day, weather (day.gd)
 var work: Work                  # the job and the money (work.gd)
 var known: Known                # who she knows, and what has passed between them (known.gd)
+var dates: Dates                # going out, gifts, being together (dates.gd)
 var bonds: Bonds                # how far they trust her and what they feel, and the asking about it (bonds.gd)
 var street: Street
 var rooms: Interiors
@@ -247,12 +248,17 @@ func _ready() -> void:
 		known = Known.new()
 		add_child(known)
 		known.setup(self, hud.root)
+		dates = Dates.new()
+		add_child(dates)
+		dates.setup(self)
 		roam = Roam.new()
 		add_child(roam)
 		roam.setup(self)
 		_start_native()
 		if args.has("bonds"): # (for trying it out: --bonds=demo – people she has known for a while; --list[=hugo] the list of them open)
 			bonds.demo()
+		if args.has("date"): # (for trying it out, with --bonds=demo: menu · give · invite · shop · note[,1] · ask · plan · on,who,ramen.order+st.swing[,sit])
+			get_tree().create_timer(0.4).timeout.connect(func(): dates.demo(str(args.date)))
 		if args.has("list"):
 			get_tree().create_timer(0.6).timeout.connect(func():
 				known.toggle()
@@ -652,7 +658,7 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · T write · Tab story · N weather · G let time pass (sitting) · K people · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
+		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · F more with someone · T write · Tab story · N weather · G let time pass (sitting) · K people · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
 
 
 func _send_typed(kind: String) -> void:
@@ -686,7 +692,7 @@ func _near() -> void:
 		if f.get("zone", "street") != zone or (f.get("night", false) and not night):
 			continue
 		var away: float = ((people[id].node as Node3D).position - hero.position).length()
-		var dd: float = away / 3.4 # (someone next to you comes before the thing they stand at)
+		var dd: float = away / 3.4 + (0.5 if id == Dates.ID and dates.with_her() else 0.0) # (he who walks along comes after what there is to do; (someone next to you comes before the thing they stand at)
 		if away < 2.7 and dd < best:
 			best = dd
 			near_kind = "npc"
@@ -785,6 +791,8 @@ func _start_native() -> void:
 		work.spots()
 	if known:
 		known.rebuild()
+	if dates:
+		dates.rebuild()
 	if day and not day.frozen:
 		day._show()
 	_models_begin()
@@ -1413,6 +1421,8 @@ func _act() -> void:
 	var sky := (" " + _weather_line()) if outdoors else ""
 	if near_kind == "npc" and near_id == Rescues.ID and rescues and rescues.act():
 		return
+	if near_kind == "npc" and near_id == Dates.ID and dates and dates.act():
+		return
 	if near_kind in ["npc", "spot"] and not near_act.is_empty() and not near_act.has("no"):
 		work.orders.act(near_act)
 		near_act = {}
@@ -1433,7 +1443,11 @@ func _act() -> void:
 		if not on:
 			known.talked(near_id)
 	elif near_kind == "seat":
-		if seated.is_empty(): _sit_down(near_seat)
+		if seated.is_empty():
+			if dates and dates.bench(near_seat):
+				dates.scene({"id": "bench", "about": "A bench on %s." % City.STREET})
+			_sit_down(near_seat)
+			if dates: dates.seated()
 		else: _stand_up()
 	elif near_kind == "spot":
 		var sp := near_spot
@@ -1446,31 +1460,55 @@ func _act() -> void:
 				rescues.take()
 			"course":
 				courses.begin(int(sp.route))
+			"note":
+				dates.read()
 			"job":
 				work.desk(str(sp.place))
 			"enter":
 				_enter(str(sp.to))
 				if sp.has("text"):
-					_turn("do", sp.text, sp.event, str(sp.about) + sky)
+					_turn("do", sp.text, sp.event, str(sp.about) + (dates.along() if dates else "") + sky)
 			_:
 				if str(sp.id) == "home.bed" and day:
 					day.bed()
+					return
+				if dates and _for_two(sp):
 					return
 				if work and not work.pay_for(str(sp.id)): # (it costs money, and there is not enough)
 					return
 				if work:
 					sky += work.price_note(str(sp.id))
+				if str(sp.id) == "arcade.crane":
+					sky += " " + dates.crane()
+				sky += dates.along()
 				_turn("do", sp.text, "%s (%s)" % [sp.event, _where_now()] if not outdoors else str(sp.event), str(sp.about) + sky)
 				if "Sit " in str(sp.label): # (what you do there is sitting down: take the nearest seat, if there is one)
-					var pick := {}
-					var off := 2.6
-					for st in seats:
-						var d4: float = Vector2(st.pos.x - hero.position.x, st.pos.z - hero.position.z).length()
-						if st.zone == zone and d4 < off:
-							off = d4
-							pick = st
-					if not pick.is_empty():
-						_sit_down(pick)
+					_sit_near()
+
+
+func _sit_near(two := false) -> void:
+	var pick := {}
+	var off := 2.6
+	for st in seats:
+		var d4: float = Vector2(st.pos.x - hero.position.x, st.pos.z - hero.position.z).length()
+		if two and not seats.any(func(o): return o.zone == zone and (o.pos as Vector3).distance_to(st.pos) > 0.3 and (o.pos as Vector3).distance_to(st.pos) < 1.75):
+			d4 += 1.2
+		if st.zone == zone and d4 < off:
+			off = d4
+			pick = st
+	if not pick.is_empty():
+		_sit_down(pick)
+
+
+## E at something that two can do, with someone at her side: that it is, and they sit down side by side where one sits.
+func _for_two(sp: Dictionary) -> bool:
+	var before: int = dates.done.size()
+	if not dates.scene(sp):
+		return false
+	if dates.done.size() > before and str(sp.id) in ["ramen.order", "bar.counter", "bar.table", "karaoke.room", "st.yatai", "arcade.fight"]:
+		_sit_near(true)
+		dates.seated()
+	return true
 
 
 func _on_story(d: Dictionary) -> void:
@@ -1696,7 +1734,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1752,6 +1790,8 @@ func _on_got(d: Dictionary) -> void:
 						day.calls_left = int(d.dbg.day.calls)
 				elif str(d.dbg.day) == "g": day.wait_on()
 				elif str(d.dbg.day) == "sky": day.next_sky()
+			if d.dbg.has("date"):
+				dates.dbg(d.dbg.date)
 			if d.dbg.has("known"): # (for tests: "k" the list)
 				if str(d.dbg.known) == "k": known.toggle()
 				elif known.is_open(): known.view.pick(str(d.dbg.known)) # (…or that one in it)
@@ -1988,9 +2028,11 @@ func _physics_process(dt: float) -> void:
 		work.tick(dt)
 	if known and native:
 		known.tick(dt)
+	if dates and native:
+		dates.tick(dt)
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
-	var typing: bool = (story_input != null and story_input.has_focus()) or (known != null and known.is_open()) # (you are writing, or turning the pages of your book: the keys do not walk)
+	var typing: bool = (story_input != null and story_input.has_focus()) or (known != null and known.is_open()) or (dates != null and dates.board.is_open()) # (you are writing, or turning the pages of your book: the keys do not walk)
 	var running := (Input.is_physical_key_pressed(KEY_SHIFT) or force_run) and not typing
 	if running and (f != 0.0 or r != 0.0):
 		sneaking = false # (running stands you up)
@@ -2424,10 +2466,12 @@ func _process_native(now: float) -> void:
 		text = "E · Talk to " + str(people[near_id].q.get("n", ""))
 		if not near_act.is_empty() and not near_act.has("no"):
 			text = "E · " + str(near_act.label)
+		if near_id == Dates.ID and dates:
+			text = dates.prompt()
 		if work and work.orders.refused(near_id) != "":
 			text = work.orders.refused(near_id)
 	elif near_kind == "seat":
-		text = "E · Stand up" if not seated.is_empty() else "E · Sit down"
+		text = "E · Stand up" if not seated.is_empty() else ("E · Sit down" if dates == null or not dates.bench(near_seat) else "E · Sit down with %s" % dates.n.get_slice(" ", 0))
 	if pk == "hang":
 		text = "W · Climb up     A D · Along it     Space · Jump off     C · Let go"
 	elif not near_act.is_empty() and not near_act.has("no"):
@@ -2436,12 +2480,22 @@ func _process_native(now: float) -> void:
 		text = day.bed_label() if day and str(near_spot.id) == "home.bed" else str(near_spot.label)
 		if str(near_spot.kind) == "job" and work:
 			text = work.desk_label(str(near_spot.place))
+		elif dates and dates.label(near_spot) != "":
+			text = dates.label(near_spot)
+			if not dates.by_him and Work.PRICES.has(str(near_spot.id)):
+				text += "  (%s)" % Work.yen(2 * int(Work.PRICES[str(near_spot.id)]))
 		elif work and Work.PRICES.has(str(near_spot.id)):
 			text += "  (%s)" % Work.yen(int(Work.PRICES[str(near_spot.id)]))
 		if str(near_spot.kind) == "exit" and work and work.on_shift():
 			text += " (ends your shift)"
 	if text == "" and near_act.has("no"):
 		text = str(near_act.no)
+	if dates and pk == "" and seated.is_empty() and dates.hint() != "" and not (near_act.has("no") or (not near_act.is_empty() and near_kind == "spot")):
+		text += ("      " if text != "" else "") + dates.hint()
+	elif dates and not seated.is_empty() and dates.st in ["on", "answer"]:
+		text += "      " + dates.hint()
+	if dates and dates.board.is_open():
+		text = ""
 	var night: bool = mood_now.time in ["night", "dusk"]
 	for id in people: # (some are only there after dark)
 		if folk.get(id, {}).get("night", false):
@@ -2457,8 +2511,7 @@ func _process_native(now: float) -> void:
 		rescues.mark(cam, story_panel.visible)
 	if courses:
 		courses.hud(cam, story_panel.visible)
-	if story_panel.visible:
-		pr.position.x = (get_viewport().get_visible_rect().size.x - 560.0) / 2.0 - pr.size.x / 2.0
+	pr.position.x = (get_viewport().get_visible_rect().size.x - (560.0 if story_panel.visible else 0.0)) / 2.0 - pr.size.x / 2.0
 	var hl := hud.hint as Label
 	var linked := Bridge.is_linked()
 	hl.visible = not linked or not story.ready or now < flash_until
@@ -2484,6 +2537,8 @@ func _process_native(now: float) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if known and known.is_open() and known.view.key(e):
+		return
+	if dates and dates.board.key(e):
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
@@ -2546,6 +2601,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_K:
 				if native and known and not story_input.has_focus():
 					known.toggle()
+			KEY_F:
+				if native and dates and not story_input.has_focus() and pk == "" and not (known and known.is_open()):
+					dates.open_menu()
 			KEY_G:
 				if native and day and not story_input.has_focus():
 					day.wait_on()

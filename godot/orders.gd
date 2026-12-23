@@ -928,7 +928,7 @@ func _tick_man(c: Dictionary, dt: float) -> void:
 
 ## The story is being written, or she is typing, or looks at her people: time to read, not to hurry.
 func telling() -> bool:
-	return (g.story.waiting and Bridge.is_linked()) or g.story_input.has_focus() or (g.known != null and g.known.is_open())
+	return (g.story.waiting and Bridge.is_linked()) or g.story_input.has_focus() or (g.known != null and g.known.is_open()) or (g.dates != null and g.dates.board.is_open())
 
 
 ## All have been and gone.

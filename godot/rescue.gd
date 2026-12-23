@@ -405,12 +405,13 @@ func _sky() -> String:
 
 
 func _before() -> String:
+	var with_him: String = g.dates.aside() if g.dates else ""
 	if book.is_empty():
-		return ""
+		return with_him
 	var parts: Array = []
 	for b in book.slice(maxi(0, book.size() - 2)):
 		parts.append("%s (%s – %s)" % [b.n, str(b.note), "she got to him" if b.end == "met" else "she never went"])
-	return " Others who called for help from the roofs before, in this story: " + "; ".join(parts) + "."
+	return with_him + " Others who called for help from the roofs before, in this story: " + "; ".join(parts) + "."
 
 
 ## E on him. False: nothing special (the game's own way of talking to someone goes on).

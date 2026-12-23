@@ -16,6 +16,8 @@ const GROUPS := ["Close to you", "Friends", "Acquaintances", "Faces you have met
 const MIND := "<svg xmlns='http://www.w3.org/2000/svg' width='224' height='240' viewBox='0 0 112 120'><g fill='#fbf3df' stroke='#2a1c20' stroke-width='6' stroke-linejoin='round'><circle cx='30' cy='110' r='5' stroke-width='5'/><circle cx='41' cy='95' r='8'/><path d='M34 80C16 82 5 70 10 56 2 42 12 27 27 27 32 9 56 3 68 14c15-7 32 3 31 18 12 9 11 28-2 35-1 13-17 20-29 14-9 9-26 8-34-1z'/></g>IN</svg>"
 const DOTS := "<g fill='#e08a2e' stroke='#8a4a14' stroke-width='3'><circle cx='34' cy='50' r='7.500'/><circle cx='56' cy='50' r='7.500'/><circle cx='78' cy='50' r='7.500'/></g>"
 const HEART := "<path d='M56 70C30 54 34 32 46 32c5 0 9 4 10 8 1-4 5-8 10-8 12 0 16 22-10 38z' fill='#dc4470' stroke='#7e1f40' stroke-width='3' stroke-linejoin='round'/><path d='M43 44c0-3 2-5 4-5' fill='none' stroke='#fbd3de' stroke-width='3' stroke-linecap='round'/>"
+const ASK := "<path d='M42 40c0-22 30-22 30-3 0 12-15 11-15 23' fill='none' stroke='#8a4a14' stroke-width='13' stroke-linecap='round'/><path d='M42 40c0-22 30-22 30-3 0 12-15 11-15 23' fill='none' stroke='#e08a2e' stroke-width='7' stroke-linecap='round'/><circle cx='57' cy='74' r='6' fill='#e08a2e' stroke='#8a4a14' stroke-width='3'/>"
+const MEET := "<circle cx='56' cy='50' r='23' fill='#ffe2a0' stroke='#8a4a14' stroke-width='5'/><path d='M56 36v15l10 7' fill='none' stroke='#8a4a14' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/>"
 const TALE := "<svg xmlns='http://www.w3.org/2000/svg' width='56' height='72' viewBox='0 0 28 36'><path d='M4 2h20v31l-10-8-10 8z' fill='#b8432f' stroke='#5e1f1a' stroke-width='2.5' stroke-linejoin='round'/><path d='M14 8l2.1 4.5 4.9.6-3.6 3.3 1 4.8L14 18.800l-4.400 2.400 1-4.800L7 13.100l4.900-.6z' fill='#f4ecd9'/></svg>"
 
 static var _pics := {}
@@ -106,7 +108,7 @@ static func pic(name: String) -> Texture2D:
 	if not _pics.has(name):
 		var svg := TALE
 		if name != "tale":
-			svg = MIND.replace("IN<", (HEART if name == "heart" else DOTS) + "<")
+			svg = MIND.replace("IN<", {"heart": HEART, "ask": ASK, "meet": MEET}.get(name, DOTS) + "<")
 		var img := Image.new()
 		if img.load_svg_from_string(svg) != OK:
 			img = Image.create(8, 8, false, Image.FORMAT_RGBA8)
@@ -458,6 +460,16 @@ func _show_page() -> void:
 		ph.add_child(_icon(r, 38))
 		ph.add_child(_text("Something is on his mind.", 19, INK, _bold))
 		_page.add_child(p)
+	if b.together: # (a ribbon across the page)
+		var rb := PanelContainer.new()
+		var rs := _flat(Color("f3c9d3"), 0, 7)
+		rs.content_margin_left = 14
+		rs.border_width_left = 7
+		rs.border_color = ROSE
+		rb.add_theme_stylebox_override("panel", rs)
+		var since := int(b.extra.get("since", k.g.day.day))
+		rb.add_child(_text("You are together" + (" – since %s" % _ago(since) if since < int(k.g.day.day) else ""), 18, Color("7e1f40"), _bold))
+		_page.add_child(rb)
 	if str(b.why) != "":
 		_head("Lately")
 		_page.add_child(_line(str(b.why).left(1).to_upper() + str(b.why).substr(1), _ago(int(b.why_d))))
@@ -581,6 +593,12 @@ func signs_tick(dt: float) -> void:
 			var f: Dictionary = g.folk.get(id, {})
 			var key_: String = k.key_for(id)
 			var r: String = g.bonds.ready(key_) if not f.is_empty() and str(f.get("zone", "street")) == str(g.zone) and not (id == Rescues.ID and str(g.rescues.cur.get("st", "")) == "calling") else ""
+			var far := 17.0
+			if id == Dates.ID and g.dates.st in ["ask", "wait", "answer"]:
+				r = g.dates.sign_of(id)
+				far = 70.0
+			elif id == Dates.ID:
+				r = ""
 			if str(g.bonds.cur.get("key", "")) == key_ and str(g.bonds.cur.get("kind", "")).begins_with("turn-"): # (it is being talked about)
 				r = ""
 			if r == "":
@@ -602,7 +620,7 @@ func signs_tick(dt: float) -> void:
 			if Orders.mine(id): # (beside the mark of his order, not under it)
 				s.offset = Vector2(290, 0)
 			var off: float = node.position.distance_to(g.hero.position)
-			s.visible = off < 17.0
+			s.visible = off < far
 			s.no_depth_test = off < 6.0 # (standing with him, no lamp or beam hides it)
 		if s and s.visible:
 			s.position.y = (2.02 if g.people[id].has("pose") else 2.46) + 0.02 * sin(t * 1.7)

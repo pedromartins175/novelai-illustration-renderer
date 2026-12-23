@@ -193,7 +193,7 @@ func call_over(how: String) -> void:
 
 ## G, sitting somewhere: let the time pass until the next part of the day.
 func wait_on() -> void:
-	if g.courses and g.courses.running():
+	if (g.courses and g.courses.running()) or g.dates.busy():
 		return
 	if phase == "night":
 		g._flash("At night the time passes in your bed: go home and sleep.", 4.0)
@@ -210,6 +210,8 @@ func bed_label() -> String:
 
 ## E at your bed.
 func bed() -> void:
+	if g.dates.busy():
+		return
 	if phase != "night":
 		_blink(func(): _begin("afternoon" if phase == "morning" else "night"))
 		return
@@ -255,11 +257,15 @@ func tick(dt: float) -> void:
 	if frozen or (g.courses and g.courses.running()): # (a run against the clock: the day waits)
 		return
 	if not (g.work and g.work.on_shift() and g.work.orders.telling()): # (in a shift the clock waits while the story is written)
-		t += dt
+		t += dt * (g.dates.pace() if g.dates else 1.0)
 	_tick -= dt
 	if _tick <= 0.0:
 		_tick = 0.5
 		_show()
+	if g.dates and g.dates.st in ["on", "answer"] and t >= float(LONG[phase]): # (nobody is sent home in the middle of it; but not for ever)
+		if t < float(LONG[phase]) + 150.0:
+			return
+		g.dates.late()
 	if phase == "night":
 		var busy: bool = g.rescues != null and not g.rescues.cur.is_empty()
 		if not quiet_said and calls_left <= 0 and calls_made > 0 and not busy:

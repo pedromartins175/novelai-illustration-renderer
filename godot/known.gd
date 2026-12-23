@@ -206,7 +206,7 @@ func unhide(id: String) -> void:
 func _free_folk() -> Array:
 	var ids: Array = []
 	for id in STREET_FOLK:
-		if g.folk.has(id) and not hidden.has(id) and str(g.folk[id].get("zone", "street")) == "street":
+		if g.folk.has(id) and not hidden.has(id) and not g.dates.has(id) and str(g.folk[id].get("zone", "street")) == "street":
 			ids.append(id)
 	return ids
 
@@ -218,7 +218,7 @@ func pick_customer(not_keys: Array) -> Dictionary:
 	var pals: Array = []
 	for k in book:
 		var lv: int = g.bonds.trust(k)
-		if lv < 2 or not_keys.has(k) or _is_out(k) or hidden.has(k) or (book[k].look as Dictionary).is_empty():
+		if lv < 2 or g.dates.has(k) or not_keys.has(k) or _is_out(k) or hidden.has(k) or (book[k].look as Dictionary).is_empty():
 			continue
 		if g.folk.has(k) and str(g.folk[k].get("zone", "street")) == str(g.work.orders.place): # (he is there anyway)
 			continue
@@ -268,7 +268,7 @@ func _is_out(key: String) -> bool:
 ## The afternoon: up to three of those she helped are about in the street.
 func _put_out() -> void:
 	_take_in()
-	var bs := backs()
+	var bs := backs().filter(func(q): return not g.dates.has(q))
 	bs.shuffle()
 	var spots: Array = SPOTS.duplicate()
 	spots.shuffle()

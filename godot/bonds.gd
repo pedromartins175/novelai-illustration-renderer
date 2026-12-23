@@ -14,7 +14,8 @@ const FILE := "user://lantern_bonds.cfg"
 const EIGHT := ["mariko", "goro", "hugo", "noel", "saeko", "daigo", "leo", "aya"]
 const NEED := {"trust": [2.0, 2.0, 6.0, 10.0], "heart": [3.0, 5.0, 8.0]} # what has to gather for the next level
 const A_DAY := {"trust": 3.0, "heart": 2.0}  # what one day's talks can add at most
-const FACTS := {"served": 0.5, "rescued": 2.0, "waited": -0.5, "left": -1.0} # (what the game adds by itself)
+const FACTS := {"served": 0.5, "rescued": 2.0, "waited": -0.5, "left": -1.0,
+	"date": 1.0, "gift": 1.0, "broken": -2.0, "stood": -0.5, "made_up": 1.0} # (what the game adds by itself)
 const SMALL := 0.5             # a talk nobody judged, once a day
 const FAR := 6.0               # so far away the talk is over
 const IDLE := 90.0             # …or after so long without a word
@@ -150,6 +151,7 @@ func _open(to: String) -> void:
 		_changed(k)
 		if EIGHT.has(k) and not book[k].secret and int(book[k].judged) > 0:
 			_secrets.append(k)
+	g.dates.take(_dict(store.get_value(sid, "dates", {})))
 	g.known.changed()
 	if other: # (what the window knew of the other story's text says nothing about this one)
 		g.story.shown = -1
@@ -173,6 +175,7 @@ func _rooted(d: Dictionary) -> void:
 		return
 	var people: Dictionary = g.known.book
 	var had := book
+	var apart := _dict(store.get_value(to, "dates", {}))
 	sid = to
 	if store.has_section(to):
 		book = _dict(store.get_value(to, "bonds", {}))
@@ -189,6 +192,7 @@ func _rooted(d: Dictionary) -> void:
 		for who in store.get_section_keys("moved"):
 			if str(store.get_value("moved", who, "")) == was:
 				store.set_value("moved", who, to)
+	g.dates.join(apart)
 	_claim()
 	for k in book:
 		_changed(k)
@@ -264,6 +268,7 @@ func _write() -> void:
 		return
 	store.set_value(sid, "bonds", book.duplicate(true))
 	store.set_value(sid, "people", (g.known.book as Dictionary).duplicate(true))
+	store.set_value(sid, "dates", (g.dates.data as Dictionary).duplicate(true))
 	if not _no_save and store.save(FILE + ".new") == OK: # (never half a file, whatever happens meanwhile)
 		DirAccess.rename_absolute(FILE + ".new", FILE)
 
@@ -351,7 +356,69 @@ func relation(key: String) -> String:
 		t += "; they are a couple"
 	elif int(e.heart) > 0:
 		t += "; " + str(REL_HEART[int(e.heart)])
-	return t + "."
+	if e.extra.has("ex") and not e.together:
+		var ago := _day() - int(e.extra.ex)
+		t += "; they were a couple until %s" % ("today" if ago <= 0 else ("yesterday" if ago == 1 else "%d days ago" % ago))
+	t += "."
+	if (e.together or int(e.heart) >= 2) and g.dates:
+		t += (" " + str(g.dates.others(key))).strip_edges(false)
+	return t
+
+
+## From now on they are together, or no longer.
+func couple(key: String, on: bool, why: String) -> void:
+	var e := of(key)
+	if bool(e.together) == on:
+		return
+	e.together = on
+	e.why = why
+	e.why_d = _day()
+	if on:
+		e.extra["since"] = _day()
+		e.extra.erase("ex")
+	else:
+		e.extra["ex"] = _day()
+		e.extra.erase("leaves")
+		e.heart = mini(int(e.heart), 1)
+		e.ph = 0.0
+	g.known.note(key, "they are together from now on" if on else "it ended between them")
+	_say("%s: %s" % [_name(key), "together" if on else "it is over between you"], on)
+	_changed(key)
+	touch()
+
+
+func learned(key: String, what: String, thing: String) -> void:
+	var list: Array = of(key)[what]
+	if thing != "" and not list.any(func(x): return str(x).to_lower() == thing.to_lower()):
+		list.append(thing)
+		while list.size() > 6:
+			list.pop_front()
+	_changed(key)
+
+
+## They are out together: all that is told until the end of it is one thing.
+func to_date(id: String, key: String) -> void:
+	if not cur.is_empty() and str(cur.key) == key and not str(cur.kind).begins_with("turn-"):
+		cur.kind = "date"
+		cur.id = id
+		return
+	close()
+	cur = {"key": key, "id": id, "n": _name(key), "kind": "date", "turns": 0, "last": _now(), "facts": "", "where": "", "step": "", "n_step": 0}
+	_mark()
+
+
+func end_date(facts: String) -> void:
+	if not cur.is_empty() and str(cur.kind) == "date":
+		cur.where = ""
+		cur.facts = facts
+		_end()
+
+
+## The talk that is on is over now, and judged before anything else is told.
+func close() -> void:
+	if not cur.is_empty():
+		_end()
+	_judge_due(true)
 
 
 # ---- a talk ----
@@ -372,6 +439,8 @@ func begin(id: String, plain := false) -> bool:
 	_look_up()
 	var f: Dictionary = g.folk.get(id, {})
 	var key: String = g.known.key_for(id)
+	if str(cur.get("kind", "")) == "date": # (all belongs to that, also a word with someone else)
+		return str(cur.key) == key
 	var was: bool = not cur.is_empty() and str(cur.key) == key
 	if not was:
 		if not cur.is_empty():
@@ -407,7 +476,7 @@ func _where(id: String) -> Vector3:
 
 ## Is she still with him?
 func _look_up() -> void:
-	if cur.is_empty():
+	if cur.is_empty() or str(cur.kind) == "date":
 		return
 	var f: Dictionary = g.folk.get(cur.id, {})
 	if f.is_empty() or str(g.known.key_for(cur.id)) != str(cur.key) or str(f.get("zone", "street")) != str(g.zone) or _where(cur.id).distance_to(g.hero.position) > FAR:
@@ -497,6 +566,17 @@ func _judged(d: Dictionary, t: Dictionary) -> void:
 		e.shown = int(t.n_step)
 		e.told.append(_tidy(t.step, 240))
 	var bad: bool = bool(d.get("grave", false)) and (tv < 0 or hv < 0)
+	if str(t.kind) == "confess" and not t.get("sure", false):
+		var both: bool = bool(d.get("turned", t.get("yes", false)))
+		if both:
+			couple(key, true, why)
+		else:
+			e.why = "you told him how you feel" + ((": " + why) if why != "" else "")
+			e.why_d = _day()
+			g.known.note(key, "she told him how she feels, and nothing came of it" + ((" (%s)" % why) if why != "" else ""))
+		said = true
+	elif str(t.kind) == "breakup":
+		bad = tv <= -2 or bad
 	if turn != "" and d.has("turned") and not bad:
 		if bool(d.turned) and ready(key) == turn:
 			_up(key, turn, why)
@@ -534,7 +614,10 @@ func _judged(d: Dictionary, t: Dictionary) -> void:
 func _unjudged(t: Dictionary) -> void:
 	var e := of(t.key)
 	_today(e)
-	if str(t.kind).begins_with("turn-"):
+	if str(t.kind) == "confess":
+		if t.get("yes", false) and not e.together:
+			couple(t.key, true, "")
+	elif str(t.kind).begins_with("turn-"):
 		if (hello == "old" or not ai) and ready(t.key) == str(t.kind).trim_prefix("turn-"):
 			_up(t.key, str(t.kind).trim_prefix("turn-"), "")
 	elif not e.got.has("talk"):
@@ -584,6 +667,8 @@ func _fall(key: String, m: String, why: String) -> void:
 	var e := of(key)
 	_today(e)
 	e.got["fell"] = true
+	if e.together and randf() < 0.5: # (he may make up his mind over night)
+		e.extra["leaves"] = _day() + 1
 	e.pt = 0.0
 	e.ph = 0.0
 	e.why = why
@@ -619,6 +704,7 @@ func about(id: String, more := "") -> String:
 	var turn := ""
 	if not cur.is_empty() and str(cur.key) == key:
 		turn = _turning(key)
+	turn = (turn + " " + (g.dates.now_line(key) if g.dates.key == key and g.dates.st != "" else str(g.dates.along()).strip_edges())).strip_edges()
 	var rel := relation(key)
 	var who := str(f.about)
 	for w in [who, cut(who, 220), cut(who, 110)]:
@@ -842,7 +928,7 @@ func tick(dt: float) -> void:
 	if not cur.is_empty():
 		if g.story.waiting or (g.story_input as LineEdit).has_focus():
 			cur.last = _now()
-		elif _now() - float(cur.last) > IDLE:
+		elif _now() - float(cur.last) > IDLE and str(cur.kind) != "date":
 			_end()
 	_judge_due()
 	if not due.is_empty() and _now() - float(due[0].at) > 240.0: # (the story never came back)
@@ -927,5 +1013,5 @@ func state() -> Dictionary:
 	for k in book:
 		if not str(k).begins_with("n:") or e.size() < 24:
 			var b: Dictionary = book[k]
-			e[k] = {"t": int(b.trust), "h": int(b.heart), "pt": snappedf(b.pt, 0.01), "ph": snappedf(b.ph, 0.01), "r": ready(k), "shown": int(b.shown), "sec": b.secret, "why": b.why, "likes": b.likes}
+			e[k] = {"t": int(b.trust), "h": int(b.heart), "pt": snappedf(b.pt, 0.01), "ph": snappedf(b.ph, 0.01), "r": ready(k), "tg": b.together, "shown": int(b.shown), "sec": b.secret, "why": b.why, "likes": b.likes}
 	return {"sid": sid, "hello": hello, "cur": cur.duplicate(), "due": due.size(), "q": _q.size(), "out": _out.values().map(func(q): return q.what), "story": story_id, "n": book.size(), "e": e, "signs": g.known.view.signs(), "hinted": hinted, "picked": _picked}
