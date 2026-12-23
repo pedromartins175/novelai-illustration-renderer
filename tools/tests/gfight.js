@@ -3,7 +3,7 @@
 const http=require('http'), {spawn,spawnSync}=require('child_process');
 const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
 (async()=>{
-  for(const [part,quick] of [['rules',1],['roofs',1],['story',1],['real',0]]){
+  for(const [part,quick] of [['rules',1],['break',1],['roofs',1],['story',1],['real',0]]){
     const r=spawnSync(GODOT,['--headless',...(quick?['--fixed-fps','60']:[]),'--path',ROOT+'/godot','-s',__dirname+'/fight_play.gd','--','--native','--test','--quiet','--part='+part],{encoding:'utf8',timeout:200000,maxBuffer:1<<26});
     const t=(r.stdout||'')+(r.stderr||''); console.log('-- '+part); console.log(t.split('\n').filter(l=>/^(PASS|FAIL|   )/.test(l)&&!/^ +(at:|\[|GDScript)/.test(l)).join('\n'));
     const bad=t.split('\n').filter(l=>/SCRIPT ERROR|^ERROR:/.test(l)&&!/leaked|still in use|ALSA|audio/.test(l)); ok(r.status===0&&!bad.length,part+': played to the end, no errors'+(bad.length?' ('+bad.slice(0,3).join(' | ').slice(0,300)+')':'')); }

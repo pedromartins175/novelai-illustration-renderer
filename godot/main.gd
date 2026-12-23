@@ -1754,7 +1754,7 @@ func _on_picture(d: Dictionary) -> void:
 
 ## A short burst the way you are going (or facing, when you stand still).
 func _dash() -> void:
-	if dash_wait > 0.0 or dash_left > 0.0:
+	if dash_wait > 0.0 or dash_left > 0.0 or fight and fight.reels():
 		return
 	dash_left = DASH_TIME
 	dash_wait = DASH_WAIT
@@ -2703,7 +2703,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				if native:
 					_pick_models()
 			KEY_R:
-				if native and rescues and not story_input.has_focus():
+				if native and rescues and not story_input.has_focus() and not (fight and fight.act == "down"):
 					rescues.toggle()
 			KEY_K:
 				if native and known and not story_input.has_focus():

@@ -138,6 +138,7 @@ func _go() -> void:
 		"roofs": await roofs()
 		"story": await story()
 		"real": await real()
+		"break": await breaks()
 		"bots": await bots()
 	quit()
 
@@ -649,6 +650,112 @@ func story() -> void:
 			if not "Two men" in g.flash_text: two = -999
 	g.rescues.next_lot = ""; g.rescues.next_kind = ""
 	ok(two > 6 and two < 36, "Officer Hara: %d of 60 times he has seen two men" % two)
+
+
+# ---- all that can come between ----
+func told() -> int:
+	return sent().size() + g.work.queue.size()
+
+
+func breaks() -> void:
+	g.work.money = 10000
+	# lying there: no key gets her up, and nothing is taken twice
+	var f := await ring()
+	sent()
+	F._hurt(9.0)
+	await secs(0.3)
+	var p0: Vector3 = g.hero.position
+	await tap(KEY_SPACE); await tap(KEY_Q); await tap(KEY_E); await tap(KEY_R); await tap(KEY_C); await click(); await click()
+	key(KEY_SHIFT, true); await tap(KEY_SPACE); key(KEY_SHIFT, false); await tap(KEY_F); await tap(KEY_G)
+	ok(F.act == "down" and g.on_ground and F._flat(g.hero.position - p0) < 1.3 and absf(g.hero.position.y - p0.y) < 0.1 and g.rescues.on and not F.foes.is_empty(), "beaten: no key gets her up, off the roof or out of it (%s, moved %.1f)" % [F.act, F._flat(g.hero.position - p0)])
+	await secs(4.0)
+	ok(F.act == "" and g.work.money == 8000 and told() == 1 and n("lost") == 1, "…it is taken once and told once (%d)" % g.work.money)
+	await secs(1.5); await click(); await steps(3)
+	ok(g.walk_to != null, "…and she walks again")
+	g.walk_to = null
+	# just hit: no jumping out of it
+	f = await ring()
+	F._blow(f, "Fight_Hook")
+	while n("hurt") == 0 and f.st == "blow": await physics_frame
+	await steps(8)
+	await tap(KEY_Q); key(KEY_SHIFT, true); await tap(KEY_SPACE); key(KEY_SHIFT, false)
+	ok(F.act == "hit" and g.on_ground and g.dash_left <= 0.0, "just hit she neither jumps nor dashes out of it")
+	# another story is opened: in the fight, and while she lies there
+	for down in [false, true]:
+		f = await ring()
+		sent()
+		if down:
+			F._hurt(9.0); await secs(0.4)
+		var m: int = g.work.money
+		F.take({})
+		await secs(3.5)
+		ok(F.foes.is_empty() and not F.on() and F.act == "" and g.rescues.cur.is_empty() and g.work.money == m and told() == 0 and not g.people.has("foe.0") and int(F.data.lost) == 0, "another story is opened %s: it is over, nothing taken, nothing told" % ("while she lies there" if down else "in the middle of it"))
+	g.down_t = 0.0
+	# the window loses the keys and the mouse while the guard is up
+	f = await ring("sushi", 1.6, false)
+	mouse(MOUSE_BUTTON_RIGHT, true); await steps(5)
+	var up: bool = F.act == "guard"
+	F.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	F.log = {}
+	await secs(4.0)
+	ok(up and not F._holds and n("his") == 0 and F.breath == 4.0, "another window in front: the guard is down, and he waits")
+	mouse(MOUSE_BUTTON_RIGHT, false)
+	F.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await secs(5.0)
+	ok(n("his") > 0, "…back again, and it goes on")
+	# her book
+	f = await ring("sushi", 1.6, false)
+	await tap(KEY_K); await secs(1.0)
+	F.log = {}
+	await secs(4.0)
+	ok(g.known.is_open() and n("his") == 0 and F.on(), "reading her book: he waits")
+	await tap(KEY_ESCAPE); await steps(2)
+	ok(not g.known.is_open() and F.on(), "…Esc closes it, the fight is still on")
+	await tap(KEY_F); await tap(KEY_G); await tap(KEY_H); await tap(KEY_H); await tap(KEY_TAB); await tap(KEY_TAB)
+	ok(F.on() and g.seated.is_empty() and not g.dates.board.is_open(), "F, G, H and Tab change nothing in it")
+	# not on her feet: nothing touches her
+	for how in ["heavy_t", "down_t"]:
+		f = await ring()
+		g.set(how, 1.2)
+		F._blow(f, "Fight_Kick"); await secs(0.9)
+		ok(n("hurt") == 0 and n("his") == 1, "getting over a landing (%s): his kick does nothing" % how)
+		g.set(how, 0.0)
+	# the story's text comes in the middle of it
+	f = await ring()
+	g.story_panel.visible = false
+	g._on_got({"native": true, "ready": true, "heroName": "Selka", "story": {"len": 900, "tail": "It was night. A dog barked twice somewhere below the roofs, and then it was still again.", "settled": true, "new": " A dog barked twice somewhere below the roofs."}})
+	await steps(3)
+	ok(F.on() and not g.story_panel.visible, "text of the story arrives: nothing opens before the fight is over")
+	# the link goes in the middle of it
+	f = await ring()
+	B.last_at = -1e9
+	F._finish(f); await secs(1.0)
+	g.hero.position = g.rescues.cur.pos + Vector3(0.7, 0.05, 0.4); await steps(3)
+	sent()
+	g._near(); g._act(); await steps(30)
+	ok(g.rescues.cur.st == "calling" and told() == 0, "won without a link: he is still there to be spoken to")
+	B.last_at = 1e12
+	g.story.ready = true
+	g.story.waiting = false
+	g._near(); g._act(); await steps(400)
+	ok(g.rescues.cur.st == "met" and told() == 1, "…and with it again, one turn")
+	g.work.money = 10000
+	f = await ring()
+	B.last_at = -1e9
+	F._hurt(9.0); await secs(4.5)
+	ok(F.act == "" and g.work.money == 8000 and F.foes.is_empty() and g.rescues.cur.is_empty(), "lost without a link: it ends all the same")
+	B.last_at = 1e12
+	g.down_t = 0.0
+	# off the roof and back, more than once
+	f = await ring("sushi", 1.6, false)
+	for i in 3:
+		g.hero.position = Vector3(75, 0, 100); await secs(3.0)
+		g.hero.position = Vector3(F.area.get_center().x, F.floor_y + 0.05, F.area.get_center().y); g.on_ground = true; await secs(0.8)
+	ok(F.on() and F.foes.size() == 1 and f.st != "threat", "away for three seconds and back, three times: the same fight")
+	# the next call
+	F._finish(f); await secs(0.5)
+	g.rescues.spawn("threatened", "grill", true); await steps(5)
+	ok(F.foes.size() == 1 and F.foes[0].st == "threat" and g.people.has("foe.0") and not F.on(), "another call: a new man, fresh")
 
 
 # ---- whole fights in real time, by a player who sees the flash and answers after a moment ----

@@ -118,6 +118,8 @@ static func _fresh() -> Dictionary:
 
 ## What is kept with the story that was opened.
 func take(d: Variant) -> void:
+	if _on or act == "down": # (it was a fight of the other story: over, with nothing told and nothing taken)
+		g.rescues._remove()
 	data = _fresh()
 	if typeof(d) == TYPE_DICTIONARY:
 		data.merge(d, true)
@@ -305,8 +307,21 @@ func _in_reach(f: Dictionary) -> bool:
 
 
 # ---- the mouse and the keys (main.gd asks) ----
-func _reading() -> bool: # (a book, a menu: nothing of it is a blow)
-	return (g.known and g.known.is_open()) or (g.dates and g.dates.board.is_open()) or g.pic_mode == 2 and g.pic_tex != null
+var _elsewhere := false        # another window has the keys and the mouse
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT: # (a button let go over there is never heard of here)
+		_elsewhere = true
+		_holds = false
+		_hold_t = -1.0
+		_buf = {}
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_elsewhere = false
+
+
+func _reading() -> bool: # (a book, a menu, another window: nothing of it is a blow, and he does not begin one)
+	return _elsewhere or (g.known and g.known.is_open()) or (g.dates and g.dates.board.is_open()) or g.pic_mode == 2 and g.pic_tex != null
 
 
 ## A button goes down in the open picture. True: it is a blow or the guard, and nothing else.
@@ -338,12 +353,17 @@ func dragged() -> void:
 	_hold_t = -1.0
 
 
+## Down, or just hit: neither a jump nor a dash gets her out of that.
+func reels() -> bool:
+	return act == "down" or act == "hit" and act_t < 0.32
+
+
 ## Space. True: a dodge.
 func space() -> bool:
-	if not engaged() or _reading() or Input.is_physical_key_pressed(KEY_SHIFT):
-		return false
-	_ask("dodge")
-	return true
+	if act != "down" and engaged() and not _reading() and not Input.is_physical_key_pressed(KEY_SHIFT):
+		_ask("dodge")
+		return true
+	return reels()
 
 
 func _ask(what: String) -> void:
@@ -1416,6 +1436,12 @@ static func takes(money: int) -> int:
 ## In the dark: they are gone, with what she had on her. She comes round where she fell.
 func _wake_up() -> void:
 	_on = false
+	if up().is_empty() or g.rescues.cur.is_empty(): # (called off meanwhile: she only gets up)
+		act = ""
+		if g.hero_fig: g.hero_fig.fgt = ""
+		breath = BREATH
+		g.down_t = g.DOWN_RISE
+		return
 	ended = "lost"
 	act = ""
 	breath = BREATH * 0.6
