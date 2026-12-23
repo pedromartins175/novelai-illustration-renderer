@@ -22,9 +22,9 @@ def cloud(g,col):
     for x,y,r in [(110+i*125,120+(i%2)*14,78+g) for i in range(13)]+[(110+i*125,310-(i%2)*14,78+g) for i in range(13)]+[(90,215,70+g),(1630,215,70+g)]: circ(c,x,y,r); fill(c,col)
     c.rectangle(90,100,1540,230); fill(c,col)
 cloud(12,INK); cloud(0,'#4fb4dc'); cloud(-14,'#eafaff'); c.save(); c.rectangle(0,262,1720,200); c.clip(); cloud(-14,'#c5ecf7'); c.restore()
-for x,y,r in ((1580,120,34),(1520,330,22),(1610,250,18),(330,60,16),(700,372,15),(1180,58,16)): bubble(c,x,y,r)
+for x,y,r in ((1590,96,28),(1520,345,20),(1440,72,14),(330,60,16),(700,372,15),(1180,58,16)): bubble(c,x,y,r)
 machine(c,190,215,200,'#3f8fd0')
-text(c,'AWA COIN LAUNDRY',915,275,166,'#2f7fc8',46,INK,maxw=1160); text(c,'AWA COIN LAUNDRY',915,275,166,'#2f7fc8',26,WH,maxw=1160)
+text(c,'AWA COIN LAUNDRY',965,276,200,'#2f7fc8',50,INK,maxw=1290); text(c,'AWA COIN LAUNDRY',965,276,200,'#2f7fc8',26,WH,maxw=1290)
 save(s,'in_awa_name')
 # ---------------------------------------------------------------- the prices
 s,c=new(1360,560); rr(c,8,8,1344,544,34); fill(c,'#2a6f8c',12); rr(c,30,30,1300,500,22); fill(c,'#fffaf0',7); c.save(); rr(c,30,30,1300,500,22); c.clip(); c.rectangle(30,30,1300,104); fill(c,AQ2); suds(c,136,30,1340,20,4,'#fffaf0'); c.restore(); rr(c,30,30,1300,500,22); fill(c,None,7)

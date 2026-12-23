@@ -668,9 +668,10 @@ func _room_bar(_h: String) -> void:
 	_hang(1, 4.5, 1.72, 0.95, "in_koi")
 	_hang(1, 6.6, 1.75, 1.3, "in_cat")
 	_hang(1, 8.8, 1.75, 1.5, "in_alley")
-	_hang(3, 3.2, 1.86, 2.5, "in_blue_hour") # the bar's own neon: a painted board, the tubes before it, their light on the wall
-	_wall("neon_blue_hour", 3, 3.2, 1.86)
-	_lamp(0.75, 3.2, 2.3, Color("5a86ff"), 0.9, 3.4, false)
+	_neon_light(3, 5.55, 1.86, Vector2(5.4, 3.6), Color("3f6dff")) # the bar's own neon: its light on the wall, a painted board, the tubes before it
+	_hang(3, 5.55, 1.86, 2.5, "in_blue_hour")
+	_wall("neon_blue_hour", 3, 5.55, 1.86)
+	_lamp(0.8, 5.55, 2.2, Color("5a86ff"), 1.1, 3.6, false)
 	_hang(2, 3.0, 1.7, 1.0, "in_sax")
 	_person("hugo", "Hugo Tanabe", 7.44, 2.95, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#4a4f5a", "pants": "#23252b", "dress": false, "beard": true})
@@ -731,6 +732,28 @@ func _tiled(wall: int, h: float, cell: Vector2, a: Color, b: Color, rim: Color, 
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
+## The light a neon sign throws on the wall behind it: added to what is there, in a few steps, like everything drawn here.
+func _neon_light(wall: int, a: float, y: float, size: Vector2, col: Color) -> void:
+	var sz: Vector3 = zones[_id].size
+	var m := AnimeProps._mat("shader_type spatial;
+render_mode unshaded, blend_add, cull_back, shadows_disabled;
+uniform vec3 col : source_color;
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float d = pow(pow(abs(p.x), 3.0) + pow(abs(p.y), 3.0), 1.0 / 3.0);
+	float k = 0.0;
+	for (int i = 0; i < 4; i++) { k += 1.0 - smoothstep(0.0, 0.03, d - 0.95 + float(i) * 0.13); }
+	ALBEDO = col * k * 0.045;
+}
+")
+	m.set_shader_parameter("col", col)
+	var q := QuadMesh.new()
+	q.size = Vector2(size.x, minf(size.y, 2.0 * minf(y, sz.y - y) + 0.0))
+	var mi := town._mesh(_root, q, m, [Vector3(a, y, 0.009), Vector3(sz.x - 0.009, y, a), Vector3(a, y, sz.z - 0.009), Vector3(0.009, y, a)][wall])
+	mi.rotation.y = [0.0, -PI / 2, PI, PI / 2][wall]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func _room_laundry(_h: String) -> void:
 	_shell(14.0, 10.0, 3.1, "", Color("e8eef0"), "", Color("f3efe2"), 7.0, "Awa Coin Laundry", 0.36, Color("f4f4f0"))
 	_tiled(-1, 0.0, Vector2(0.5, 0.5), Color("f6f2e6"), Color("a9dbe2"), Color("4fa9bd"), 0.5)
@@ -763,15 +786,15 @@ func _room_laundry(_h: String) -> void:
 				_prop("dryer_on" if i % 3 == 1 else "dryer")
 		_mark("dryer.%d" % i, x, 1.45, PI, Vector3(x, 0.5, 0.42))
 	_k.solid(Vector3(4.775, 1.05, 0.42), Vector3(4.2, 2.1, 0.84))
-	_hang(0, 4.775, 2.24, 4.2, "in_awa_dryers")
-	_hang(0, 4.775, 2.72, 2.8, "in_awa_name", true)
-	_wall("laundry_duct", 4, 4.775, 0.0)
+	_hang(0, 4.775, 2.205, 4.2, "in_awa_dryers")
+	_hang(0, 4.775, 2.72, 2.8, "in_awa_name")
+	_hung.append([AnimeProps.place(_root, "laundry_duct", Vector3(0.0, 3.1, 3.975), PI / 2, Vector3(1.22, 1, 1)), _id, 3])
 	# a deep sink to scrub by hand, how it is done, a plant in the corner
 	_pen(1.62, 0.29)
 	_prop("scrub_sink")
 	_sol(Vector3.ZERO, Vector3(0.95, 0.9, 0.55))
 	_hang(0, 1.62, 2.0, 0.92, "in_awa_steps")
-	_plant(0.55, 0.52, 1.05)
+	_plant(0.62, 0.58, 1.0)
 	# the folding table: its middle is free for a load
 	_pen(5.2, 4.6)
 	_prop("fold_table")
