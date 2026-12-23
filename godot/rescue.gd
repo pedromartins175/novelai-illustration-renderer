@@ -580,6 +580,7 @@ func beaten(man: String, took: int) -> void:
 	_save()
 	if g.known:
 		g.known.rescued(cur, "lost", note)
+	g._roof_seen(str(cur.lot)) # (that roof has had its moment in the story)
 	_remove()
 	wait = _rng.randf_range(180.0, 300.0)
 	if g.day:

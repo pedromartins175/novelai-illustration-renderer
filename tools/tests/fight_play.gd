@@ -541,6 +541,9 @@ func story() -> void:
 			"lost with %s on her: %s is taken, both are gone, one turn (%d / %d)" % [g.work.yen(w[0]), g.work.yen(w[0] - g.work.money), s[0].event.length() if s.size() else 0, s[0].about.length() if s.size() else 0])
 		if w[0] in [0, 4000] and s.size(): print("   ", s[0].event, " | ", s[0].about)
 		ok(Vector2(g.hero.position.x - p0.x, g.hero.position.z - p0.z).length() < 3.0 and absf(g.hero.position.y - p0.y) < 0.2 and g.rescues.book[-1].end == "lost" and F.act == "" , "…she comes round on the same roof")
+	g.story.waiting = false
+	await secs(3.0)
+	ok(sent().is_empty() and g.roof_now == "grill", "…and nothing more is told of that roof")
 	ok("beaten and robbed" in g.day._beaten(), "the night's summary knows: %s" % g.day._beaten())
 	ok("lost the fight" in g.rescues._before(), "…and the next one she comes to:%s" % g.rescues._before())
 	ok(float(F.data.level) < -0.9 and int(F.data.lost) == 5, "…it has become a little easier (%.2f)" % float(F.data.level))
