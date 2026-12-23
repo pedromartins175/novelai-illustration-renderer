@@ -113,7 +113,7 @@ func begin(at: String) -> void:
 	on = true
 	tips = 0
 	men = []
-	total = 3 if g.day.t > 200.0 or _rng.randf() < 0.4 else 4
+	total = 4 if g.day.t > 200.0 else _rng.randi_range(5, 6) # (begun late: a shorter morning)
 	to_come = total
 	next_in = 2.0
 	_made = 0
@@ -277,6 +277,15 @@ func way(from: Vector3, to: Vector3) -> Array:
 	return out
 
 
+## A colour nobody has who is still there.
+func _tint() -> Color:
+	for i in TINTS.size():
+		var t := Color(str(TINTS[(_made + i) % TINTS.size()]))
+		if not men.any(func(o): return not o.closed and o.tint == t):
+			return t
+	return Color(str(TINTS[_made % TINTS.size()]))
+
+
 # ---- the men ----
 func _come() -> void:
 	var j: Dictionary = JOBS[place]
@@ -295,7 +304,7 @@ func _come() -> void:
 	elif kn.has("res"): # (someone of the street: he is not at his usual place meanwhile)
 		g.known.hide(str(kn.res))
 	var c := {"id": "%s%d" % [Work.CID, _made], "man": true, "key": str(kn.key), "n": str(kn.n), "look": kn.look, "text": str(kn.text), "res": str(kn.get("res", "")),
-		"first": str(kn.n).get_slice(" ", 0), "tint": Color(str(TINTS[_made % TINTS.size()])), "before": g.known.line(str(kn.key)).strip_edges() if g.known else "",
+		"first": str(kn.n).get_slice(" ", 0), "tint": _tint(), "before": g.known.line(str(kn.key)).strip_edges() if g.known else "",
 		"st": "in", "at": at, "path": [], "pos": g.zones[place].spawn + Vector3(0, 0, 0.8), "sit": "", "station": "", "lies": "", "thing": null, "has": "", "got": [], "i": -1,
 		"left": 0.0, "dur": 1.0, "run": false, "kitchen": 0.0, "pat": PATIENT, "pat_max": PATIENT, "low": false, "long": false, "served": false, "lost": false, "closed": false, "asked": false, "cheer": 0.0}
 	if men.any(func(o): return o.first == c.first and o.st != "gone"):
@@ -306,7 +315,7 @@ func _come() -> void:
 		c.has = c.brings
 	men.append(c)
 	to_come -= 1
-	next_in = _rng.randf_range(16.0, 30.0)
+	next_in = _rng.randf_range(9.0, 17.0) if place == "mart" else _rng.randf_range(12.0, 24.0) # (what is asked for in the mart is soon done: closer together)
 	_put_man(c)
 	_send(c, at)
 	if g.sound:
@@ -476,6 +485,9 @@ func _walk(c: Dictionary) -> void:
 	var tag := n.get_node("Name") as Label3D # (small, in his colour: the cards have the whole name)
 	tag.position.y = 1.62 if a.has("pose") else 2.04
 	tag.font_size = 30
+	var cam := get_viewport().get_camera_3d()
+	if cam: # (near the camera it does not grow any more)
+		tag.pixel_size = 0.0075 * clampf(cam.global_position.distance_to(tag.global_position) / 6.0, 0.35, 1.0)
 	tag.text = c.first
 	tag.modulate = (c.tint as Color).lerp(Color.WHITE, 0.45)
 	if a.fig:
@@ -904,13 +916,19 @@ func _tick_man(c: Dictionary, dt: float) -> void:
 				if g.sound:
 					g.sound._play("ring", 0.4, 0.95, 0.0)
 	if c.man and not c.closed and not c.served and (c.st == "new" or (c.st == "on" and str(_step(c).get("t", "")) != "eat")):
-		c.pat = float(c.pat) - dt
+		if not telling(): # (nobody loses patience while she talks with someone or writes)
+			c.pat = float(c.pat) - dt
 		if not c.low and c.pat < c.pat_max * LOW:
 			c.low = true
 			c.long = true
 			_about(c)
 		if c.pat <= 0.0:
 			_lose(c)
+
+
+## The story is being written, or she is typing: time to read, not to hurry.
+func telling() -> bool:
+	return (g.story.waiting and Bridge.is_linked()) or g.story_input.has_focus()
 
 
 ## All have been and gone.

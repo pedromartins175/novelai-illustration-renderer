@@ -254,7 +254,8 @@ func _blink(then: Callable) -> void:
 func tick(dt: float) -> void:
 	if frozen or (g.courses and g.courses.running()): # (a run against the clock: the day waits)
 		return
-	t += dt
+	if not (g.work and g.work.on_shift() and g.work.orders.telling()): # (in a shift the clock waits while the story is written)
+		t += dt
 	_tick -= dt
 	if _tick <= 0.0:
 		_tick = 0.5

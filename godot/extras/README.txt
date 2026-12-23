@@ -55,7 +55,7 @@ Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
 WORK IS MADE OF ORDERS, NEW ROOMS (0.36.0)
-  - In the morning three or four customers come in one after another, each with a request of his own; two or three
+  - In the morning five or six customers come in one after another, each with a request of his own; two or three
     may be there at once. "!" over a head: speak to him (E) and take his order. The cards at the top left show who
     wants what and the next step; each customer has a colour, on his card, his mark, the arrows and his things.
   - Awa Coin Laundry: take his basket, put it into a free washer, then a free dryer, fold it at the table and give it
@@ -63,6 +63,7 @@ WORK IS MADE OF ORDERS, NEW ROOMS (0.36.0)
   - Mimasu Mart: fetch what he asks for, ring it up, hand over the bag. Kumo Ramen: take the order, tell Goro, bring
     the bowl, clear it. Blue Hour Bar: show him to a table, take the order, drink and plate, clear.
   - While a machine runs or a dish is made, E on a waiting customer talks with him: a turn of the story, as ever.
+  - Patience and the clock stand still while the story is being written or you are typing.
   - Nobody waits for ever: a man who has waited too long leaves, and the story hears of it.
   - Leaving by the door ends the shift: it asks for a second E.
   - The coin laundry is more than twice as big and all new; so are Niji Karaoke (room 6 is open to walk into) and the
@@ -168,7 +169,7 @@ WORK AND MONEY (0.23.0)
   - Four places take you on: Mimasu Mart, Kumo Ramen, Awa Coin Laundry and Blue Hour Bar (which serves lunch).
     Go in and press E at the counter ("Ask for work here"): one turn tells the story, and the job is yours.
     Asking at another place leaves the old job for the new one.
-  - In the morning, E at that counter starts your shift: the orders of three or four customers (see 0.36.0 above).
+  - In the morning, E at that counter starts your shift: the orders of five or six customers (see 0.36.0 above).
     When the last one is gone the shift is over, the morning with it, and the whole of it goes to the story as one turn.
   - Pay: 7,500 yen for a whole shift (6,000 and 1,500 for doing everything); otherwise you get
     a share of 6,000 for each customer served; quick service brings a small tip. A shift that is on when the morning's time is up is given four more minutes.

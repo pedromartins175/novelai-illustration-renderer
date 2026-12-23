@@ -50,7 +50,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const ONLY=process.env.ONLY; if(!ONLY){
   // the laundry, by hand: two orders at once
   s0=(await sent()).length; await start('laundry',{orders:['fold','stain','wet','dry']}); dbg={work:{rush:1}};
-  ok(W().on&&S().total>=3&&S().total<=4,'E at the counter: the shift is on, '+S().total+' customers this morning');
+  ok(W().on&&S().total>=4&&S().total<=6,'E at the counter: the shift is on, '+S().total+' customers this morning');
   ok(await until(()=>can().some(a=>a.do==='talk'),12000),'the first comes in and up to the counter within seconds ('+man('customer.0').n+' at '+man('customer.0').x+','+man('customer.0').z+')');
   ok(await until(()=>man('customer.1').st==='new',45000),'another one comes while he is still there');
   let a=can().find(x=>x.who==='customer.0'); let p=await doit(a);

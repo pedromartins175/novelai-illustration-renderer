@@ -20,7 +20,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Modelos do Meshy, `.vrm`, pacotes AnimPic e gravações de som ficam só no PC dele. **Este repositório é público: nunca enviar.**
 - Parkour: poucas teclas, sem stamina, sem dano de queda; toda borda sólida é agarrável; rotas sinalizadas só por pistas discretas.
 - Percursos sem medalhas e sem contar nada à história.
-- Turno de trabalho: 3–4 clientes sorteados com pedidos; vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
+- Turno de trabalho: 5–6 clientes sorteados com pedidos (4 se começar tarde); vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
 ## Arquivos (`godot/`)
 | Assunto | Arquivos |
