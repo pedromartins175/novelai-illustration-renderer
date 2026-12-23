@@ -54,7 +54,7 @@ if(require.main===module) (async()=>{
   await wait(400); const before=JSON.stringify(ENTRIES());
 
   console.log('— hello, mark, no scene');
-  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.11.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
+  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.12.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
   a=await W.ask('mark',{}); ok(a&&a.ok,'mark');
   a=await W.ask('judge',{...MARCUS,bond:'strangers',kind:'talk',facts:''}); ok(a&&a.ok&&a.trust===0&&a.heart===0&&a.why===''&&a.little===true,'judged before any new text: nothing, after '+W.took+' ms',a);
   ok(W.lwAsked().length===0,'…and without the AI');
@@ -119,6 +119,8 @@ if(require.main===module) (async()=>{
   a=await W.ask('bond',{...SEIJI,text:'They know each other by sight.',shown:0}); e=find('Dr. Seiji Mizuno – bond')[0]; ok(e.keys.includes('Seiji')&&e.keys.includes('Seiji Mizuno')&&!/dose|date on his/.test(e.text)&&/keeps from her/.test(e.text),'the doctor: '+e.keys.join(', ')+'; nothing of his secret is told'); console.log('      | '+e.text);
   const cut=W.entries.filter(x=>!(x.displayName==='Marcus Vance – secret'&&x.id!=='f1')); const all=W.entries; W.entries=cut; a=await W.ask('bond',{...MARCUS,text:'They are together again.',shown:2}); ok(/Biscuit.*\(2\) The dog was Paul/.test(find('Marcus Vance – bond')[0].text),'secret entry deleted by the player: what came out stays known'); W.entries=all;
   a=await W.ask('bond',{...MARCUS,text:'',shown:0}); ok(!!a.err,'empty text: '+a.err);
+  a=await W.ask('known',{name:'Selka',text:'People on Lantern Street know Selka as a friendly face'}); e=find('Selka – known for')[0]; ok(a.ok&&e&&e.enabled===true&&e.text==='World: what Selka is known for. People on Lantern Street know Selka as a friendly face.'&&e.keys.join()==='Selka'&&e.category===find('Marcus Vance – bond')[0].category,'what she is known for: '+(e&&e.text));
+  e.text+='\nShe hates that.'; a=await W.ask('known',{name:'Selka',text:'People on Lantern Street know Selka as good company.'}); ok(a.ok&&/good company\.\nShe hates that\.$/.test(e.text)&&find('Selka – known for').length===1,'written anew, the player\'s line stays'); a=await W.ask('known',{name:'Selka',text:'People on Lantern Street know Selka as good company.'}); ok(a.same===true,'the same again: not touched'); ok(!(await W.f.lw.listLoreCharacters()).some(x=>/known for/.test(x.name))&&!(await W.f.il.listLoreCharacters()).some(x=>/known for/.test(x.name)),'…and it is nobody to draw');
 
   console.log('— the other uses of the Lorebook');
   const il=(await W.f.il.listLoreCharacters()).map(x=>x.name), lw=(await W.f.lw.listLoreCharacters()).map(x=>x.name);

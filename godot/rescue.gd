@@ -42,6 +42,7 @@ var seen_text := ""            # (what of the story came by here: names in it ar
 var asked := false
 var counts := {"calls": 0, "met": 0, "missed": 0}
 var arrow: Arrow
+var next_lot := ""              # where the next one will be (Officer Hara has seen him)
 var want_res := ""             # (for tests: this person of the street is the next to call)
 var _call_t := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -405,7 +406,8 @@ func _sky() -> String:
 
 
 func _before() -> String:
-	var with_him: String = g.dates.aside() if g.dates else ""
+	var with_him: String = (g.favours.ride_line() + " " + g.traits.clause("courage")).strip_edges(false)
+	with_him = ((" " + with_him.strip_edges()) if with_him.strip_edges() != "" else "") + (g.dates.aside() if g.dates else "")
 	if book.is_empty():
 		return with_him
 	var parts: Array = []
@@ -527,10 +529,14 @@ func tick(dt: float) -> void:
 				Bridge.names = FIRST + LAST
 		if wait <= 0.0 and linked and g.zone == "street" and not g.story.waiting and g.down_t <= 0.0:
 			asked = false
-			if not spawn():
+			var seen := next_lot
+			next_lot = ""
+			if not spawn("", seen, seen != "") and not spawn():
 				wait = 20.0
 			elif g.day:
 				g.day.called()
+				if seen != "": # (she knew before he called: more time)
+					cur.left = PATIENCE * 1.5
 		return
 	if not g.people.has(ID):
 		return

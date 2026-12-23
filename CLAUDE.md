@@ -25,6 +25,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Quem escreve a cena só lê o Lorebook, não o turno: o que acabou de acontecer entre os dois ("Right now: …", `Dates.line`) entra na entrada ligada ANTES do turno (`Bonds.hold`, espera no máximo 5 s) e sai depois.
 - Encontros (0.38): tecla F ao lado de alguém. Se ELE aceita, quem diz é a história (`decide`); por ela só o jogador responde. Bilhete sem IA mostra só fatos, nunca palavras inventadas dele.
   Um encontro é uma conversa só (`kind: date`), julgada no fim. Lugar novo para dois: uma linha em `DO` (`dates.gd`) com o id do E do lugar.
+- Traços (0.39): só crescem, no máximo 3 por dia cada, passos em `WORDS`; nada depende deles. Vão ao Lorebook na entrada "<Nome> – known for" (pedido `known`, Living World 1.12+).
+- Favores (0.39): confiança 3+, no máximo um por dia por homem, descansam se ele está ocupado ou 3 dias depois de algo grave. Nunca necessários.
 - Percursos sem medalhas e sem contar nada à história.
 - Turno de trabalho: 5–6 clientes sorteados com pedidos (4 se começar tarde); vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
@@ -37,6 +39,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 | Relógio, trabalho e dinheiro, memória das pessoas, NPCs andando | `day.gd`, `work.gd`, `known.gd`, `roam.gd` |
 | Relações: confiança e sentimento por pessoa, conversas julgadas pela IA, cenas de virada, segredos, Lorebook (protocolo em `tools/dev/bonds.md`) | `bonds.gd` |
 | Livro das pessoas (K) e o balão de pensamento sobre quem tem algo a dizer | `bond_view.gd` |
+| O que dizem dela (charme, coragem, empatia; em palavras) | `traits.gd` |
+| Favores dos oito amigos próximos; o táxi do Hugo | `favours.gd` (o texto do K em `KNOWN`) |
 | Encontros, presentes, namoro: convite, bilhete, cenas a dois, o par que anda junto (id `date`) | `dates.gd`, desenho em `date_board.gd`, caminhos em `walker.gd` |
 | Pedidos dos clientes no turno (os quatro trabalhos são dados em `JOBS`), marcas e cartões na tela | `orders.gd`, `order_board.gd` |
 | Resgates, percursos | `rescue.gd`, `course.gd` |
@@ -61,10 +65,10 @@ DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário 
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 40 minutos
 ```
 - `node tools/tests/lwbond.js` e `bondbridge.js`: o lado do NovelAI das relações (sem Godot; ~3 min cada).
-- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (28) `gdatefull` (28; com os scripts de verdade). Rode **uma por vez** (mesma porta).
+- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (28) `gdatefull` (28; com os scripts de verdade) `gtrait` (47). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
-- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
+- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
 
 ## Publicar
 1. Commit; `git fetch`; `git merge origin/main`, mantendo o que veio de outra sessão.

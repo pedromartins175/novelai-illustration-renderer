@@ -39,6 +39,10 @@ const PICS := {
 	"game": "<path d='M10 26h44c6 16 6 26-2 26-6 0-7-9-12-9H24c-5 0-6 9-12 9-8 0-8-10-2-26z' fill='#8f7be0' L/><circle cx='42' cy='34' r='4' fill='#ffcf5a'/><path d='M22 29v11M16 34h12' stroke='#fff6e2' stroke-width='4'/>",
 	"park": "<path d='M29 40h7v17h-7z' fill='#8a5a3a' L/><circle cx='32' cy='26' r='19' fill='#6fbf6a' L/>",
 	"shrine": "<path d='M6 14c16 5 36 5 52 0v9H6z' fill='#d8402f' L/><path d='M14 23h8v34h-8zM42 23h8v34h-8zM10 31h44v6H10z' fill='#d8402f' L/>",
+	"care": "<path d='M12 22h40v32H12z' fill='#fffaf0' L/><path d='M24 22v-9h16v9' fill='none' L/><path d='M28 28h8v6h6v8h-6v6h-8v-6h-6v-8h6z' fill='#e2585c' L/>",
+	"taxi": "<path d='M6 34h52v14H6z' fill='#ffc93c' L/><path d='M15 34l6-14h23l8 14z' fill='#bfe3f5' L/><path d='M26 13h13v7H26z' fill='#e2585c' L/><circle cx='18' cy='48' r='6' fill='#5a5f70' L/><circle cx='46' cy='48' r='6' fill='#5a5f70' L/>",
+	"note1": "<path d='M28 48V12l18 7v10l-13-5v24' fill='#ffe08a' L/><ellipse cx='24' cy='49' rx='10' ry='8' fill='#ffe08a' L/>",
+	"note2": "<path d='M20 46V14l30-6v32' fill='none' stroke='#3a2a30' stroke-width='8'/><ellipse cx='15' cy='48' rx='9' ry='7' fill='#ff9fb4' L/><ellipse cx='45' cy='42' rx='9' ry='7' fill='#ff9fb4' L/>",
 	"view": "<path d='M4 56V30h14V18h14v14h12V24h16v32z' fill='#4a5f94' L/><circle cx='50' cy='11' r='6' fill='#ffe08a'/><path d='M10 40h3M24 28h3M24 40h3M38 42h3M50 34h3' stroke='#ffe08a' stroke-width='4'/>",
 }
 
@@ -111,7 +115,7 @@ func _process(_dt: float) -> void:
 		_box.size = Vector2.ZERO
 		var s := _box.get_combined_minimum_size()
 		_box.size = s
-		_box.position = Vector2((_w() - s.x) / 2.0, (size.y - s.y) / 2.0 if _mode == "note" else size.y - s.y - 78.0)
+		_box.position = Vector2((_w() - s.x) / 2.0, (size.y - s.y) / 2.0 if _mode in ["note", "slip"] else size.y - s.y - 78.0)
 	queue_redraw()
 
 
@@ -261,6 +265,9 @@ func key(e: InputEvent) -> bool:
 	if c in [KEY_F, KEY_ESCAPE]:
 		shut()
 		return true
+	if _mode == "slip":
+		shut()
+		return true
 	if _mode == "note":
 		if c in [KEY_E, KEY_ENTER, KEY_1]: _note_do(true)
 		elif c in [KEY_N, KEY_2]: _note_do(false)
@@ -328,6 +335,36 @@ func note(o: Dictionary) -> void:
 	h.add_child(later)
 
 
+## The slip of paper drawn at the shrine: long and narrow, a word on it.
+func slip(word: String) -> void:
+	_mode = "slip"
+	var st := BondView._flat(Color("fffaf0"), 2, 26)
+	st.border_color = RED
+	st.set_border_width_all(4)
+	st.shadow_color = Color(0, 0, 0, 0.5)
+	st.shadow_size = 22
+	var v := _clear(st, 210.0)
+	v.add_theme_constant_override("separation", 20)
+	var mid := func(l: Label):
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(l)
+	var t := TextureRect.new()
+	t.texture = pic("shrine")
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	t.custom_minimum_size = Vector2(70, 70)
+	v.add_child(t)
+	mid.call(_text("For tonight", 19, RED, FONT))
+	for w in word.split(" "): # (one word under another, as such slips are read)
+		mid.call(_text(w, 38, INK, FONT))
+	var line := ColorRect.new()
+	line.color = Color(RED, 0.4)
+	line.custom_minimum_size.y = 2
+	v.add_child(line)
+	mid.call(_text("Tsukimi Shrine", 17, SOFT))
+	mid.call(_text("any key", 14, SOFT))
+
+
 func _note_do(yes: bool) -> void:
 	if yes or str(d.data.offer.get("kind", "")) == "invite":
 		d.answer_note(yes)
@@ -337,7 +374,7 @@ func _note_do(yes: bool) -> void:
 func _draw() -> void:
 	if d == null or d.g == null or not d.g.native or d.g.pic_big.visible or (d.g.known and d.g.known.is_open()):
 		return
-	if _mode == "note": # (a strip of tape, the room goes dim)
+	if _mode in ["note", "slip"]: # (a strip of tape, the room goes dim)
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.35))
 	if not d.g.work.on_shift():
 		_card()
@@ -428,6 +465,8 @@ func _edge(at: Vector3) -> void:
 
 ## (for tests)
 func shown() -> Array:
+	if _mode == "slip":
+		return ["slip"]
 	if _mode == "note":
 		return ["note", str(d.data.offer.get("text", ""))]
 	return [] if _mode == "" else _items.map(func(q): return str(q.t) + (" (no)" if q.get("no", false) else "") + (" – " + str(q.sub) if str(q.get("sub", "")) != "" else ""))

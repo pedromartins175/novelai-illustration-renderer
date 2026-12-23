@@ -392,7 +392,7 @@ func tell(k: String, must: Array) -> String:
 	var who: String = g.bonds.who_is(k)
 	for w in [who, Bonds.cut(who, 60)]:
 		for i in [3, 2, 1, 0]:
-			var t := " ".join(["%s is %s." % [_nm(k), str(w).trim_suffix(".")], m, g.bonds.relation(k), g.known.facts(k, i)]).strip_edges()
+			var t := " ".join(["%s is %s." % [_nm(k), str(w).trim_suffix(".")], m, g.bonds.relation(k), g.traits.clause("charm") if i > 0 else "", g.known.facts(k, i)]).replace("  ", " ").strip_edges()
 			if t.length() <= room:
 				return t
 	return Bonds.cut("%s %s" % [m, g.bonds.relation(k)], room)
@@ -430,6 +430,11 @@ static func matches(what: String, words: String) -> bool:
 
 
 ## For any other turn while they are out together: that he is there.
+func fact(t: String) -> void:
+	if st == "on" and not _facts.has(t):
+		_facts.append(t)
+
+
 func along() -> String:
 	return " %s is with her: they are out together %s." % [n, WHEN.get(part, "now")] if st == "on" and _off() < 14.0 else ""
 
@@ -481,7 +486,7 @@ func _decide(kind: String, k: String, facts: String, chance: float, then: Callab
 	_seq += 1
 	var me := _seq
 	pend = {"id": me, "key": k, "n": _nm(k), "until": Time.get_ticks_msec() / 1000.0 + 32.0, "then": then, "chance": chance}
-	var asked: bool = g.bonds.ai and _linked() and g.bonds.ask("decide", {"name": _nm(k), "role": g.bonds.role(k), "bond": g.bonds.relation(k), "kind": kind, "facts": facts.left(400)}, func(d: Dictionary):
+	var asked: bool = g.bonds.ai and _linked() and g.bonds.ask("decide", {"name": _nm(k), "role": g.bonds.role(k), "bond": g.bonds.relation(k), "kind": kind, "facts": _with_word(kind, facts)}, func(d: Dictionary):
 		if int(pend.get("id", 0)) != me:
 			return
 		if d.get("ok", false):
@@ -490,6 +495,12 @@ func _decide(kind: String, k: String, facts: String, chance: float, then: Callab
 			_guess())
 	if not asked:
 		_guess()
+
+
+## …with what she is known for, where it has to do with it and there is room.
+func _with_word(kind: String, facts: String) -> String:
+	var c: String = g.traits.clause({"invite": "charm", "confess": "charm"}.get(kind, "empathy"))
+	return (facts + " " + c if c != "" and facts.length() + c.length() < 400 else facts).left(400)
 
 
 func _settle(yes: bool, why: String, taste: int) -> void:
@@ -505,7 +516,7 @@ func _guess() -> void:
 
 func _chance(k: String) -> float:
 	var e: Dictionary = g.bonds.of(k)
-	return clampf(0.55 + 0.1 * int(e.trust) + 0.05 * int(e.heart) - (0.45 if e.extra.has("hurt") else 0.0), 0.1, 0.97)
+	return clampf(0.55 + 0.02 * g.traits.step("charm") + 0.1 * int(e.trust) + 0.05 * int(e.heart) - (0.45 if e.extra.has("hurt") else 0.0), 0.1, 0.97)
 
 
 func _answer(yes: bool, why: String) -> String:
@@ -531,6 +542,8 @@ func menu_for() -> String:
 		return ID
 	if g.near_kind == "npc" and g.folk.has(g.near_id) and _worth(g.near_id):
 		return g.near_id
+	if g.near_kind == "spot" and g.near_id == "koban.desk" and g.people.has("daigo") and not g.known.hidden.has("daigo") and _worth("daigo"): # (across the desk from him)
+		return "daigo"
 	return ""
 
 
@@ -568,6 +581,7 @@ func open_menu() -> void:
 	var x: Dictionary = e.extra
 	if g.near_kind == "npc" and g.near_id == id:
 		out.append({"t": "Talk", "pic": "talk", "do": func(): g._act()})
+	out.append_array(g.favours.menu(id))
 	if x.has("hurt"):
 		out.append({"t": "Make it up to him", "sub": "you did not come", "pic": "sorry", "do": func(): make_up(id)})
 	if id != ID or st != "on":
@@ -696,7 +710,10 @@ func scene(sp: Dictionary) -> bool:
 		return true
 	var pay := ""
 	var price := int(Work.PRICES.get(id, 0))
-	if price > 0:
+	var free: String = g.favours.on_house(id)
+	if free != "":
+		pay = free
+	elif price > 0:
 		if by_him:
 			pay = "He pays for both."
 		elif int(g.work.money) >= price * 2:
@@ -719,6 +736,9 @@ func scene(sp: Dictionary) -> bool:
 		place + "." if place != "" else "", pay, extra, _taste(key, str(DO[id][3])), "What they talk about and how it goes is for the story to say."]))
 	if g.sound:
 		g.sound._play("ring", 0.18, 1.25, 0.0)
+	g.traits.did("outing", n)
+	if free != "":
+		g.favours.used(id)
 	if done.size() >= slots:
 		g._flash("That was a full %s. F: say goodbye, when you like." % _outing(), 7.0)
 	_touch()
@@ -762,6 +782,7 @@ func _over(how := "") -> void:
 	var short: Array = done.map(func(i): return str(DO[i][2]))
 	if not done.is_empty():
 		g.bonds.fact(key, "date")
+		g.traits.did("date", n)
 		_extra(key)["dates"] = int(_extra(key).get("dates", 0)) + 1
 		_extra(key)["last"] = _day()
 		g.known.note(key, "they were out together %s (%s)%s" % ["one " + _outing(), ", ".join(short), how])
@@ -872,6 +893,7 @@ func make_up(id: String) -> void:
 		if yes:
 			_extra(k).erase("hurt")
 			g.bonds.fact(k, "made_up")
+			g.traits.did("made_up", _nm(k))
 			g.known.note(k, "she made up for not coming")
 		_say("Make it up to %s." % _nm(k), "tell %s that she is sorry she did not come when they had agreed to meet" % _nm(k),
 			tell(k, [("He forgives her" if yes else "He is not ready to forgive her") + (": %s." % why if why != "" else "."), "What is said is for the story to say."]), "She has just told him she is sorry that she did not come. %s%s" % ["He forgives her" if yes else "He is not ready to forgive her", ": %s." % why if why != "" else "."])
@@ -1111,6 +1133,7 @@ func give(id: String, i: String) -> void:
 				g.bonds.learned(k, "likes" if taste > 0 else "dislikes", str(GIFTS[i][1]))
 			if taste > 0:
 				g.bonds.fact(k, "gift")
+				g.traits.did("gift", _nm(k))
 			g.known.note(k, "she gave him %s%s" % [item, " (%s)" % why if why != "" else ""])
 		if str(g.bonds.cur.get("kind", "")) in ["talk", "work"] and str(g.bonds.cur.key) == k:
 			g.bonds.cur.kind = "gift"

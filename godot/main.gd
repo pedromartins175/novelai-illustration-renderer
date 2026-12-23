@@ -151,6 +151,8 @@ var courses: Courses            # runs against the clock (course.gd)
 var day: DayCycle               # the game's own clock: day, part of the day, weather (day.gd)
 var work: Work                  # the job and the money (work.gd)
 var known: Known                # who she knows, and what has passed between them (known.gd)
+var traits: Traits              # what she is known for (traits.gd)
+var favours: Favours            # what close friends do for her (favours.gd)
 var dates: Dates                # going out, gifts, being together (dates.gd)
 var bonds: Bonds                # how far they trust her and what they feel, and the asking about it (bonds.gd)
 var street: Street
@@ -248,6 +250,12 @@ func _ready() -> void:
 		known = Known.new()
 		add_child(known)
 		known.setup(self, hud.root)
+		traits = Traits.new()
+		add_child(traits)
+		traits.setup(self)
+		favours = Favours.new()
+		add_child(favours)
+		favours.setup(self)
 		dates = Dates.new()
 		add_child(dates)
 		dates.setup(self)
@@ -257,12 +265,16 @@ func _ready() -> void:
 		_start_native()
 		if args.has("bonds"): # (for trying it out: --bonds=demo – people she has known for a while; --list[=hugo] the list of them open)
 			bonds.demo()
+		if args.has("traits"): # (…--traits=start|middle|full with --list=@me; --slip a fortune drawn)
+			traits.demo(str(args.traits))
+		if args.has("slip"):
+			get_tree().create_timer(0.7).timeout.connect(func(): dates.board.slip("an open door"))
 		if args.has("date"): # (for trying it out, with --bonds=demo: menu · give · invite · shop · note[,1] · ask · plan · on,who,ramen.order+st.swing[,sit])
 			get_tree().create_timer(0.4).timeout.connect(func(): dates.demo(str(args.date)))
 		if args.has("list"):
 			get_tree().create_timer(0.6).timeout.connect(func():
 				known.toggle()
-				if known.book.has(str(args.list)): known.view.pick(str(args.list)))
+				if known.book.has(str(args.list)) or str(args.list) == "@me": known.view.pick(str(args.list)))
 		if args.has("hired"): # (--hired=mart: that job, the shift not begun)
 			work.job = str(args.hired)
 		if args.has("job"): # (for trying it out: --job=mart[,n] – that job, the shift on, the first n steps done by themselves; --orders=fold,stain the kinds of order, --rush=4 machines and arrivals so much faster)
@@ -793,6 +805,7 @@ func _start_native() -> void:
 		known.rebuild()
 	if dates:
 		dates.rebuild()
+		favours.rebuild()
 	if day and not day.frozen:
 		day._show()
 	_models_begin()
@@ -1092,6 +1105,7 @@ func _roof_moment(dt: float) -> void:
 	if rescues and not rescues.cur.is_empty() and rescues.cur.st == "calling" and str(rescues.cur.lot) == roof_now:
 		return
 	_roof_seen(roof_now)
+	traits.did("roof", str(City.lot(roof_now).get("n", "a house")))
 	var lot := City.lot(roof_now)
 	var sky := " It is %s, %s." % [str(mood_now.time), str(mood_now.sky)]
 	_turn("do", "Climb up onto the roof of %s." % str(lot.get("n", "the house")),
@@ -1463,6 +1477,8 @@ func _act() -> void:
 				courses.begin(int(sp.route))
 			"note":
 				dates.read()
+			"taxi":
+				favours.drive()
 			"job":
 				work.desk(str(sp.place))
 			"enter":
@@ -1473,16 +1489,25 @@ func _act() -> void:
 				if str(sp.id) == "home.bed" and day:
 					day.bed()
 					return
+				if favours and favours.act(sp):
+					return
 				if dates and _for_two(sp):
 					return
-				if work and not work.pay_for(str(sp.id)): # (it costs money, and there is not enough)
+				var free: String = favours.on_house(str(sp.id)) if favours else ""
+				if free == "" and work and not work.pay_for(str(sp.id)): # (it costs money, and there is not enough)
 					return
-				if work:
+				if free != "":
+					sky += " " + free
+				elif work:
 					sky += work.price_note(str(sp.id))
+				if str(sp.id) in ["bar.counter", "bar.table"]: traits.did("bar")
+				elif str(sp.id) == "karaoke.room": traits.did("karaoke")
 				if str(sp.id) == "arcade.crane":
 					sky += " " + dates.crane()
 				sky += dates.along()
 				_turn("do", sp.text, "%s (%s)" % [sp.event, _where_now()] if not outdoors else str(sp.event), str(sp.about) + sky)
+				if free != "":
+					favours.used(str(sp.id))
 				if "Sit " in str(sp.label): # (what you do there is sitting down: take the nearest seat, if there is one)
 					_sit_near()
 
@@ -1735,7 +1760,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1791,6 +1816,12 @@ func _on_got(d: Dictionary) -> void:
 						day.calls_left = int(d.dbg.day.calls)
 				elif str(d.dbg.day) == "g": day.wait_on()
 				elif str(d.dbg.day) == "sky": day.next_sky()
+			if d.dbg.has("fav"):
+				favours.dbg(d.dbg.fav)
+			if d.dbg.has("trait"): # ({p: {charm: n …}} set · did: [what, who])
+				if d.dbg["trait"].has("p"): (traits.data.p as Dictionary).merge(d.dbg["trait"].p, true)
+				if d.dbg["trait"].has("sim"): traits.sim(d.dbg["trait"].sim)
+				if d.dbg["trait"].has("did"): traits.did(str(d.dbg["trait"].did[0]), str(d.dbg["trait"].did[1]))
 			if d.dbg.has("date"):
 				dates.dbg(d.dbg.date)
 			if d.dbg.has("known"): # (for tests: "k" the list)
@@ -1894,6 +1925,12 @@ func _sync_hero(d: Dictionary) -> void:
 	hero.add_child(hero_fig)
 	hero_fig.build(look)
 	hero_fig.rotation.y = heading
+
+
+## What she looks like, for her picture in the book.
+func hero_face() -> Dictionary:
+	var l: Variant = JSON.parse_string(hero_look)
+	return l if typeof(l) == TYPE_DICTIONARY else {}
 
 
 func _ring(color: Color) -> MeshInstance3D:
@@ -2031,6 +2068,7 @@ func _physics_process(dt: float) -> void:
 		known.tick(dt)
 	if dates and native:
 		dates.tick(dt)
+		favours.tick(dt)
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
 	var typing: bool = (story_input != null and story_input.has_focus()) or (known != null and known.is_open()) or (dates != null and dates.board.is_open()) # (you are writing, or turning the pages of your book: the keys do not walk)
@@ -2267,6 +2305,7 @@ func _physics_process(dt: float) -> void:
 					last_land = "bad"
 					down_t = 1.3 + DOWN_RISE
 					go_speed = 0.0
+					if favours: favours.fell()
 					if not (courses and courses.running()): # (a run against the clock is no matter for the story)
 						_turn("do", "Fall hard.", "fall from about %d metres up (%s) and hit the ground hard" % [int(round(drop)), _where_now()],
 							"She came down from a height nobody should jump from, with nothing to break the fall. How badly she is hurt, who saw it and what happens next is for the story to say.")
@@ -2320,6 +2359,7 @@ func _physics_process(dt: float) -> void:
 			wr_dir = (dir - wn * dir.dot(wn)).normalized()
 			wr_side = side
 			wr_t = 0.0
+			if traits: traits.did("wall")
 			wr_speed = maxf(go_speed, 6.5)
 			walk_to = null
 			follow = null
@@ -2481,6 +2521,10 @@ func _process_native(now: float) -> void:
 		text = day.bed_label() if day and str(near_spot.id) == "home.bed" else str(near_spot.label)
 		if str(near_spot.kind) == "job" and work:
 			text = work.desk_label(str(near_spot.place))
+		elif favours and favours.label(near_spot) != "":
+			text = favours.label(near_spot)
+		elif favours and favours.on_house(str(near_spot.id)) != "":
+			text = (text if dates.label(near_spot) == "" else dates.label(near_spot)) + "  (on the house)"
 		elif dates and dates.label(near_spot) != "":
 			text = dates.label(near_spot)
 			if not dates.by_him and Work.PRICES.has(str(near_spot.id)):

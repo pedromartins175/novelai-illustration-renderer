@@ -31,7 +31,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   ok(asks.length>=1&&asks[0].what==='hello'&&asks.filter(x=>x.what==='hello').length===1,'on connecting the script is asked once whether it knows the way');
   ok(B().sid==='s-one'&&B().n===0,'what there is belongs to the story ('+B().sid+')');
   key=false; await until(()=>B().hello==='old',25000); key=true; await W(900); await until(()=>B().hinted,6000);
-  ok(B().hello==='old'&&/import LIVING WORLD 1\.11 anew/.test(D().flash),'no answer: one hint that Living World must be imported anew ('+D().flash.slice(0,80)+'…)');
+  ok(B().hello==='old'&&/import LIVING WORLD 1\.12 anew/.test(D().flash),'no answer: one hint that Living World must be imported anew ('+D().flash.slice(0,80)+'…)');
   await act({goto:at.mariko},900); await act({act:1},300); await write(); await act({goto:away},900);
   ok(judges().length===0&&E('mariko').pt===0.5&&asks.every(x=>x.what==='hello'),'without it a talk counts a little ('+E('mariko').pt+'), and nothing is asked');
   await act({goto:at.mariko},900); await act({act:1},300); await write(); await act({goto:away},900);

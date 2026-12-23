@@ -32,6 +32,7 @@ var book := {}                 # key (as in known.gd) → what there is between 
 var cur := {}                  # the talk that is on: {key, id, n, kind, turns, last, where, step, n_step, facts}
 var due: Array = []            # talks that are over and not judged yet
 var hello := ""                # "" not asked · "asked" · "ok" the script knows the way · "old" it does not
+var can_known := false         # (Living World 1.12: it keeps an entry about her, too)
 var ai := true                 # (the script may be there with its AI switched off)
 var story_id := ""             # the story that is open in NovelAI (its bonds may have begun in another: roots)
 var _page_new := false         # the bridge is one that carries questions
@@ -159,6 +160,8 @@ func _open(to: String) -> void:
 	g.known.book = _dict(store.get_value(sid, "people", {}))
 	_claim()
 	g.dates.take(_dict(store.get_value(sid, "dates", {})))
+	g.favours.take(_dict(store.get_value(sid, "favours", {})))
+	g.traits.take(_dict(store.get_value(sid, "traits", {})))
 	_all_due()
 	g.known.changed()
 	if other: # (what the window knew of the other story's text says nothing about this one)
@@ -192,6 +195,7 @@ func _rooted(d: Dictionary) -> void:
 	var people: Dictionary = g.known.book
 	var had := book
 	var apart := _dict(store.get_value(to, "dates", {}))
+	var had_t := _dict(store.get_value(to, "traits", {}))
 	sid = to
 	if store.has_section(to):
 		book = _dict(store.get_value(to, "bonds", {}))
@@ -209,6 +213,7 @@ func _rooted(d: Dictionary) -> void:
 			if str(store.get_value("moved", who, "")) == was:
 				store.set_value("moved", who, to)
 	g.dates.join(apart)
+	g.traits.join(had_t)
 	_claim()
 	for k in book:
 		_changed(k)
@@ -285,6 +290,8 @@ func _write() -> void:
 	store.set_value(sid, "bonds", book.duplicate(true))
 	store.set_value(sid, "people", (g.known.book as Dictionary).duplicate(true))
 	store.set_value(sid, "dates", (g.dates.data as Dictionary).duplicate(true))
+	store.set_value(sid, "traits", (g.traits.data as Dictionary).duplicate(true))
+	store.set_value(sid, "favours", (g.favours.data as Dictionary).duplicate(true))
 	if not _no_save and store.save(FILE + ".new") == OK: # (never half a file, whatever happens meanwhile)
 		DirAccess.rename_absolute(FILE + ".new", FILE)
 
@@ -613,6 +620,10 @@ func _judged(d: Dictionary, t: Dictionary) -> void:
 	if turn != "" and bool(d.get("shown", false)) and str(t.step) != "" and int(t.n_step) == int(e.shown) + 1:
 		e.shown = int(t.n_step)
 		e.told.append(_tidy(t.step, 240))
+	if tv > 0:
+		g.traits.did("trust", _name(key))
+	if hv > 0:
+		g.traits.did("heart", _name(key))
 	var bad: bool = bool(d.get("grave", false)) and (tv < 0 or hv < 0)
 	if str(t.kind) == "confess" and not t.get("sure", false):
 		var both: bool = bool(d.get("turned", t.get("yes", false)))
@@ -705,6 +716,7 @@ func _up(key: String, m: String, why: String) -> void:
 	e.why = why
 	e.why_d = _day()
 	g.known.note(key, ("they became %ss" % TRUST[int(e.trust)] if m == "trust" else ["", "he began to show an interest in her", "they began to flirt", "he fell in love with her"][int(e.heart)]) + ((" (%s)" % why) if why != "" else ""))
+	g.traits.did("turn", _name(key))
 	_say("%s: %s" % [_name(key), word], true)
 	_changed(key)
 	touch()
@@ -715,6 +727,8 @@ func _fall(key: String, m: String, why: String) -> void:
 	var e := of(key)
 	_today(e)
 	e.got["fell"] = true
+	e.extra["fell_d"] = _day()
+	g.favours.bad("something has come between her and someone close to her")
 	if e.together and randf() < 0.5: # (he may make up his mind over night)
 		e.extra["leaves"] = _day() + 1
 	e.pt = 0.0
@@ -757,8 +771,9 @@ func about(id: String, more := "") -> String:
 	var who := str(f.about)
 	for w in [who, cut(who, 220), cut(who, 110)]:
 		for n in [4, 3, 2, 1, 0]:
+			var fit: String = g.traits.clause("empathy") if n > 0 else "" # (what she is known for goes before the oldest facts do)
 			var t := "%s is %s." % [f.n, str(w).trim_suffix(".")]
-			for part in [turn, rel, g.known.facts(key, n), more if n > 1 else ""]:
+			for part in [turn, rel, fit, g.known.facts(key, n), more if n > 1 else ""]:
 				if str(part).strip_edges() != "":
 					t += " " + str(part).strip_edges()
 			if t.length() <= room:
@@ -829,6 +844,7 @@ func _answered(id: String, d: Dictionary) -> void:
 			hello = "ok"
 			_vain = 0
 			ai = bool(d.get("ai", true))
+			can_known = not g._after("1.12.0", str(d.get("v", "0")))
 			_rooted(d)
 		elif str(d.get("err", "")) == "timeout":
 			hello = "old"
@@ -877,7 +893,7 @@ func _link(dt: float) -> void:
 	if hello == "old":
 		if not hinted and _now() > float(g.flash_until) + 1.5 and not g.story.waiting:
 			hinted = true
-			g._flash("For the story to decide how people come to feel about you, import LIVING WORLD 1.11 anew in NovelAI and update the Godot bridge script. Until then only what you do counts.", 12.0)
+			g._flash("For the story to decide how people come to feel about you, import LIVING WORLD 1.12 anew in NovelAI and update the Godot bridge script. Until then only what you do counts.", 12.0)
 
 
 # ---- the Lorebook ----
@@ -957,6 +973,8 @@ func _lore_next() -> void:
 		return
 	if not _lore.is_empty():
 		_lore_write(_lore.pop_front(), true)
+	elif g.traits.write():
+		pass
 	elif not _secrets.is_empty() and ai:
 		var k: String = _secrets.pop_front()
 		ask("secret", _secret_of(k, of(k).extra.has("remake")), func(d: Dictionary):

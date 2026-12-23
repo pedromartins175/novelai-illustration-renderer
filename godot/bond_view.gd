@@ -12,6 +12,7 @@ const ROSE := Color("c2496f")
 const GOLD := Color("c98a2b")
 const COVER := Color("7d2f2a")
 const FONT: Font = preload("res://fonts/mochiy_pop_one.woff2")
+const ME := "@me"
 const GROUPS := ["Close to you", "Friends", "Acquaintances", "Faces you have met"]
 const MIND := "<svg xmlns='http://www.w3.org/2000/svg' width='224' height='240' viewBox='0 0 112 120'><g fill='#fbf3df' stroke='#2a1c20' stroke-width='6' stroke-linejoin='round'><circle cx='30' cy='110' r='5' stroke-width='5'/><circle cx='41' cy='95' r='8'/><path d='M34 80C16 82 5 70 10 56 2 42 12 27 27 27 32 9 56 3 68 14c15-7 32 3 31 18 12 9 11 28-2 35-1 13-17 20-29 14-9 9-26 8-34-1z'/></g>IN</svg>"
 const DOTS := "<g fill='#e08a2e' stroke='#8a4a14' stroke-width='3'><circle cx='34' cy='50' r='7.500'/><circle cx='56' cy='50' r='7.500'/><circle cx='78' cy='50' r='7.500'/></g>"
@@ -56,6 +57,21 @@ class Face extends Control:
 		var shirt := Color(str(look.get("shirt", "#8a8f9a")))
 		var bald: bool = str(look.get("style", "")) == "bald"
 		draw_circle(m, 49 * u, tint)
+		var her: bool = look.get("fem", false)
+		if her: # (long hair behind the shoulders, and the ears if she has them)
+			for o in [[2.0, ink], [0.0, hair]]:
+				var back := PackedVector2Array()
+				for i in 21:
+					var ab := PI + PI * i / 20.0
+					back.append(m + Vector2(cos(ab) * (29.0 + o[0]), -10 + sin(ab) * (27.0 + o[0])) * u)
+				for q in [Vector2(31 + o[0], 18), Vector2(27, 34 + o[0]), Vector2(-27, 34 + o[0]), Vector2(-31 - o[0], 18)]:
+					back.append(m + q * u)
+				draw_colored_polygon(back, o[1])
+			if str(look.get("ears", "")) == "cat":
+				for sx in [-1.0, 1.0]:
+					draw_colored_polygon(PackedVector2Array([m + Vector2(sx * 29, -22) * u, m + Vector2(sx * 25, -47) * u, m + Vector2(sx * 6, -34) * u]), ink)
+					draw_colored_polygon(PackedVector2Array([m + Vector2(sx * 26.5, -24) * u, m + Vector2(sx * 23.5, -42) * u, m + Vector2(sx * 9, -33) * u]), hair)
+					draw_colored_polygon(PackedVector2Array([m + Vector2(sx * 24, -28) * u, m + Vector2(sx * 22.5, -37) * u, m + Vector2(sx * 14, -33) * u]), Color("f3b6c0"))
 		# (shoulders, cut to the round frame)
 		var body := PackedVector2Array()
 		for i in 25:
@@ -67,7 +83,7 @@ class Face extends Control:
 		draw_polyline(PackedVector2Array([m + Vector2(-43, 20) * u, m + Vector2(-31, 27) * u, m + Vector2(-14, 18) * u]), ink, 2.2 * u, true)
 		draw_polyline(PackedVector2Array([m + Vector2(43, 20) * u, m + Vector2(31, 27) * u, m + Vector2(14, 18) * u]), ink, 2.2 * u, true)
 		draw_rect(Rect2(m + Vector2(-9, 6) * u, Vector2(18, 18) * u), skin.darkened(0.14))
-		if not bald:
+		if not bald and not her:
 			_oval(m + Vector2(0, -13) * u, Vector2(27, 27) * u, ink)
 			_oval(m + Vector2(0, -13) * u, Vector2(25, 25) * u, hair)
 		_oval(m + Vector2(-22, -5) * u, Vector2(5, 7) * u, skin.darkened(0.08))
@@ -93,6 +109,10 @@ class Face extends Control:
 			draw_colored_polygon(f, hair)
 		for sx in [-1.0, 1.0]:
 			_oval(m + Vector2(sx * 8.5, -4) * u, Vector2(2.3, 3.4) * u, ink)
+			if her:
+				_oval(m + Vector2(sx * 8.5, -4) * u, Vector2(3.1, 4.3) * u, ink)
+				_oval(m + Vector2(sx * 8.5 + 1, -5.4) * u, Vector2(1.1, 1.4) * u, Color.WHITE)
+				_oval(m + Vector2(sx * 13.5, 3) * u, Vector2(3.2, 1.8) * u, Color(0.95, 0.5, 0.5, 0.45))
 			draw_line(m + Vector2(sx * 5.5, -11) * u, m + Vector2(sx * 12, -11.5) * u, ink.lerp(hair, 0.4), 2.2 * u, true)
 		draw_arc(m + Vector2(0, 5) * u, 5 * u, 0.35, PI - 0.35, 8, ink, 1.8 * u, true)
 		draw_arc(m, 48.5 * u, 0, TAU, 48, Color("6d5a44"), 2.4 * u, true)
@@ -115,6 +135,60 @@ static func pic(name: String) -> Texture2D:
 		img.generate_mipmaps()
 		_pics[name] = ImageTexture.create_from_image(img)
 	return _pics[name]
+
+
+## What stands for a trait, richer with every step: a flower that opens, a kite that climbs, a cup that fills and is shared.
+static func emblem(t: String, n: int) -> Texture2D:
+	var id := "%s%d" % [t, n]
+	if _pics.has(id):
+		return _pics[id]
+	var o := "stroke='#3a2a30' stroke-width='4' stroke-linejoin='round' stroke-linecap='round'"
+	var d := ""
+	if n >= 5: # (the light behind it)
+		d += "<circle cx='64' cy='60' r='56' fill='#ffe9a8'/>"
+		for i in 12:
+			var a := TAU * i / 12.0
+			d += "<path d='M%.1f %.1fL%.1f %.1f' stroke='#e8b23a' stroke-width='4' stroke-linecap='round'/>" % [64 + cos(a) * 49, 60 + sin(a) * 49, 64 + cos(a) * 57, 60 + sin(a) * 57]
+	match t:
+		"charm":
+			d += "<path d='M64 118C62 100 66 86 64 66' fill='none' stroke='#3f8a4a' stroke-width='6' stroke-linecap='round'/>"
+			if n >= 2: d += "<path d='M64 104c-20 4-28-8-30-16 16-4 28 2 30 16z' fill='#6fbf6a' %s/>" % o
+			if n >= 3: d += "<path d='M65 96c18 4 28-6 30-16-16-4-28 2-30 16z' fill='#6fbf6a' %s/>" % o
+			if n == 0:
+				d += "<path d='M64 66c-9-4-9-18 0-26 9 8 9 22 0 26z' fill='#9fcf8a' %s/>" % o
+			elif n == 1:
+				d += "<path d='M64 70c-17-5-16-27-9-36l9 9 9-9c7 9 8 31-9 36z' fill='#ff9fb4' %s/>" % o
+			else:
+				var rings: Array = [[5, 17.0, 13.0, "#ffb3c4"]] if n == 2 else [[8 if n > 3 else 7, 24.0 if n > 3 else 21.0, 13.0, "#ff8fa8"], [5, 12.0, 11.0, "#ffc4d0"]]
+				for q in rings:
+					for i in int(q[0]):
+						var a2 := TAU * i / float(q[0]) - PI / 2.0
+						d += "<ellipse cx='%.1f' cy='%.1f' rx='%.1f' ry='%.1f' transform='rotate(%.1f %.1f %.1f)' fill='%s' %s/>" % [64 + cos(a2) * q[1], 48 + sin(a2) * q[1], q[2], q[2] * 0.72, rad_to_deg(a2), 64 + cos(a2) * q[1], 48 + sin(a2) * q[1], q[3], o]
+				d += "<circle cx='64' cy='48' r='9' fill='#ffd45a' %s/>" % o
+				if n >= 4: d += "<path d='M22 26l3 7 7 3-7 3-3 7-3-7-7-3 7-3zM104 66l2 6 6 2-6 2-2 6-2-6-6-2 6-2z' fill='#fff2b0' %s/>" % o.replace("'4'", "'2.500'")
+		"courage":
+			if n >= 2: d += "<path d='M52 78c-10 8 6 14-6 22s4 12-8 20' fill='none' stroke='#3a2a30' stroke-width='4' stroke-linecap='round'/>"
+			if n >= 3:
+				for q in [[50, 92], [40, 108]]:
+					d += "<path d='M%d %dl-10-6v12zl10-6v12z' fill='#ffcf5a' %s/>" % [q[0], q[1], o]
+			var c: Array = [["#cfc6bb", "#cfc6bb"], ["#7fb0e0", "#7fb0e0"], ["#5f97dc", "#8fc0ee"], ["#5f97dc", "#ff7a6a"], ["#4a80d0", "#ff6a5a"], ["#3a6cc4", "#ff5a4a"]][n]
+			d += "<path d='M78 12L104 50 54 80 40 36z' fill='%s' %s/><path d='M78 12L54 80 40 36z' fill='%s' %s/><path d='M40 36L104 50' %s/>" % [c[0], o, c[1], o, o]
+			if n >= 4: d += "<path d='M84 28l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z' fill='#ffe08a' %s/>" % o.replace("'4'", "'2.500'")
+			if n >= 4: d += "<path d='M10 60h18M6 72h14M104 96h16M96 108h16' stroke='#8fc0ee' stroke-width='5' stroke-linecap='round'/>"
+		"empathy":
+			if n >= 2: d += "<path d='M46 34c-7-9 7-12 0-24M62 34c-7-9 7-12 0-24' fill='none' stroke='#b9aeb0' stroke-width='5' stroke-linecap='round'/>"
+			if n >= 3: d += "<path d='M14 98h86c-6 13-80 13-86 0z' fill='#fffaf0' %s/>" % o
+			d += "<path d='M82 52h8c18 0 16 28-6 27' fill='none' stroke='#3a2a30' stroke-width='12' stroke-linecap='round'/><path d='M82 52h8c18 0 16 28-6 27' fill='none' stroke='%s' stroke-width='5' stroke-linecap='round'/>" % ("#cfc6bb" if n == 0 else "#7fc8b4")
+			d += "<path d='M26 42h60c0 34-6 54-30 54S26 76 26 42z' fill='%s' %s/>" % ["#cfc6bb" if n == 0 else "#7fc8b4", o]
+			if n >= 1: d += "<ellipse cx='56' cy='43' rx='29' ry='7' fill='#c98a4a' %s/>" % o
+			if n >= 3: d += "<path d='M56 84c-22-13-15-28-5-27 3 0 4 2 5 4 1-2 2-4 5-4 10-1 17 14-5 27z' fill='#ff7a90' %s/>" % o.replace("'4'", "'3'")
+			if n >= 4: d += "<path d='M90 82h30c0 18-3 28-15 28s-15-10-15-28z' fill='#ffcf5a' %s/><ellipse cx='105' cy='83' rx='14.500' ry='4' fill='#c98a4a' %s/>" % [o.replace("'4'", "'3.500'"), o.replace("'4'", "'3'")]
+	var img := Image.new()
+	if img.load_svg_from_string("<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256' viewBox='0 0 128 128'>" + d + "</svg>") != OK:
+		img = Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	img.generate_mipmaps()
+	_pics[id] = ImageTexture.create_from_image(img)
+	return _pics[id]
 
 
 static func _flat(c: Color, round := 0, pad := 0.0) -> StyleBoxFlat:
@@ -266,7 +340,7 @@ func open(on: bool) -> void:
 		fill()
 		_left.scroll_vertical = 0
 		if not _order.is_empty() and not _order.has(who):
-			who = _order[0]
+			who = _order[mini(1, _order.size() - 1)]
 		pick(who)
 
 
@@ -305,7 +379,7 @@ func fill() -> void:
 	if not visible:
 		return
 	var ks: Array = k.book.keys()
-	var now := str(hash([k.book, k.g.bonds.book, k.g.day.day]))
+	var now := str(hash([k.book, k.g.bonds.book, k.g.day.day, k.g.traits.data, k.g.hero_name]))
 	if now == _drew:
 		return
 	_drew = now
@@ -322,9 +396,10 @@ func fill() -> void:
 	for c in _rows.get_children():
 		_rows.remove_child(c)
 		c.queue_free()
-	_order = ks
+	_order = [ME] + ks
 	_by = {}
 	var at := -1
+	_rows.add_child(_row_me())
 	for q in ks:
 		if group(q) != at:
 			at = group(q)
@@ -347,6 +422,17 @@ func _words(key_: String) -> String:
 
 
 func _row(q: String) -> Control:
+	var p := _row_of(q, k.book[q].look, str(k.book[q].n), _words(q))
+	var h := p.get_child(0)
+	var r: String = k.g.bonds.ready(q)
+	if r != "":
+		h.add_child(_icon(r, 32))
+	if Bonds.EIGHT.has(q):
+		h.add_child(_icon("tale", 22))
+	return p
+
+
+func _row_of(q: String, look: Dictionary, name: String, words: String) -> Control:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -361,23 +447,24 @@ func _row(q: String) -> Control:
 	h.add_theme_constant_override("separation", 10)
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(h)
-	h.add_child(Face.new(k.book[q].look, 46.0))
+	h.add_child(Face.new(look, 46.0))
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", -3)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(v)
-	for l in [_text(str(k.book[q].n), 19, INK, _bold), _text(_words(q), 17, SOFT)]:
+	for l in [_text(name, 19, INK, _bold), _text(words, 17, SOFT)]:
 		l.clip_text = true
 		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		v.add_child(l)
-	var r: String = k.g.bonds.ready(q)
-	if r != "":
-		h.add_child(_icon(r, 32))
-	if Bonds.EIGHT.has(q):
-		h.add_child(_icon("tale", 22))
 	_by[q] = p
+	return p
+
+
+## She herself, before all the others.
+func _row_me() -> Control:
+	var p := _row_of(ME, k.g.hero_face(), k.g.hero_name if str(k.g.hero_name) != "" else "You", "what you are known for")
 	return p
 
 
@@ -395,7 +482,7 @@ func _row_box(st: int) -> StyleBoxFlat:
 
 ## His page.
 func pick(q: String) -> void:
-	if not k.book.has(q):
+	if q != ME and not k.book.has(q):
 		_show_page()
 		return
 	if _by.has(who):
@@ -422,6 +509,9 @@ func _show_page() -> void:
 	for c in _page.get_children():
 		_page.remove_child(c)
 		c.queue_free()
+	if who == ME:
+		_page_me()
+		return
 	if not k.book.has(who):
 		return
 	var e: Dictionary = k.book[who]
@@ -479,6 +569,21 @@ func _show_page() -> void:
 			_page.add_child(_pair("Likes", ", ".join(b.likes)))
 		if not (b.dislikes as Array).is_empty():
 			_page.add_child(_pair("Dislikes", ", ".join(b.dislikes)))
+	if k.g.favours.knows(who):
+		_head("What he does for you")
+		var fh := HBoxContainer.new()
+		fh.add_theme_constant_override("separation", 12)
+		var ft := TextureRect.new()
+		ft.texture = DateBoard.pic({"mariko": "drink", "goro": "food", "hugo": "taxi", "noel": "note1", "saeko": "care", "daigo": "view", "leo": "music", "aya": "shrine"}[who])
+		ft.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ft.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ft.custom_minimum_size = Vector2(34, 34)
+		ft.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fh.add_child(ft)
+		var fl := _text(str(Favours.KNOWN[who]), 18, INK, null, true)
+		fl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		fh.add_child(fl)
+		_page.add_child(fh)
 	if not (b.told as Array).is_empty():
 		_head("What he has told you")
 		for t in b.told:
@@ -499,6 +604,62 @@ func _show_page() -> void:
 	for c in _page.find_children("*", "Control", true, false): # (the wheel is the page's)
 		if not c.mouse_filter == Control.MOUSE_FILTER_IGNORE:
 			c.mouse_filter = Control.MOUSE_FILTER_PASS
+
+
+## Her own page: three things she comes to be known for, in words, each with its picture.
+func _page_me() -> void:
+	var g: Node = k.g
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 20)
+	_page.add_child(h)
+	h.add_child(Face.new(g.hero_face(), 118.0))
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(v)
+	v.add_child(_text(str(g.hero_name) if str(g.hero_name) != "" else "You", 30, INK, FONT, true))
+	v.add_child(_text("What people on %s say of you" % City.STREET, 17, SOFT, null, true))
+	_page.add_child(_gap(6))
+	for t in Traits.ORDER:
+		var n: int = g.traits.step(t)
+		var p := PanelContainer.new()
+		var s := _flat(Color(1, 1, 1, 0.5 if n > 0 else 0.22), 10, 12)
+		s.border_width_left = 6
+		s.border_color = {"charm": ROSE, "courage": Color("3a6cc4"), "empathy": Color("3f9a86")}[t] if n > 0 else Color("c9b893")
+		s.content_margin_left = 18
+		p.add_theme_stylebox_override("panel", s)
+		_page.add_child(p)
+		var ph := HBoxContainer.new()
+		ph.add_theme_constant_override("separation", 20)
+		p.add_child(ph)
+		var pic_ := TextureRect.new()
+		pic_.texture = emblem(t, n)
+		pic_.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic_.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic_.custom_minimum_size = Vector2(104, 104)
+		pic_.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		pic_.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if n == 0:
+			pic_.modulate = Color(1, 1, 1, 0.55)
+		ph.add_child(pic_)
+		var pv := VBoxContainer.new()
+		pv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pv.add_theme_constant_override("separation", 4)
+		ph.add_child(pv)
+		pv.add_child(_text(str(t).capitalize(), 16, s.border_color if n > 0 else SOFT, FONT))
+		var w: String = g.traits.word(t)
+		pv.add_child(_text(w.left(1).to_upper() + w.substr(1) if w != "" else "Nobody says anything of the kind yet", 23 if n > 0 else 18, INK if n > 0 else SOFT, _bold if n > 0 else null, true))
+		var l: Dictionary = g.traits.data.last.get(t, {})
+		if not l.is_empty():
+			pv.add_child(_text("Lately: %s, %s" % [l.t, _ago(int(l.d))], 17, SOFT, null, true))
+
+
+func _gap(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size.y = h
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
 
 
 func _who_is(q: String) -> String:
@@ -569,7 +730,7 @@ func _chip(t: String, c: Color, full: bool) -> Control:
 ## All that the book says, as plain text (for tests).
 func plain() -> String:
 	var t := "People you know\n"
-	for q in _order:
+	for q in _order.slice(1):
 		var b: Dictionary = k.g.bonds.of(q)
 		t += "%s | %s | %s | %s%s\n" % [GROUPS[group(q)], k.book[q].n, _who_is(q), _words(q), " | on his mind" if k.g.bonds.ready(q) != "" else ""]
 	t += "== " + who + "\n"

@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: c130e94b-be14-4856-8569-72192c7b34df
 name: Living World
 createdAt: 1797480000000
-updatedAt: 1798015584528
-version: 1.11.0
+updatedAt: 1798030166613
+version: 1.12.0
 author: Story Illustrator
 description: The AI side of the living map, the fights and the business (the NovelAI Living Map, Battle and Business Violentmonkey add-ons). Reads the story and the Lorebook for them and keeps the saved game in the story. Needs the Story Illustrator.
 memoryLimit: 8
@@ -302,7 +302,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.11.0';
+const SCRIPT_VERSION = '1.12.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -2098,10 +2098,11 @@ const BOND_LIMIT = 62000;      // the bridge waits 75 s for an answer
 const BOND_NO_AI = 'no AI tokens left just now';
 const BOND_SECRET_RE = /^\s*Bond secret of\b/i;               // the first words of our entries – nothing without them is ever changed
 const BOND_BOND_RE = /^\s*World\s*:\s*the bond between\b/i;   // ("World:" and all on ONE line keeps it out of the pictures: the Story Illustrator would take it for a character otherwise)
+const BOND_KNOWN_RE = /^\s*World\s*:\s*what .{1,60} is known for\b/i; // ("<Her name> – known for": what the street says of the protagonist)
 let bondIds: string[] | null = null;   // … or without having been made here (the player may have rewritten the first line)
 const isBondEntry = (e: any): boolean => {
   const n = String((e && e.displayName) || '').trim(), t = String((e && e.text) || ''), made = !!bondIds && bondIds.includes(String(e && e.id));
-  return (/ – secret$/i.test(n) && (made || BOND_SECRET_RE.test(t))) || (/ – bond$/i.test(n) && (made || BOND_BOND_RE.test(t)));
+  return (/ – secret$/i.test(n) && (made || BOND_SECRET_RE.test(t))) || (/ – bond$/i.test(n) && (made || BOND_BOND_RE.test(t))) || (/ – known for$/i.test(n) && (made || BOND_KNOWN_RE.test(t)));
 };
 async function bondIdsRead() { if (!bondIds) { const v: any = await api.v1.storyStorage.getOrDefault('lw-bondIds', null); if (!bondIds) bondIds = Array.isArray(v) ? v.map(String) : []; } }
 const bondText = (t: any, n: number) => bondCut(String(t || '').replace(/[*_`#]+/g, '').replace(/[“”„«»「」『』]/g, ' ').replace(/[\[\]{}<>"|]/g, ' ').replace(/\s+/g, ' ').trim(), n);
@@ -2165,7 +2166,7 @@ const bondHead = (name: string) => 'Bond secret of ' + name + ' – made by Livi
 const bondWrite = (s: BondSecret) => [s.head, 'Likes: ' + s.likes, 'Dislikes: ' + s.dislikes, ...[0, 1, 2, 3].map((k) => 'Step ' + (k + 1) + ': ' + (s.steps[k] || '')), s.notes ? 'Notes: ' + s.notes : ''].filter(Boolean).join('\n');
 const bondCount = (s: BondSecret) => s.steps.filter(Boolean).length;
 
-async function bondEntry(name: string, kind: 'secret' | 'bond'): Promise<any> {
+async function bondEntry(name: string, kind: 'secret' | 'bond' | 'known for'): Promise<any> {
   const want = (name + ' – ' + kind).toLowerCase();
   const all: any[] = (await api.v1.lorebook.entries()) || [];
   return all.find((e) => isBondEntry(e) && String(e.displayName || '').trim().toLowerCase() === want) || null;
@@ -2180,8 +2181,8 @@ async function bondAllowed(): Promise<boolean> {
 }
 let bondLast: Promise<any> = Promise.resolve(); // looking for an entry and making it: one after another, or two that waited for the permission make it twice
 function bondOne<T>(f: () => Promise<T>): Promise<T> { const p = bondLast.then(f, f); bondLast = p.catch(() => null); return p; }
-async function bondCreate(name: string, kind: 'secret' | 'bond', text: string, keys: string[]) {
-  const entry: any = { id: newEntryId(), displayName: name + ' – ' + kind, text, keys, enabled: kind === 'bond' };
+async function bondCreate(name: string, kind: 'secret' | 'bond' | 'known for', text: string, keys: string[]) {
+  const entry: any = { id: newEntryId(), displayName: name + ' – ' + kind, text, keys, enabled: kind !== 'secret' };
   const cat = await categoryIdByName(BOND_CAT);
   if (cat) entry.category = cat;
   const made: any = await api.v1.lorebook.createEntry(entry);
@@ -2410,15 +2411,25 @@ async function bondKeep(r: BondReq) {
     (s && shown < 4 && bondCount(s) > shown ? ' There is something he keeps from her' + (shown ? ' still' : '') + '; it stays untold for now.' : '') +
     (steps.length ? ' ' + nameShort(r.name) + MARK + steps.map((x, k) => '(' + (k + 1) + ') ' + x).join(' ') : '');
   const keys = [...new Set([...(Array.isArray(r.raw.keys) ? r.raw.keys : []), r.name, nameBare(r.name), nameShort(r.name)].map((k: any) => String(k || '').replace(/[,\n]/g, ' ').replace(/\s+/g, ' ').trim()).filter((k) => k.length > 1).map((k) => k.slice(0, 40)))].slice(0, 6);
-  // The player may write in it too: lines he added below stay, and his changes to the first line stay until something is really new.
-  const sigs: any = (await api.v1.storyStorage.getOrDefault('lw-bondSigs', null)) || {}, slot = r.name.toLowerCase();
+  await bondPut(r, 'bond', line, keys);
+}
+// 🌟 What the street says of the protagonist: an entry of the same kind, one line, the game's words.
+async function bondKnown(r: BondReq) {
+  const text = bondText(r.raw.text, 500);
+  if (!text) { await bondAnswer(r.id, { err: 'nothing to write' }); return; }
+  await bondPut(r, 'known for', 'World: what ' + r.name + ' is known for. ' + text.replace(/([^.!?…])$/, '$1.'), [...new Set([r.name, nameShort(r.name)])].filter((k) => k.length > 1).map((k) => k.slice(0, 40)));
+}
+// The player may write in it too: lines he added below stay, and his changes to the first line stay until something is really new.
+async function bondPut(r: BondReq, kind: 'bond' | 'known for', line: string, keys: string[]) {
+  const entry = await bondEntry(r.name, kind), first = String((entry && entry.text) || '').split('\n')[0];
+  const sigs: any = (await api.v1.storyStorage.getOrDefault('lw-bondSigs', null)) || {}, slot = r.name.toLowerCase() + (kind === 'bond' ? '' : ' – ' + kind);
   if (entry && (sigs[slot] === line || first === line)) { await bondAnswer(r.id, { ok: true, same: true }); return; }
   if (!(await bondAllowed())) { await bondAnswer(r.id, { err: 'permission to edit the Lorebook was not granted' }); return; }
   if (Date.now() > r.until + 15000) { await bondAnswer(r.id, { err: 'timeout' }); return; } // (the permission came late: the game has given this up and asks again with what is true by then)
   await bondOne(async () => {
-    const now = await bondEntry(r.name, 'bond');
+    const now = await bondEntry(r.name, kind);
     if (now) await api.v1.lorebook.updateEntry(now.id, { text: [line, ...String(now.text || '').split('\n').slice(1)].join('\n') } as any);
-    else await bondCreate(r.name, 'bond', line, keys);
+    else await bondCreate(r.name, kind, line, keys);
     const all: any = (await api.v1.storyStorage.getOrDefault('lw-bondSigs', null)) || {};
     all[slot] = line;
     await api.v1.storyStorage.set('lw-bondSigs', all);
@@ -2551,6 +2562,7 @@ async function bizBond(raw: any) {
     }
     if (what === 'secret') { await bondSecret(r); return; }
     if (what === 'bond') { await bondKeep(r); return; }
+    if (what === 'known') { await bondKnown(r); return; }
     const f = what === 'judge' ? bondJudge : what === 'decide' ? bondDecide : what === 'note' ? bondNote : null;
     if (!f) { await bondAnswer(id, { err: 'unknown request' }); return; }
     if (await bondAiOn(id)) await f(r);

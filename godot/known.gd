@@ -143,6 +143,7 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 	var e := _entry(key, str(cur.n), cur.look, str(cur.text), "resident" if cur.has("res") else "rescued")
 	if how == "met":
 		note(key, "one night she climbed up to him when he was %s" % note_text)
+		g.traits.did("rescue", str(cur.n))
 		g.bonds.fact(key, "rescued", "you climbed up to him when he was %s" % note_text)
 		if not cur.has("res"):
 			e.back = true
@@ -154,6 +155,7 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 				book[bs.pop_back()].back = false
 	else:
 		note(key, "one night he was %s and called for help, and she did not come" % note_text)
+		g.favours.bad("someone called for help and she did not get to him")
 		g.bonds.fact(key, "left", "he called for help and you did not come")
 	_save()
 
@@ -164,6 +166,7 @@ func served(c: Dictionary, place: String) -> void:
 	_entry(key, str(c.n), c.look, str(c.text), "customer")
 	note(key, "she served him at %s, where she works" % place)
 	g.bonds.fact(key, "served")
+	g.traits.did("order", str(c.n))
 	_prune()
 
 

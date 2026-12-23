@@ -206,6 +206,8 @@ func _end(whole: bool, why := "") -> void:
 	var all_done: bool = n == total
 	var pay: int = (PAY + BONUS) if all_done else int(round(PAY * n / float(total) / 100.0)) * 100
 	pay += orders.tips
+	if all_done:
+		g.traits.did("shift")
 	var place := str(shift.place)
 	money += pay
 	worked_day = int(g.day.day)
@@ -247,6 +249,7 @@ func morning_over() -> void:
 	if job == "" or worked_today() or g.day.day_off():
 		return
 	misses += 1
+	g.favours.bad("she did not get to her work this morning")
 	_save()
 	var risk := " It is the third morning this week she has not come: her job there is in danger now. Whether she loses it is for the story to say." if misses >= 3 else ""
 	say("Not go to work at %s." % place_name(job),

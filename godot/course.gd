@@ -212,6 +212,7 @@ func _done() -> void:
 		_show += "   ·   new best, %.2f s faster" % (old - t)
 	else:
 		_show += "   ·   %.2f s behind your best (%s)" % [t - old, clock(old)]
+	g.traits.did("course", str(r.n))
 	_show_until = Time.get_ticks_msec() / 1000.0 + 8.0
 	last = {"id": r.id, "t": snappedf(t, 0.01), "new": new_best}
 	if g.sound:

@@ -10,7 +10,7 @@ extends Node
 
 ## name → how many built-in variants there are
 const SETS := {"amb_city_day": 0, "amb_city_night": 0, "amb_rain": 0, "amb_room": 0, "amb_wind": 0,
-	"step": 4, "call": 0, "ring": 0, "finish": 0, "jump": 0, "dash": 0, "land_hard": 0, "land": 2,
+	"step": 4, "call": 0, "ring": 0, "finish": 0, "jump": 0, "dash": 0, "land_hard": 0, "land": 2, "guitar": 0,
 	"voice_jump": -1, "voice_land": -1, "voice_hard": -1, "voice_dash": -1} # (-1: none built in, only your own files)
 const AMB := ["amb_city_day", "amb_city_night", "amb_rain", "amb_room", "amb_wind"]
 
@@ -204,6 +204,33 @@ func land(fall: float) -> void:
 func dash() -> void:
 	_play("dash", 0.7)
 	_say("voice_dash", 0.6, 0.6)
+
+
+## A guitar, soft, from where he sits.
+func tune_from(node: Node3D) -> void:
+	counts["guitar"] = int(counts.get("guitar", 0)) + 1
+	var list: Array = sets.get("guitar", [])
+	if list.is_empty() or muted:
+		return
+	var p := node.get_node_or_null("Tune") as AudioStreamPlayer3D
+	if p == null:
+		p = AudioStreamPlayer3D.new()
+		p.name = "Tune"
+		p.unit_size = 7.0
+		p.max_distance = 40.0
+		p.position.y = 1.0
+		node.add_child(p)
+	p.stream = list[_rng.randi() % list.size()]
+	p.volume_db = linear_to_db(maxf(0.001, volume)) - 2.0
+	p.play()
+
+
+func tune_stop(node: Node3D) -> void:
+	var p := node.get_node_or_null("Tune") as AudioStreamPlayer3D
+	if p and p.playing:
+		var tw := create_tween()
+		tw.tween_property(p, "volume_db", -50.0, 1.2)
+		tw.tween_callback(p.stop)
 
 
 ## Someone calls from where that thing is: a whistle, heard from its side and fainter from far off.

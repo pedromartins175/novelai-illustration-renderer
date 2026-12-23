@@ -1,0 +1,161 @@
+class_name Traits
+extends Node
+## What she comes to be known for on the street: charm, courage, empathy. Each grows by what she does (the moments the
+## game notices anyway) and is never lost; so much a day counts and no more. It opens nothing and shuts nothing: it is
+## a few words – in her own page of the book of people (K), in the turns where they fit, in one entry of the Lorebook
+## ("<Her name> – known for", what:"known" of Living World 1.12). It belongs to the story, like the bonds.
+
+const NEED := [2.0, 8.0, 20.0, 38.0, 60.0]   # what has to gather for each of the five steps
+const A_DAY := 3.0                            # …and what a day can add to one of them at most
+const WORDS := {
+	"charm": ["", "a friendly face", "good company", "someone who lights up a room", "a woman nobody forgets", "the heart of any evening"],
+	"courage": ["", "someone who does not scare easily", "someone sure of foot and nerve", "a bold one", "a woman without fear", "the one who comes when you call"],
+	"empathy": ["", "a good listener", "a thoughtful soul", "someone you can trust", "someone who sees what others miss", "the one people turn to"]}
+# what adds to them: [which, how much, what is written down as the last of it]
+const DOES := {
+	"karaoke": ["charm", 1.0, "you sang at Niji Karaoke"], "bar": ["charm", 1.0, "an evening at Blue Hour Bar"], "date": ["charm", 1.5, "an outing with %s"], "outing": ["charm", 0.5, "out and about with %s"],
+	"heart": ["charm", 1.0, "a talk that %s will not forget soon"],
+	"rescue": ["courage", 1.5, "you climbed up to %s"], "roof": ["courage", 0.5, "you stood on the roof of %s for the first time"], "wall": ["courage", 0.5, "you ran along a wall"], "course": ["courage", 1.0, "you ran %s to the end"],
+	"order": ["empathy", 0.25, "you looked after %s at work"], "shift": ["empathy", 1.0, "nobody left your shift without what he came for"], "trust": ["empathy", 1.0, "a good talk with %s"],
+	"turn": ["empathy", 1.5, "%s let you come nearer"], "gift": ["empathy", 0.5, "you knew what %s would like"], "made_up": ["empathy", 1.0, "you made it up to %s"]}
+const ORDER := ["charm", "courage", "empathy"]
+
+var g: Node
+var data := {}
+
+
+static func _fresh() -> Dictionary:
+	return {"p": {"charm": 0.0, "courage": 0.0, "empathy": 0.0}, "day": 0, "got": {}, "last": {}, "lore": ""}
+
+
+func setup(game: Node) -> void:
+	g = game
+	data = _fresh()
+
+
+## What is kept with the story that was opened. (null: a story from before there was such a thing – what is known of her days there counts a little.)
+func take(d: Variant) -> void:
+	data = _fresh()
+	if typeof(d) == TYPE_DICTIONARY and not (d as Dictionary).is_empty():
+		data.merge(d, true)
+		for t in ORDER:
+			data.p[t] = float((data.p as Dictionary).get(t, 0.0))
+		return
+	for k in g.known.book:
+		var e: Dictionary = g.known.book[k]
+		var x: Dictionary = g.bonds.book.get(k, {}).get("extra", {})
+		data.p.courage += 1.5 if e.has("helped") else 0.0
+		data.p.empathy += 0.3 * int(e.get("talks", 0)) + 0.5 * int(g.bonds.trust(k))
+		data.p.charm += 1.5 * int(x.get("dates", 0)) + 0.5 * int(g.bonds.book.get(k, {}).get("heart", 0))
+	for t in ORDER:
+		data.p[t] = minf(float(data.p[t]), 10.0)
+
+
+## Two of them turn out to be the same story.
+func join(d: Dictionary) -> void:
+	for t in ORDER:
+		data.p[t] = maxf(float(data.p[t]), float(d.get("p", {}).get(t, 0.0)))
+
+
+func step(t: String) -> int:
+	var n := 0
+	for x in NEED:
+		if float(data.p[t]) >= float(x):
+			n += 1
+	return n
+
+
+func word(t: String) -> String:
+	return WORDS[t][step(t)]
+
+
+## She did something that counts ("who": whom or what it was about).
+func did(what: String, who := "") -> void:
+	var q: Array = DOES[what]
+	var t: String = q[0]
+	if int(data.day) != int(g.day.day):
+		data.day = int(g.day.day)
+		data.got = {}
+	var room := A_DAY - float(data.got.get(t, 0.0))
+	if room <= 0.0:
+		return
+	var was := step(t)
+	var v := minf(room, float(q[1]))
+	data.got[t] = float(data.got.get(t, 0.0)) + v
+	data.p[t] = float(data.p[t]) + v
+	data.last[t] = {"t": (str(q[2]) % who) if "%s" in str(q[2]) else str(q[2]), "d": int(g.day.day)}
+	g.bonds.touch()
+	if step(t) > was:
+		g._flash("People on the street begin to know you as %s." % word(t), 6.0)
+		if g.sound:
+			g.sound._play("finish", 0.22, 1.12, 0.0)
+
+
+## For the story, one short clause where it fits ("" nobody says anything of the kind yet).
+func clause(t: String) -> String:
+	var w := word(t)
+	return "" if w == "" else "On the street she is known as %s." % w
+
+
+## What the entry in the Lorebook says of her ("" nothing yet).
+func lore() -> String:
+	var ws: Array = ORDER.map(word).filter(func(w): return w != "")
+	var out := "" if ws.is_empty() else "People on %s know %s as %s." % [City.STREET, _her(), Work._join(ws)]
+	var now: String = g.favours.word_line() if g.favours else ""
+	return (out + (" " + now if now != "" else "")).strip_edges()
+
+
+func _her() -> String:
+	return str(g.hero_name) if str(g.hero_name) != "" else "her"
+
+
+## (bonds.gd asks when it has a quiet moment) True: something was asked.
+func write() -> bool:
+	var t := lore()
+	if t == str(data.lore) or str(g.hero_name) == "" or (t == "" and str(data.lore) == "") or not g.bonds.can_known:
+		return false
+	if t == "":
+		t = "Nobody on %s says much about %s yet." % [City.STREET, _her()]
+	var said := lore()
+	return g.bonds.ask("known", {"name": str(g.hero_name), "text": t}, func(d: Dictionary):
+		if d.get("ok", false):
+			data.lore = said
+			g.bonds.touch()
+		else:
+			g.bonds._no(d), true)
+
+
+func demo(how: String) -> void:
+	if how == "step":
+		data.p.charm = 7.5
+		get_tree().create_timer(2.0).timeout.connect(did.bind("karaoke"))
+		return
+	data.p = {"start": {"charm": 2.0, "courage": 0.5, "empathy": 0.0}, "middle": {"charm": 21.0, "courage": 9.0, "empathy": 40.0}, "full": {"charm": 60.0, "courage": 60.0, "empathy": 60.0}}.get(how, data.p)
+	data.last = {"charm": {"t": "you sang at Niji Karaoke", "d": int(g.day.day) - 1}}
+	if how != "start":
+		data.last["courage"] = {"t": "you climbed up to Milo Brandt", "d": int(g.day.day)}
+		data.last["empathy"] = {"t": "Hugo Tanabe let you come nearer", "d": int(g.day.day) - 3}
+	for k in Bonds.EIGHT if how == "full" else ["hugo", "goro", "mariko"]:
+		g.known.meet(k)
+		g.bonds.of(k).trust = maxi(3, g.bonds.trust(k))
+		g.bonds.of(k).extra["fav"] = 3
+
+
+## (tests: so many days one after another, what she does on each) → the steps after each day
+func sim(days: Array) -> void:
+	data = _fresh()
+	_sim = []
+	var keep: int = g.day.day
+	for i in days.size():
+		g.day.day = i + 1
+		for w in days[i]:
+			did(str(w), "someone")
+		_sim.append(ORDER.map(step))
+	g.day.day = keep
+
+var _sim: Array = []
+
+
+## (for tests)
+func state() -> Dictionary:
+	return {"p": data.p, "s": ORDER.map(step), "w": ORDER.map(word), "last": data.last, "lore": data.lore, "sim": _sim}

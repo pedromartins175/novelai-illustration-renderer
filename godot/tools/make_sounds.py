@@ -144,3 +144,28 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+# ---------------------------------------------------------------- a guitar, plucked softly (Noel in the park)
+def pluck(freq, dur, soft):
+    """a string: a short noise that runs round a loop and loses its edge (Karplus and Strong)"""
+    n = int(SR * dur); p = SR / freq; m = int(p); fr = p - m
+    buf = lp(rng.uniform(-1, 1, m + 1), 900 + 2600 * soft, 1); out = np.zeros(n); y = np.zeros(m + 2); y[:m + 1] = buf; i = 0; last = 0.0
+    for k in range(n):
+        a = y[i]; b = y[(i + 1) % (m + 1)]; v = 0.9965 * (0.5 * (a + b) * (1 - fr * 0.2) + last * fr * 0.2); last = a
+        out[k] = a; y[i] = v; i = (i + 1) % (m + 1)
+    return out * np.linspace(1, 0.2, n)
+
+
+beat = 0.36; tune = np.zeros(int(SR * 14.5))
+N = lambda s: 440.0 * 2 ** ((s - 69) / 12)
+BARS = [(45, (57, 60, 64, 60, 72, 64)), (41, (57, 60, 65, 60, 69, 65)), (48, (55, 60, 64, 60, 67, 64)), (43, (55, 59, 62, 59, 71, 62)), (45, (57, 60, 64, 60, 69, 64)), (41, (57, 60, 65, 60, 67, 65))]
+for b, (bass, up) in enumerate(BARS):
+    place(tune, pluck(N(bass), 2.2, 0.15) * 0.9, b * 6 * beat)
+    for k, s in enumerate(up):
+        place(tune, pluck(N(s), 1.7, 0.3 + 0.2 * (k == 4)) * (0.75 if k == 4 else 0.5), (b * 6 + k) * beat + rng.uniform(0, 0.012))
+place(tune, pluck(N(45), 1.5, 0.15) * 0.8 , 36 * beat); place(tune, pluck(N(60), 1.5, 0.3) * 0.5, 36 * beat + 0.06); place(tune, pluck(N(64), 1.5, 0.3) * 0.5, 36 * beat + 0.12)
+room = np.zeros(len(tune))
+for d, g in ((0.031, 0.25), (0.057, 0.18), (0.093, 0.12)):
+    k = int(d * SR); room[k:] += tune[:-k] * g
+save('guitar', (tune + lp(room, 2500)) * env(len(tune), 0.004, 1.0), 0.6)
