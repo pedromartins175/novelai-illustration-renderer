@@ -848,8 +848,8 @@ void fragment() { // the spots of light a mirror ball throws on the floor, going
 	float a = atan(p.y, p.x) / TAU + 0.5 + TIME * 0.012 * (mod(ring, 2.0) < 0.5 ? 1.0 : -1.0);
 	vec2 c = vec2((fract(a * n) - 0.5) * TAU * (ring + 0.5) * 0.95 / n, (fract(r / 0.95) - 0.5) * 0.95);
 	float k = mod(floor(a * n) + ring * 2.0, 4.0);
-	vec3 col = k < 1.0 ? vec3(1.0, 0.45, 0.75) : (k < 2.0 ? vec3(0.40, 0.85, 1.0) : (k < 3.0 ? vec3(1.0, 0.85, 0.40) : vec3(0.75, 0.60, 1.0)));
-	ALBEDO = col * (1.0 - smoothstep(0.13, 0.19, length(c))) * 0.16 * step(0.95, r) * (1.0 - smoothstep(4.0, 6.5, r));
+	vec3 col = k < 1.0 ? vec3(1.0, 0.45, 0.75) : (k < 2.0 ? vec3(0.40, 0.85, 1.0) : (k < 3.0 ? vec3(0.35, 1.0, 0.70) : vec3(0.75, 0.60, 1.0)));
+	ALBEDO = col * (1.0 - smoothstep(0.13, 0.19, length(c))) * (OUTPUT_IS_SRGB ? 0.18 : 0.07) * step(0.95, r) * (1.0 - smoothstep(4.0, 6.5, r));
 }
 "
 
@@ -882,6 +882,10 @@ func _room_karaoke(_h: String) -> void:
 	_prop("song_tablet", Vector3(-0.12, 1.055, 0.08))
 	_put("karaoke_back", 2.55, 0.0, 0.0)
 	_k.solid(Vector3(2.55, 0.66, 0.19), Vector3(3.46, 1.32, 0.38))
+	_put("padded_wall", 4.33, 0.0, 1.14, PI / 2, Color("ff8fc8"), Vector3(1.5, 0.94, 1)) # (the clerk stays behind it)
+	_k.solid(Vector3(4.33, 0.43, 1.14), Vector3(0.18, 0.86, 1.52))
+	_plant(0.5, 1.85, 0.85)
+	_k.solid(Vector3(0.42, 0.3, 1.75), Vector3(0.6, 0.6, 0.5))
 	_hang(0, 2.55, 2.27, 2.3, "in_niji", true)
 	_hang(3, 1.55, 1.85, 1.5, "in_rates")
 	# rooms 1 to 5 behind their padded doors
@@ -914,11 +918,11 @@ func _room_karaoke(_h: String) -> void:
 	_k.solid(Vector3(13.08, 0.45, 0.44), Vector3(1.8, 0.9, 0.84))
 	_k.solid(Vector3(13.56, 0.45, 1.65), Vector3(0.84, 0.9, 3.26))
 	for z in [1.25, 1.85, 2.45]:
-		_seat(13.45, z, 0.455, -PI / 2, 0.62, "sofa")
-	_seat(12.75, 0.5, 0.455, 0.0, 0.62, "sofa")
-	_put("karaoke_table", 12.42, 0.0, 2.05, PI / 2)
-	_put("song_tablet", 12.42, 0.42, 1.98, -0.9)
-	_k.solid(Vector3(12.42, 0.21, 2.05), Vector3(0.68, 0.42, 1.25))
+		_seat(13.45, z, 0.455, -PI / 2, 0.8, "sofa")
+	_seat(12.75, 0.5, 0.455, 0.0, 0.8, "sofa")
+	_put("karaoke_table", 12.0, 0.0, 2.05, PI / 2)
+	_put("song_tablet", 12.0, 0.42, 1.98, -0.9)
+	_k.solid(Vector3(12.0, 0.21, 2.05), Vector3(0.68, 0.42, 1.25))
 	_put("party_lights", 9.45, 0.0, 0.62, -0.5)
 	_hang(1, 2.1, 1.98, 1.35, "in_sing", true)
 	# the drink bar along the west wall
@@ -938,8 +942,9 @@ func _room_karaoke(_h: String) -> void:
 	for z in [8.46, 9.26]:
 		_seat(0.57, z, 0.47, PI / 2, 0.75, "sofa")
 	_hang(3, 8.86, 1.72, 0.92, "in_best")
-	_put("kids_table", 1.95, 0.0, 8.86, PI / 2)
-	_k.solid(Vector3(1.95, 0.2, 8.86), Vector3(0.66, 0.4, 1.02))
+	_table(1.95, 8.86, 0.6, 1.1, 0.42, Color("f3ecff"))
+	_put("song_tablet", 1.93, 0.42, 9.12, PI / 2)
+	_put("mic_basket", 1.98, 0.42, 8.6, 1.2)
 	for q in [[3.0, 8.3, "ffe04a"], [3.0, 9.35, "7ad8ea"]]:
 		_put("star_pouf", q[0], 0.0, q[1], q[1], Color(q[2]))
 		_seat(q[0], q[1], 0.44, NAN, 0.0, "stool")
@@ -956,13 +961,13 @@ func _room_karaoke(_h: String) -> void:
 	_pen(13.62, 9.1, -PI / 2)
 	_prop("costume_rack")
 	_sol(Vector3.ZERO, Vector3(1.5, 1.7, 0.56))
-	_plant(4.35, 9.55, 0.9)
+	_plant(4.35, 9.45, 0.9)
 	_put("umbrella_stand", 8.3, 0.0, 9.72)
 	_hang(2, 4.9, 1.75, 0.72, "in_song_c")
 	_hang(2, 9.6, 1.75, 0.72, "in_song_a")
 	_hang(2, 10.6, 1.75, 0.72, "in_song_b")
 	_wall("disco_ball", 4, 7.3, 5.2)
-	_person("leo", "Leo Navarro", 2.75, 1.05, "front desk of Niji Karaoke", "the night clerk at the front desk of Niji Karaoke, a music student",
+	_person("leo", "Leo Navarro", 3.5, 1.1, "front desk of Niji Karaoke", "the night clerk at the front desk of Niji Karaoke, a music student",
 		{"skin": "#c89468", "hair": "#2b2b33", "style": "short", "shirt": "#b56bff", "pants": "#23252b", "dress": false})
 	_spot("room", 10.4, 2.0, "E · Take a room and sing", "Take a room and sing.", "take a karaoke room and sing", "Small rooms behind padded doors; in the open one a big screen, a round of light to stand on, two microphones, a tambourine and melon soda. Who is in the next room is anyone's guess.", 1.5)
 	_spot("drinks", 1.45, 4.9, "E · Get a drink from the drink bar", "Get a drink from the drink bar.", "pour a drink at the self-service drink bar of the karaoke", "A machine of sodas, teas and melon soda, free with the room, with soft ice and sprinkles beside it.", 1.3)
@@ -1078,7 +1083,7 @@ func _room_sento(_h: String) -> void:
 		_pen(4.12 if side == 0 else 8.88, 13.05, PI / 2 if side == 0 else -PI / 2)
 		_prop("shoe_lockers")
 		_sol(Vector3(0, 0, 0.18), Vector3(1.8, 1.16, 0.4))
-	_put("bonsai", 9.06, 1.17, 12.7, -PI / 2)
+	_put("bonsai", 8.71, 1.17, 12.7, -PI / 2)
 	_put("shoes", 5.5, 0.0, 12.66, 0.08)
 	_put("shoes", 7.45, 0.0, 12.72, -0.1, Color.WHITE)
 	_put("umbrella_stand", 4.75, 0.0, 13.7)
@@ -1086,6 +1091,10 @@ func _room_sento(_h: String) -> void:
 	_pen(10.3, 8.95)
 	_prop("bandai")
 	_sol(Vector3(0, 0, -0.02), Vector3(1.96, 1.14, 0.88))
+	for x in [9.42, 11.18]: # (little gates beside him)
+		_k.box(Vector3(x, 0.47, 7.98), Vector3(0.05, 0.62, 0.98), Color("c98f5e"))
+		_k.box(Vector3(x, 0.80, 7.98), Vector3(0.09, 0.05, 1.02), Color("8a5a3c"))
+		_k.solid(Vector3(x, 0.42, 7.98), Vector3(0.09, 0.84, 1.02))
 	_picture(_root, "in_yu", Vector3(10.3, 0.58, 8.95 + 0.424), 0.58)
 	_prop("lucky_cat", Vector3(-0.46, 1.127, -0.16), Color.WHITE, Vector3.ONE * 0.9)
 	_hang(1, 9.15, 1.95, 1.5, "in_bath_prices")
@@ -1100,6 +1109,8 @@ func _room_sento(_h: String) -> void:
 	_k.solid(Vector3(0.22, 0.4, 12.7), Vector3(0.44, 0.82, 1.9))
 	for z in [12.25, 13.15]:
 		_seat(0.64, z, 0.485, -PI / 2, 0.0, "stool")
+	_hang(3, 8.75, 2.37, 1.2, "in_moon")
+	_hang(3, 9.95, 2.32, 0.62, "in_koi")
 	_put("bath_scale", 2.2, 0.0, 7.86, 0.0, Color.WHITE, Vector3.ONE * 1.12)
 	# to cool down: the mats with a game left standing, the fan, the milk, the chair that kneads one's back
 	_pen(3.35, 10.35)
@@ -1122,7 +1133,7 @@ func _room_sento(_h: String) -> void:
 	_sol(Vector3.ZERO, Vector3(0.88, 1.2, 1.1))
 	_seat(12.2, 12.75, 0.47, -PI / 2, 0.95, "chair")
 	_wall("pendulum_clock", 1, 12.75, 2.2)
-	_plant(12.5, 13.6, 0.8)
+	_plant(12.5, 13.55, 0.8)
 	_hang(2, 3.0, 1.75, 0.8, "in_milk")
 	_hang(2, 9.8, 1.75, 0.85, "in_bathing")
 	_spot("bath", 4.2, 3.3, "E · Soak in the big bath", "Wash, then soak in the big bath.", "wash and then soak in the big hot bath of the public bathhouse", "A wide tiled bath of very hot water under a painted mountain; steam, echoing voices, neighbours with their guard down.", 1.8)

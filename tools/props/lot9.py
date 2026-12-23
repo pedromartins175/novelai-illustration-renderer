@@ -83,6 +83,7 @@ def _(p):      # a padded door with a round window, a plate that lights over it:
             cx=-.45+dx*(i+.5); cz=.05+dz*(j+.5)
             if (cx/.29)**2+((cz-1.50)/.31)**2<1.: continue
             a,b=dx/2-.008,dz/2-.008; p.loft([[(cx-a,y,cz-b),(cx+a,y,cz-b),(cx+a,y,cz+b),(cx-a,y,cz+b)],[(cx-a+.012,y-.018,cz-b+.012),(cx+a-.012,y-.018,cz-b+.012),(cx+a-.012,y-.018,cz+b-.012),(cx-a+.012,y-.018,cz+b-.012)],[(cx-a*.55,y-.036,cz-b*.55),(cx+a*.55,y-.036,cz-b*.55),(cx+a*.55,y-.036,cz+b*.55),(cx-a*.55,y-.036,cz+b*.55)]],D,fine=True)
+    [ball(p,-.45+dx*i,-.076,.05+dz*j,.016,G,7) for j in range(1,nz) for i in range(1,nx) if ((-.45+dx*i)/.31)**2+((.05+dz*j-1.50)/.33)**2>=1.]
     # the window: the room behind it, its screen, its sofa, a lamp
     p.disc(0,1.50,.235,.295,-.135,-.06,S,28); [p.disc(.265*cos(a),1.50+.265*sin(a),0,.014,-.146,-.135,G,7) for a in (pi*k/4 for k in range(8))]; p.disc(0,1.50,0,.24,-.082,-.070,L,28)
     p.fr(-.02,1.58,.25,.15,p.c('#ffffff',True),-.084,.004); p.fr(-.02,1.58,.21,.11,p.c('#5a3fc0',True),-.088,.003); p.fr(-.05,1.565,.10,.02,p.c('#ffe99a',True),-.091,.002)
