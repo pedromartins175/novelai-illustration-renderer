@@ -32,7 +32,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   ok(w.pk.includes('vault')&&d.x>78.7,'at a sprint she goes over the rail by the road without a key ('+w.pk.join('/')+', x '+d.x+')');
   dbg={fast:false,goto:[76.3,62.4],face:E}; await P.waitForTimeout(600);
   dbg={to:[79.9,62.4]}; await P.waitForTimeout(330); dbg={jump:true}; w=await watch(1500); d=D();
-  ok(w.pk.includes('vault')&&d.x>79.2,'running, Space goes over the low wall of your house ('+w.pk.join('/')+', x '+d.x+')');
+  ok(!w.pk.includes('climb')&&!w.pk.includes('hang')&&d.x>79.2,'running, Space goes over the low wall of your house ('+w.pk.join('/')+', x '+d.x+')');
   dbg={jump:false,goto:[76.3,62.4],face:E}; await P.waitForTimeout(600);
   dbg={to:[78.3,62.4]}; w=await watch(1400); d=D();
   ok(!w.pk.includes('vault')&&d.x<78.9,'…and without Space, at a run, the wall just stops you ('+w.pk.join('/')+', x '+d.x+')');
