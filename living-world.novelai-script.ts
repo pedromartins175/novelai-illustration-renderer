@@ -1056,6 +1056,7 @@ async function fightLine(raw: any) {
     ].filter(Boolean).join('\n');
     // 💀 a loss or a failure costs something: the viewer offers what it could be, the AI picks the one that fits the story
     const costs = !event && !raw.won && Array.isArray(raw.setbacks) ? raw.setbacks.map((x: any) => clean(x, 110)).filter(Boolean).slice(0, 5) : [];
+    const turning = !!event && /turning point between them/.test(String(raw.about || '')); // 🤝
     const costPart = costs.length ? '\n\nBecause of this, something goes wrong for ' + who + '. Pick the ONE of these that fits the story best:\n' +
       costs.map((c: string, i: number) => (i + 1) + ') ' + c).join('\n') + '\nShow it happening in the passage.' : '';
     const response = await glmGenerate(
@@ -1066,7 +1067,7 @@ async function fightLine(raw: any) {
           (hero ? 'The protagonist is ' + hero + '.\n' : '') +
           (event ? 'What happens next:\n' : act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + costPart + '\n\n' +
           (costs.length ? 'First write one line: Setback: <its number> | <2 to 4 words naming it, e.g. Bruised ribs, Lost purse, Locked out>\nThen, on the next line, the passage.\n' : '') +
-          'Write 1 or 2 sentences (at most ' + (costs.length ? 55 : 45) + ' words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
+          'Write 1 or 2 sentences (at most ' + (costs.length ? 55 : turning ? 60 : 45) + ' words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
           '- Use the same narration as the story so far: the same person ("you" or "she/he"), the same tense, the same tone.\n' +
           (event ? '- Tie it to what was just happening: how the protagonist breaks off or finishes what they were doing, why they go or do it now, a small detail of the way, the first impression on getting there.\n' +
             '- Keep to the characters of the story. No new named characters, no spoken lines in quotation marks, and stop at the moment it is done (on arriving) – do not tell what happens next.\n'
@@ -1074,9 +1075,11 @@ async function fightLine(raw: any) {
             '- Keep to the place and the characters of the story. No new characters, no spoken lines in quotation marks, and stop right at the result.\n'
           : '- Be concrete and physical: who struck whom, and who went down or gave way – e.g. the opponent\'s blow lands and the protagonist falls to the ground.\n' +
             '- Keep to the place and the characters of the story. No new characters, no dialogue, nothing that happens after the fight.\n') +
+          (turning ? '- This talk is a turning point: here you may go one step past the arriving. Whoever writes on sees only your passage, so let its last sentence show, in HIM, that something is on his mind – a look, a hand, a thing he has out or puts away' +
+            (/ready to let out/.test(String(raw.about)) ? '; take that thing from what he is ready to let out, without explaining it or saying what it means' : '') + '.\n' : '') +
           (event ? '- The protagonist must really do exactly what is given above.' : '- The outcome must be exactly the one given above.') },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: costs.length ? 150 : 110 } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: costs.length || turning ? 150 : 110 } as any,
       undefined,
       'background'
     );
@@ -2159,9 +2162,13 @@ async function bondEntry(name: string, kind: 'secret' | 'bond'): Promise<any> {
 async function bondSecretOf(name: string): Promise<BondSecret | null> {
   try { const e = await bondEntry(name, 'secret'); return e ? bondParse(e.text) : null; } catch (_) { return null; }
 }
+let bondPerm: Promise<any> | null = null; // (the player may be in the game window and not see the question: it is put once, whoever waits for it)
 async function bondAllowed(): Promise<boolean> {
-  return !!(await api.v1.permissions.request('lorebookEdit', 'Living World keeps what grows between the protagonist and the people of the street in the Lorebook (category "' + BOND_CAT + '").'));
+  if (!bondPerm) bondPerm = api.v1.permissions.request('lorebookEdit', 'Living World keeps what grows between the protagonist and the people of the street in the Lorebook (category "' + BOND_CAT + '").');
+  try { return !!(await bondPerm); } finally { bondPerm = null; }
 }
+let bondLast: Promise<any> = Promise.resolve(); // looking for an entry and making it: one after another, or two that waited for the permission make it twice
+function bondOne<T>(f: () => Promise<T>): Promise<T> { const p = bondLast.then(f, f); bondLast = p.catch(() => null); return p; }
 async function bondCreate(name: string, kind: 'secret' | 'bond', text: string, keys: string[]) {
   const entry: any = { id: newEntryId(), displayName: name + ' – ' + kind, text, keys, enabled: kind === 'bond' };
   const cat = await categoryIdByName(BOND_CAT);
@@ -2175,12 +2182,12 @@ async function bondCreate(name: string, kind: 'secret' | 'bond', text: string, k
 const BOND_MARK = 'lw-bondMark';
 let bondMarks = 0, storyGenAt = 0;
 const bondTail = (t: string) => normalizeWithMap(t).out.slice(-300);
-const bondStory = async () => (await storyLines()).join('\n');
+const bondStory = async () => (await storyLines()).join('\n').slice(-60000); // (a talk is never longer; the whole of a long story, letter by letter, twice a second, is too much)
 
-// One AI call, inside the time the bridge waits: after the picture and the business clock, and when there is allowance for it.
+// One AI call, inside the time the bridge waits: after the picture, the business clock and a turn that is being told, and when there is allowance for it.
 async function bondAsk(system: string, user: string, max: number, temperature: number, until: number, reserve = 0): Promise<string> {
   await waitMs(300);
-  while ((picBusy && Date.now() - picBusy < 90000 || bizClockRunning) && Date.now() < until - 22000) await waitMs(400);
+  while ((picBusy && Date.now() - picBusy < 90000 || bizClockRunning || (lwTelling && Date.now() - lwTelling < 60000)) && Date.now() < until - 22000) await waitMs(400);
   for (;;) {
     const left = await allowedOutput();
     if (left === null || left >= max + reserve) break;
@@ -2285,7 +2292,7 @@ async function bondJudge(r: BondReq) {
     const word = (l: string) => { const v = bondText(bondLine(raw, l), 50).replace(/[.\s]+$/, ''); return bondNone(v) ? '' : v.split(' ').slice(0, 6).join(' '); };
     const out: any = { ok: true, trust, heart, why: bondWords(bondText(bondLine(raw, 'why|reason'), 140), 12), like: word('likes?'), dislike: word('dislikes?'),
       grave: bondYes(bondLine(raw, 'grave')) === true && (trust < 0 || heart < 0) }; // (a grave wrong that hurt nothing is a misreading)
-    if (BOND_TURNED[r.kind]) out.turned = turned === true;
+    if (turned !== null) out.turned = turned; // (not said even when asked again: left out, and the game leaves the matter open)
     if (step) out.shown = bondYes(bondLine(raw, 'shown')) === true;
     if (marks === bondMarks) await api.v1.storyStorage.set(BOND_MARK, { t: bondTail(full), at: Date.now() }); // never judged twice
     await bondAnswer(r.id, out);
@@ -2327,7 +2334,7 @@ function bondSecretPrompt(c: { r: BondReq; about: string; lore: string; hero: st
     [1, 2, 3, 4].filter((n) => n >= first).map((n) => 'Step ' + n + ': <…>').join('\n');
 }
 async function bondSecret(r: BondReq) {
-  let entry = await bondEntry(r.name, 'secret');
+  const entry = await bondEntry(r.name, 'secret');
   const was = entry ? bondParse(entry.text) : null, remake = r.raw.remake === true && !!was;
   if (was && !remake) { await bondAnswer(r.id, { ok: true, steps: bondCount(was), likes: bondList(was.likes).length, had: true }); return; }
   if (!(await bondAiOn(r.id))) return;
@@ -2365,14 +2372,18 @@ async function bondSecret(r: BondReq) {
     const a = bondParse(raw);
     if (!got.likes) got.likes = bondList(a.likes, 4).join(', ');
     if (!got.dislikes) got.dislikes = bondList(a.dislikes, 3).join(', ');
-    for (let n = kept; n < 4; n++) { const t = bondText(a.steps[n], 300); if (t.length < 20 || bondNone(t)) break; got.steps[n] = t; } // (whole up to where it broke off; the second call goes on from there)
+    for (let n = kept; n < 4; n++) { const t = bondText(a.steps[n], 300); if (t.length < 20 || (t.length < 40 && bondNone(t))) break; got.steps[n] = t; } // (whole up to where it broke off; the second call goes on from there)
     if (bondCount(got) === 4) break;
   }
   if (bondCount(got) < 4) throw new Error('the AI gave no usable answer');
-  entry = await bondEntry(r.name, 'secret'); // (it may have been made, or changed, while the AI was writing)
-  if (entry && !remake) { const s = bondParse(entry.text); await bondAnswer(r.id, { ok: true, steps: bondCount(s), likes: bondList(s.likes).length, had: true }); return; }
-  if (entry) await api.v1.lorebook.updateEntry(entry.id, { text: bondWrite(got) } as any);
-  else await bondCreate(r.name, 'secret', bondWrite(got), []);
+  const there = await bondOne(async () => {
+    const now = await bondEntry(r.name, 'secret'); // (it may have been made, or changed, while the AI was writing)
+    if (now && !remake) return bondParse(now.text);
+    if (now) await api.v1.lorebook.updateEntry(now.id, { text: bondWrite(got) } as any);
+    else await bondCreate(r.name, 'secret', bondWrite(got), []);
+    return null;
+  });
+  if (there) { await bondAnswer(r.id, { ok: true, steps: bondCount(there), likes: bondList(there.likes).length, had: true }); return; }
   await bondAnswer(r.id, { ok: true, steps: 4, likes: bondList(got.likes).length });
 }
 
@@ -2392,10 +2403,15 @@ async function bondKeep(r: BondReq) {
   const sigs: any = (await api.v1.storyStorage.getOrDefault('lw-bondSigs', null)) || {}, slot = r.name.toLowerCase();
   if (entry && (sigs[slot] === line || first === line)) { await bondAnswer(r.id, { ok: true, same: true }); return; }
   if (!(await bondAllowed())) { await bondAnswer(r.id, { err: 'permission to edit the Lorebook was not granted' }); return; }
-  if (entry) await api.v1.lorebook.updateEntry(entry.id, { text: [line, ...String(entry.text || '').split('\n').slice(1)].join('\n') } as any);
-  else await bondCreate(r.name, 'bond', line, keys);
-  sigs[slot] = line;
-  await api.v1.storyStorage.set('lw-bondSigs', sigs);
+  if (Date.now() > r.until + 15000) { await bondAnswer(r.id, { err: 'timeout' }); return; } // (the permission came late: the game has given this up and asks again with what is true by then)
+  await bondOne(async () => {
+    const now = await bondEntry(r.name, 'bond');
+    if (now) await api.v1.lorebook.updateEntry(now.id, { text: [line, ...String(now.text || '').split('\n').slice(1)].join('\n') } as any);
+    else await bondCreate(r.name, 'bond', line, keys);
+    const all: any = (await api.v1.storyStorage.getOrDefault('lw-bondSigs', null)) || {};
+    all[slot] = line;
+    await api.v1.storyStorage.set('lw-bondSigs', all);
+  });
   await bondAnswer(r.id, { ok: true });
 }
 const nameBare = (n: string) => n.replace(/^(?:dr|mr|mrs|ms|officer|doctor|captain|old|father|uncle)\.?\s+/i, '');
@@ -2475,6 +2491,7 @@ async function bondNote(r: BondReq) {
 // The panel shows one answer at a time and the page looks twice a second: ours never pushes away one just given to the map.
 async function bondAnswer(id: string, data: any) {
   while (Date.now() - lwAnswerAt < 1300) await waitMs(200);
+  bondAnswerAt = Date.now();
   await busSend({ type: 'suite:answer', id, data });
 }
 async function bondAiOn(id: string): Promise<boolean> {
@@ -2492,7 +2509,9 @@ async function bondRoot(story: string): Promise<string> {
   const have = v && v.root ? { root: String(v.root), at: String(v.at || '') } : null;
   if (!story) return have ? have.root : '';
   if (have && (have.at === story || (have.at && !(sure(have.at) && sure(story))))) return have.root;
-  const now = { root: have && !have.at ? have.root : story, at: story };
+  const of: Record<string, string> = (v && v.of) || {}; // (asked in the moment another story is being opened, this may note that one's id here: back in this story its own root is still known)
+  if (have && have.at) of[have.at] = have.root;
+  const now = { root: have && !have.at ? have.root : of[story] || story, at: story, of };
   await api.v1.storyStorage.set(BOND_ROOT, now);
   return now.root;
 }
@@ -2574,7 +2593,9 @@ async function status(text: string) {
   await busSend({ type: 'suite:status', text });
 }
 let lwAnswerAt = 0;
-async function showMapAnswer(id: string, data: any) { lwAnswerAt = Date.now(); await busSend({ type: 'suite:answer', id, data }); }
+let lwTelling = 0; // a turn is being written into the story (since when)
+let bondAnswerAt = 0; // (… and the other way round: the page must have seen the answer about the bonds first)
+async function showMapAnswer(id: string, data: any) { while (Date.now() - bondAnswerAt < 1300) await waitMs(150); lwAnswerAt = Date.now(); await busSend({ type: 'suite:answer', id, data }); }
 async function pushCastData() {
   let bq: any[] = [];
   try { bq = ((await api.v1.storyStorage.getOrDefault('il-bizQ', null)) || []).slice(-6); } catch (_) { bq = []; }
@@ -2635,7 +2656,8 @@ async function lwHandle(req: any) {
     }
     if (req.fightprep && typeof req.fightprep === 'object') { await fightPrep(req.fightprep); return; }
     if (req.fightline && typeof req.fightline === 'object') {
-      await fightLine(req.fightline);
+      lwTelling = Date.now();
+      try { await fightLine(req.fightline); } finally { lwTelling = 0; }
       return;
     }
     if (req.mapstart) {
@@ -2740,11 +2762,20 @@ async function lwChPack(d: any) {
     try { const v = await api.v1.storyStorage.get(k); if (v !== undefined && v !== null) store[k] = v; } catch (_) { /* none */ }
   }
   for (const k of [BOND_ROOT, 'lw-bondSigs']) { try { const v = await api.v1.storyStorage.get(k); if (v) store[k] = v; } catch (_) { /* none */ } } // 🤝 the bonds go on
+  try { await bondIdsRead(); const n = (((await api.v1.lorebook.entries()) || []) as any[]).filter(isBondEntry).map((e) => String(e.displayName)); if (n.length) store['lw-bondNames'] = n; } catch (_) { /* no lorebook */ }
   await busSend({ type: 'suite:ch-packed', nonce: d.nonce, from: 'lw', store });
 }
 async function lwChUnpack(d: any) {
   const store = (d.store && d.store.lw) || {};
   if (store[BOND_ROOT]) store[BOND_ROOT] = { root: store[BOND_ROOT].root, at: '' };
+  if (Array.isArray(store['lw-bondNames'])) { // (copied entries have new ids: ours are known again by name and category, also those whose first line the player rewrote)
+    const names: string[] = store['lw-bondNames']; delete store['lw-bondNames'];
+    try {
+      const cats = (((await api.v1.lorebook.categories()) || []) as any[]).filter((c) => String(c.name || '').trim().toLowerCase() === BOND_CAT.toLowerCase()).map((c) => c.id);
+      bondIds = (((await api.v1.lorebook.entries()) || []) as any[]).filter((e) => cats.includes(e.category) && names.includes(String(e.displayName))).map((e) => String(e.id));
+      await api.v1.storyStorage.set('lw-bondIds', bondIds);
+    } catch (_) { /* by their first words, then */ }
+  }
   for (const k of Object.keys(store)) await api.v1.storyStorage.set(k, store[k]);
   await api.v1.storyStorage.set('suite-mig', true); // a new chapter: nothing old to ask for
   await busSend({ type: 'suite:ch-unpacked', nonce: d.nonce, from: 'lw' });

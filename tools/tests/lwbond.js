@@ -4,7 +4,7 @@ const ts=require((process.env.NODE_GLOBAL||'/home/claude/.npm-global/lib/node_mo
 const src=(f)=>fs.readFileSync(__dirname+'/../../'+f+'.novelai-script.ts','utf8');
 const tr=(f)=>ts.transpileModule(src(f),{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
 const JS={il:tr('story-illustrator'),lw:tr('living-world'),st:tr('story-tools')};
-const EXP={il:'applyCastEdit,listLoreCharacters,loreWorld,loreBody',lw:'bizClock,lwHandle,listLoreCharacters,readLorebook,bondParse,bondLine,bondNum,bondYes,isBondEntry',st:'sumPoints'};
+const EXP={il:'applyCastEdit,castLine,listLoreCharacters,loreWorld,loreBody',lw:'bizClock,lwHandle,listLoreCharacters,readLorebook,bondParse,bondLine,bondNum,bondYes,isBondEntry',st:'sumPoints'};
 let bad=0; const ok=(c,m,x)=>{ if(!c) bad++; console.log((c?'PASS ':'FAIL ')+m+(c||x===undefined?'':'  → '+JSON.stringify(x))); };
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const mk=(o)=>({get:async k=>o[k],getOrDefault:async(k,d)=>k in o&&o[k]!==undefined&&o[k]!==null?o[k]:d,set:async(k,v)=>{o[k]=v===undefined?v:JSON.parse(JSON.stringify(v))},setIfAbsent:async(k,v)=>{if(!(k in o)){o[k]=v;return true}return false},remove:async k=>{delete o[k]},list:async()=>Object.keys(o)});
@@ -15,14 +15,14 @@ function openStory(o){
     W.stores[k]={...((o.stores||{})[k]||{})}; W.acct[k]={}; const local=k;
     const api={v1:{log:()=>{},error:()=>{},uuid:()=>'u'+(++W.uid),storage:mk(W.acct[k]),storyStorage:mk(W.stores[k]),script:{getAllowedOutput:async()=>k==='lw'?W.left:2048},story:{id:async()=>'s',title:{get:async()=>'T',set:async()=>{}}},
       memory:{get:async()=>'',set:async()=>{}},an:{get:async()=>'',set:async()=>{}},
-      ui:{register:async()=>{},update:async()=>{},updateParts:async(p)=>{for(const x of p||[]) W.parts[x.id]=x.text;}},
+      ui:{register:async()=>{},update:async()=>{},updateParts:async(p)=>{for(const x of p||[]) W.parts[x.id]=x.text; if(W.onParts) W.onParts();}},
       hooks:{register:(n,f)=>{ if(local==='lw') W.hooks[n]=f; }},
       lorebook:{entries:async()=>JSON.parse(JSON.stringify(W.entries)),categories:async()=>W.cats,
         createEntry:async(e)=>{ if(!W.allow) throw new Error('no permission'); W.writes.push(['new',e.displayName]); W.entries.push({...e}); return e.id; },
         updateEntry:async(id,p)=>{ if(!W.allow) throw new Error('no permission'); const e=W.entries.find(x=>x.id===id); W.writes.push(['upd',e.displayName]); Object.assign(e,p); },
         createCategory:async(c)=>{ W.cats.push({...c}); return c.id; }},
-      document:{scan:async()=>W.doc.map((t,i)=>({sectionId:'p'+i,section:{text:t}})),appendParagraph:async(p)=>{W.doc.push(p.text)}},
-      permissions:{request:async()=>{ W.perms++; return W.allow; }},editor:{generate:async()=>{}},
+      document:{scan:async()=>W.doc.map((t,i)=>({sectionId:'p'+i,section:{text:t}})),appendParagraph:async(p)=>{W.doc.push(p.text); if(W.onDoc) W.onDoc();}},
+      permissions:{request:async()=>{ W.perms++; if(W.permWait) await W.permWait; return W.allow; }},editor:{generate:async()=>{ if(W.write) await W.write(); }},
       messaging:{onMessage:(f)=>{W.bus.push([k,f])},broadcast:async(d)=>{deliver(d)}},
       generate:async(msgs,params,cb,mode)=>{ const t=msgs.map(m=>m.content).join('\n'); W.asked.push({who:k,t,params,mode}); if(W.delay) await wait(W.delay); return {choices:[{text:String(W.answer(t,k,W.asked.length))}]}; }}};
     W.f[k]=new Function('api',JS[k]+'\nreturn {'+EXP[k]+'};')(api);
@@ -47,7 +47,8 @@ const CATS=()=>[{id:'cw',name:'World'},{id:'cc',name:'Characters'}];
 const SCENE=['Selka sat down at the counter.','"Rough night?" Marcus asked, and pushed a glass of water over before she had said a word.','She told him about the man who had shouted at her at the till, and he listened without wiping a single glass.','"My brother shouted like that," he said at last. "I still have his key." He laid it on the wood between them.'];
 const SECRET='Likes: the roof of Kaze Mansion at dusk, sweet egg sandwiches from the mart, old racing games at the arcade\nDislikes: karaoke, the crowded bath\nStep 1: Marcus keeps a brass key taped under the till and touches it each time he locks up the bar for the night.\nStep 2: The key is for a flat in Osaka that belonged to his brother Paul; the rent has been paid from the bar for two years.\nStep 3: He told Paul to stay away after a quarrel over money and never answered the three letters that followed.\nStep 4: Paul comes through Hoshikawa Station on the last Sunday of the month, and Marcus has not decided whether to stand on the platform.';
 const print=(t)=>{ if(process.env.PROMPTS) console.log('\n----- PROMPT -----\n'+t+'\n------------------\n'); };
-(async()=>{
+module.exports={openStory,ENTRIES,CATS,SECRET}; // (gbondfull.js)
+if(require.main===module) (async()=>{
   for(const k of ['il','lw']){ const d=ts.transpileModule(src(k==='il'?'story-illustrator':'living-world'),{compilerOptions:{target:ts.ScriptTarget.ES2020},reportDiagnostics:true}).diagnostics; ok(d.length===0,k+': transpiles with 0 diagnostics'); }
   const W=openStory({stores:{il:{'il-protagonist':'Selka'}},doc:['It had been raining since noon. An old scene: he laughed at her umbrella.'],entries:ENTRIES(),cats:CATS()});
   await wait(400); const before=JSON.stringify(ENTRIES());
@@ -125,6 +126,15 @@ const print=(t)=>{ if(process.env.PROMPTS) console.log('\n----- PROMPT -----\n'+
   const wl=(await W.f.il.loreWorld()).filter(x=>/Seiji/.test(x.name)).map(x=>W.f.il.loreBody(x)); ok(wl.length===1&&wl[0]==='','…and nothing of its text goes into a picture',wl);
   ok(JSON.stringify(W.entries.filter(x=>ENTRIES().some(y=>y.id===x.id)))===before,'the entries that were there are as they were, also the one of the same name');
 
+  console.log('— what the review found');
+  W.answer=()=>'Likes: a, b, c\nDislikes: d, e\nStep 1: Nobody on the street knows that he sleeps in his taxi three nights a week.\nStep 2: None of the letters in the glove box has a stamp on it; they are all to his daughter.\nStep 3: Nothing was wrong with the flat: he left it to her mother and told no one.\nStep 4: Ninguém sabe that the daughter answered in June, and he has not opened it.';
+  a=await W.ask('secret',{name:'Leo Marsh',role:'a taxi driver',have:0}); ok(a&&a.steps===4,'steps that begin with Nobody, None, Nothing are steps',a);
+  { let go; W.permWait=new Promise(r=>go=r); const p0=W.perms; const p1=W.ask('bond',{name:'Tomas Abe',text:'They are friends.',shown:0},9000); await wait(1200); const p2=W.ask('bond',{name:'Tomas Abe',text:'They are close friends.',shown:0},9000); await wait(1200); ok(W.perms===p0+1,'the permission is asked for once, however many wait for it'); go(); await p1; await p2; await wait(300); W.permWait=null;
+    const t=W.entries.filter(x=>x.displayName==='Tomas Abe – bond'); ok(t.length===1&&/close friends/.test(t[0].text),'…and those who waited make one entry between them',t.map(x=>x.text)); }
+  a=await judge('Trust: 1\nHeart: 0\nWhy: they talked\nTurned: perhaps','turn-trust'); ok(a.trust===1&&!('turned' in a),'turned, unreadable twice: left out, so that the game leaves it open',a);
+  W.acct.il['il-castIn']=JSON.stringify({fightline:{id:'t77',event:'walk up to Marcus',about:'This talk is a turning point between them: he is close. There is something he is ready to let out, in his own way: a brass key.'}}); W.answer=()=>'She crossed the bar to him, and he laid his hand over something on the wood before she could see it.'; await W.f.il.applyCastEdit(); await wait(400);
+  p=W.lwAsked().pop().t; ok(/something is on his mind/.test(p)&&/brass key/.test(p)&&/laid his hand/.test(W.doc[W.doc.length-1]),'the turn of a turning point leaves a trace of it in the story\'s own text');
+
   console.log('— decide');
   const decide=(text,f)=>{ W.answer=typeof text==='function'?text:()=>text; return W.ask('decide',f); };
   a=await decide('Why: he closes early on Wednesdays and the roof is his place\nAnswer: yes',{...MARCUS,bond:'friends',kind:'invite',facts:'She asks him to come up to the roof of Kaze Mansion this afternoon.'}); ok(a.yes===true&&a.why&&!('taste' in a),'invite: '+JSON.stringify(a)); p=W.lwAsked().pop().t; print(p); ok(/He likes: chess, oden at the stall/.test(p)&&/He dislikes: rain/.test(p)&&!/Paul|Emi/.test(p.split('The end of the story')[0]),'knows his tastes; his secret is not in it');
@@ -151,7 +161,7 @@ const print=(t)=>{ if(process.env.PROMPTS) console.log('\n----- PROMPT -----\n'+
   console.log('— the map and the business beside it');
   W.answer=(t)=>/calendar and the books/.test(t)?'Time: 3 hours':'Why: ok\nAnswer: yes'; W.stores.lw['il-biz']={name:'Dojo',kind:'Dojo',whos:'students',members:[]}; W.stores.lw['il-bizMark']=W.doc.join(' ').slice(-300);
   W.doc.push('They trained until evening. '.repeat(20)); await W.f.lw.bizClock(); ok((W.stores.lw['il-bizQ']||[]).length===1,'the business clock runs as before');
-  await W.f.il.applyCastEdit(); W.acct.il['il-castIn']=JSON.stringify({lorecheck:{id:'m9',name:'Selka'}}); await W.f.il.applyCastEdit(); await wait(60); const seen=()=>Object.values(W.parts).some(x=>String(x).startsWith('[[illustration-map:m9:')); ok(seen(),'an answer for the map…');
+  await wait(1400); await W.f.il.applyCastEdit(); W.acct.il['il-castIn']=JSON.stringify({lorecheck:{id:'m9',name:'Selka'}}); await W.f.il.applyCastEdit(); await wait(60); const seen=()=>Object.values(W.parts).some(x=>String(x).startsWith('[[illustration-map:m9:')); ok(seen(),'an answer for the map…');
   const h=W.ask('hello',{}); await wait(700); ok(seen(),'…is not pushed away by one of ours for the first second'); ok((await h).ok,'…which comes after it');
   console.log('— chapters');
   const root=async(X,story)=>(await X.ask('hello',{story})).root;
@@ -159,6 +169,6 @@ const print=(t)=>{ if(process.env.PROMPTS) console.log('\n----- PROMPT -----\n'+
   const store=await W.packed(); ok(store['lw-bondRoot']?.root==='story1'&&!!store['lw-bondSigs']&&!store['lw-bondMark'],'it is packed for the next chapter, the mark is not');
   const B=openStory({stores:{lw:JSON.parse(JSON.stringify(W.stores.lw))}}); await wait(400); ok(await root(B,'story2')==='story2','a copy made by hand begins its own');
   B.msg({type:'suite:ch-unpack',nonce:'n1',store:{lw:store}}); await wait(100); a=await B.ask('mark',{story:'story2'}); ok(a.root==='story1','…until it is made the next chapter: the mark tells it',a); ok(await root(B,'story2')==='story1','…and it stays');
-  const C=openStory({}); await wait(400); C.msg({type:'suite:ch-unpack',nonce:'n2',store:{lw:await B.packed()}}); await wait(100); ok(await root(C,'story3')==='story1','the third chapter, in a new story: still story1'); ok(await root(openStory({}),'story9')==='story9','another story: its own');
+  const C=openStory({}); await wait(400); C.msg({type:'suite:ch-unpack',nonce:'n2',store:{lw:await B.packed()}}); await wait(100); ok(await root(C,'story3')==='story1','the third chapter, in a new story: still story1'); await root(C,'story7'); ok(await root(C,'story3')==='story1','…also after it was asked with the id of the next story while that was being opened'); ok(await root(openStory({}),'story9')==='story9','another story: its own');
   console.log(bad?bad+' FAILED':'all passed'); process.exit(bad?1:0);
 })();
