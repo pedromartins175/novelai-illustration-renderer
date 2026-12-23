@@ -271,6 +271,8 @@ func _ready() -> void:
 			get_tree().create_timer(0.7).timeout.connect(func(): dates.board.slip("an open door"))
 		if args.has("date"): # (for trying it out, with --bonds=demo: menu · give · invite · shop · note[,1] · ask · plan · on,who,ramen.order+st.swing[,sit])
 			get_tree().create_timer(0.4).timeout.connect(func(): dates.demo(str(args.date)))
+		if args.has("keys"): # (for pictures: all the keys)
+			_help(true)
 		if args.has("list"):
 			get_tree().create_timer(0.6).timeout.connect(func():
 				known.toggle()
@@ -670,12 +672,29 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · F more with someone · T write · Tab story · N weather · G let time pass (sitting) · K people · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
+		_help(false)
+
+
+const KEYS := "W A S D run  ·  Space jump  ·  E talk / go in  ·  F more with someone  ·  T write  ·  K people  ·  H all keys"
+const ALL_KEYS := "W A S D  run  ·  Shift  sprint  ·  Alt  walk  ·  Space  jump / over / up  ·  Q  dash  ·  C  sneak / slide\nDrag  look  ·  Wheel  zoom  ·  E  talk / go in  ·  F  more with someone  ·  T  write  ·  Tab  story  ·  K  people\nG  let time pass (sitting)  ·  N  weather  ·  R  calls for help  ·  P  picture  ·  -  =  0  sound\nM  models folder  ·  V  models  ·  F11  full screen  ·  H  fewer keys"
+
+
+## The line of keys at the bottom: those one needs, or (H) all of them.
+func _help(all: bool) -> void:
+	var l := hud.help as Label
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	l.text = ALL_KEYS if all else KEYS
+	l.reset_size()
+	l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE)
+	l.position += Vector2(12, -12)
 
 
 func _send_typed(kind: String) -> void:
 	var t := story_input.text.strip_edges()
 	if t == "":
+		return
+	if bonds and native and bonds.holding(): # (a second or so: her line stays where it is)
+		_flash("A moment – the last thing you did goes to the story first. Then Enter again.", 3.0)
 		return
 	story_input.text = ""
 	story_input.release_focus()
@@ -1491,6 +1510,9 @@ func _act() -> void:
 					return
 				if favours and favours.act(sp):
 					return
+				if dates and dates.waits(str(sp.id)): # (it is meant for the two of them; alone after they have said goodbye)
+					_flash("%s is not here yet. (F: say goodbye)" % dates.n, 3.0)
+					return
 				if dates and _for_two(sp):
 					return
 				var free: String = favours.on_house(str(sp.id)) if favours else ""
@@ -2218,6 +2240,7 @@ func _physics_process(dt: float) -> void:
 	land_t = maxf(0.0, land_t - dt)
 	if native:
 		# something low in the way: Space goes over it (or up onto it); at a sprint you go over it without asking
+		var soon := false
 		if _pk_ok() and on_ground and not typing and pk_cool <= 0.0 and dash_left <= 0.0 and (jump_buf > 0.0 or go_speed > 6.5):
 			var lg := _ledge(0.6 + go_speed * 0.15) # (the faster, the sooner)
 			var step_up := 0.0 # (from the road, a thing on the pavement is measured from the pavement)
@@ -2230,6 +2253,11 @@ func _physics_process(dt: float) -> void:
 				elif jump_buf > 0.0:
 					_pk_climb(lg)
 					return
+			elif lg.is_empty() and jump_buf > 0.0 and go_speed > 3.5: # (Space a step too early before a low wall: she takes that step first)
+				var ahead := _ledge(1.4 + go_speed * 0.15)
+				if not ahead.is_empty() and bool(ahead.thin) and float(ahead.rel) > 0.3 and float(ahead.rel) <= 1.1:
+					jump_buf = maxf(jump_buf, dt * 2.5)
+					soon = true
 		# running at a wall with nothing in reach of a jump: a step up it, and you reach what is 1.2 m higher
 		if jump_buf > 0.0 and on_ground and not typing and _pk_ok() and go_speed > 3.0 and dash_left <= 0.0:
 			var fwd := Vector3(sin(heading), 0, cos(heading))
@@ -2246,7 +2274,7 @@ func _physics_process(dt: float) -> void:
 					go_speed = 1.2
 					fall_top = hero.position.y
 					if sound: sound.jump()
-		if jump_buf > 0.0 and (on_ground or coyote > 0.0) and not typing:
+		if jump_buf > 0.0 and (on_ground or coyote > 0.0) and not typing and not soon:
 			vy = JUMP_V
 			on_ground = false
 			jumped = true
@@ -2451,6 +2479,7 @@ func _process(dt: float) -> void:
 			(a.fig as Figure).tick(dt, walking, speed > 6.0 and walking)
 		var nm := node.get_node_or_null("Name") as Label3D
 		if nm:
+			nm.no_depth_test = native and near_kind == "npc" and near_id == str(id) # (whom E is about: no lantern hides his name)
 			nm.visible = to_me.length() < (42.0 if (a.q.get("foe", false) or a.q.get("goal", false) or with_you) else 17.0)
 		var mark := node.get_node_or_null("Mark") as Label3D
 		if mark:
@@ -2523,6 +2552,8 @@ func _process_native(now: float) -> void:
 			text = work.desk_label(str(near_spot.place))
 		elif favours and favours.label(near_spot) != "":
 			text = favours.label(near_spot)
+		elif dates and dates.waits(str(near_spot.id)):
+			text = "Wait for %s" % dates.n.get_slice(" ", 0)
 		elif favours and favours.on_house(str(near_spot.id)) != "":
 			text = (text if dates.label(near_spot) == "" else dates.label(near_spot)) + "  (on the house)"
 		elif dates and dates.label(near_spot) != "":
@@ -2646,6 +2677,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_K:
 				if native and known and not story_input.has_focus():
 					known.toggle()
+			KEY_H:
+				if native and not story_input.has_focus():
+					_help((hud.help as Label).text == KEYS)
 			KEY_F:
 				if native and dates and not story_input.has_focus() and pk == "" and not (known and known.is_open()):
 					dates.open_menu()

@@ -17,30 +17,30 @@ const LEFT_FOR := 240.0        # so long he waits when she runs off in the middl
 # what can be done together: the E of the place → [what the prompt says, what they do, its short name, what it has to do with, the picture on the card]
 const DO := {
 	"ramen.order": ["Have ramen with %s", "sit down at the counter of Kumo Ramen with %s for a bowl of ramen each", "ramen at Kumo Ramen", "ramen noodles soup broth food eating cooking cook", "food"],
-	"bar.counter": ["Have a drink with %s", "sit down at the counter of Blue Hour Bar with %s and order a drink each", "a drink at Blue Hour Bar", "bar drink beer sake whisky alcohol night jazz music", "drink"],
-	"bar.table": ["Take the corner table with %s", "take the quiet corner table of Blue Hour Bar with %s", "the corner table of Blue Hour Bar", "bar quiet talking company jazz music night", "drink"],
-	"karaoke.room": ["Sing karaoke with %s", "take a karaoke room at Niji Karaoke with %s and sing", "karaoke at Niji Karaoke", "karaoke singing music songs microphone enka noise loud", "music"],
-	"arcade.fight": ["Play a cabinet against %s", "play a fighting-game cabinet at Pixel Den against %s", "a game at Pixel Den", "arcade games playing competition noise loud winning losing", "game"],
-	"arcade.crane": ["Try the crane game with %s", "try the crane game at Pixel Den together with %s", "the crane game at Pixel Den", "arcade games toys plush cute prizes", "game"],
-	"sento.milk": ["Drink a cold milk with %s", "drink a cold bottle of milk with %s in the hall of the Tsuru-no-Yu bathhouse", "cold milk at Tsuru-no-Yu", "milk bathhouse old sweet quiet tradition", "drink"],
-	"st.yatai": ["Eat oden with %s", "sit down at the small oden stall on the corner with %s", "oden at the stall", "oden food eating street stall warm soup night", "food"],
-	"st.swing": ["Sit on the swings with %s", "sit down on the two swings of Hidamari Park with %s", "the swings of Hidamari Park", "park quiet childhood outside air playing", "park"],
-	"st.pray": ["Pray at the shrine with %s", "throw a coin, ring the bell and pray at Tsukimi Shrine, side by side with %s", "a prayer at Tsukimi Shrine", "shrine prayer quiet tradition old faith wish", "shrine"],
-	"st.fortune": ["Draw fortunes with %s", "draw a paper fortune each at Tsukimi Shrine with %s", "fortunes at Tsukimi Shrine", "shrine fortune luck fate chance superstition", "shrine"],
-	"st.drink": ["Get a hot drink with %s", "buy two cans from the drinks machine in the park with %s", "a can from the machine in the park", "coffee tea can drink park outside", "drink"],
-	"st.cat": ["Say hello to the cat with %s", "crouch down to the stray cat in the side alley with %s", "the stray cat in the alley", "cat cats animals pets stray", "park"],
-	"roof.look": ["Look over the street with %s", "lean on the railing of the roof of Kaze Mansion with %s and look down over Lantern Street", "the view from Kaze Mansion", "roof view height heights lights stars night quiet city", "view"],
+	"bar.counter": ["Have a drink with %s", "sit down at the counter of Blue Hour Bar with %s and order a drink each", "a drink at Blue Hour Bar", "bar bars drink beer sake whisky alcohol jazz music cocktails", "drink"],
+	"bar.table": ["Take the corner table with %s", "take the quiet corner table of Blue Hour Bar with %s", "the corner table of Blue Hour Bar", "bar bars jazz music whisky", "drink"],
+	"karaoke.room": ["Sing karaoke with %s", "take a karaoke room at Niji Karaoke with %s and sing", "karaoke at Niji Karaoke", "karaoke singing music songs enka noise crowds", "music"],
+	"arcade.fight": ["Play a cabinet against %s", "play a fighting-game cabinet at Pixel Den against %s", "a game at Pixel Den", "arcade games competition noise", "game"],
+	"arcade.crane": ["Try the crane game with %s", "try the crane game at Pixel Den together with %s", "the crane game at Pixel Den", "arcade games toys plush prizes", "game"],
+	"sento.milk": ["Drink a cold milk with %s", "drink a cold bottle of milk with %s in the hall of the Tsuru-no-Yu bathhouse", "cold milk at Tsuru-no-Yu", "milk bathhouse baths", "drink"],
+	"st.yatai": ["Eat oden with %s", "sit down at the small oden stall on the corner with %s", "oden at the stall", "oden food eating soup stalls", "food"],
+	"st.swing": ["Sit on the swings with %s", "sit down on the two swings of Hidamari Park with %s", "the swings of Hidamari Park", "park swings playground", "park"],
+	"st.pray": ["Pray at the shrine with %s", "throw a coin, ring the bell and pray at Tsukimi Shrine, side by side with %s", "a prayer at Tsukimi Shrine", "shrine prayer traditions temples", "shrine"],
+	"st.fortune": ["Draw fortunes with %s", "draw a paper fortune each at Tsukimi Shrine with %s", "fortunes at Tsukimi Shrine", "shrine fortune luck fate superstition", "shrine"],
+	"st.drink": ["Get a hot drink with %s", "buy two cans from the drinks machine in the park with %s", "a can from the machine in the park", "coffee tea park", "drink"],
+	"st.cat": ["Say hello to the cat with %s", "crouch down to the stray cat in the side alley with %s", "the stray cat in the alley", "cat cats animals pets strays", "park"],
+	"roof.look": ["Look over the street with %s", "lean on the railing of the roof of Kaze Mansion with %s and look down over Lantern Street", "the view from Kaze Mansion", "roof view heights lights stars", "view"],
 	"home.kitchen": ["Cook something with %s", "cook a simple meal together with %s in the small kitchen of her home", "a meal at her home", "cooking food eating home kitchen", "food"],
-	"bench": ["Sit down with %s", "sit down on a bench side by side with %s", "a while on a bench", "quiet talking outside air sitting", "park"],
+	"bench": ["Sit down with %s", "sit down on a bench side by side with %s", "a while on a bench", "park benches", "park"],
 }
 # what can be given: name, the short word for what he likes of it, its price, what it has to do with
 const GIFTS := {
-	"coffee": ["a can of good coffee", "coffee", 180, "coffee black drink warm can"], "sweets": ["a box of sweets", "sweets", 800, "sweets sweet sugar chocolate candy cake"],
-	"flowers": ["a small bunch of flowers", "flowers", 1200, "flowers flower plants garden colour"], "sake": ["a bottle of sake", "sake", 1500, "sake alcohol drink drinking bar bottle"],
-	"book": ["a paperback novel", "novels", 750, "book books reading novel story stories"], "music": ["a music magazine", "music magazines", 520, "music songs guitar band jazz records magazine enka singing"],
-	"warmer": ["a pack of hand warmers", "hand warmers", 300, "warm warmth winter cold hands practical useful"], "pudding": ["a caramel pudding", "caramel pudding", 260, "pudding dessert sweet sweets milk caramel"],
-	"cat": ["a plush cat from the crane game", "plush toys", 0, "cat cats plush toy cute animals"], "octopus": ["a plush octopus from the crane game", "plush toys", 0, "octopus sea plush toy cute"],
-	"robot": ["a tin robot from the crane game", "old toys", 0, "robot toy machine games childhood collecting"]}
+	"coffee": ["a can of good coffee", "coffee", 180, "coffee"], "sweets": ["a box of sweets", "sweets", 800, "sweets sugar chocolate candy cakes desserts"],
+	"flowers": ["a small bunch of flowers", "flowers", 1200, "flowers plants gardens"], "sake": ["a bottle of sake", "sake", 1500, "sake alcohol drinking"],
+	"book": ["a paperback novel", "novels", 750, "books reading novels stories"], "music": ["a music magazine", "music magazines", 520, "music songs guitar bands jazz records magazines enka singing"],
+	"warmer": ["a pack of hand warmers", "hand warmers", 300, "warmth warmers"], "pudding": ["a caramel pudding", "caramel pudding", 260, "pudding desserts sweets caramel"],
+	"cat": ["a plush cat from the crane game", "plush toys", 0, "cat cats plush toys animals"], "octopus": ["a plush octopus from the crane game", "plush toys", 0, "octopus plush toys sea"],
+	"robot": ["a tin robot from the crane game", "old toys", 0, "robots toys machines collecting"]}
 const SHOP := ["coffee", "warmer", "pudding", "music", "book", "sweets", "flowers", "sake"]
 const PRIZES := ["cat", "octopus", "robot"]
 const BAG := 8
@@ -72,6 +72,7 @@ var _was := Vector3.ZERO
 var _seat := {}
 var _door_t := 0.0
 var _hid: Array = []
+var _match: Array = []
 var _seq := 0
 var _papers: Array = []
 var _rng := RandomNumberGenerator.new()
@@ -161,8 +162,7 @@ func rebuild() -> void:
 	if st != "":
 		var at := _pos_last
 		var z := _zone_last
-		_hid = []
-		_embody(z, at)
+		_embody(z, at) # (who is hidden because of him stays so, and is remembered)
 	_paper()
 
 var _pos_last := Vector3.ZERO
@@ -417,16 +417,36 @@ func _taste(k: String, words: String) -> String:
 	return "" if out.is_empty() else "As far as she knows him, %s." % Work._join(out)
 
 
+const MOOD := ["the", "a", "an", "and", "his", "her", "my", "some", "any", "old", "new", "good", "nice", "quiet", "calm", "loud", "late", "early", "warm", "hot", "cold", "long", "slow", "small", "little", "big", "real", "honest", "strong",
+	"things", "thing", "stuff", "time", "times", "evening", "evenings", "night", "nights", "morning", "mornings", "day", "days", "people", "places", "place", "moments", "company", "being", "having", "other", "others"]
+
+
+## Whether what he likes has to do with that: only the thing itself counts ("jazz after closing time": jazz; "quiet evenings":
+## nothing one could name).
 static func matches(what: String, words: String) -> bool:
-	for a in what.to_lower().replace("-", " ").replace(",", " ").split(" ", false):
-		var s := a.trim_suffix("s").trim_suffix("ing")
-		if s.length() < 3 or a in ["the", "and", "with", "his", "her", "who", "old", "good", "being", "after", "from", "that", "people", "when"]:
+	var t := " " + what.to_lower().replace("-", " ").replace(",", " or ").replace(" and ", " or ").replace("/", " or ") + " "
+	for part in t.split(" or ", false):
+		var head := ""
+		for w in part.split(" ", false):
+			if w in ["of", "at", "in", "on", "with", "without", "from", "for", "to", "after", "before", "that", "who", "which", "when", "by", "over", "under", "about"]:
+				break
+			if not w in MOOD:
+				head = w
+		if head.length() < 3:
 			continue
 		for b in words.split(" ", false):
-			var u := b.trim_suffix("s").trim_suffix("ing")
-			if s == u or (minf(s.length(), u.length()) >= 4 and (s.begins_with(u) or u.begins_with(s))):
+			var x := _stem(head)
+			var y := _stem(b)
+			if x == y or (mini(x.length(), y.length()) >= 4 and absi(x.length() - y.length()) <= 3 and (x.begins_with(y) or y.begins_with(x))):
 				return true
 	return false
+
+
+static func _stem(w: String) -> String:
+	for e in ["ing", "s"]:
+		if w.length() - e.length() >= 3 and w.ends_with(e):
+			return w.trim_suffix(e)
+	return w
 
 
 ## For any other turn while they are out together: that he is there.
@@ -504,6 +524,11 @@ func _with_word(kind: String, facts: String) -> String:
 
 
 func _settle(yes: bool, why: String, taste: int) -> void:
+	if g.story.waiting and Bridge.is_linked(): # (she has done something else meanwhile: that is told first)
+		pend["said"] = [yes, why, taste]
+		pend.id = 0
+		pend.until = INF
+		return
 	var p := pend
 	pend = {}
 	(p.then as Callable).call(yes, why, taste)
@@ -593,7 +618,7 @@ func open_menu() -> void:
 		out.append({"t": "Give him something", "sub": "one gift a day" if given else ("nothing in your bag" if _bag().is_empty() else ""), "pic": "gift", "no": given or _bag().is_empty(), "do": func(): give_menu(id)})
 	if int(e.heart) >= 3 and not e.together and (id == ID or st != "on"):
 		var later: bool = int(x.get("told", -9)) > _day() - 2
-		out.append({"t": "Tell him how you feel", "sub": "not so soon again" if later else "", "pic": "heart", "no": later, "do": func(): confess(id)})
+		out.append({"t": "Tell him how you feel", "sub": "not so soon again" if later else "", "pic": "heart", "no": later, "do": func(): confess_menu(id)})
 	if e.together and (id == ID or st != "on"):
 		out.append({"t": "Break it off", "pic": "break", "do": func(): break_menu(id)})
 	if id == ID and st == "on":
@@ -695,6 +720,11 @@ func label(sp: Dictionary) -> String:
 
 func _can(id: String) -> bool:
 	return st == "on" and DO.has(id) and not done.has(id) and done.size() < slots and _off() < 14.0 and (id != "home.kitchen" or g.bonds.trust(key) >= 3)
+
+
+## One of their places, and he is not with her (she ran ahead, or left him standing).
+func waits(id: String) -> bool:
+	return st == "on" and DO.has(id) and not done.has(id) and done.size() < slots and _off() >= 14.0
 
 
 func bench(s: Dictionary) -> bool:
@@ -925,7 +955,7 @@ func roll(sure := "", how := "") -> void:
 	var chance := 0.18
 	for k in g.bonds.book:
 		var e: Dictionary = g.bonds.of(k)
-		if (int(e.trust) < 2 and not e.together) or e.extra.has("hurt") or int(e.extra.get("last", -9)) > _day() - 2 or not g.known.book.has(k) or (g.known.book[k].look as Dictionary).is_empty() and not g.folk.has(k):
+		if (int(e.trust) < 2 and not e.together) or e.extra.has("hurt") or int(e.extra.get("last", -9)) > _day() - 2 or int(e.extra.get("declined", -9)) > _day() - 6 or not g.known.book.has(k) or (g.known.book[k].look as Dictionary).is_empty() and not g.folk.has(k):
 			continue
 		chance += 0.04 + 0.05 * int(e.heart) + (0.08 if e.together else 0.0)
 		for i in int(e.trust) + 2 * int(e.heart) + (3 if e.together else 0):
@@ -1021,6 +1051,7 @@ func answer_note(yes: bool) -> void:
 			_plan(o.key, o.when, true)
 		else:
 			g.known.note(o.key, "he asked her out in a note and she said no")
+			_extra(o.key)["declined"] = _day() # (he does not ask again for some days)
 	_touch()
 
 
@@ -1030,7 +1061,7 @@ func ask_menu() -> void:
 	var o: Dictionary = data.offer
 	var now: bool = str(o.when) == "now"
 	board.menu(n, "He asks whether you will go out with him %s." % ("now" if now else "tonight"), [
-		{"t": "Yes", "pic": "out", "do": func(): answer_ask(true)}, {"t": "Not today", "pic": "bye", "do": func(): answer_ask(false)}], g.folk[ID].look)
+		{"t": "Yes", "pic": "out", "do": func(): answer_ask(true)}, {"t": "Not today", "pic": "bye", "do": func(): answer_ask(false)}], g.folk[ID].look, -1)
 
 
 func answer_ask(yes: bool) -> void:
@@ -1050,6 +1081,7 @@ func answer_ask(yes: bool) -> void:
 			_plan(k, "night", true)
 		else:
 			g.known.note(k, "he asked her out %s and she said no" % w.get_slice(",", 0))
+			_extra(k)["declined"] = _day()
 		st = "bye"
 		_t = 0.0
 	_touch()
@@ -1146,6 +1178,12 @@ func give(id: String, i: String) -> void:
 
 
 # ---- being together ----
+func confess_menu(id: String) -> void:
+	var k: String = g.known.key_for(id)
+	board.menu("Tell %s how you feel?" % _nm(k), "What is said cannot be unsaid.", [
+		{"t": "Not now", "pic": "talk", "do": func(): pass}, {"t": "Yes, tell him", "pic": "heart", "do": func(): confess(id)}], g.folk[id].look)
+
+
 func confess(id: String) -> void:
 	if not _free():
 		return
@@ -1172,7 +1210,7 @@ func confess(id: String) -> void:
 
 func answer_menu() -> void:
 	board.menu(n, "He has told you how he feels about you.", [
-		{"t": "I feel the same", "sub": "be together", "pic": "heart", "do": func(): answer(1)}, {"t": "Not yet", "pic": "talk", "do": func(): answer(0)}, {"t": "No", "pic": "break", "do": func(): answer(-1)}], g.folk[ID].look)
+		{"t": "I feel the same", "sub": "be together", "pic": "heart", "do": func(): answer(1)}, {"t": "Not yet", "pic": "talk", "do": func(): answer(0)}, {"t": "No", "pic": "break", "do": func(): answer(-1)}], g.folk[ID].look, -1)
 
 
 func answer(a: int) -> void:
@@ -1192,7 +1230,7 @@ func answer(a: int) -> void:
 	_say("Answer %s." % n, "answer %s, who has just told her how he feels about her" % n,
 		tell(k, [["She says no: she does not want to be with him in that way.", "She does not say yes and not no: she needs time.", "She says that she feels the same: from now on they are together."][a + 1], others(k), "How they say it is for the story."]), "He has told her how he feels about her, and she has just answered: %s." % ["no", "she needs time", "she feels the same, and they are together now"][a + 1])
 	if a <= 0:
-		_extra(k)["no"] = _day() if a < 0 else _day() - 3
+		_extra(k)["no"] = _day() + 100000 if a < 0 else _day() # (after a no he does not say it again: it is up to her now)
 		g.known.note(k, "he told her how he feels, and she %s" % ("said no" if a < 0 else "asked for time"))
 		if a < 0:
 			g.bonds.of(k).ph = 0.0
@@ -1262,7 +1300,10 @@ func tick(dt: float) -> void:
 		return
 	_t += dt
 	var now := Time.get_ticks_msec() / 1000.0
-	if not pend.is_empty() and now > float(pend.until):
+	if pend.has("said"):
+		if not (g.story.waiting and Bridge.is_linked()):
+			_settle(pend.said[0], pend.said[1], pend.said[2])
+	elif not pend.is_empty() and now > float(pend.until):
 		_guess()
 	if rolls and int(data.rolled) != _day() and g.day.phase == "morning" and g.day.t > 2.0 and g.bonds.sid != "" and not (g.story.waiting and Bridge.is_linked()):
 		roll()
@@ -1295,12 +1336,13 @@ func tick(dt: float) -> void:
 					_called = false
 		"answer":
 			if not g.story.waiting and (_t > 240.0 or off > 25.0):
-				_extra(key)["no"] = _day() - 3
+				_extra(key)["no"] = _day()
 				g.known.note(key, "he told her how he feels, and she gave no answer")
 				_go_off()
 		"ask":
 			if _t > 110.0 or off > 34.0:
 				g.known.note(key, "he had come to ask her something and did not get to it")
+				_extra(key)["declined"] = _day()
 				data.offer = {}
 				_go_off()
 		"bye":
@@ -1360,6 +1402,8 @@ func _comes(_dt: float) -> void:
 
 # ---- for trying it out ----
 func dbg(d: Dictionary) -> void:
+	if d.has("match"):
+		_match = d["match"].map(func(q): return matches(str(q[0]), str((DO[q[1]] if DO.has(q[1]) else GIFTS[q[1]])[3])))
 	if d.has("luck"):
 		luck = float(d.luck)
 	if d.has("bag"):
@@ -1372,11 +1416,18 @@ func dbg(d: Dictionary) -> void:
 	if d.has("key"):
 		if str(d.key) == "f": open_menu()
 		elif str(d.key) == "esc": board.shut()
+		elif str(d.key) == "e": # (the key itself)
+			var ev := InputEventKey.new()
+			ev.physical_keycode = KEY_E
+			ev.pressed = true
+			board.key(ev)
 		else: board.choose(int(d.key) - 1)
 	if d.has("note"):
 		answer_note(bool(d.note))
 	if d.has("roll"):
 		roll()
+	if d.has("far"):
+		_put("street", walker.stand("street", Vector3(75, 0, 60)))
 	if d.has("left"):
 		_left = float(d.left)
 	if d.has("reload"): # (as if the game had been closed and opened again)
@@ -1423,4 +1474,4 @@ func state() -> Dictionary:
 	var b := _body()
 	return {"st": st, "key": key, "done": done, "slots": slots, "plan": data.plan, "offer": data.offer, "bag": data.bag, "day": data.day, "on": data.on, "left": snappedf(_left, 0.1), "facts": _facts, "pend": not pend.is_empty(),
 		"off": snappedf(minf(_off(), 999.0), 0.01), "x": snappedf(b.position.x, 0.01) if b else 0.0, "z": snappedf(b.position.z, 0.01) if b else 0.0, "y": snappedf(b.position.y, 0.01) if b else 0.0, "zone": str(g.folk[ID].zone) if b else "",
-		"sits": b != null and g.people[ID].has("pose"), "menu": board.shown(), "hint": hint(), "paper": _papers.size()}
+		"sits": b != null and g.people[ID].has("pose"), "menu": board.shown(), "hint": hint(), "paper": _papers.size(), "match": _match}

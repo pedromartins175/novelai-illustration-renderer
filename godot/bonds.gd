@@ -552,6 +552,11 @@ func hold(e: Dictionary) -> bool:
 	return true
 
 
+## A turn waits here to be handed over (what is typed meanwhile would come into the story before it).
+func holding() -> bool:
+	return not _held.is_empty()
+
+
 func _asking(what: String) -> bool:
 	return _q.any(func(q): return q.what == what) or _out.values().any(func(q): return q.what == what)
 
@@ -960,6 +965,9 @@ func _keys_of(key: String) -> Array:
 
 func _lore_write(key: String, idle: bool) -> void:
 	var sig := _lore_sig(key)
+	if "Right now: " in sig: # (until the script says it is there, and also if that is never heard – the game closed, no answer: it may be there, and has to go again)
+		book[key].lore = "Right now: ?"
+		touch()
 	ask("bond", {"name": _name(key), "keys": _keys_of(key), "text": _lore_text(key), "shown": int(book[key].shown)}, func(d: Dictionary):
 		if d.get("ok", false) and book.has(key):
 			book[key].lore = sig
@@ -972,7 +980,9 @@ func _lore_next() -> void:
 	if hello != "ok" or _refused or not _quiet() or not _q.is_empty():
 		return
 	if not _lore.is_empty():
-		_lore_write(_lore.pop_front(), true)
+		var next: String = _lore.pop_front()
+		if str(book[next].lore) != _lore_sig(next): # (it may have been written meanwhile)
+			_lore_write(next, true)
 	elif g.traits.write():
 		pass
 	elif not _secrets.is_empty() and ai:
