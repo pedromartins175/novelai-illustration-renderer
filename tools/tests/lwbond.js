@@ -31,6 +31,7 @@ function openStory(o){
   let n=0;
   W.ask=async(what,f,max=40000)=>{ const id='gb'+(++n)+'-x'; W.acct.il['il-castIn']=JSON.stringify({bizbond:{id,what,...f}}); await W.f.il.applyCastEdit(); const t=Date.now(); for(;;){ const a=answerOf(id); if(a){ W.took=Date.now()-t; return a; } if(Date.now()-t>max) return null; await wait(40); } };
   W.lwAsked=()=>W.asked.filter(x=>x.who==='lw');
+  W.packed=()=>new Promise(r=>{ W.bus.push(['t',(m)=>{ if(m.data.type==='suite:ch-packed'&&m.data.from==='lw') r(m.data.store); }]); deliver({type:'suite:ch-pack',nonce:'n1'}); });
   W.msg=deliver; return W;
 }
 const SEIJI={name:'Dr. Seiji Mizuno',role:'the only doctor of Hinode Clinic'}, MARCUS={name:'Marcus Vance',role:'owner of Blue Hour Bar'};
@@ -152,5 +153,12 @@ const print=(t)=>{ if(process.env.PROMPTS) console.log('\n----- PROMPT -----\n'+
   W.doc.push('They trained until evening. '.repeat(20)); await W.f.lw.bizClock(); ok((W.stores.lw['il-bizQ']||[]).length===1,'the business clock runs as before');
   await W.f.il.applyCastEdit(); W.acct.il['il-castIn']=JSON.stringify({lorecheck:{id:'m9',name:'Selka'}}); await W.f.il.applyCastEdit(); await wait(60); const seen=()=>Object.values(W.parts).some(x=>String(x).startsWith('[[illustration-map:m9:')); ok(seen(),'an answer for the map…');
   const h=W.ask('hello',{}); await wait(700); ok(seen(),'…is not pushed away by one of ours for the first second'); ok((await h).ok,'…which comes after it');
+  console.log('— chapters');
+  const root=async(X,story)=>(await X.ask('hello',{story})).root;
+  ok(await root(W,'')==='' ,'no story known: no root'); ok(await root(W,'story1')==='story1'&&await root(W,'story1')==='story1'&&await root(W,'')==='story1','the bonds begin in story1');
+  const store=await W.packed(); ok(store['lw-bondRoot']?.root==='story1'&&!!store['lw-bondSigs']&&!store['lw-bondMark'],'it is packed for the next chapter, the mark is not');
+  const B=openStory({stores:{lw:JSON.parse(JSON.stringify(W.stores.lw))}}); await wait(400); ok(await root(B,'story2')==='story2','a copy made by hand begins its own');
+  B.msg({type:'suite:ch-unpack',nonce:'n1',store:{lw:store}}); await wait(100); a=await B.ask('mark',{story:'story2'}); ok(a.root==='story1','…until it is made the next chapter: the mark tells it',a); ok(await root(B,'story2')==='story1','…and it stays');
+  const C=openStory({}); await wait(400); C.msg({type:'suite:ch-unpack',nonce:'n2',store:{lw:await B.packed()}}); await wait(100); ok(await root(C,'story3')==='story1','the third chapter, in a new story: still story1'); ok(await root(openStory({}),'story9')==='story9','another story: its own');
   console.log(bad?bad+' FAILED':'all passed'); process.exit(bad?1:0);
 })();

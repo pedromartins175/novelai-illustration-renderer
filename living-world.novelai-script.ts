@@ -2482,18 +2482,32 @@ async function bondAiOn(id: string): Promise<boolean> {
   await bondAnswer(id, { err: 'the AI is switched off in the Illustrator settings' });
   return false;
 }
+// The story these bonds began in: a new chapter (Story Tools) is a story of its own for NovelAI, but the same one for the
+// people in it. { root, at: the story it was last seen in } – 'at' is empty right after a chapter was taken over. A copy of
+// the story made by hand brings the key along too; there 'at' is another story, and it begins its own.
+const BOND_ROOT = 'lw-bondRoot';
+async function bondRoot(story: string): Promise<string> {
+  const v: any = await api.v1.storyStorage.getOrDefault(BOND_ROOT, null);
+  const sure = (x: string) => !!x && !x.includes(':'); // (NovelAI's own id, not one the renderer made up for lack of it)
+  const have = v && v.root ? { root: String(v.root), at: String(v.at || '') } : null;
+  if (!story) return have ? have.root : '';
+  if (have && (have.at === story || (have.at && !(sure(have.at) && sure(story))))) return have.root;
+  const now = { root: have && !have.at ? have.root : story, at: story };
+  await api.v1.storyStorage.set(BOND_ROOT, now);
+  return now.root;
+}
 async function bizBond(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
-  const what = String(raw.what || '');
+  const what = String(raw.what || ''), story = String(raw.story || '').replace(/[^\w:.-]/g, '').slice(0, 80);
   try {
     await bondIdsRead();
-    if (what === 'hello') { await bondAnswer(id, { ok: true, v: SCRIPT_VERSION, ai: (await setting('il-engine')) !== 'none' }); return; }
+    if (what === 'hello') { await bondAnswer(id, { ok: true, v: SCRIPT_VERSION, root: await bondRoot(story), ai: (await setting('il-engine')) !== 'none' }); return; }
     if (what === 'mark') { // (tail: the end of the story when the talk began, seen by the bridge – the turn may be in the story already)
       const full = await bondStory(), p = raw.tail ? tailPos(full, String(raw.tail)) : -1;
       bondMarks++;
       await api.v1.storyStorage.set(BOND_MARK, { t: bondTail(p >= 0 ? full.slice(0, p) : full), at: Date.now() });
-      await bondAnswer(id, { ok: true });
+      await bondAnswer(id, { ok: true, root: await bondRoot(story) });
       return;
     }
     const r: BondReq = { id, what, name: bondText(raw.name, 60), role: bondText(raw.role, 120), bond: bondText(raw.bond, 300).replace(/[.\s]+$/, ''), kind: String(raw.kind || '').toLowerCase().replace(/[^a-z-]/g, ''),
@@ -2725,10 +2739,12 @@ async function lwChPack(d: any) {
     if (/^il-bizQ$|Mark$/i.test(k)) continue;
     try { const v = await api.v1.storyStorage.get(k); if (v !== undefined && v !== null) store[k] = v; } catch (_) { /* none */ }
   }
+  for (const k of [BOND_ROOT, 'lw-bondSigs']) { try { const v = await api.v1.storyStorage.get(k); if (v) store[k] = v; } catch (_) { /* none */ } } // 🤝 the bonds go on
   await busSend({ type: 'suite:ch-packed', nonce: d.nonce, from: 'lw', store });
 }
 async function lwChUnpack(d: any) {
   const store = (d.store && d.store.lw) || {};
+  if (store[BOND_ROOT]) store[BOND_ROOT] = { root: store[BOND_ROOT].root, at: '' };
   for (const k of Object.keys(store)) await api.v1.storyStorage.set(k, store[k]);
   await api.v1.storyStorage.set('suite-mig', true); // a new chapter: nothing old to ask for
   await busSend({ type: 'suite:ch-unpacked', nonce: d.nonce, from: 'lw' });

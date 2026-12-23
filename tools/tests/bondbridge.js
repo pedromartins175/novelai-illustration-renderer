@@ -24,7 +24,7 @@ let bad=0; const ok=(c,m,x)=>{ if(!c) bad++; ok0(c,m+(c||x===undefined?'':'  →
   ok((await ans('g1'))?.ok===true,'hello, asked in the very first reply, is answered');
   await page.waitForTimeout(500); ok(await page.evaluate(()=>window.__game.times.g1)<=3&&!(await page.evaluate(()=>window.__game.bodies.at(-1).answers)),'once acknowledged it is not sent again');
   ok(await page.evaluate(()=>window.__game.bodies.at(-1).storyId)==='story1','storyId is the id of the address');
-  const g=(await got())[0]; ok(/^gb\d+-\w+$/.test(g.id)&&g.id.length<=24&&g.what==='hello','goes out as {bizbond:{id,what}}',g);
+  const g=(await got())[0]; ok(/^gb\d+-\w+$/.test(g.id)&&g.id.length<=24&&g.what==='hello'&&g.story==='story1','goes out as {bizbond:{id,what}}, hello with the story',g);
 
   await page.evaluate(()=>{ window.__reply.judge={ok:true,trust:1,heart:0,why:'x'.repeat(300)}; window.__slow=600; });
   await ev({t:'ask',id:'g2',what:'mark'},{t:'ask',id:'g3',what:'judge',name:'Marcus Vance',kind:'talk',facts:'f'},{t:'ask',id:'g4',what:'mark'},{t:'ask',id:'g3',what:'judge',name:'again'});

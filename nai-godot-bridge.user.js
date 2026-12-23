@@ -103,6 +103,7 @@
       ask.turnAt = 0; }
     const e = ask.q[0]; if (!e) return;
     const nid = 'gb' + (++ask.n) + '-' + now.toString(36), body = Object.assign({}, e, { id: nid }); delete body.at;
+    if (e.what === 'hello' || e.what === 'mark') body.story = askStory();
     if (e.what === 'judge') { const next = ask.q.find((x) => x.what === 'mark'); if (next) body.end = next.tail; } // (another talk has begun since)
     let ok = false; try { ok = !!(S.sendCastRequest && S.sendCastRequest({ bizbond: body })); } catch (err) { console.error('[NovelAI Godot bridge]', err); }
     if (ok) { ask.q.shift(); e.nid = nid; e.sent = now; ask.now = e; }
