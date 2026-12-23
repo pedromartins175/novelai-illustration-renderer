@@ -20,7 +20,7 @@ Open a link with Violentmonkey installed and press *Install*. The add-ons keep t
 | Script | What it does | Needs |
 |---|---|---|
 | `Story Illustrator.naiscript` | Reads the story, detects place and characters, plans the picture, settings; the bridge to the Violentmonkey scripts | – |
-| `Living World.naiscript` | The AI side of the map, the fights and the business; keeps the saved game in the story | Story Illustrator |
+| `Living World.naiscript` | The AI side of the map, the fights and the business, and (from 1.11) of the bonds with the people of the 3D game window; keeps the saved game in the story | Story Illustrator |
 | `Story Tools.naiscript` | 📜 Running summary kept in Memory, 📖 New chapter | (works best with the Story Illustrator) |
 | `Lorebook Builder.naiscript` | Creates Lorebook entries (World, Character, Location) and keeps them up to date | – |
 
