@@ -63,8 +63,8 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   await until(()=>man('customer.0').sit,14000); ok(man('customer.0').sit,'he sits down on the bench meanwhile');
   ok(S().shut.length===0,'every place of the laundry can be walked to from the door ('+S().shut+')');
   // an ordinary talk with him while it runs
-  { const m=man('customer.0'); s0=(await sent()).length; dbg={goto:[m.x-1.1,m.z]}; await P.waitForTimeout(900); p=D().prompt; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); h=await handed();
-    ok(/^E · Talk to /.test(p)&&all.length===1&&h.about.includes('brought washing to be washed, dried and folded')&&/washing machine|ready|taken/.test(h.about),'E at him with nothing to do for him: they talk, and the story knows what he waits for ('+h.about.slice(0,300)+')'); }
+  { const m=man('customer.0'); s0=(await sent()).length; dbg={goto:[m.x-0.6,m.z<7.5?m.z+1.2:m.z-0.4]}; await settle(); p=D().prompt; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); h=await handed();
+    ok(/^E · Talk to /.test(p)&&all.length===1&&h.about.includes('brought washing to be washed, dried and folded')&&/washing machine|ready|taken/.test(h.about),'E at him with nothing to do for him: they talk, and the story knows what he waits for ('+p+': '+h.about.slice(0,300)+')'); }
   p=await doit(can().find(x=>x.do==='pick')); ok(/basket$/.test(p)&&S().hold.who==='customer.1','the basket from the counter ('+p+')');
   p=await doit(can().find(x=>x.do==='do')); ok(/stain remover/.test(p)&&S().busy==='customer.1','a stain: first the machine with the stain remover ('+p+')');
   await until(()=>!S().busy,4000); dbg={work:{rush:8}};
@@ -80,7 +80,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
     for(let i=0;i<4;i++){ dbg={goto:[m.x-0.8,m.z+(m.z<man('customer.0').z?-0.1:0.1)]}; await settle(); p=D().prompt; if(!/^E · Take/.test(p)) break; dbg={act:1}; await settle(); } // (someone new at the counter: his order first)
     dbg={act:1}; await settle(); ok(/^This is .* not his$/.test(p)&&S().hold.item==='parcel'&&(await sent()).length===s0,'the other customer does not get it ('+p+')'); }
   p=await doit(can().find(x=>x.do==='give')); ok(man('customer.0').served&&man('customer.0').st==='out','he does, and goes ('+p+')');
-  { const t0=Date.now(); while(W().on&&Date.now()-t0<100000){ const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } await doit(c[0]); } } await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
+  { const t0=Date.now(); while(W().on&&Date.now()-t0<100000){ const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } a=c[0]; p=await doit(a); } if(W().on) console.log('   not over:',JSON.stringify(a),p,JSON.stringify(S())); } await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
   ok(!w.on&&w.last.served===w.last.total&&w.last.pay===7500+w.last.tips&&w.money===12000+w.last.pay&&w.worked&&w.shifts===1,'all served: ¥7,500 and the tips ('+w.last.served+' of '+w.last.total+', '+w.purse+')');
   ok(all.length===1&&/^work her morning shift as the attendant/.test(all[0]),'…told to the story in one turn');
   ok(h.event.length<260&&h.event===w.last.event&&h.about.length<=900&&h.about.includes('for the story to say')&&/is the .* of day 1/.test(h.about),'…within its limits ('+h.event.length+' and '+h.about.length+'): '+h.event+' | '+h.about);

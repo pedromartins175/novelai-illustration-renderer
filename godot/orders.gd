@@ -638,7 +638,7 @@ func acts() -> Array:
 		if "%s" in say and s.t != "fetch":
 			say = say % whose(c)
 		if c.lies.begins_with("cust.") and c.brings != "": # (his basket stands on the counter: her hands were full)
-			_act_at(out, c, "pick", mark(c.lies), "Take %s basket" % whose(c), full, 1.9)
+			_act_at(out, c, "pick", mark(c.lies), "Take %s basket" % whose(c), full, 1.55)
 			continue
 		match str(s.t):
 			"put":
@@ -693,6 +693,11 @@ func near() -> Dictionary:
 		if (away < 2.7 and away < float(a.r)) and (best.is_empty() or d < off):
 			off = d
 			best = a
+	if str(best.get("do", "")) == "give": # (standing before another man, it is not handed past him)
+		var here: Vector3 = g.hero.position
+		var his: float = here.distance_to(best.pos)
+		if men.any(func(c): return c.id != best.c.id and _there(c) and c.st in ["new", "on"] and here.distance_to(c.pos) < his * 0.6):
+			return {}
 	return best
 
 
@@ -919,7 +924,7 @@ func stand(a: Dictionary) -> Vector3:
 	var f: float = float(mark(c.at).get("face", 0.0))
 	var at: Vector3 = a.pos
 	if c.sit.begins_with("wait."):
-		return _at_cell(_cell(at + Vector3(sin(f + 0.9), 0, cos(f + 0.9)) * 1.1))
+		return _at_cell(_cell(at + Vector3(sin(f), 0, cos(f)) * 0.95))
 	return _at_cell(_cell(at - Vector3(sin(f), 0, cos(f)) * 1.0))
 
 
