@@ -433,7 +433,7 @@ func act() -> bool:
 		cur.thing.shown = true
 		g._turn("do", "Talk to %s." % cur.n,
 			"walk up to %s, a man who stands in the street in front of %s, looks up at its roof and has been calling for someone to help" % [cur.n, cur.place],
-			"%s is %s. %s is up on the roof of %s, about %d metres above the street, and he has no way of getting up there. How it got there and what it means to him is for the story to say. She has not gone up for it yet.%s" % [cur.n, cur.text, str(cur.thing.his).capitalize() if str(cur.thing.his) != "a kite" else "A kite", cur.place, h, _sky()])
+			"%s is %s. %s is up on the roof of %s, about %d metres above the street, and he has no way of getting up there. How it got there and what it means to him is for the story to say. She has not gone up for it yet.%s%s" % [cur.n, cur.text, str(cur.thing.his).capitalize() if str(cur.thing.his) != "a kite" else "A kite", cur.place, h, g.favours.ride_line(), _sky()])
 		return true
 	if not Bridge.is_linked():
 		g._turn("do", "Talk to %s." % cur.n)
