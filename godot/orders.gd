@@ -705,7 +705,7 @@ func near() -> Dictionary:
 		if (away < 2.7 and away < float(a.r)) and (best.is_empty() or d < off):
 			off = d
 			best = a
-	if str(best.get("do", "")) == "give": # (standing before another man, it is not handed past him)
+	if str(best.get("do", "")) == "give" and not str(best.c.at).begins_with("seat."): # (standing before another man, it is not handed past him; at the stools they sit elbow to elbow)
 		var here: Vector3 = g.hero.position
 		var his: float = here.distance_to(best.pos)
 		if men.any(func(c): return c.id != best.c.id and _there(c) and c.st in ["new", "on"] and here.distance_to(c.pos) < his * 0.6):

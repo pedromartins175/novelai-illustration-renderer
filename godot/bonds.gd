@@ -865,10 +865,27 @@ func _lore_sig(key: String) -> String:
 	return "%s|%d" % [_lore_text(key), int(book[key].shown)]
 
 
+## Before a turning point the one who writes the scene has to know of it (the turn itself is told by a short passage that ends before the talk): it
+## stands in the entry until that talk is judged, with the one step of his story that is next.
+func _soon(key: String) -> String:
+	var e := of(key)
+	var her: String = str(g.hero_name) if str(g.hero_name) != "" else "the protagonist"
+	match ready(key):
+		"trust":
+			var s: Dictionary = _steps.get(key, {})
+			var step := str(s.get("text", "")) if int(s.get("n", 0)) == int(e.shown) + 1 else ""
+			return "Something is on his mind: when the two next talk alone he is ready to let %s come nearer, if she gives him reason to; it can also go wrong." % her \
+				+ (" What he may let her see then, in his own way: %s." % cut(step, 240).trim_suffix(".") if step != "" else "")
+		"heart":
+			return "When the two next talk alone, what he feels for %s may show more than before; it can also be missed or go wrong." % her
+	return ""
+
+
 ## What the entry "<Name> – bond" says ("" there is nothing worth an entry).
 func _lore_text(key: String) -> String:
 	var e := of(key)
-	if int(e.trust) < (1 if EIGHT.has(key) else 2) and int(e.heart) < 1 and not e.together and int(e.shown) < 1 and str(e.lore) == "" and ((e.likes as Array).is_empty() or int(e.trust) < 1):
+	var soon := _soon(key)
+	if soon == "" and int(e.trust) < (1 if EIGHT.has(key) else 2) and int(e.heart) < 1 and not e.together and int(e.shown) < 1 and str(e.lore) == "" and ((e.likes as Array).is_empty() or int(e.trust) < 1):
 		return ""
 	var her: String = str(g.hero_name) if str(g.hero_name) != "" else "the protagonist"
 	var n := _name(key)
@@ -877,6 +894,8 @@ func _lore_text(key: String) -> String:
 		t += " They are a couple."
 	elif int(e.heart) > 0:
 		t += " " + ["", "%s is interested in %s and has not said so.", "%s and %s flirt openly.", "%s is in love with %s and has not told her."][int(e.heart)] % [n, her]
+	if soon != "":
+		t += " " + soon
 	if not (e.likes as Array).is_empty():
 		t += " He likes: %s." % ", ".join(e.likes)
 	if not (e.dislikes as Array).is_empty():
@@ -960,6 +979,15 @@ func _steps_look() -> void:
 		return
 
 
+## The entries of those who have come to a turning point, or have left it behind (a new day, a talk that was judged, a step that was read).
+func _soon_look() -> void:
+	if hello != "ok":
+		return
+	for key in book:
+		if (_soon(key) != "" and str(book[key].lore) != _lore_sig(key)) or str(book[key].lore).contains("when the two next talk alone") or str(book[key].lore).contains("When the two next talk alone"):
+			_changed(key)
+
+
 # ---- every step of the game ----
 func tick(dt: float) -> void:
 	_link(dt)
@@ -977,6 +1005,7 @@ func tick(dt: float) -> void:
 	if _tick <= 0.0:
 		_tick = 0.5
 		_steps_look()
+		_soon_look()
 		_lore_next()
 	if _dirty > 0.0:
 		_dirty -= dt

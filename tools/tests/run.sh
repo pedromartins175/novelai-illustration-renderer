@@ -1,7 +1,7 @@
 #!/bin/bash
 # run.sh [suite…] – the game window played by script, with a NovelAI that is not there. One at a time: they share port 47811.
 # GODOT=/path/to/godot (4.5.1); Chrome at $CHROME; logs in /tmp/lantern-tests
-cd "$(dirname "$0")"; export GODOT=${GODOT:-godot}; L=/tmp/lantern-tests; mkdir -p $L
+cd "$(dirname "$0")"; export GODOT=${GODOT:-godot}; L=${LOGS:-/tmp/lantern-tests}; mkdir -p $L
 [ $# = 0 ] && set -- gnative gpk gresc gcourse gday gwork gknown groam gbond gbondfull gdate gdate2
 exec 9>$L/lock; flock -n 9 || { echo "another run is on"; exit 1; }
 E=$(mktemp -d); python3 -m http.server 8765 --directory "$E" >/dev/null 2>&1 9>&- & H=$!; trap 'kill $H' EXIT; sleep 1; bad=0

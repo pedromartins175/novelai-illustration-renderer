@@ -21,6 +21,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Parkour: poucas teclas, sem stamina, sem dano de queda; toda borda sólida é agarrável; rotas sinalizadas só por pistas discretas.
 - Relações (0.37+): pertencem à HISTÓRIA (raiz dada pelo script), não ao nome dela. Uma conversa = E até ela se afastar (6 m), mudar de lugar, falar com outro ou 90 s sem turno; julgada uma vez.
   Nível só sobe por cena de virada, só cai por algo grave; sem números nem barras na tela; nunca "juntos" sem escolha do jogador. Nada no jogo espera por uma resposta do script.
+  Antes de uma cena de virada, a entrada ligada do Lorebook avisa (com a etapa seguinte do segredo) até a conversa ser julgada: é ela que chega a quem escreve a cena.
 - Encontros (0.38): tecla F ao lado de alguém. Se ELE aceita, quem diz é a história (`decide`); por ela só o jogador responde. Bilhete sem IA mostra só fatos, nunca palavras inventadas dele.
   Um encontro é uma conversa só (`kind: date`), julgada no fim. Lugar novo para dois: uma linha em `DO` (`dates.gd`) com o id do E do lugar.
 - Percursos sem medalhas e sem contar nada à história.
@@ -59,7 +60,7 @@ DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário 
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 40 minutos
 ```
 - `node tools/tests/lwbond.js` e `bondbridge.js`: o lado do NovelAI das relações (sem Godot; ~3 min cada).
-- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (69; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (28). Rode **uma por vez** (mesma porta).
+- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (28). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
 - Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
@@ -77,7 +78,7 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 - Modelagem: `tools/props`, `tools/signs`, `godot/props`, `godot/signs`, `interiors.gd`, `street.gd`, `anime_props.gd`, `water.gd`.
 - Jogo: `main.gd` e os demais `.gd`, scripts do navegador.
 - Revisão: joga a versão junta e procura defeitos, sem ter participado dela.
-- Dois agentes não rodam `tools/tests/run.sh` ao mesmo tempo.
+- `tools/tests/run.sh` usa uma porta só: para testar ao mesmo tempo que outro agente, `tools/tests/alone.sh <pasta dos logs> [suíte…]` (rede, processos e saves separados).
 
 ## Pendências
 **Abaixo do ideal:** uniforme do policial parece terno; roupa do zelador do santuário parece comum (depende de uma imagem nova que o usuário gera no Meshy).
