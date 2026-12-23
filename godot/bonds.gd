@@ -43,12 +43,14 @@ var _out := {}                 # id → what has been asked and not answered yet
 var _marks := 0
 var _hello_id := ""
 var _hello_at := -1000.0
+var _vain := 0
 var _lost_at := -1.0           # when the link was lost
 var _was_linked := false
 var _first_body := -1.0
 var _steps := {}               # key → {n, text, at}: what he is ready to let out, as the Lorebook has it
 var _lore: Array = []          # whose entry in the Lorebook is to be written
 var _secrets: Array = []       # whose story is still to be made up
+var _refused := false          # the player did not allow the Lorebook to be written
 var _tick := 0.0
 var _made := 0
 var _run := ""
@@ -59,10 +61,13 @@ func setup(game: Node) -> void:
 	g = game
 	randomize()
 	_run = "g%x" % (randi() % 0xffffff)
-	_no_save = g.test_mode
-	if not _no_save and store.load(FILE) != OK and FileAccess.file_exists(FILE):
-		DirAccess.copy_absolute(FILE, FILE + ".bad") # (it cannot be read: put aside, not written over)
+	_no_save = g.test_mode and not OS.get_cmdline_user_args().has("--keep") # (--keep: a test that closes the game and starts it again)
+	if not _no_save and store.load(FILE) != OK:
+		if FileAccess.file_exists(FILE):
+			DirAccess.copy_absolute(FILE, FILE + ".bad") # (it cannot be read: put aside, not written over)
 		store = ConfigFile.new()
+		if FileAccess.file_exists(FILE + ".new") and store.load(FILE + ".new") != OK: # (the window went down between taking the old file away and putting the new one there)
+			store = ConfigFile.new()
 
 
 func _exit_tree() -> void:
@@ -105,7 +110,7 @@ func body(d: Dictionary) -> void:
 	if id != "":
 		to = str(_dict(store.get_value("roots", "of", {})).get(id, id))
 		if id != story_id:
-			anew = story_id != "" and hello != "" # (its script tells where this one's bonds began)
+			anew = hello != "" # (its script tells where this one's bonds began; also when it was asked before the page knew the story)
 			story_id = id
 	else:
 		if _real(sid) and d.has("storyId"): # (not sure just now: it stays the story it was)
@@ -134,6 +139,8 @@ func _open(to: String) -> void:
 	var other := _real(sid) and _real(to)
 	if sid != "":
 		_put()
+	Bridge.events = Bridge.events.filter(func(e): return str(e.get("t", "")) != "ask") # (asked about the other story and not fetched yet: this one's script must not get it)
+	_refused = false
 	cur = {}
 	due = []
 	_q = []
@@ -146,14 +153,19 @@ func _open(to: String) -> void:
 	book = _dict(store.get_value(sid, "bonds", {}))
 	g.known.book = _dict(store.get_value(sid, "people", {}))
 	_claim()
-	for k in book:
-		_changed(k)
-		if EIGHT.has(k) and not book[k].secret and int(book[k].judged) > 0:
-			_secrets.append(k)
+	_all_due()
 	g.known.changed()
 	if other: # (what the window knew of the other story's text says nothing about this one)
 		g.story.shown = -1
 		g.story.waiting = false
+
+
+## What the Lorebook may not have yet.
+func _all_due() -> void:
+	for k in book:
+		_changed(k)
+		if EIGHT.has(k) and (not book[k].secret or book[k].extra.has("remake")) and int(book[k].judged) > 0 and not _secrets.has(k):
+			_secrets.append(k)
 
 
 ## The script says in which story these bonds began: from now on they are kept under that one. What has gathered since
@@ -593,7 +605,7 @@ func _fall(key: String, m: String, why: String) -> void:
 		e["pt" if m == "trust" else "ph"] = float(NEED[m][int(e[m])]) / 2.0
 		g.known.note(key, "something came between them" + ((": " + why) if why != "" else ""))
 		_say("%s: %s" % [_name(key), "only %s now" % ["a stranger", "an acquaintance", "a friend", "a close friend"][int(e.trust)] if m == "trust" else "he keeps his distance"], false)
-	else:
+	elif why != "":
 		g.known.note(key, why)
 	if e.secret and int(e.shown) < 4: # (what he has not told yet has to fit what has happened)
 		e.extra["remake"] = true
@@ -693,11 +705,15 @@ func _answered(id: String, d: Dictionary) -> void:
 	if id == _hello_id and id != "":
 		if d.get("ok", false):
 			hello = "ok"
+			_vain = 0
 			ai = bool(d.get("ai", true))
 			_rooted(d)
 		elif str(d.get("err", "")) == "timeout":
 			hello = "old"
+		elif not str(d.get("err", "")) in ["no panel", "another story was opened"] and _vain >= 3: # (Living World is not there at all: asked again now and then, as an old one)
+			hello = "old"
 		else: # (the panel is closed, the story was changed just then: asked again soon)
+			_vain += 1
 			_hello_id = ""
 			_hello_at = _now() - 170.0
 		return
@@ -724,6 +740,8 @@ func _link(dt: float) -> void:
 			due = []
 			_q = []
 			_out = {}
+			_refused = false
+			_all_due() # (what was on its way when the page went is asked anew)
 			_say_hello()
 	elif not on and _was_linked:
 		_lost_at = _now()
@@ -781,7 +799,7 @@ func _keys_of(key: String) -> Array:
 
 
 func _lore_next() -> void:
-	if hello != "ok" or not _quiet() or not _q.is_empty():
+	if hello != "ok" or _refused or not _quiet() or not _q.is_empty():
 		return
 	if not _lore.is_empty():
 		var key: String = _lore.pop_front()
@@ -789,7 +807,9 @@ func _lore_next() -> void:
 		ask("bond", {"name": _name(key), "keys": _keys_of(key), "text": _lore_text(key), "shown": int(book[key].shown)}, func(d: Dictionary):
 			if d.get("ok", false) and book.has(key):
 				book[key].lore = sig
-				touch(), true)
+				touch()
+			else:
+				_no(d), true)
 	elif not _secrets.is_empty() and ai:
 		var k: String = _secrets.pop_front()
 		ask("secret", _secret_of(k, of(k).extra.has("remake")), func(d: Dictionary):
@@ -797,7 +817,15 @@ func _lore_next() -> void:
 				book[k].secret = true
 				book[k].extra["steps"] = int(_num(d.get("steps", 4)))
 				book[k].extra.erase("remake")
-				touch(), true)
+				touch()
+			else:
+				_no(d), true)
+
+
+## The player does not want his Lorebook touched: he is not asked again for each of the people, only when NovelAI is opened anew.
+func _no(d: Dictionary) -> void:
+	if "permission" in str(d.get("err", "")):
+		_refused = true
 
 
 func _secret_of(key: String, again := false) -> Dictionary:
