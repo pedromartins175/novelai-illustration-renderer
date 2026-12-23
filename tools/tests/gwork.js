@@ -63,9 +63,9 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   await until(()=>man('customer.0').sit,14000); ok(man('customer.0').sit,'he sits down on the bench meanwhile');
   ok(S().shut.length===0,'every place of the laundry can be walked to from the door ('+S().shut+')');
   // an ordinary talk with him while it runs
-  { const m=man('customer.0'); s0=(await sent()).length; dbg={goto:[m.x-0.6,m.z<7.5?m.z+1.2:m.z-0.4]}; await settle(); p=D().prompt; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); h=await handed();
+  { const m=man('customer.0'); s0=(await sent()).length; for(let i=0;i<4;i++){ dbg={goto:[m.x-0.7,m.z+(m.z<6.5?0.6:-0.3)]}; await settle(); p=D().prompt; if(!/^E · Take/.test(p)) break; dbg={act:1}; await settle(); } dbg={act:1}; await quiet(); all=(await sent()).slice(s0); h=await handed();
     ok(/^E · Talk to /.test(p)&&all.length===1&&h.about.includes('brought washing to be washed, dried and folded')&&/washing machine|ready|taken/.test(h.about),'E at him with nothing to do for him: they talk, and the story knows what he waits for ('+p+': '+h.about.slice(0,300)+')'); }
-  p=await doit(can().find(x=>x.do==='pick')); ok(/basket$/.test(p)&&S().hold.who==='customer.1','the basket from the counter ('+p+')');
+  p=await doit(can().find(x=>x.do==='pick'&&x.who==='customer.1')); ok(/basket$/.test(p)&&S().hold.who==='customer.1','the basket from the counter ('+p+')');
   p=await doit(can().find(x=>x.do==='do')); ok(/stain remover/.test(p)&&S().busy==='customer.1','a stain: first the machine with the stain remover ('+p+')');
   await until(()=>!S().busy,4000); dbg={work:{rush:8}};
   const ws=can().filter(x=>x.do==='put'); ok(ws.length===5+(man('customer.0').station===''?1:0),'the washer that is taken is not offered ('+ws.length+' free)');
@@ -97,7 +97,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   await until(()=>man('customer.1').st==='new'); await doit(can().find(x=>x.who==='customer.1')); const held=S().hold.who; dbg={work:{pat:['customer.1',30]}}; await P.waitForTimeout(700); const low=man('customer.1').low; dbg={work:{pat:['customer.1',0.2]}}; await P.waitForTimeout(1200);
   ok(held==='customer.1'&&low&&man('customer.1').lost&&!S().hold.item,'his patience running out (first it shows): he leaves, and takes his washing out of her arms');
   await until(()=>man('customer.2').st==='new',20000); await doit(can().find(x=>x.who==='customer.2')); const tot=S().total; m0=W().money;
-  dbg={goto:[7,9.3]}; await settle(); await P.waitForTimeout(400); p=D().prompt; dbg={act:1}; await settle(); const stays=W().on; dbg={act:1}; await settle();
+  await until(()=>!S().men.some(m=>m.st==='out'),15000); dbg={goto:[7,9.3]}; await settle(); await P.waitForTimeout(400); p=D().prompt; dbg={act:1}; await settle(); const stays=W().on; dbg={act:1}; await settle();
   ok(/Go back out \(ends your shift\)/.test(p)&&stays&&!W().on,'the way out: the first E says what it means, the second goes ('+p+')');
   await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
   ok(!w.on&&w.last.pay===Math.round(60/tot)*100+w.last.tips&&w.money===m0+w.last.pay&&all.length===1&&Y().phase==='afternoon','walking out: paid for the one of '+tot+' ('+w.last.pay+'), told, and the morning is over');

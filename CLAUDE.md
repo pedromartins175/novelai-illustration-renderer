@@ -48,9 +48,9 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 tools/dev/setup.sh                      # baixa o Godot e importa o projeto; imprime o export GODOT=…
 tools/dev/shot.sh /tmp/a.png --zone=mart --pos=6,7.4 --look=0,0.45,4.5 --mood=day     # foto rápida
 DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário (acrescente --wait=6)
-tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 20 minutos
+tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 25 minutos
 ```
-- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (23) `gknown` (20) `groam` (15). Rode **uma por vez** (mesma porta).
+- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
 - Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`…) estão em `_ready()` de `main.gd`.
