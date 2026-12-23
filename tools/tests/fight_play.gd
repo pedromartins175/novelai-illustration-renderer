@@ -138,6 +138,7 @@ func _go() -> void:
 		"roofs": await roofs()
 		"story": await story()
 		"real": await real()
+		"bots": await bots()
 	quit()
 
 
@@ -439,6 +440,46 @@ func roofs() -> void:
 				var q: Vector3 = spot[0] + Vector3(sin(spot[1]), 0, cos(spot[1])) * s
 				if not _on_roof(q, b) or not F.clear(q, 0.15): worst.append("%s lying %s" % [lot, q])
 	ok(worst.is_empty(), "200 shoves on each of them, him and her: nobody falls (%s)" % (", ".join(worst) if worst.size() else "he tottered at the edge %d times, was thrown against something %d times" % [edges, dazes]))
+	# he finds his way to her round what stands there, wherever the two of them are
+	var lost_way: Array = []
+	for lot in used:
+		var f := await ring(lot, 1.2, false)
+		for i in 14:
+			var a := Vector3.ZERO
+			var b := Vector3.ZERO
+			for q in 200:
+				a = Vector3(randf_range(F.area.position.x + 0.5, F.area.end.x - 0.5), F.floor_y, randf_range(F.area.position.y + 0.5, F.area.end.y - 0.5))
+				b = Vector3(randf_range(F.area.position.x + 0.5, F.area.end.x - 0.5), F.floor_y, randf_range(F.area.position.y + 0.5, F.area.end.y - 0.5))
+				if F.clear(a) and F.clear(b) and F._flat(a - b) > 2.0 and F._flat(a - b) < 6.5 and F._flat(b - f.to) > 1.5 and F._flat(a - f.to) > 1.5: break
+			f.p = a
+			g.hero.position = b + Vector3(0, 0.02, 0)
+			g.on_ground = true
+			F.act = ""
+			F.breath = 4.0
+			f.gap = 0.0
+			f.round = 0.0
+			F._begin(f, "circle")
+			var t: float = F.clock
+			while F.clock - t < 7.0 and f.st != "blow": await physics_frame
+			if f.st != "blow": lost_way.append("%s %s to %s, now %s" % [lot, a, b, f.p])
+			while f.st == "blow": await physics_frame
+	ok(lost_way.is_empty(), "he finds his way round the blocks to her, 14 times on each (%s)" % ("; ".join(lost_way) if lost_way.size() else "never longer than 7 s"))
+	# beaten, he limps off to a corner, and is not stopped by a block on the way
+	var stopped: Array = []
+	for lot in used:
+		for i in 3:
+			var f := await ring(lot)
+			for q in 200:
+				f.p = Vector3(randf_range(F.area.position.x + 0.5, F.area.end.x - 0.5), F.floor_y, randf_range(F.area.position.y + 0.5, F.area.end.y - 0.5))
+				if F.clear(f.p) and F._flat(f.p - f.to) > 1.5: break
+			F._begin(f, "giveup", 0.1)
+			F._lie(f)
+			var t: float = F.clock
+			while F.clock - t < 24.0 and not F.foes.is_empty() and not (f.st == "leave" and F._flat(f.p - f.out) < 0.4):
+				f.seen = 0.0
+				await physics_frame
+			if f.st != "leave" or F._flat(f.p - f.out) >= 0.4: stopped.append("%s %s at %s, for %s, by %s, the one he had %s" % [lot, f.st, f.p, f.out, f.get("via"), f.to])
+	ok(stopped.is_empty(), "limping off he gets to a corner, three times on each (%s)" % "; ".join(stopped))
 	# she may jump off if she wants to
 	var f2 := await ring("sushi")
 	g.hero.position = Vector3(F.area.position.x + 0.5, F.floor_y + 0.02, F.area.get_center().y)
@@ -653,3 +694,122 @@ func real() -> void:
 			ok(F.ended == "lost" and n("lost") == 1, "…she goes down after %d blows" % (n("hurt")))
 		ok(warned.size() > 0 and warned.all(func(x): return x > 0.449 and x < 0.701), "…his blows were seen coming: %s" % str(warned))
 
+
+
+# ---- how hard it is: many fights by several kinds of player (not in the suite; --part=bots [--who=mash,kick…] [--n=20] [--level=0 | --series]) ----
+func opt(name: String, or_else: String) -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--" + name + "="): return a.get_slice("=", 1)
+	return or_else
+
+
+func bots() -> void:
+	var many := int(opt("n", "20"))
+	for who in opt("who", "mash,mashw,kick,guard,wild,human,good").split(","):
+		var won := 0
+		var long: Array = []
+		var got := {}
+		var levels: Array = []
+		F.data.level = float(opt("level", "0"))
+		for i in many:
+			if not OS.get_cmdline_user_args().has("--series"): F.data.level = float(opt("level", "0"))
+			levels.append(snappedf(F.data.level, 0.01))
+			var r: Array = await _bot(who, ["sushi", "tea", "grill", "tailor", "records", "ramen"][i % 6])
+			if r[0] in ["down", "gone"]: won += 1
+			elif r[0] != "lost": got["?" + str(r[0])] = int(got.get("?" + str(r[0]), 0)) + 1
+			long.append(r[1])
+			for k in F.log: got[k] = int(got.get(k, 0)) + int(F.log[k])
+		var sorted := long.duplicate()
+		sorted.sort()
+		for k in got: got[k] = snappedf(float(got[k]) / many, 0.1)
+		print("   %-6s won %d of %d (%d %%), %.0f s (%.0f to %.0f) %s%s" % [who, won, many, 100 * won / many, sorted[many / 2], sorted[0], sorted[-1], str(got), " levels " + str(levels) if OS.get_cmdline_user_args().has("--series") else ""])
+
+
+## One fight by such a player. [how it ended, how long it took]
+func _bot(who: String, lot: String) -> Array:
+	var r := RandomNumberGenerator.new()
+	r.randomize()
+	if not g.rescues.fight_ok(lot): lot = "sushi"
+	var f := await ring(lot, 3.0, false)
+	F.ended = ""
+	var t0: float = F.clock
+	var next := 0.0      # the next press of the left button
+	var up_at := -1.0    # …and when it is let go
+	var seen := -1
+	var plan := ""       # what he will do about this blow, and when
+	var plan_t := 0.0
+	var guard_until := -1.0
+	var space_up := -1.0
+	var row := 0
+	var acted := 0.0
+	var trace := OS.get_cmdline_user_args().has("--trace")
+	var was: Array = []
+	var shown := 0
+	while F.clock - t0 < 60.0:
+		await physics_frame
+		var t: float = F.clock - t0
+		if F.foes.is_empty() or F.ended != "" or F.act == "down": break
+		if trace and [f.st, f.n] != was:
+			was = [f.st, f.n]
+			print("   %5.2f %-7s hp %.1f gap %.2f arm %.2f press %.1f kicks %.1f row %d | breath %.2f %s d %.1f | %s" % [t, f.st, f.hp, f.gap, f.armour, F._press, F._kicks, f.row, F.breath, F.act, F._flat(f.p - g.hero.position), ", ".join(F.stamps.slice(shown).map(func(q): return q[0]))])
+			shown = F.stamps.size()
+		var to: Vector3 = f.p - g.hero.position
+		var d: float = F._flat(to)
+		g.yaw = lerp_angle(g.yaw, atan2(to.x, -to.z), 0.1)
+		if up_at >= 0.0 and t >= up_at:
+			mouse(MOUSE_BUTTON_LEFT, false); up_at = -1.0
+		if space_up >= 0.0 and t >= space_up:
+			key(KEY_SPACE, false); key(KEY_A, false); key(KEY_D, false); key(KEY_S, false); space_up = -1.0
+		match who:
+			"mash", "mashw", "wild":
+				if who != "mash": key(KEY_W, d > 1.5)
+				if who == "wild" and t >= acted:
+					acted = t + r.randf_range(0.5, 1.6)
+					key([KEY_A, KEY_D, KEY_S][r.randi() % 3], true); key(KEY_SPACE, true); space_up = t + 0.08
+				if t >= next:
+					mouse(MOUSE_BUTTON_LEFT, true); up_at = t + 0.06; next = t + r.randf_range(0.12, 0.20)
+			"kick":
+				key(KEY_W, d > 1.5)
+				if t >= next:
+					mouse(MOUSE_BUTTON_LEFT, true); up_at = t + 0.55; next = t + 0.65
+			"guard":
+				if t > 0.3 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): mouse(MOUSE_BUTTON_RIGHT, true)
+			_:
+				var good := who == "good"
+				if f.st == "blow" and not f.landed and f.n != seen:
+					seen = f.n
+					var red: bool = F.BLOWS[f.blow].red
+					var react := r.randf_range(0.20, 0.27) if good else r.randf_range(0.25, 0.35)
+					var wrong := r.randf() < (0.04 if good else 0.3)
+					# (a good one waits for it; the other answers as soon as he has understood, or a little later)
+					plan = ("dodge" if red else "guard") if not wrong else ("guard" if red else "")
+					var wait: float = f.warn - (r.randf_range(0.08, 0.17) if not red else r.randf_range(0.10, 0.22)) if good else react + r.randf_range(0.0, 0.18)
+					plan_t = t + maxf(react, wait)
+				if plan != "" and t >= plan_t:
+					if plan == "dodge":
+						key([KEY_A, KEY_D, KEY_S][r.randi() % 3], true); key(KEY_SPACE, true); space_up = t + 0.08
+					else:
+						mouse(MOUSE_BUTTON_RIGHT, true); guard_until = t + (0.3 if good else r.randf_range(0.4, 0.8))
+					plan = ""
+				if guard_until >= 0.0 and t >= guard_until:
+					mouse(MOUSE_BUTTON_RIGHT, false); guard_until = -1.0
+				var busy: bool = f.st == "blow" and not f.landed and t > plan_t - (0.25 if good else 0.1) or guard_until >= 0.0 or plan != ""
+				key(KEY_W, d > 1.8 and space_up < 0.0)
+				if not busy and t >= next and d < 2.2 and up_at < 0.0:
+					row += 1
+					mouse(MOUSE_BUTTON_LEFT, true)
+					# (he kicks at a raised guard: the good one nearly always, the other now and then)
+					var kick: bool = f.st == "guard" and r.randf() < (0.85 if good else 0.3)
+					up_at = t + (0.4 if kick else 0.07)
+					next = t + (0.65 if kick else r.randf_range(0.20, 0.28))
+					if row % 3 == 0: next += r.randf_range(0.2, 0.5) if good else r.randf_range(0.3, 0.9)
+	if F.clock - t0 >= 60.0:
+		print("   no end to it on %s: he %s %s %s gap %.2f round %.2f, she %s act %s near %s hurt %s, camera %.2f, area %s" % [lot, f.st, f.p, f.t, f.gap, f.round, g.hero.position, F.act, F.engaged(), F.hits_taken, g.yaw, F.area])
+	for k in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_SPACE]: key(k, false)
+	mouse(MOUSE_BUTTON_LEFT, false); mouse(MOUSE_BUTTON_RIGHT, false)
+	var out := [F.ended if F.ended != "" or F.act != "down" else "lost", snappedf(F.clock - t0, 0.1)]
+	if F.act == "down": out[0] = "lost"
+	for i in 260:
+		if F.act != "down": break
+		await physics_frame
+	return out
