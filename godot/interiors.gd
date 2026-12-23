@@ -23,7 +23,7 @@ var _root: Node3D
 var _p := Vector3.ZERO
 var _r := 0.0
 var _afloat: Array = []
-var _hung: Array = []     # [node, room, wall (0 north, 1 east, 2 south, 3 west; 4 the ceiling)]
+var _hung: Array = []     # [node, room, wall (0 north, 1 east, 2 south, 3 west; 4 the ceiling; 5 across the room, then also: at which z)]
 var _door_x := 0.0
 var _wk := {}             # wall → the Kit of what is fixed to it (see _hung)
 var _np := 0
@@ -67,6 +67,9 @@ func _process(_dt: float) -> void: # (the ducks in the big bath, drifting on the
 				continue
 			var c := cam.global_position - room.global_position
 			var sz: Vector3 = zones[q[1]].size
+			if q[2] == 5: # (what hangs across a room, at q[3]: gone while it is between the camera and you)
+				(q[0] as Node3D).visible = (c.z > q[3]) == ((cam.get_parent() as Node3D).global_position.z - room.global_position.z > q[3])
+				continue
 			(q[0] as Node3D).visible = [c.z > 0.1, c.x < sz.x - 0.1, c.z < sz.z - 0.1, c.x > 0.1, c.y < sz.y - 0.65][q[2]]
 	for i in _afloat.size():
 		var d := _afloat[i] as Node3D
@@ -292,7 +295,7 @@ func _shell(w: float, d: float, h: float, floor_slot: String, floor_tint: Color,
 	var own: bool = _id == "home"
 	var frame := _on(2)
 	for q in [[Vector3(-0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0.62, 1.1, 0), Vector3(0.1, 2.2, 0.14)], [Vector3(0, 2.22, 0), Vector3(1.34, 0.1, 0.14)]]:
-		frame.box(_p + q[0], q[1], {"home": Color("b9804f"), "mart": Color("23955a"), "clinic": Color("e3b985"), "koban": Color("3f5c8a")}.get(_id, Color("26221e")))
+		frame.box(_p + q[0], q[1], {"home": Color("b9804f"), "mart": Color("23955a"), "clinic": Color("e3b985"), "koban": Color("3f5c8a"), "karaoke": Color("6a4fc0"), "sento": Color("8a5a3c")}.get(_id, Color("26221e")))
 	if _id != "home": # (the green sign over the way out: not in one's own house)
 		frame.box(_p + Vector3(0, 2.42, -0.02), Vector3(0.5, 0.16, 0.04), Color("3dff9e"), 0.0, true)
 	_b(Vector3(0, 0.012, -0.55), Vector3(1.1, 0.02, 0.6), Color("d9a066") if own else Color("5a4636"))
@@ -303,7 +306,7 @@ func _shell(w: float, d: float, h: float, floor_slot: String, floor_tint: Color,
 ## The leaf of the door out, as each place has it.
 func _door(door_x: float) -> void:
 	if _id != "home":
-		_hang(2, door_x, 1.085, 1.14, {"mart": "in_door_mart", "clinic": "in_door_clinic", "koban": "in_door_koban", "laundry": "in_door_glass", "arcade": "in_door_glass"}.get(_id, "in_door_wood"))
+		_hang(2, door_x, 1.085, 1.14, {"mart": "in_door_mart", "clinic": "in_door_clinic", "koban": "in_door_koban", "laundry": "in_door_glass", "arcade": "in_door_glass", "karaoke": "in_door_karaoke", "sento": "in_door_sento"}.get(_id, "in_door_wood"))
 
 
 ## A shop window: the town behind a plain pane in its frame ("w" by "h" metres).
@@ -960,89 +963,348 @@ func _room_arcade(_h: String) -> void:
 	_spot("crane", 9.2, 1.75, "E · Try the crane game", "Try the crane game.", "try to win a prize from the crane game in the arcade", "A glass box of soft toys under a claw that never grips quite hard enough.", 1.5)
 
 
+## A drawing laid on a wall without a frame ("rep": how often it repeats along the wall), from a0 to a1, its middle "y" high. Seen from the inside only.
+func _paper(wall: int, a0: float, a1: float, y: float, h: float, art: String, rep := Vector2.ONE, out := 0.005, shine := 0.12) -> void:
+	var sz: Vector3 = zones[_id].size
+	var q := QuadMesh.new()
+	q.size = Vector2(a1 - a0, h)
+	var a := (a0 + a1) / 2.0
+	var mi := town._mesh(_root, q, _drawing(art, rep, shine), [Vector3(a, y, out), Vector3(sz.x - out, y, a), Vector3(a, y, sz.z - out), Vector3(out, y, a)][wall])
+	mi.rotation.y = [0.0, -PI / 2, PI, PI / 2][wall]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _drawing(art: String, rep := Vector2.ONE, shine := 0.12) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = load("res://signs/%s.png" % art)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	m.uv1_scale = Vector3(rep.x, rep.y, 1.0)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	m.emission_enabled = shine > 0.0
+	m.emission_texture = m.albedo_texture
+	m.emission_energy_multiplier = shine
+	return m
+
+
+## A drawing on something that stands in the room: its middle, its width, the way it looks.
+func _picture(parent: Node3D, art: String, at: Vector3, w: float, rot := 0.0, shine := 0.28) -> void:
+	var tex: Texture2D = load("res://signs/%s.png" % art)
+	var q := QuadMesh.new()
+	q.size = Vector2(w, w * tex.get_height() / tex.get_width())
+	var mi := town._mesh(parent, q, _drawing(art, Vector2.ONE, shine), at)
+	mi.rotation.y = rot
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## A seat of the room's furniture ("out": how far in front of it one gets up).
+func _seat(x: float, z: float, h: float, rot: float, out: float, what: String) -> void:
+	seats.append({"zone": _id, "pos": _o + Vector3(x, 0, z), "h": h, "rot": rot, "out": out, "what": what})
+
+
+const SPARKS := "shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, shadows_disabled;
+uniform vec2 size = vec2(14.0, 10.0);
+uniform vec2 ball = vec2(7.0, 5.0);
+void fragment() { // the spots of light a mirror ball throws on the floor, going slowly round below it
+	vec2 p = UV * size - ball;
+	float r = length(p);
+	float ring = floor(r / 0.95);
+	float n = 5.0 + ring * 5.0;
+	float a = atan(p.y, p.x) / TAU + 0.5 + TIME * 0.012 * (mod(ring, 2.0) < 0.5 ? 1.0 : -1.0);
+	vec2 c = vec2((fract(a * n) - 0.5) * TAU * (ring + 0.5) * 0.95 / n, (fract(r / 0.95) - 0.5) * 0.95);
+	float k = mod(floor(a * n) + ring * 2.0, 4.0);
+	vec3 col = k < 1.0 ? vec3(1.0, 0.45, 0.75) : (k < 2.0 ? vec3(0.40, 0.85, 1.0) : (k < 3.0 ? vec3(0.35, 1.0, 0.70) : vec3(0.75, 0.60, 1.0)));
+	ALBEDO = col * (1.0 - smoothstep(0.13, 0.19, length(c))) * (OUTPUT_IS_SRGB ? 0.18 : 0.07) * step(0.95, r) * (1.0 - smoothstep(4.0, 6.5, r));
+}
+"
+
+
 func _room_karaoke(_h: String) -> void:
-	_shell(9.0, 7.0, 2.8, "", Color("4a3c5e"), "", Color("3d3050"), 4.5, "Niji Karaoke", 0.42, Color("1c1626"))
-	_lamp(2.5, 3.6, 2.7, Color("b56bff"), 0.9, 7.0, false)
-	_lamp(6.5, 3.6, 2.7, Color("ff7ab8"), 0.9, 7.0, false)
-	_lamp(7.2, 5.4, 2.7, Color("fff0d8"), 0.8, 5.0)
-	# the front desk
-	_counter(7.2, 4.6, 2.6, 0.0, Color("2a2238"), Color("b56bff"), 1.05, 0.65)
-	_put("desk_pc", 7.6, 1.05, 4.6, PI)
-	_k.box(Vector3(6.5, 1.16, 4.7), Vector3(0.3, 0.2, 0.2), Color("f0b23e"))
-	# the corridor of numbered rooms along the north wall
-	var cols: Array = [Color("ff3d8b"), Color("27e0ff"), Color("ffb32b"), Color("3dff9e"), Color("b56bff")]
+	_shell(14.0, 10.0, 3.1, "", Color("4a3a86"), "", Color("6d55b4"), 7.0, "Niji Karaoke", 0.42, Color("2a2146"))
+	# the carpet, drawn for this room: a rainbow from the door to the desk and to the open room
+	var fl := PlaneMesh.new()
+	fl.size = Vector2(14.0, 10.0)
+	town._mesh(_root, fl, _drawing("in_kara_floor"), Vector3(7.0, 0.004, 5.0))
+	var sm := AnimeProps._mat(SPARKS)
+	sm.set_shader_parameter("ball", Vector2(7.3, 5.2))
+	town._mesh(_root, fl, sm, Vector3(7.0, 0.012, 5.0)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for q in [[2.6, 3.4, "fff0dc", 0.75], [6.8, 2.8, "ffc4e6", 0.7], [3.0, 7.6, "ffe2f2", 0.7], [10.8, 7.2, "d6e6ff", 0.8], [11.4, 2.2, "c9b0ff", 0.75]]:
+		_lamp(q[0], q[1], 3.0, Color(str(q[2])), q[3], 7.5, false)
+	# the walls: padding along the foot, a line of light, a band of sound over it
+	for i in [0, 1, 3]:
+		var ln: float = 14.0 if i == 0 else 10.0
+		_paper(i, 0.0, ln, 0.58, 0.92, "in_kara_pad", Vector2(ln / 1.8, 1.0))
+		_paper(i, 0.0, ln, 1.55, 0.95, "in_kara_eq", Vector2(ln / 4.0, 1.0), 0.005, 0.5)
+		for q in [[1.06, "ff5fae"], [2.93, "5ff0ff"]]:
+			_on(i).box([Vector3(7.0, q[0], 0.03), Vector3(13.97, q[0], 5.0), Vector3.ZERO, Vector3(0.03, q[0], 5.0)][i], Vector3(14.0, 0.035, 0.035) if i == 0 else Vector3(0.035, 0.035, 10.0), Color(q[1]), 0.0, true)
+	# the front desk, a keyboard lit from below; behind it what the guests take along; the house's sign
+	_pen(2.55, 2.2)
+	_prop("karaoke_desk")
+	_sol(Vector3(0, 0, -0.02), Vector3(3.5, 1.05, 0.78))
+	_prop("till", Vector3(0.86, 1.055, -0.02), Color.WHITE, Vector3.ONE, PI)
+	_prop("mic_basket", Vector3(-1.28, 1.055, 0.02))
+	_prop("mic_basket", Vector3(-0.86, 1.055, -0.08), Color.WHITE, Vector3.ONE, 0.25)
+	_prop("song_tablet", Vector3(-0.12, 1.055, 0.08))
+	_put("karaoke_back", 2.55, 0.0, 0.0)
+	_k.solid(Vector3(2.55, 0.66, 0.19), Vector3(3.46, 1.32, 0.38))
+	_put("padded_wall", 4.33, 0.0, 1.14, PI / 2, Color("ff8fc8"), Vector3(1.5, 0.94, 1)) # (the clerk stays behind it)
+	_k.solid(Vector3(4.33, 0.43, 1.14), Vector3(0.18, 0.86, 1.52))
+	_plant(0.5, 1.85, 0.85)
+	_k.solid(Vector3(0.42, 0.3, 1.75), Vector3(0.6, 0.6, 0.5))
+	_hang(0, 2.55, 2.27, 2.3, "in_niji", true)
+	_hang(3, 1.55, 1.85, 1.5, "in_rates")
+	# rooms 1 to 5 behind their padded doors
+	var cols: Array = [Color("ff5a8a"), Color("4fc4ff"), Color("ffb03d"), Color("4fe08a"), Color("b07aff")]
 	for i in 5:
-		var x := 1.0 + i * 1.75
-		_on(0).box(Vector3(x, 1.05, 0.05), Vector3(0.95, 2.1, 0.06), Color("241c30"))
-		_on(0).box(Vector3(x, 1.45, 0.085), Vector3(0.3, 0.7, 0.01), cols[i].darkened(0.35), 0.0, true)
-		_on(0).box(Vector3(x, 2.3, 0.07), Vector3(0.6, 0.22, 0.05), cols[i], 0.0, true)
-		_words(str(i + 1), x, 2.3, 0.11, 0.2, Color("15131c"), 0.0)
-	_k.box(Vector3(4.5, 0.02, 1.0), Vector3(8.6, 0.02, 1.2), Color("7a2a4a"))
-	# the sofa for waiting, the drink bar, the song lists
-	_pen(1.9, 6.45, PI)
-	_prop("sofa", Vector3.ZERO, Color("b0609a"), Vector3(1.28, 1, 1))
-	_sol(Vector3.ZERO, Vector3(2.6, 0.8, 0.8))
-	_table(1.9, 5.3, 1.1, 0.6, 0.42, Color("26242e"), 0.0, false)
-	_k.box(Vector3(1.9, 0.46, 5.3), Vector3(0.5, 0.04, 0.36), Color("f4f1e8"))
-	_counter(0.4, 3.2, 2.4, PI / 2, Color("2a2238"), Color("e8e8ee"), 0.95, 0.6)
-	_pen(0.4, 3.2, PI / 2)
-	_prop("drink_bar", Vector3(-0.5, 0.95, 0))
-	_prop("glass_set", Vector3(0.45, 0.95, 0))
-	_hang(1, 2.0, 1.75, 2.5, "in_niji", true)
-	_on(4).cyl(Vector3(4.5, 2.6, 3.6), 0.22, 0.3, Color("e8e8f8"), true, Basis(), 12)
-	_person("leo", "Leo Navarro", 7.2, 3.85, "front desk of Niji Karaoke", "the night clerk at the front desk of Niji Karaoke, a music student",
+		var at: Array = [[0, 5.35], [0, 6.75], [0, 8.15], [1, 4.95], [1, 6.35]][i]
+		var n := _wall("karaoke_door", at[0], at[1], 0.0, cols[i])
+		if n != null:
+			Kit.words(n, str(i + 1), Vector3(0, 2.355, 0.17), 0.24, Color("ffffff"), 0.0, Color("2a2146"))
+	# room 6, open: low padded walls, the screen, a round of light to sing on, an L of seats, the table laid
+	for i in 3:
+		_put("padded_wall", 9.0, 0.0, 0.66 + i * 1.32, PI / 2, Color("8f73e6"), Vector3(1.32, 1, 1))
+	_k.solid(Vector3(9.0, 0.46, 1.98), Vector3(0.2, 0.92, 3.96))
+	for i in 2:
+		_put("padded_wall", 12.3 + i * 1.13, 0.0, 4.05, 0.0, Color("8f73e6"), Vector3(1.13, 0.92, 1))
+	_k.solid(Vector3(12.865, 0.42, 4.05), Vector3(2.27, 0.84, 0.2))
+	for x in [9.0, 11.67]:
+		_k.box(Vector3(x, 0.6 if x > 10.0 else 1.2, 4.05), Vector3(0.14, 1.2 if x > 10.0 else 2.4, 0.14), Color("4a3590"))
+		_k.box(Vector3(x, 1.215 if x > 10.0 else 2.415, 4.05), Vector3(0.18, 0.05, 0.18), Color("5ff0ff"), 0.0, true)
+	_k.box(Vector3(9.0, 2.08, 4.14), Vector3(0.62, 0.52, 0.06), Color("2a2146"))
+	_k.box(Vector3(9.0, 2.08, 4.175), Vector3(0.54, 0.44, 0.02), Color("ff5fae"), 0.0, true)
+	_words("6", 9.0, 2.13, 4.20, 0.30, Color("ffffff"), 0.0)
+	_words("OPEN", 9.0, 1.93, 4.20, 0.11, Color("fff0a0"), 0.0)
+	_wall("karaoke_screen", 0, 10.72, 0.0)
+	_k.solid(Vector3(10.72, 0.32, 0.22), Vector3(2.4, 0.64, 0.44))
+	_picture(_root, "in_song", Vector3(10.72, 1.62, 0.052), 2.24, 0.0, 0.75)
+	_put("stage_disc", 10.4, 0.012, 1.62)
+	_put("mic_stand", 10.95, 0.02, 1.25, 0.5)
+	_put("karaoke_sofa", 13.96, 0.0, 0.04, 0.0, Color("e05a9c"))
+	_k.solid(Vector3(13.08, 0.45, 0.44), Vector3(1.8, 0.9, 0.84))
+	_k.solid(Vector3(13.56, 0.45, 1.65), Vector3(0.84, 0.9, 3.26))
+	for z in [1.25, 1.85, 2.45]:
+		_seat(13.45, z, 0.455, -PI / 2, 0.8, "sofa")
+	_seat(12.75, 0.5, 0.455, 0.0, 0.8, "sofa")
+	_put("karaoke_table", 12.0, 0.0, 2.05, PI / 2)
+	_put("song_tablet", 12.0, 0.42, 1.98, -0.9)
+	_k.solid(Vector3(12.0, 0.21, 2.05), Vector3(0.68, 0.42, 1.25))
+	_put("party_lights", 9.45, 0.0, 0.62, -0.5)
+	_hang(1, 2.1, 1.98, 1.35, "in_sing", true)
+	# the drink bar along the west wall
+	_pen(0.36, 5.05, PI / 2)
+	_prop("drink_counter")
+	_sol(Vector3.ZERO, Vector3(3.46, 0.95, 0.68))
+	_prop("drink_bar", Vector3(-1.12, 0.92, -0.02))
+	_prop("ice_cream_machine", Vector3(0.18, 0.92, -0.03))
+	_hang(3, 4.0, 2.2, 0.62, "in_song_a")
+	_hang(3, 6.15, 2.2, 0.62, "in_song_b")
+	_put("popcorn_cart", 0.42, 0.0, 7.32, PI / 2)
+	_k.solid(Vector3(0.42, 0.85, 7.32), Vector3(0.6, 1.7, 0.86))
+	# where one waits: a sofa under the best scores, a table with the song lists, seats like stars
+	_pen(0.5, 8.86, PI / 2)
+	_prop("sofa", Vector3.ZERO, Color("8f73e6"))
+	_sol(Vector3.ZERO, Vector3(2.0, 0.8, 0.8))
+	for z in [8.46, 9.26]:
+		_seat(0.57, z, 0.47, PI / 2, 0.75, "sofa")
+	_hang(3, 8.86, 1.72, 0.92, "in_best")
+	_table(1.95, 8.86, 0.6, 1.1, 0.42, Color("f3ecff"))
+	_put("song_tablet", 1.93, 0.42, 9.12, PI / 2)
+	_put("mic_basket", 1.98, 0.42, 8.6, 1.2)
+	for q in [[3.0, 8.3, "ffe04a"], [3.0, 9.35, "7ad8ea"]]:
+		_put("star_pouf", q[0], 0.0, q[1], q[1], Color(q[2]))
+		_seat(q[0], q[1], 0.44, NAN, 0.0, "stool")
+	# the round carpet: star seats about a small table
+	_put("karaoke_table", 10.9, 0.0, 7.3, 0.3)
+	_k.solid(Vector3(10.9, 0.21, 7.3), Vector3(1.2, 0.42, 0.9))
+	for q in [[9.75, 6.75, "ff8fc8", PI / 2], [12.0, 7.75, "ff8fc8", -PI / 2], [10.55, 8.45, "8f73e6", PI], [11.35, 6.2, "8f73e6", 0.0]]:
+		_put("star_pouf", q[0], 0.0, q[1], q[0], Color(q[2]))
+		_seat(q[0], q[1], 0.44, q[3], 0.0, "stool")
+	# the box of old records, the rail of clothes to sing in
+	_pen(13.62, 7.75, -PI / 2)
+	_prop("jukebox")
+	_sol(Vector3.ZERO, Vector3(1.04, 1.6, 0.66))
+	_pen(13.62, 9.1, -PI / 2)
+	_prop("costume_rack")
+	_sol(Vector3.ZERO, Vector3(1.5, 1.7, 0.56))
+	_plant(4.35, 9.45, 0.9)
+	_put("umbrella_stand", 8.3, 0.0, 9.72)
+	_hang(2, 4.9, 1.75, 0.72, "in_song_c")
+	_hang(2, 9.6, 1.75, 0.72, "in_song_a")
+	_hang(2, 10.6, 1.75, 0.72, "in_song_b")
+	_wall("disco_ball", 4, 7.3, 5.2)
+	_person("leo", "Leo Navarro", 3.5, 1.1, "front desk of Niji Karaoke", "the night clerk at the front desk of Niji Karaoke, a music student",
 		{"skin": "#c89468", "hair": "#2b2b33", "style": "short", "shirt": "#b56bff", "pants": "#23252b", "dress": false})
-	_spot("room", 4.5, 1.6, "E · Take a room and sing", "Take a room and sing.", "take a karaoke room and sing", "Five small rooms behind padded doors, each with a screen, two microphones and a tambourine; who is in the next room is anyone's guess.", 1.7)
-	_spot("drinks", 1.3, 3.2, "E · Get a drink from the drink bar", "Get a drink from the drink bar.", "pour a drink at the self-service drink bar of the karaoke", "A machine of sodas, teas and melon soda, free with the room.", 1.3)
+	_spot("room", 10.4, 2.0, "E · Take a room and sing", "Take a room and sing.", "take a karaoke room and sing", "Small rooms behind padded doors; in the open one a big screen, a round of light to stand on, two microphones, a tambourine and melon soda. Who is in the next room is anyone's guess.", 1.5)
+	_spot("drinks", 1.45, 4.9, "E · Get a drink from the drink bar", "Get a drink from the drink bar.", "pour a drink at the self-service drink bar of the karaoke", "A machine of sodas, teas and melon soda, free with the room, with soft ice and sprinkles beside it.", 1.3)
+
+
+## A curtain of cloth hung from a beam: seen from both sides, stirring a little.
+const CLOTH := "shader_type spatial;
+render_mode cull_disabled, diffuse_toon, specular_disabled;
+uniform sampler2D art : source_color, filter_linear_mipmap;
+void vertex() {
+	float k = 1.0 - (VERTEX.y / 0.8 + 0.5);
+	VERTEX.z += (sin(TIME * 1.1 + VERTEX.x * 3.0) * 0.022 + sin(VERTEX.x * 17.0) * 0.012) * k;
+}
+void fragment() {
+	vec4 t = texture(art, FRONT_FACING ? UV : vec2(1.0 - UV.x, UV.y));
+	if (t.a < 0.5) { discard; }
+	if (!FRONT_FACING) { NORMAL = -NORMAL; }
+	ALBEDO = t.rgb;
+	EMISSION = t.rgb * 0.20;
+	ROUGHNESS = 1.0;
+}
+"
+
+
+func _noren(parent: Node3D, x: float, y: float, z: float, w: float, art: String) -> void:
+	var q := PlaneMesh.new()
+	q.orientation = PlaneMesh.FACE_Z
+	q.size = Vector2(w, w * 560.0 / 760.0)
+	q.subdivide_width = 24
+	q.subdivide_depth = 6
+	var m := AnimeProps._mat(CLOTH)
+	m.set_shader_parameter("art", load("res://signs/%s.png" % art))
+	town._mesh(parent, q, m, Vector3(x, y - q.size.y / 2.0, z))
 
 
 func _room_sento(_h: String) -> void:
-	_shell(11.0, 9.0, 3.4, "pave_a", Color("dfe8ee"), "", Color("e6eff2"), 5.5, "Tsuru-no-Yu", 0.4, Color("e6ecee"))
-	_lamp(3.0, 2.8, 3.3, Color("f4fbff"), 0.75, 9.0)
-	_lamp(8.0, 2.8, 3.3, Color("f4fbff"), 0.75, 9.0)
-	_lamp(5.5, 7.0, 3.3, Color("ffe6c0"), 0.8, 8.0)
+	_shell(13.0, 14.0, 3.5, "pave_a", Color("dfe8ee"), "", Color("f3ead6"), 6.5, "Tsuru-no-Yu", 0.4, Color("efe6d4"))
+	var wall_z := 7.35 # (the low wall between the tiles and the wood)
+	for q in [[3.4, 2.9, "f4fbff", 0.75], [9.6, 2.9, "f4fbff", 0.75], [3.2, 10.2, "ffe2b4", 0.8], [9.8, 10.2, "ffe2b4", 0.8], [6.5, 12.8, "ffe8c4", 0.5]]:
+		_lamp(q[0], q[1], 3.4, Color(str(q[2])), q[3], 8.5, false)
+	# the walls: tiles where it is wet, boards where one changes
+	for i in [1, 3]:
+		_paper(i, 0.0, wall_z, 0.98, 1.96, "in_tile", Vector2(wall_z / 0.98, 2.0), 0.005, 0.10)
+		_on(i).box(Vector3(12.98 if i == 1 else 0.02, 1.99, wall_z / 2), Vector3(0.05, 0.07, wall_z), Color("4f8ad6"))
+	_paper(0, 0.0, 13.0, 0.98, 1.96, "in_tile", Vector2(13.0 / 0.98, 2.0), 0.005, 0.10)
+	var wood := town._photo("boards", Color("e8c08a"))
+	for q in [[1, Vector2(14.0 - wall_z, 1.05), Vector3(12.994, 0.525, (14.0 + wall_z) / 2)], [3, Vector2(14.0 - wall_z, 1.05), Vector3(0.006, 0.525, (14.0 + wall_z) / 2)], [2, Vector2(13.0, 1.05), Vector3(6.5, 0.525, 13.994)]]:
+		var wq := QuadMesh.new()
+		wq.size = q[1]
+		town._mesh(_root, wq, wood, q[2]).rotation.y = [0.0, -PI / 2, PI, PI / 2][q[0]]
+	for i in [1, 3]:
+		_on(i).box(Vector3(12.97 if i == 1 else 0.03, 1.07, (14.0 + wall_z) / 2), Vector3(0.06, 0.08, 14.0 - wall_z), Color("8a5a3c"))
+		for z in [wall_z, 10.6, 13.93]:
+			_on(i).box(Vector3(12.95 if i == 1 else 0.05, 1.75, z), Vector3(0.1, 3.5, 0.14), Color("8a5a3c"))
+		_on(i).box(Vector3(12.95 if i == 1 else 0.05, 3.0, (14.0 + wall_z) / 2), Vector3(0.09, 0.12, 14.0 - wall_z), Color("8a5a3c"))
 	# the big bath under the painted wall: hot water runs in at two places, air comes up in the middle
-	_pen(5.5, 1.35)
+	_pen(6.5, 1.35)
 	_prop("sento_bath")
 	_sol(Vector3(0, 0, 0), Vector3(8.0, 0.6, 2.5))
 	var level := 0.50
-	var mid := Vector3(5.5, level, 1.285)
-	var j1 := Water.jet(_root, Vector3(3.0, 1.03, 0.95), level, 0.022, 0.11)
-	var j2 := Water.jet(_root, Vector3(8.1, 0.915, 0.74), level, 0.030)
+	var mid := Vector3(6.5, level, 1.285)
+	var j1 := Water.jet(_root, Vector3(4.0, 1.03, 0.95), level, 0.022, 0.11)
+	var j2 := Water.jet(_root, Vector3(9.1, 0.915, 0.74), level, 0.030)
 	Water.surface(_root, mid, Vector2(7.54, 2.14), {"hit": Vector2(j1.x - mid.x, j1.z - mid.z), "hit2": Vector2(j2.x - mid.x, j2.z - mid.z),
 		"bubbles": Vector3(0.5, 0.0, 0.85), "zoom": 0.42, "reach": 1.0, "tiles": 0.42, "shine": 0.10,
 		"deep": Vector3(0.018, 0.25, 0.36), "mid": Vector3(0.035, 0.37, 0.47), "light": Vector3(0.40, 0.80, 0.84)})
 	Water.steam(_root, mid + Vector3(0, 0.15, 0), Vector3(3.5, 0.05, 0.85), 26, 1.15, 0.20, 5.0, 0.26)
-	for q in [[7.0, 1.7, Color.WHITE], [4.4, 1.9, Color.WHITE], [6.0, 0.7, Color.WHITE]]:
+	for q in [[8.0, 1.7, Color.WHITE], [5.4, 1.9, Color.WHITE], [7.0, 0.7, Color.WHITE]]:
 		var duck := AnimeProps.place(_root, "bath_duck", Vector3(q[0], level, q[1]), q[0])
 		if duck != null:
 			_afloat.append(duck)
-	_hang(0, 5.5, 2.05, 9.0, "in_fuji")
-	# washing places along both sides
+	_hang(0, 6.5, 2.05, 9.0, "in_fuji")
+	# washing places along both sides, the buckets heaped in the corner
 	for side in 2:
 		for i in 4:
-			_pen(0.3 if side == 0 else 10.7, 3.3 + i * 0.95, PI / 2 if side == 0 else -PI / 2)
+			_pen(0.3 if side == 0 else 12.7, 3.3 + i * 0.95, PI / 2 if side == 0 else -PI / 2)
 			_prop("wash_place", Vector3(0, 0, -0.24))
 	_k.solid(Vector3(0.2, 0.5, 4.7), Vector3(0.4, 1.0, 3.8))
-	_k.solid(Vector3(10.8, 0.5, 4.7), Vector3(0.4, 1.0, 3.8))
-	# the changing space: baskets, lockers, the watcher's high desk, the milk cooler, a scale
-	_k.box(Vector3(5.5, 0.012, 7.6), Vector3(10.6, 0.02, 2.4), Color("b08a5a"))
-	_shelf(2.2, 8.7, 3.2, PI, 1.6, false, [Color("c9a86a"), Color("b8945a"), Color("f4f1e8")])
-	_pen(8.9, 8.68, PI)
-	_prop("lockers", Vector3.ZERO, Color("a9c4d6"), Vector3(2.6 / 1.76, 1, 1))
-	_sol(Vector3.ZERO, Vector3(2.6, 1.9, 0.5))
-	_counter(5.5, 6.7, 1.3, 0.0, Color("7a5636"), Color("5a3d28"), 1.25, 0.8)
-	_pen(10.55, 7.3, -PI / 2)
+	_k.solid(Vector3(12.8, 0.5, 4.7), Vector3(0.4, 1.0, 3.8))
+	_put("bucket_stack", 11.75, 0.0, 0.5)
+	_k.solid(Vector3(11.75, 0.25, 0.55), Vector3(1.65, 0.5, 0.55))
+	_hang(3, 6.72, 1.62, 0.66, "in_bathing")
+	# the low wall with its wide way through, posts, a beam, the curtains drawn to the sides
+	for i in 4:
+		_put("bath_wall", 0.55 + i * 1.08, 0.0, wall_z, 0.0, Color.WHITE, Vector3(1.08, 1, 1))
+		_put("bath_wall", 9.21 + i * 1.08, 0.0, wall_z, 0.0, Color.WHITE, Vector3(1.08, 1, 1))
+	_k.solid(Vector3(2.2, 0.45, wall_z), Vector3(4.4, 0.9, 0.2))
+	_k.solid(Vector3(10.8, 0.45, wall_z), Vector3(4.4, 0.9, 0.2))
+	var gate := Node3D.new()
+	_root.add_child(gate)
+	var gk := Kit.new()
+	for x in [4.42, 8.58]:
+		_k.box(Vector3(x, 0.475, wall_z), Vector3(0.16, 0.95, 0.26), Color("8a5a3c"))
+		gk.box(Vector3(x, 1.71, wall_z), Vector3(0.13, 1.54, 0.13), Color("a06a42"))
+	gk.box(Vector3(6.5, 2.50, wall_z), Vector3(4.7, 0.12, 0.17), Color("8a5a3c"))
+	gk.cyl(Vector3(6.5, 2.38, wall_z + 0.03), 0.018, 4.1, Color("d6ac74"), false, Basis(Vector3.BACK, PI / 2), 8)
+	gk.commit(gate, 2.0)
+	for x in [5.12, 7.88]:
+		_noren(gate, x, 2.37, wall_z + 0.03, 1.12, "in_noren")
+	_hung.append([gate, _id, 5, wall_z])
+	_k.box(Vector3(6.5, 0.02, wall_z), Vector3(4.0, 0.04, 0.22), Color("8a5a3c"))
+	_put("duckboard", 5.95, 0.0, 6.85)
+	_put("duckboard", 7.0, 0.0, 6.85)
+	# the wooden floor, and the entrance before it, laid with stone, where the shoes stay
+	for q in [[Vector2(13.0, 14.0 - wall_z), Vector3(6.5, 0.003, (14.0 + wall_z) / 2), "wood_a", "e8c79a"], [Vector2(3.9, 1.7), Vector3(6.5, 0.006, 13.15), "pave_a", "aab6c4"]]:
+		var pm := PlaneMesh.new()
+		pm.size = q[0]
+		town._mesh(_root, pm, _mat(q[2], Color(q[3]), Color(q[3])), q[1])
+	_k.box(Vector3(6.5, 0.035, 12.3), Vector3(4.1, 0.07, 0.13), Color("8a5a3c"))
+	for x in [4.5, 8.5]:
+		_k.box(Vector3(x, 0.035, 13.12), Vector3(0.1, 0.07, 1.76), Color("8a5a3c"))
+	for side in 2:
+		_pen(4.12 if side == 0 else 8.88, 13.05, PI / 2 if side == 0 else -PI / 2)
+		_prop("shoe_lockers")
+		_sol(Vector3(0, 0, 0.18), Vector3(1.8, 1.16, 0.4))
+	_put("bonsai", 8.71, 1.17, 12.7, -PI / 2)
+	_put("shoes", 5.5, 0.0, 12.66, 0.08)
+	_put("shoes", 7.45, 0.0, 12.72, -0.1, Color.WHITE)
+	_put("umbrella_stand", 4.75, 0.0, 13.7)
+	# the keeper's high desk; he sees who comes in and who goes to the water
+	_pen(10.3, 8.95)
+	_prop("bandai")
+	_sol(Vector3(0, 0, -0.02), Vector3(1.96, 1.14, 0.88))
+	for x in [9.42, 11.18]: # (little gates beside him)
+		_k.box(Vector3(x, 0.47, 7.98), Vector3(0.05, 0.62, 0.98), Color("c98f5e"))
+		_k.box(Vector3(x, 0.80, 7.98), Vector3(0.09, 0.05, 1.02), Color("8a5a3c"))
+		_k.solid(Vector3(x, 0.42, 7.98), Vector3(0.09, 0.84, 1.02))
+	_picture(_root, "in_yu", Vector3(10.3, 0.58, 8.95 + 0.424), 0.58)
+	_prop("lucky_cat", Vector3(-0.46, 1.127, -0.16), Color.WHITE, Vector3.ONE * 0.9)
+	_hang(1, 9.15, 1.95, 1.5, "in_bath_prices")
+	_person("fumiko", "Fumio Arai", 10.3, 8.05, "keeper of Tsuru-no-Yu bathhouse", "the old keeper of the Tsuru-no-Yu bathhouse; he sits at the high desk, takes the coins and has known three generations of every family on the street",
+		{"skin": "#eec39a", "hair": "#c4c8d2", "style": "bald", "shirt": "#7a5a8a", "pants": "#3a3040", "dress": false, "beard": true})
+	# where one undresses: lockers, baskets, the long mirror
+	_put("bath_lockers", 0.02, 0.0, 8.5, PI / 2)
+	_k.solid(Vector3(0.25, 0.87, 8.5), Vector3(0.5, 1.75, 1.96))
+	_put("basket_shelf", 0.02, 0.0, 10.55, PI / 2)
+	_k.solid(Vector3(0.25, 0.8, 10.55), Vector3(0.5, 1.62, 2.05))
+	_put("vanity", 0.02, 0.0, 12.7, PI / 2)
+	_k.solid(Vector3(0.22, 0.4, 12.7), Vector3(0.44, 0.82, 1.9))
+	for z in [12.25, 13.15]:
+		_seat(0.64, z, 0.485, -PI / 2, 0.0, "stool")
+	_hang(3, 8.75, 2.37, 1.2, "in_moon")
+	_hang(3, 9.95, 2.32, 0.62, "in_koi")
+	_put("bath_scale", 2.2, 0.0, 7.86, 0.0, Color.WHITE, Vector3.ONE * 1.12)
+	# to cool down: the mats with a game left standing, the fan, the milk, the chair that kneads one's back
+	_pen(3.35, 10.35)
+	_prop("tatami_bench")
+	_sol(Vector3.ZERO, Vector3(2.66, 0.36, 1.76))
+	_prop("shogi_set", Vector3(-0.1, 0.36, 0.0), Color.WHITE, Vector3.ONE, PI / 2)
+	_prop("zabuton", Vector3(-0.78, 0.36, 0.0), Color("4f8ad6"))
+	_prop("zabuton", Vector3(0.58, 0.36, 0.0), Color("e8806a"))
+	_prop("tea_tray", Vector3(0.95, 0.36, -0.58))
+	for x in [2.7, 3.9]:
+		_seat(x, 11.05, 0.37, 0.0, 0.62, "bench")
+	_put("electric_fan", 4.3, 0.0, 8.35, -0.5)
+	_pen(12.62, 10.75, -PI / 2)
 	_prop("milk_cooler")
 	_sol(Vector3.ZERO, Vector3(0.9, 1.8, 0.6))
-	_pen(0.6, 7.2)
-	_prop("bath_scale")
-	_k.box(Vector3(5.5, 0.75, 7.12), Vector3(1.0, 0.7, 0.03), Color("27408a"))
-	_words("YU", 5.5, 0.75, 7.15, 0.4, Color("f4f8ff"))
-	_person("fumiko", "Fumio Arai", 5.5, 6.0, "keeper of Tsuru-no-Yu bathhouse", "the old keeper of the Tsuru-no-Yu bathhouse; he sits at the high desk, takes the coins and has known three generations of every family on the street",
-		{"skin": "#eec39a", "hair": "#c4c8d2", "style": "bald", "shirt": "#7a5a8a", "pants": "#3a3040", "dress": false, "beard": true})
-	_spot("bath", 3.2, 3.2, "E · Soak in the big bath", "Wash, then soak in the big bath.", "wash and then soak in the big hot bath of the public bathhouse", "A wide tiled bath of very hot water under a painted mountain; steam, echoing voices, neighbours with their guard down.", 1.8)
-	_spot("milk", 9.6, 7.3, "E · Drink a cold milk", "Buy a cold bottle of milk from the cooler.", "buy a cold bottle of milk from the cooler of the bathhouse and drink it after the bath", "The cooler by the lockers: plain milk, coffee milk, fruit milk, in small glass bottles.", 1.3)
+	_put("bottle_crate", 12.68, 0.0, 11.48, -PI / 2)
+	_hang(1, 11.75, 1.85, 0.72, "in_milk")
+	_pen(12.3, 12.75, -PI / 2)
+	_prop("massage_chair")
+	_sol(Vector3.ZERO, Vector3(0.88, 1.2, 1.1))
+	_seat(12.2, 12.75, 0.47, -PI / 2, 0.95, "chair")
+	_wall("pendulum_clock", 1, 12.75, 2.2)
+	_plant(12.5, 13.55, 0.8)
+	_hang(2, 3.0, 1.75, 0.8, "in_milk")
+	_hang(2, 9.8, 1.75, 0.85, "in_bathing")
+	_spot("bath", 4.2, 3.3, "E · Soak in the big bath", "Wash, then soak in the big bath.", "wash and then soak in the big hot bath of the public bathhouse", "A wide tiled bath of very hot water under a painted mountain; steam, echoing voices, neighbours with their guard down.", 1.8)
+	_spot("milk", 11.6, 10.75, "E · Drink a cold milk", "Buy a cold bottle of milk from the cooler.", "buy a cold bottle of milk from the cooler of the bathhouse and drink it after the bath", "The cooler by the keeper's desk: plain milk, coffee milk, fruit milk, in small glass bottles.", 1.3)
 
 
 func _room_clinic(_h: String) -> void:
