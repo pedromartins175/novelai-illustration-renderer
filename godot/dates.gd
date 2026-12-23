@@ -161,8 +161,7 @@ func rebuild() -> void:
 	if st != "":
 		var at := _pos_last
 		var z := _zone_last
-		_hid = []
-		_embody(z, at)
+		_embody(z, at) # (who is hidden because of him stays so, and is remembered)
 	_paper()
 
 var _pos_last := Vector3.ZERO
@@ -493,6 +492,11 @@ func _decide(kind: String, k: String, facts: String, chance: float, then: Callab
 
 
 func _settle(yes: bool, why: String, taste: int) -> void:
+	if g.story.waiting and Bridge.is_linked(): # (she has done something else meanwhile: that is told first)
+		pend["said"] = [yes, why, taste]
+		pend.id = 0
+		pend.until = INF
+		return
 	var p := pend
 	pend = {}
 	(p.then as Callable).call(yes, why, taste)
@@ -903,7 +907,7 @@ func roll(sure := "", how := "") -> void:
 	var chance := 0.18
 	for k in g.bonds.book:
 		var e: Dictionary = g.bonds.of(k)
-		if (int(e.trust) < 2 and not e.together) or e.extra.has("hurt") or int(e.extra.get("last", -9)) > _day() - 2 or not g.known.book.has(k) or (g.known.book[k].look as Dictionary).is_empty() and not g.folk.has(k):
+		if (int(e.trust) < 2 and not e.together) or e.extra.has("hurt") or int(e.extra.get("last", -9)) > _day() - 2 or int(e.extra.get("declined", -9)) > _day() - 6 or not g.known.book.has(k) or (g.known.book[k].look as Dictionary).is_empty() and not g.folk.has(k):
 			continue
 		chance += 0.04 + 0.05 * int(e.heart) + (0.08 if e.together else 0.0)
 		for i in int(e.trust) + 2 * int(e.heart) + (3 if e.together else 0):
@@ -999,6 +1003,7 @@ func answer_note(yes: bool) -> void:
 			_plan(o.key, o.when, true)
 		else:
 			g.known.note(o.key, "he asked her out in a note and she said no")
+			_extra(o.key)["declined"] = _day() # (he does not ask again for some days)
 	_touch()
 
 
@@ -1008,7 +1013,7 @@ func ask_menu() -> void:
 	var o: Dictionary = data.offer
 	var now: bool = str(o.when) == "now"
 	board.menu(n, "He asks whether you will go out with him %s." % ("now" if now else "tonight"), [
-		{"t": "Yes", "pic": "out", "do": func(): answer_ask(true)}, {"t": "Not today", "pic": "bye", "do": func(): answer_ask(false)}], g.folk[ID].look)
+		{"t": "Yes", "pic": "out", "do": func(): answer_ask(true)}, {"t": "Not today", "pic": "bye", "do": func(): answer_ask(false)}], g.folk[ID].look, -1)
 
 
 func answer_ask(yes: bool) -> void:
@@ -1028,6 +1033,7 @@ func answer_ask(yes: bool) -> void:
 			_plan(k, "night", true)
 		else:
 			g.known.note(k, "he asked her out %s and she said no" % w.get_slice(",", 0))
+			_extra(k)["declined"] = _day()
 		st = "bye"
 		_t = 0.0
 	_touch()
@@ -1149,7 +1155,7 @@ func confess(id: String) -> void:
 
 func answer_menu() -> void:
 	board.menu(n, "He has told you how he feels about you.", [
-		{"t": "I feel the same", "sub": "be together", "pic": "heart", "do": func(): answer(1)}, {"t": "Not yet", "pic": "talk", "do": func(): answer(0)}, {"t": "No", "pic": "break", "do": func(): answer(-1)}], g.folk[ID].look)
+		{"t": "I feel the same", "sub": "be together", "pic": "heart", "do": func(): answer(1)}, {"t": "Not yet", "pic": "talk", "do": func(): answer(0)}, {"t": "No", "pic": "break", "do": func(): answer(-1)}], g.folk[ID].look, -1)
 
 
 func answer(a: int) -> void:
@@ -1169,7 +1175,7 @@ func answer(a: int) -> void:
 	_say("Answer %s." % n, "answer %s, who has just told her how he feels about her" % n,
 		tell(k, [["She says no: she does not want to be with him in that way.", "She does not say yes and not no: she needs time.", "She says that she feels the same: from now on they are together."][a + 1], others(k), "How they say it is for the story."]), "He has told her how he feels about her, and she has just answered: %s." % ["no", "she needs time", "she feels the same, and they are together now"][a + 1])
 	if a <= 0:
-		_extra(k)["no"] = _day() if a < 0 else _day() - 3
+		_extra(k)["no"] = _day() + 100000 if a < 0 else _day() # (after a no he does not say it again: it is up to her now)
 		g.known.note(k, "he told her how he feels, and she %s" % ("said no" if a < 0 else "asked for time"))
 		if a < 0:
 			g.bonds.of(k).ph = 0.0
@@ -1239,7 +1245,10 @@ func tick(dt: float) -> void:
 		return
 	_t += dt
 	var now := Time.get_ticks_msec() / 1000.0
-	if not pend.is_empty() and now > float(pend.until):
+	if pend.has("said"):
+		if not (g.story.waiting and Bridge.is_linked()):
+			_settle(pend.said[0], pend.said[1], pend.said[2])
+	elif not pend.is_empty() and now > float(pend.until):
 		_guess()
 	if rolls and int(data.rolled) != _day() and g.day.phase == "morning" and g.day.t > 2.0 and g.bonds.sid != "" and not (g.story.waiting and Bridge.is_linked()):
 		roll()
@@ -1272,12 +1281,13 @@ func tick(dt: float) -> void:
 					_called = false
 		"answer":
 			if not g.story.waiting and (_t > 240.0 or off > 25.0):
-				_extra(key)["no"] = _day() - 3
+				_extra(key)["no"] = _day()
 				g.known.note(key, "he told her how he feels, and she gave no answer")
 				_go_off()
 		"ask":
 			if _t > 110.0 or off > 34.0:
 				g.known.note(key, "he had come to ask her something and did not get to it")
+				_extra(key)["declined"] = _day()
 				data.offer = {}
 				_go_off()
 		"bye":
@@ -1349,6 +1359,11 @@ func dbg(d: Dictionary) -> void:
 	if d.has("key"):
 		if str(d.key) == "f": open_menu()
 		elif str(d.key) == "esc": board.shut()
+		elif str(d.key) == "e": # (the key itself)
+			var ev := InputEventKey.new()
+			ev.physical_keycode = KEY_E
+			ev.pressed = true
+			board.key(ev)
 		else: board.choose(int(d.key) - 1)
 	if d.has("note"):
 		answer_note(bool(d.note))

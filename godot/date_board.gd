@@ -145,7 +145,8 @@ func _text(t: String, px: int, c: Color, f: Font = null, wrap := false) -> Label
 
 # ---- the menu ----
 ## items: {t, sub, pic, no (greyed), do}
-func menu(title: String, sub: String, items: Array, look: Dictionary) -> void:
+## ("at": which one is marked at first; -1 none – what she answers him is never one key pressed twice)
+func menu(title: String, sub: String, items: Array, look: Dictionary, at := 0) -> void:
 	_mode = "menu"
 	_items = items
 	_rows = []
@@ -188,8 +189,8 @@ func menu(title: String, sub: String, items: Array, look: Dictionary) -> void:
 		_rows.append(r)
 		grid.add_child(r)
 	v.add_child(_text("1 – %d or a click  ·  F closes" % items.size(), 15, SOFT))
-	_at = 0
-	while _at < items.size() - 1 and items[_at].get("no", false):
+	_at = at
+	while _at >= 0 and _at < items.size() - 1 and items[_at].get("no", false):
 		_at += 1
 	_mark()
 
@@ -260,6 +261,8 @@ func key(e: InputEvent) -> bool:
 		return true
 	if c in [KEY_F, KEY_ESCAPE]:
 		shut()
+		return true
+	if c in [KEY_E, KEY_ENTER, KEY_KP_ENTER] and Time.get_ticks_msec() / 1000.0 - _since < 0.6: # (the E that opened it, pressed twice)
 		return true
 	if _mode == "note":
 		if c in [KEY_E, KEY_ENTER, KEY_1]: _note_do(true)

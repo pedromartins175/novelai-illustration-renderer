@@ -66,6 +66,8 @@ DATES, GIFTS, BEING TOGETHER (0.38.0)
   - Gifts: Mimasu Mart (F at the shelves or the fridges) and the crane game at Pixel Den. Find out what he likes.
   - When he is in love you can tell him how you feel; he may be the first to say it. Being together stands in K and in
     the story's Lorebook. You can end it at any time.
+  - The line at the bottom shows only the keys you need most; H shows all of them.
+  - If you tell him no, he does not ask again for some days; and what you said no to for good he does not bring up again.
   - The scripts are those of 0.37 (Living World 1.11, Godot bridge 1.4). Without them all of this still works; then the
     game itself says yes or no for him, without a reason.
 

@@ -259,6 +259,8 @@ func _ready() -> void:
 			bonds.demo()
 		if args.has("date"): # (for trying it out, with --bonds=demo: menu · give · invite · shop · note[,1] · ask · plan · on,who,ramen.order+st.swing[,sit])
 			get_tree().create_timer(0.4).timeout.connect(func(): dates.demo(str(args.date)))
+		if args.has("keys"): # (for pictures: all the keys)
+			_help(true)
 		if args.has("list"):
 			get_tree().create_timer(0.6).timeout.connect(func():
 				known.toggle()
@@ -658,12 +660,29 @@ func _setup_hud() -> void:
 		b.pressed.connect(_send_typed.bind(kind))
 		row.add_child(b)
 	if native:
-		(hud.help as Label).text = "W A S D run · Shift sprint · Alt walk · Space jump / over / up · Q dash · C sneak / slide · drag to look · wheel zoom · E talk / go in · F more with someone · T write · Tab story · N weather · G let time pass (sitting) · K people · R calls for help · M models folder · V models · - = 0 sound · P picture · F11 full screen"
+		_help(false)
+
+
+const KEYS := "W A S D run  ·  Space jump  ·  E talk / go in  ·  F more with someone  ·  T write  ·  K people  ·  H all keys"
+const ALL_KEYS := "W A S D  run  ·  Shift  sprint  ·  Alt  walk  ·  Space  jump / over / up  ·  Q  dash  ·  C  sneak / slide\nDrag  look  ·  Wheel  zoom  ·  E  talk / go in  ·  F  more with someone  ·  T  write  ·  Tab  story  ·  K  people\nG  let time pass (sitting)  ·  N  weather  ·  R  calls for help  ·  P  picture  ·  -  =  0  sound\nM  models folder  ·  V  models  ·  F11  full screen  ·  H  fewer keys"
+
+
+## The line of keys at the bottom: those one needs, or (H) all of them.
+func _help(all: bool) -> void:
+	var l := hud.help as Label
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	l.text = ALL_KEYS if all else KEYS
+	l.reset_size()
+	l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE)
+	l.position += Vector2(12, -12)
 
 
 func _send_typed(kind: String) -> void:
 	var t := story_input.text.strip_edges()
 	if t == "":
+		return
+	if bonds and native and bonds.holding(): # (a second or so: her line stays where it is)
+		_flash("A moment – the last thing you did goes to the story first. Then Enter again.", 3.0)
 		return
 	story_input.text = ""
 	story_input.release_focus()
@@ -2411,6 +2430,7 @@ func _process(dt: float) -> void:
 			(a.fig as Figure).tick(dt, walking, speed > 6.0 and walking)
 		var nm := node.get_node_or_null("Name") as Label3D
 		if nm:
+			nm.no_depth_test = native and near_kind == "npc" and near_id == str(id) # (whom E is about: no lantern hides his name)
 			nm.visible = to_me.length() < (42.0 if (a.q.get("foe", false) or a.q.get("goal", false) or with_you) else 17.0)
 		var mark := node.get_node_or_null("Mark") as Label3D
 		if mark:
@@ -2602,6 +2622,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_K:
 				if native and known and not story_input.has_focus():
 					known.toggle()
+			KEY_H:
+				if native and not story_input.has_focus():
+					_help((hud.help as Label).text == KEYS)
 			KEY_F:
 				if native and dates and not story_input.has_focus() and pk == "" and not (known and known.is_open()):
 					dates.open_menu()
