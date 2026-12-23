@@ -1018,7 +1018,8 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 			e["about"] = (about.left(895 - cl.length()).strip_edges() + " " + cl) if about.length() + cl.length() > 895 else (about + " " + cl)
 		else:
 			e["about"] = about
-	Bridge.push(e)
+	if bonds == null or not native or not bonds.hold(e):
+		Bridge.push(e)
 	story.waiting = true
 	story["sent_len"] = text.length()
 	story.since = Time.get_ticks_msec() / 1000.0

@@ -58,6 +58,8 @@ var by_him := false            # he asked (then he pays)
 var part := "night"
 var rolls := true              # (tests: nobody asks by himself)
 var luck := -1.0               # (tests: the crane game, his nerve)
+var _told := ""                # whom the facts are about that were put together last
+var _said := {}                # {key, t}: what has just come to pass
 var pend := {}                 # what he is thinking over: {id, key, n, until, then, chance}
 var _facts: Array = []         # what else there is to say of this date
 var _left := 0.0               # how long she has been away from him
@@ -112,7 +114,12 @@ func _touch() -> void:
 	g.bonds.touch()
 
 
-func _say(text: String, event: String, about: String) -> void:
+## "now": what has just come to pass between them, for the entry the story reads (else only where they are).
+func _say(text: String, event: String, about: String, now := "") -> void:
+	if _told != "":
+		_said = {"key": _told, "t": now} if now != "" else {}
+	g.bonds.about_key = _told
+	_told = ""
 	if Bridge.is_linked():
 		g._turn("do", text, event, about)
 
@@ -123,6 +130,7 @@ func take(d: Dictionary) -> void:
 	_vanish()
 	board.shut()
 	pend = {}
+	_said = {}
 	data = _fresh()
 	data.merge(d, true)
 	if not (data.on as Dictionary).is_empty(): # (the game was closed in the middle of it: it is over, and that is all)
@@ -378,6 +386,7 @@ func _as_what(k: String) -> String:
 
 ## All that goes along with such a turn, in the room there is: who he is, the facts in hand, what they are to each other, the latest.
 func tell(k: String, must: Array) -> String:
+	_told = k
 	var room: int = 895 - (g.day.line() as String).length() - 1
 	var m := " ".join(must.filter(func(x): return str(x) != ""))
 	var who: String = g.bonds.who_is(k)
@@ -428,6 +437,32 @@ func along() -> String:
 ## …and up on a roof, that he is not.
 func aside() -> String:
 	return " She was out with %s when the call came; she has left him standing down in the street, and he is waiting." % n if st == "on" else ""
+
+
+## What his entry in the Lorebook says of this very hour ("" nothing): whoever writes the scene has only that.
+func line(k: String) -> String:
+	var out: Array = []
+	var p: Dictionary = data.plan
+	if key == k and st == "on" and not str(_said.get("t", "")).begins_with("They have been out together"):
+		out.append("the two are out together %s, %s." % [WHEN.get(part, "now"), _as_what(k)])
+		if done.is_empty():
+			out.append("They have just set out.")
+		else:
+			out.append("They are doing this together now: %s%s." % [DO[done[-1]][2], "; before it: " + Work._join(done.slice(0, -1).map(func(i): return str(DO[i][2]))) if done.size() > 1 else ""])
+		if _left > 0.0:
+			out.append("She has left him standing in the street%s; he is waiting." % (" to go to someone who called for help" if _called or not g.rescues.cur.is_empty() else ""))
+	elif key == k and st == "wait":
+		out.append("he is waiting for her %s; they have agreed to spend %s together." % [MEET_AT, WHEN[part]])
+	elif str(p.get("key", "")) == k:
+		out.append("they have agreed to spend %s together; he will be waiting %s." % [WHEN[p.when], MEET_AT])
+	if str(_said.get("key", "")) == k:
+		out.append(str(_said.t))
+	elif key == k and st == "answer":
+		out.append("He has just told her how he feels about her, and she has not answered yet.")
+	if _extra(k).has("hurt"):
+		out.append("They had agreed to meet %s and she did not come; that is not mended." % _days(int(_extra(k).hurt)))
+	var t := " ".join(out)
+	return "" if t == "" else Bonds.cut(t.left(1).to_lower() + t.substr(1), 380)
 
 
 ## In the middle of it, for a talk with him.
@@ -589,7 +624,7 @@ func invite(id: String, when: String, at_once: bool) -> void:
 		" The last time they had agreed on, she did not come." if x.has("hurt") else ""], _chance(k), func(yes: bool, why: String, _taste: int):
 		x["asked"] = _day()
 		_say("Ask %s out for %s." % [_nm(k), WHEN[when]], "ask %s whether he wants to spend %s out with her" % [_nm(k), WHEN[when]],
-			tell(k, [_answer(yes, why), ("They set out right away." if at_once else "They will meet %s, %s." % [MEET_AT, WHEN[when]]) if yes else ""]))
+			tell(k, [_answer(yes, why), ("They set out right away." if at_once else "They will meet %s, %s." % [MEET_AT, WHEN[when]]) if yes else ""]), "She has just asked him to spend %s out with her. %s" % [WHEN[when], _answer(yes, why)])
 		if not yes:
 			g.known.note(k, "she asked him out and he said no" + (" (%s)" % why if why != "" else ""))
 			g._flash("%s: not %s." % [_nm(k), WHEN[when]], 5.0)
@@ -714,7 +749,7 @@ func goodbye() -> void:
 	var tells: bool = not done.is_empty() and int(e.heart) >= 3 and not e.together and int(e.extra.get("no", -9)) < _day() - 4 and (luck if luck >= 0.0 else _rng.randf()) < 0.4
 	_say("Say goodbye to %s." % n, "say goodbye to %s at the end of their %s out together" % [n, _outing()],
 		tell(key, ["They were out together, %s: %s." % [_as_what(key), _so_far()] if not done.is_empty() else "She ends it before they have done anything together.", " ".join(_facts),
-			"Before they part he tells her how he feels about her. She has not answered: stop before she does." if tells else "How they part is for the story to say."]))
+			"Before they part he tells her how he feels about her. She has not answered: stop before she does." if tells else "How they part is for the story to say."]), "They have been out together this %s%s, and are saying goodbye now.%s" % [_outing(), " (%s)" % _so_far() if not done.is_empty() else "", " Before they part he tells her how he feels about her; she has not answered yet." if tells else ""])
 	_over()
 	st = "answer" if tells else "bye"
 	_t = 0.0
@@ -757,7 +792,7 @@ func _he_goes() -> void:
 	_vanish()
 	g._flash("%s has gone home." % who, 5.0)
 	if Bridge.is_linked():
-		g.work.say("Come back too late: %s has gone home." % who, "leave %s standing in the middle of their %s out, so long that he has gone home" % [who, _outing()], tell(k, [why]))
+		g.work.say("Come back too late: %s has gone home." % who, "leave %s standing in the middle of their %s out, so long that he has gone home" % [who, _outing()], tell(k, [why]), k)
 
 
 ## It has got too late for it (the clock says so): it ends, whatever they were doing.
@@ -822,7 +857,7 @@ func _broken() -> void:
 	g._flash("%s waited for you, and went home." % p.n, 6.0)
 	if Bridge.is_linked():
 		g.work.say("Not go to meet %s." % p.n, "not turn up where %s was waiting for her, though they had agreed to meet" % p.n,
-			tell(k, ["They had agreed on %s; he waited next to her house and then went home." % OUTING[p.when], "What he makes of it, and what she did instead, is for the story to say."]))
+			tell(k, ["They had agreed on %s; he waited next to her house and then went home." % OUTING[p.when], "What he makes of it, and what she did instead, is for the story to say."]), k)
 	if key == k and st == "wait":
 		_go_off()
 	_touch()
@@ -839,7 +874,7 @@ func make_up(id: String) -> void:
 			g.bonds.fact(k, "made_up")
 			g.known.note(k, "she made up for not coming")
 		_say("Make it up to %s." % _nm(k), "tell %s that she is sorry she did not come when they had agreed to meet" % _nm(k),
-			tell(k, [("He forgives her" if yes else "He is not ready to forgive her") + (": %s." % why if why != "" else "."), "What is said is for the story to say."]))
+			tell(k, [("He forgives her" if yes else "He is not ready to forgive her") + (": %s." % why if why != "" else "."), "What is said is for the story to say."]), "She has just told him she is sorry that she did not come. %s%s" % ["He forgives her" if yes else "He is not ready to forgive her", ": %s." % why if why != "" else "."])
 		g._flash("%s: %s." % [_nm(k), "forgiven" if yes else "not yet"], 5.0)
 		_touch())
 
@@ -956,10 +991,10 @@ func answer_note(yes: bool) -> void:
 	data.offer = {}
 	_paper()
 	if str(o.kind) == "end":
-		_say("Read the note from %s." % o.n, "find a note from %s at her door and read it" % o.n, tell(o.key, ["He has ended it between them.", said, "What it does to her is for the story to say."]))
+		_say("Read the note from %s." % o.n, "find a note from %s at her door and read it" % o.n, tell(o.key, ["He has ended it between them.", said, "What it does to her is for the story to say."]), "He has ended it between them in a note.")
 	else:
 		_say("Read the note from %s." % o.n, "find a note from %s at her door, in which he asks her to spend %s with him" % [o.n, WHEN[o.when]],
-			tell(o.key, [said, "She will go: they meet %s." % MEET_AT if yes else "She will not go, and lets him know."]))
+			tell(o.key, [said, "She will go: they meet %s." % MEET_AT if yes else "She will not go, and lets him know."]), "He left a note at her door, asking her to spend %s with him; she says %s." % [WHEN[o.when], "yes" if yes else "no"])
 		if yes:
 			_plan(o.key, o.when, true)
 		else:
@@ -985,7 +1020,7 @@ func answer_ask(yes: bool) -> void:
 	_begin(ID)
 	var w := "now, for the rest of the day" if now else "tonight"
 	_say("Hear what %s wants." % n, "be stopped in the street by %s, who asks whether she will go out with him %s" % [n, "now" if now else "tonight"],
-		tell(k, ["He had come looking for her.", ("She says yes: they set out at once." if now else "She says yes: they meet %s, tonight." % MEET_AT) if yes else "She says no, not today.", "How he asks is for the story to say."]))
+		tell(k, ["He had come looking for her.", ("She says yes: they set out at once." if now else "She says yes: they meet %s, tonight." % MEET_AT) if yes else "She says no, not today.", "How he asks is for the story to say."]), "He has just asked her to go out with him %s. She says %s." % ["now" if now else "tonight", "yes" if yes else "no, not today"])
 	if yes and now:
 		start(k, ID, true)
 	else:
@@ -1082,7 +1117,7 @@ func give(id: String, i: String) -> void:
 			g.bonds.cur.facts = "She gave him %s." % item
 		elif st == "on" and key == k:
 			_facts.append("She gave him %s." % item)
-		_say("Give %s %s." % [_nm(k), item], "give %s %s" % [_nm(k), item], tell(k, [how, now_line(k)]))
+		_say("Give %s %s." % [_nm(k), item], "give %s %s" % [_nm(k), item], tell(k, [how, now_line(k)]), "She has just given him %s. %s" % [item, how if not how.begins_with("How") else ""])
 		g._flash("%s: %s." % [_nm(k), "he did not take it" if not yes else ("he likes it" if taste > 0 else ("not his taste" if taste < 0 else "he took it"))], 5.0)
 		_touch())
 
@@ -1107,7 +1142,8 @@ func confess(id: String) -> void:
 			return
 		g.bonds.cur["yes"] = yes
 		g.bonds.cur.facts = "She told him how she feels about him, and %s." % ("he feels the same" if yes else "he did not say yes")
-		_say("Tell %s how she feels." % _nm(k), "tell %s how she feels about him" % _nm(k), tell(k, [_answer(yes, why).replace("He says yes", "He wants to be with her too").replace("He says no", "He does not say yes"), others(k)]))
+		_say("Tell %s how she feels." % _nm(k), "tell %s how she feels about him" % _nm(k), tell(k, [_answer(yes, why).replace("He says yes", "He wants to be with her too").replace("He says no", "He does not say yes"), others(k)]),
+			"She has just told him that she loves him. %s %s" % [_answer(yes, why).replace("He says yes", "He wants to be with her too").replace("He says no", "He does not say yes"), others(k)])
 		_touch())
 
 
@@ -1128,11 +1164,11 @@ func answer(a: int) -> void:
 		g.bonds.cur.facts = "He had told her how he feels about her; she %s." % ["said no", "asked for time", "said that she feels the same"][a + 1]
 		g.bonds.cur["yes"] = a > 0
 		g.bonds.cur["sure"] = true
-	_say("Answer %s." % n, "answer %s, who has just told her how he feels about her" % n,
-		tell(k, [["She says no: she does not want to be with him in that way.", "She does not say yes and not no: she needs time.", "She says that she feels the same: from now on they are together."][a + 1], others(k), "How they say it is for the story."]))
 	if a > 0:
 		g.bonds.couple(k, true, "he told you how he feels, and you said yes")
-	else:
+	_say("Answer %s." % n, "answer %s, who has just told her how he feels about her" % n,
+		tell(k, [["She says no: she does not want to be with him in that way.", "She does not say yes and not no: she needs time.", "She says that she feels the same: from now on they are together."][a + 1], others(k), "How they say it is for the story."]), "He has told her how he feels about her, and she has just answered: %s." % ["no", "she needs time", "she feels the same, and they are together now"][a + 1])
+	if a <= 0:
 		_extra(k)["no"] = _day() if a < 0 else _day() - 3
 		g.known.note(k, "he told her how he feels, and she %s" % ("said no" if a < 0 else "asked for time"))
 		if a < 0:
@@ -1158,8 +1194,8 @@ func break_up(id: String) -> void:
 	if not g.bonds.cur.is_empty():
 		g.bonds.cur.kind = "breakup"
 		g.bonds.cur.facts = "They were a couple; she ended it."
-	_say("Break it off with %s." % _nm(k), "tell %s that it is over between them" % _nm(k), tell(k, ["She has made up her mind. How he takes it is for the story to say."]))
 	g.bonds.couple(k, false, "you ended it")
+	_say("Break it off with %s." % _nm(k), "tell %s that it is over between them" % _nm(k), tell(k, ["She has made up her mind. How he takes it is for the story to say."]), "She has just told him that it is over between them.")
 	_touch()
 
 
@@ -1207,6 +1243,8 @@ func tick(dt: float) -> void:
 		_guess()
 	if rolls and int(data.rolled) != _day() and g.day.phase == "morning" and g.day.t > 2.0 and g.bonds.sid != "" and not (g.story.waiting and Bridge.is_linked()):
 		roll()
+	if not _said.is_empty() and not g.story.waiting and pend.is_empty() and str(g.bonds.cur.get("key", "")) != str(_said.key):
+		_said = {} # (it has been told)
 	_plans()
 	_comes(dt)
 	if st == "":

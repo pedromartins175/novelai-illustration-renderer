@@ -18,6 +18,7 @@ const FACTS := {"served": 0.5, "rescued": 2.0, "waited": -0.5, "left": -1.0,
 	"date": 1.0, "gift": 1.0, "broken": -2.0, "stood": -0.5, "made_up": 1.0} # (what the game adds by itself)
 const SMALL := 0.5             # a talk nobody judged, once a day
 const FAR := 6.0               # so far away the talk is over
+const HOLD := 5.0              # a turn waits so long at most until the Lorebook says what it is about
 const IDLE := 90.0             # …or after so long without a word
 const TRUST := ["stranger", "acquaintance", "friend", "close friend", "confidant"]
 const HEART := ["", "interested in you", "flirting with you", "in love with you"]
@@ -42,6 +43,8 @@ var _dirty := 0.0
 var _q: Array = []             # what is still to be asked when nothing else is on
 var _out := {}                 # id → what has been asked and not answered yet
 var _marks := 0
+var _held: Array = []          # turns that wait for the Lorebook
+var about_key := ""            # whom the turn that is being made is about (dates.gd)
 var _hello_id := ""
 var _hello_at := -1000.0
 var _vain := 0
@@ -146,6 +149,7 @@ func _open(to: String) -> void:
 	due = []
 	_q = []
 	_out = {}
+	_held = []
 	_steps = {}
 	_lore = []
 	_secrets = []
@@ -520,6 +524,27 @@ func before_turn() -> void:
 		_mark()
 
 
+## Whoever writes the scene reads the Lorebook, not the turn: on a date, or when he has just said yes or no, the entry has
+## to say so first. The turn waits for that (no AI, about a second), and never long.
+func hold(e: Dictionary) -> bool:
+	var key := about_key
+	about_key = ""
+	if key == "" and str(cur.get("kind", "")) in ["date", "confess"]:
+		key = str(cur.key)
+	if _held.is_empty() and (key == "" or hello != "ok" or _refused or not _linked()):
+		return false
+	var writes: bool = key != "" and book.has(key) and hello == "ok" and not _refused and (g.dates.line(key) != "" or str(of(key).lore).contains("Right now: ")) and str(of(key).lore) != _lore_sig(key)
+	if not writes and _held.is_empty():
+		return false
+	var id := ""
+	if writes:
+		_lore.erase(key)
+		_lore_write(key, false)
+		id = str(_out.keys()[-1])
+	_held.append({"e": e, "id": id, "until": _now() + HOLD})
+	return true
+
+
 func _asking(what: String) -> bool:
 	return _q.any(func(q): return q.what == what) or _out.values().any(func(q): return q.what == what)
 
@@ -780,7 +805,7 @@ func _send(q: Dictionary) -> void:
 
 
 func _quiet() -> bool:
-	return cur.is_empty() and due.is_empty() and _out.is_empty() and not g.story.waiting and not (g.story_input as LineEdit).has_focus()
+	return _held.is_empty() and cur.is_empty() and due.is_empty() and _out.is_empty() and not g.story.waiting and not (g.story_input as LineEdit).has_focus()
 
 
 func _pump() -> void:
@@ -884,8 +909,9 @@ func _soon(key: String) -> String:
 ## What the entry "<Name> – bond" says ("" there is nothing worth an entry).
 func _lore_text(key: String) -> String:
 	var e := of(key)
-	var soon := _soon(key)
-	if soon == "" and int(e.trust) < (1 if EIGHT.has(key) else 2) and int(e.heart) < 1 and not e.together and int(e.shown) < 1 and str(e.lore) == "" and ((e.likes as Array).is_empty() or int(e.trust) < 1):
+	var now: String = g.dates.line(key) if g.dates else ""
+	var soon := _soon(key) if now == "" else ""
+	if now == "" and soon == "" and int(e.trust) < (1 if EIGHT.has(key) else 2) and int(e.heart) < 1 and not e.together and int(e.shown) < 1 and str(e.lore) == "" and ((e.likes as Array).is_empty() or int(e.trust) < 1):
 		return ""
 	var her: String = str(g.hero_name) if str(g.hero_name) != "" else "the protagonist"
 	var n := _name(key)
@@ -894,6 +920,8 @@ func _lore_text(key: String) -> String:
 		t += " They are a couple."
 	elif int(e.heart) > 0:
 		t += " " + ["", "%s is interested in %s and has not said so.", "%s and %s flirt openly.", "%s is in love with %s and has not told her."][int(e.heart)] % [n, her]
+	if now != "": # (what is between them this very evening: it stands here before the scene is written, and goes when it is over)
+		t += " Right now: " + now
 	if soon != "":
 		t += " " + soon
 	if not (e.likes as Array).is_empty():
@@ -914,18 +942,21 @@ func _keys_of(key: String) -> Array:
 	return out
 
 
+func _lore_write(key: String, idle: bool) -> void:
+	var sig := _lore_sig(key)
+	ask("bond", {"name": _name(key), "keys": _keys_of(key), "text": _lore_text(key), "shown": int(book[key].shown)}, func(d: Dictionary):
+		if d.get("ok", false) and book.has(key):
+			book[key].lore = sig
+			touch()
+		else:
+			_no(d), idle)
+
+
 func _lore_next() -> void:
 	if hello != "ok" or _refused or not _quiet() or not _q.is_empty():
 		return
 	if not _lore.is_empty():
-		var key: String = _lore.pop_front()
-		var sig := _lore_sig(key)
-		ask("bond", {"name": _name(key), "keys": _keys_of(key), "text": _lore_text(key), "shown": int(book[key].shown)}, func(d: Dictionary):
-			if d.get("ok", false) and book.has(key):
-				book[key].lore = sig
-				touch()
-			else:
-				_no(d), true)
+		_lore_write(_lore.pop_front(), true)
 	elif not _secrets.is_empty() and ai:
 		var k: String = _secrets.pop_front()
 		ask("secret", _secret_of(k, of(k).extra.has("remake")), func(d: Dictionary):
@@ -984,7 +1015,8 @@ func _soon_look() -> void:
 	if hello != "ok":
 		return
 	for key in book:
-		if (_soon(key) != "" and str(book[key].lore) != _lore_sig(key)) or str(book[key].lore).contains("when the two next talk alone") or str(book[key].lore).contains("When the two next talk alone"):
+		if (_soon(key) != "" and str(book[key].lore) != _lore_sig(key)) or str(book[key].lore).contains("when the two next talk alone") or str(book[key].lore).contains("When the two next talk alone") \
+				or (str(book[key].lore).contains("Right now: ") or g.dates.line(key) != "") and str(book[key].lore) != _lore_sig(key):
 			_changed(key)
 
 
@@ -997,6 +1029,8 @@ func tick(dt: float) -> void:
 			cur.last = _now()
 		elif _now() - float(cur.last) > IDLE and str(cur.kind) != "date":
 			_end()
+	if not _held.is_empty() and (not _out.has(_held[0].id) or _now() >= float(_held[0].until)):
+		Bridge.push(_held.pop_front().e)
 	_judge_due()
 	if not due.is_empty() and _now() - float(due[0].at) > 240.0: # (the story never came back)
 		_unjudged(due.pop_front())
@@ -1082,4 +1116,4 @@ func state() -> Dictionary:
 		if not str(k).begins_with("n:") or e.size() < 24:
 			var b: Dictionary = book[k]
 			e[k] = {"t": int(b.trust), "h": int(b.heart), "pt": snappedf(b.pt, 0.01), "ph": snappedf(b.ph, 0.01), "r": ready(k), "tg": b.together, "shown": int(b.shown), "sec": b.secret, "why": b.why, "likes": b.likes}
-	return {"sid": sid, "hello": hello, "ai": ai, "cur": cur.duplicate(), "due": due.size(), "q": _q.size(), "out": _out.values().map(func(q): return q.what), "story": story_id, "n": book.size(), "e": e, "signs": g.known.view.signs(), "hinted": hinted, "picked": _picked}
+	return {"sid": sid, "hello": hello, "ai": ai, "cur": cur.duplicate(), "due": due.size(), "held": _held.size(), "q": _q.size(), "out": _out.values().map(func(q): return q.what), "story": story_id, "n": book.size(), "e": e, "signs": g.known.view.signs(), "hinted": hinted, "picked": _picked}

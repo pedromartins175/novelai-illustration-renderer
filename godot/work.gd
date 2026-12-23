@@ -235,8 +235,8 @@ func _end(whole: bool, why := "") -> void:
 
 
 ## A turn for the story, as soon as it is free to take one.
-func say(text: String, event: String, about: String) -> void:
-	queue.append([text, event, about])
+func say(text: String, event: String, about: String, key := "") -> void: # ("key": whom of her people it is about)
+	queue.append([text, event, about, key])
 
 
 ## The morning is over (the clock says so).
@@ -368,6 +368,8 @@ func tick(dt: float) -> void:
 	_start_show()
 	if not queue.is_empty() and Bridge.is_linked() and g.story.ready and not g.story.waiting:
 		var q: Array = queue.pop_front()
+		if q[3] != "":
+			g.bonds.about_key = q[3]
 		g._turn("do", q[0], q[1], q[2])
 	elif not queue.is_empty() and not Bridge.is_linked():
 		queue.clear() # (no story is listening: nothing to tell)
