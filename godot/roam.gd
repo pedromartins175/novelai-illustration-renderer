@@ -26,7 +26,7 @@ func setup(game: Node) -> void:
 
 
 func _may(id: String) -> bool:
-	if id == Work.CID or id == Rescues.ID or not g.folk.has(id):
+	if Orders.mine(id) or id == Rescues.ID or not g.folk.has(id):
 		return false # (customers and men who call for help go where the game sends them)
 	var q: Dictionary = g.people[id].q
 	return not (q.get("withYou", false) or q.get("goal", false) or q.get("foe", false)) and str(g.folk[id].get("zone", "street")) == str(g.zone)

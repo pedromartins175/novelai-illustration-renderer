@@ -22,41 +22,96 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const len0=await P.evaluate(()=>window.__NAIIL.storyText().length);
   ok(last().shown===len0,'the window knows the story up to here ('+last().shown+' of '+len0+')');
   const D=()=>last().dbg||{}; const W=()=>D().work||{}; const Y=()=>D().day||{};
-  const sent=()=>P.evaluate(()=>window.__sent.slice().map(String));
-  const quiet=async()=>{ await P.waitForTimeout(900); await P.evaluate(()=>{ const p=document.createElement('p'); p.textContent='The street went on below as if nothing had happened, the lanterns swaying a little in the wind, and somewhere a shutter rattled down for the night while the two of them looked at each other.'; document.querySelector('.ProseMirror').appendChild(p); }); for(let i=0;i<40;i++){ await P.waitForTimeout(300); if(i>8&&D().wait===false) break; } };
-  const DESK={mart:[8.5,7.3],ramen:[6.9,3.2],laundry:[3.2,5.0],bar:[9.7,3.7]};
+  // (the turns as the NovelAI script gets them, each once: "event | about")
+  const lines=async()=>{ const rq=await P.evaluate(()=>window.__castReqs.slice()); const m=new Map(); for(const x of rq){ try{ const f=JSON.parse(x).fightline; if(f) m.set(f.id,f); }catch(e){} } return [...m.values()]; };
+  const sent=async()=>(await lines()).map(f=>f.event+' | '+f.about);
+  const quiet=async()=>{ for(let i=0;i<20&&(await sent()).length<=s0;i++) await P.waitForTimeout(300); await P.waitForTimeout(900); await P.evaluate(()=>{ const p=document.createElement('p'); p.textContent='The street went on below as if nothing had happened, the lanterns swaying a little in the wind, and somewhere a shutter rattled down for the night while the two of them looked at each other.'; document.querySelector('.ProseMirror').appendChild(p); }); for(let i=0;i<40;i++){ await P.waitForTimeout(300); if(i>8&&D().wait===false) break; } };
+  const handed=async()=>(await lines()).pop()||{event:'',about:''};
+  const DESK={mart:[8.5,7.3],ramen:[6.9,3.2],laundry:[10.6,2.3],bar:[9.7,3.7]};
   const NAME={mart:'Mimasu Mart',ramen:'Kumo Ramen',laundry:'Awa Coin Laundry',bar:'Blue Hour Bar'};
-  let w, s0, all;
-  // a whole shift: every thing to do in turn; returns what E was for at each
-  const shift=async(place)=>{ const seen=[]; dbg={zone:place,goto:DESK[place]}; await P.waitForTimeout(900); seen.push(D().near); dbg={act:1}; await P.waitForTimeout(900);
-    for(let i=0;i<4&&W().on;i++){ const t=W(); await P.waitForTimeout(t.kind==='cust'?2600:300); dbg={goto:[t.x+(t.kind==='cust'?-0.9:0.3),t.z+0.2]}; await P.waitForTimeout(900); seen.push(t.kind+':'+D().near); dbg={act:1}; await P.waitForTimeout(900); }
-    return seen; };
+  let w, s0, all, h;
+  const S=()=>W().shift||{men:[],acts:[],hold:{}}; const man=id=>S().men.find(m=>m.id===id)||{}; const can=()=>S().acts.filter(a=>!a.no);
+  const until=async(f,ms=15000)=>{ const t0=Date.now(); while(Date.now()-t0<ms){ if(f()) return true; await P.waitForTimeout(120); } return !!f(); };
+  const settle=async()=>{ await until(()=>!dbg,3000); const q=seq; await P.waitForTimeout(300); await until(()=>seq>=q+3,3000); };
+  // go where a step is done and press E there; what E said is returned
+  const doit=async(a)=>{ if(!a) throw new Error('nothing like that to do: '+JSON.stringify(S())); dbg={goto:[a.x,a.z]}; await settle(); const p=D().prompt; dbg={act:1}; await settle(); return p; };
+  const start=async(place,o={})=>{ dbg={zone:place,goto:DESK[place]}; await P.waitForTimeout(900); dbg={act:1,work:{rush:8,...o}}; await P.waitForTimeout(700); };
+  // a whole shift: whatever can be done, the first of it that E really offers there
+  const shift=async(place,o={})=>{ await start(place,o); const seen=[]; const seenMax={n:0}; const t0=Date.now();
+    while(W().on&&Date.now()-t0<140000){ seenMax.n=Math.max(seenMax.n,S().men.filter(m=>['in','new','on'].includes(m.st)&&m.id!=='chore').length); const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } const a=c[0]; const p=await doit(a); seen.push([a.do,a.label,p]); }
+    if(W().on) console.log('   not over:',Math.round((Date.now()-t0)/1000),'s',JSON.stringify(S())); seen.max=seenMax.n; return seen; };
+  await P.evaluate(()=>{document.getElementById('cast').textContent='[[illustration-cast]] '+JSON.stringify({loc:'street',hero:'Selka',sv:'3.70.0',c:[{i:0,n:'Selka',l:'cat girl',o:'cloak',a:''}]});}); await P.waitForTimeout(2500);
   dbg={goto:[75,90]}; await P.waitForTimeout(1500); w=W();
   ok(w.job===''&&w.money===12000&&/¥12,000$/.test(Y().label),'no job yet, ¥12,000 in the purse ('+Y().label+')');
   // getting the job
-  dbg={zone:'mart',goto:DESK.mart}; await P.waitForTimeout(900); ok(D().near==='spot','at the counter of Mimasu Mart, E is for asking ('+D().near+')');
+  dbg={zone:'laundry',goto:DESK.laundry}; await P.waitForTimeout(900); ok(D().near==='spot'&&/Ask for work/.test(D().prompt),'at the counter of the laundry, E is for asking ('+D().prompt+')');
   s0=(await sent()).length; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); w=W();
-  ok(all.length===1&&/Ask for work at Mimasu Mart/.test(all[0])&&w.job==='mart','E: one turn, and the job is yours ('+String(all[0]).slice(0,60)+')');
-  // the shift
-  s0=(await sent()).length; const seen=await shift('mart'); await quiet(); all=(await sent()).slice(s0); w=W();
-  ok(seen.join(' ')==='spot cust:npc point:spot cust:npc point:spot','the shift: start, a customer, the shelves, a customer, the floor ('+seen.join(' ')+')');
-  ok(!w.on&&w.money===19500&&w.worked===true&&w.shifts===1,'all four done: ¥7,500 paid ('+w.purse+')');
-  ok(all.length===1&&/Work the morning shift at Mimasu Mart/.test(all[0]),'…told to the story in one turn ('+String(all[0]).slice(0,70)+')');
+  ok(all.length===1&&/^ask at Awa Coin Laundry whether/.test(all[0])&&w.job==='laundry','E: one turn, and the job is yours ('+String(all[0]).slice(0,60)+')');
+  const ONLY=process.env.ONLY; if(!ONLY){
+  // the laundry, by hand: two orders at once
+  s0=(await sent()).length; await start('laundry',{orders:['fold','stain','wet','dry']}); dbg={work:{rush:1}};
+  ok(W().on&&S().total>=3&&S().total<=4,'E at the counter: the shift is on, '+S().total+' customers this morning');
+  ok(await until(()=>can().some(a=>a.do==='talk'),12000),'the first comes in and up to the counter within seconds ('+man('customer.0').n+' at '+man('customer.0').x+','+man('customer.0').z+')');
+  ok(await until(()=>man('customer.1').st==='new',45000),'another one comes while he is still there');
+  let a=can().find(x=>x.who==='customer.0'); let p=await doit(a);
+  ok(/^E · Take .* order$/.test(p)&&S().hold.item==='basket_dirty'&&S().hold.who==='customer.0','E at him takes his order ('+p+'), and his basket is in her arms');
+  p=await doit(can().find(x=>x.who==='customer.1'));
+  ok(man('customer.1').step==='do'&&S().hold.who==='customer.0','her hands full, the next one\'s order is taken all the same; his basket waits on the counter');
+  ok(/is waiting|coffee|wine|soy|paint/.test(man('customer.1').about)&&/a customer at Awa Coin Laundry/.test(man('customer.1').about),'what the story would hear if she talked with him: '+man('customer.1').about.slice(0,230));
+  p=await doit(can().find(x=>x.do==='put')); const st0=man('customer.0').station;
+  ok(/washing in$/.test(p)&&/^washer\.\d$/.test(st0)&&!S().hold.item&&man('customer.0').left>10,'his washing goes into a free washer: it runs ('+st0+', '+man('customer.0').left+' s)');
+  await until(()=>man('customer.0').sit,14000); ok(man('customer.0').sit,'he sits down on the bench meanwhile');
+  // an ordinary talk with him while it runs
+  { const m=man('customer.0'); s0=(await sent()).length; dbg={goto:[m.x-1.1,m.z]}; await P.waitForTimeout(900); p=D().prompt; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); h=await handed();
+    ok(/^E · Talk to /.test(p)&&all.length===1&&h.about.includes('brought washing to be washed, dried and folded')&&/washing machine|ready|taken/.test(h.about),'E at him with nothing to do for him: they talk, and the story knows what he waits for ('+h.about.slice(0,300)+')'); }
+  p=await doit(can().find(x=>x.do==='pick')); ok(/basket$/.test(p)&&S().hold.who==='customer.1','the basket from the counter ('+p+')');
+  p=await doit(can().find(x=>x.do==='do')); ok(/stain remover/.test(p)&&S().busy==='customer.1','a stain: first the machine with the stain remover ('+p+')');
+  await until(()=>!S().busy,4000); dbg={work:{rush:8}};
+  const ws=can().filter(x=>x.do==='put'); ok(ws.length===5+(man('customer.0').station===''?1:0),'the washer that is taken is not offered ('+ws.length+' free)');
+  await doit(ws[0]); ok(man('customer.1').station!==st0&&/^washer/.test(man('customer.1').station),'the second load in another machine');
+  await until(()=>man('customer.0').left<=0); await doit(can().find(x=>x.who==='customer.0'&&x.do==='take')); ok(S().hold.item==='basket_wet','out of the washer: wet');
+  await until(()=>man('customer.1').left<=0); { const n=S().acts.find(x=>x.who==='customer.1'&&x.do==='take')||{}; if(!n.do) console.log('   ',JSON.stringify(S())); dbg={goto:[n.x,n.z]}; await P.waitForTimeout(900); p=D().prompt; dbg={act:1}; await P.waitForTimeout(600); ok(n.no&&p==='Your hands are full'&&S().hold.who==='customer.0','with her hands full the other machine has to wait ('+p+')'); }
+  await doit(can().find(x=>x.do==='put')); ok(/^dryer/.test(man('customer.0').station),'into a dryer');
+  await until(()=>man('customer.0').left<=0); await doit(can().find(x=>x.who==='customer.0'&&x.do==='take')); ok(S().hold.item==='basket_dry','out of the dryer: dry');
+  dbg={work:{rush:1}}; await doit(can().find(x=>x.do==='do')); const b1=S().busy; dbg={goto:[7,8]}; await P.waitForTimeout(700); ok(b1==='customer.0'&&!S().busy&&man('customer.0').step==='do','walking off while folding: it is still to be done');
+  dbg={work:{rush:8}}; await doit(can().find(x=>x.do==='do')); await until(()=>S().hold.item==='parcel',4000); ok(S().hold.item==='parcel','folded: a parcel');
+  { await until(()=>man('customer.1').sit||man('customer.1').st!=='on',9000); const m=man('customer.1'); dbg={goto:[m.x-0.8,m.z+1.1]}; await P.waitForTimeout(900); p=D().prompt; s0=(await sent()).length; const nearer=/not his/.test(p); if(!nearer) console.log('   prompt there:',p,JSON.stringify(m)); dbg={act:1}; await P.waitForTimeout(700); ok((nearer||/back$/.test(p))&&(await sent()).length===s0,'the other customer does not get it ('+p+')'); if(!nearer&&!S().hold.item) console.log('   (the two sit side by side)'); }
+  if(S().hold.item){ p=await doit(can().find(x=>x.do==='give')); } ok(man('customer.0').served&&man('customer.0').st==='out','he does, and goes ('+p+')');
+  { const t0=Date.now(); while(W().on&&Date.now()-t0<100000){ const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } await doit(c[0]); } } await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
+  ok(!w.on&&w.last.served===w.last.total&&w.last.pay===7500+w.last.tips&&w.money===12000+w.last.pay&&w.worked&&w.shifts===1,'all served: ¥7,500 and the tips ('+w.last.served+' of '+w.last.total+', '+w.purse+')');
+  ok(all.length===1&&/^work her morning shift as the attendant/.test(all[0]),'…told to the story in one turn');
+  ok(h.event.length<260&&h.event===w.last.event&&h.about.length<=900&&h.about.includes('for the story to say')&&/is the .* of day 1/.test(h.about),'…within its limits ('+h.event.length+' and '+h.about.length+'): '+h.event+' | '+h.about);
   ok(Y().phase==='afternoon','…and the morning is over: afternoon ('+Y().label+')');
-  dbg={goto:DESK.mart}; await P.waitForTimeout(900); ok(D().near!=='spot','in the afternoon the counter has nothing for you ('+D().near+')');
+  await P.waitForTimeout(6000); ok(D().known.hidden.length===0,'nobody of the street is left away from his place');
+  dbg={goto:DESK.laundry}; await P.waitForTimeout(900); ok(D().near!=='spot'||!/shift/.test(D().prompt),'in the afternoon the counter has nothing for you ('+D().prompt+')');
   // not turning up
-  dbg={zone:'street',goto:[75,90]}; await P.waitForTimeout(700); dbg={day:{phase:'morning',day:2}}; await P.waitForTimeout(700); s0=(await sent()).length; dbg={day:{t:358.5}}; await P.waitForTimeout(3000); await quiet(); all=(await sent()).slice(s0); w=W();
-  ok(Y().phase==='afternoon'&&w.misses===1&&w.money===19500&&all.length===1&&/Not go to work at Mimasu Mart/.test(all[0]),'a morning without going: no pay, and the story hears of it ('+String(all[0]).slice(0,60)+')');
-  // walking out
-  dbg={day:{phase:'morning',day:3}}; await P.waitForTimeout(700); dbg={zone:'mart',goto:DESK.mart}; await P.waitForTimeout(900); dbg={act:1}; await P.waitForTimeout(3600); let t=W();
-  dbg={goto:[t.x-0.9,t.z+0.2]}; await P.waitForTimeout(900); dbg={act:1}; await P.waitForTimeout(900); const mid=W().i; s0=(await sent()).length;
-  dbg={zone:'street'}; await P.waitForTimeout(1200); await quiet(); all=(await sent()).slice(s0); w=W();
-  ok(mid===1&&!w.on&&w.money===21000&&all.length===1&&/Work the morning shift/.test(all[0])&&Y().phase==='afternoon','walking out after one thing: ¥1,500, told, and the morning is over ('+w.purse+')');
-  // the other three places: asked, and a whole shift each
+  let m0=W().money; dbg={zone:'street',goto:[75,90]}; await P.waitForTimeout(700); dbg={day:{phase:'morning',day:2}}; await P.waitForTimeout(700); s0=(await sent()).length; dbg={day:{t:358.5}}; await P.waitForTimeout(3000); await quiet(); all=(await sent()).slice(s0); w=W();
+  ok(Y().phase==='afternoon'&&w.misses===1&&w.money===m0&&all.length===1&&/^not turn up for her morning shift at Awa/.test(all[0]),'a morning without going: no pay, and the story hears of it ('+String(all[0]).slice(0,60)+')');
+  // one served, one out of patience, then walking out with a basket in her arms
+  dbg={day:{phase:'morning',day:3}}; await P.waitForTimeout(700); await start('laundry',{orders:['wet','fold','fold','fold']}); s0=(await sent()).length;
+  { const t0=Date.now(); while(!man('customer.0').served&&Date.now()-t0<60000){ const c=can().filter(x=>x.who==='customer.0'); if(!c.length){ await P.waitForTimeout(120); continue; } await doit(c[0]); } }
+  ok(man('customer.0').served,'one of them served');
+  await until(()=>man('customer.1').st==='new'); await doit(can().find(x=>x.who==='customer.1')); const held=S().hold.who; dbg={work:{pat:['customer.1',30]}}; await P.waitForTimeout(700); const low=man('customer.1').low; dbg={work:{pat:['customer.1',0.2]}}; await P.waitForTimeout(1200);
+  ok(held==='customer.1'&&low&&man('customer.1').lost&&!S().hold.item,'his patience running out (first it shows): he leaves, and takes his washing out of her arms');
+  await until(()=>man('customer.2').st==='new',20000); await doit(can().find(x=>x.who==='customer.2')); const tot=S().total; m0=W().money;
+  dbg={zone:'street'}; await P.waitForTimeout(1200); await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
+  ok(!w.on&&w.last.pay===Math.round(60/tot)*100+w.last.tips&&w.money===m0+w.last.pay&&all.length===1&&Y().phase==='afternoon','walking out: paid for the one of '+tot+' ('+w.last.pay+'), told, and the morning is over');
+  ok(/left without it/.test(h.about)&&/still waiting when she walked out/.test(h.about)&&h.event.length<260&&h.about.length<=900,'…the story hears who left and who was still waiting: '+h.event+' | '+h.about);
+  ok(D().known.hidden.length===0&&D().people>10,'…and those of the street are back');
+  }
+  // the other three places: asked, and a whole shift each (ONLY=ramen,bar: just those)
   let dn=4;
-  for(const pl of ['ramen','laundry','bar']){ dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{phase:'morning',day:dn++}}; await P.waitForTimeout(700); dbg={zone:pl,goto:DESK[pl]}; await P.waitForTimeout(900); s0=(await sent()).length; dbg={act:1}; await quiet(); const got=W().job, m0=W().money, askt=(await sent()).slice(s0);
-    const sn=await shift(pl); await quiet(); w=W();
-    ok(got===pl&&/leave|Ask for work/.test(String(askt[0]))&&sn.filter(x=>/cust:npc|point:spot/.test(x)).length===4&&w.money===m0+7500,NAME[pl]+': taken on, four things done, paid ('+sn.slice(1).join(' ')+'; '+w.purse+')'); }
+  for(const pl of ONLY?ONLY.split(','):['mart','ramen','bar']){ dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{phase:'morning',day:dn++}}; await P.waitForTimeout(700); dbg={zone:pl,goto:DESK[pl]}; await P.waitForTimeout(900); s0=(await sent()).length; dbg={act:1}; await quiet(); const got=W().job, m1=W().money, askt=(await sent()).slice(s0);
+    s0=(await sent()).length; const sn=await shift(pl); await quiet(); w=W(); all=(await sent()).slice(s0); h=await handed();
+    const miss=sn.filter(x=>!x[2].endsWith(x[1])); if(miss.length) console.log('   E offered something else there:',JSON.stringify(miss.slice(0,6)));
+    ok(got===pl&&/^ask at /.test(String(askt[0]))&&!w.on&&w.last.served===w.last.total&&w.money===m1+7500+w.last.tips,NAME[pl]+': taken on, all '+w.last.total+' served, at most '+sn.max+' there at once, paid '+w.last.pay);
+    ok(miss.length<=sn.length*0.15,'…'+sn.length+' steps, E offering just that: '+[...new Set(sn.map(x=>x[2]))].slice(0,12).join(' / ')+' ('+miss.length+' times another)');
+    ok(all.length===1&&h.event.length<260&&h.about.length<=900&&/for the story to say/.test(h.about),'…one turn ('+h.event.length+'/'+h.about.length+'): '+h.event+' | '+h.about); }
+  // the clock running out on a shift
+  dbg={zone:'street'}; await P.waitForTimeout(500); dbg={work:{job:'bar'},day:{phase:'morning',day:15}}; await P.waitForTimeout(700); await start('bar'); await until(()=>can().length>0); s0=(await sent()).length; dbg={day:{t:599}}; await P.waitForTimeout(2500); await quiet(); all=(await sent()).slice(s0); h=await handed();
+  ok(!W().on&&Y().phase==='afternoon'&&all.length===1&&/when the morning was over/.test(h.about),'the morning over in the middle of it: the shift ends, told ('+h.event+')');
+  await P.waitForTimeout(6000); ok(D().known.hidden.length===0,'…and whoever was there has gone');
+  if(ONLY){ console.log(out.split('\n').filter(l=>/SCRIPT ERROR/.test(l)).slice(0,4)); g.kill(); await browser.close(); return; }
   // Sunday: the day off, the rent
   dbg={zone:'street'}; await P.waitForTimeout(500); dbg={work:{money:20000},day:{phase:'night',day:6}}; await P.waitForTimeout(700); dbg={zone:'home',goto:[1.6,1.6]}; await P.waitForTimeout(900); dbg={act:1}; await quiet(); w=W();
   ok(Y().day===7&&Y().wd==='Sunday'&&w.money===2000&&w.debt===0,'Sunday morning: the rent of ¥18,000 is paid ('+w.purse+')');
@@ -65,7 +120,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   s0=(await sent()).length; const ms0=W().misses; dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{t:358.5}}; await P.waitForTimeout(3000); await P.waitForTimeout(1500);
   ok(W().misses===ms0&&Y().phase==='afternoon'&&(await sent()).length===s0,'a Sunday morning without work is no missed shift');
   dbg={work:{money:5000},day:{phase:'night',day:13}}; await P.waitForTimeout(700); dbg={zone:'home',goto:[1.6,1.6]}; await P.waitForTimeout(900); s0=(await sent()).length; dbg={act:1}; await quiet(); await quiet(); all=(await sent()).slice(s0); w=W();
-  ok(Y().day===14&&w.money===0&&w.debt===13000&&all.some(x=>/Fail to pay the rent/.test(x)),'a Sunday without the rent: ¥13,000 owed, and the story hears of it ('+w.purse+'; '+all.length+' turns)');
+  ok(Y().day===14&&w.money===0&&w.debt===13000&&all.some(x=>/^not have enough money for this week/.test(x)),'a Sunday without the rent: ¥13,000 owed, and the story hears of it ('+w.purse+'; '+all.length+' turns)');
   // things cost money
   dbg={zone:'street'}; await P.waitForTimeout(500); dbg={work:{money:1000}}; await P.waitForTimeout(500); dbg={zone:'ramen',goto:[3.4,3.75]}; await P.waitForTimeout(900); s0=(await sent()).length; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); w=W();
   ok(all.length===1&&w.money===100,'a bowl of ramen: ¥900 ('+w.purse+')');

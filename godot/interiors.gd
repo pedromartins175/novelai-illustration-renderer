@@ -608,6 +608,19 @@ func _room_mart(_h: String) -> void:
 	_spot("shelves", 3.4, 4.3, "E · Look along the shelves", "Look along the shelves.", "walk along the shelves of the convenience store, looking for something to buy", "Shelves of snacks, instant noodles, bread, toiletries and small things for every need.", 1.6)
 	_spot("fridge", 5.0, 1.45, "E · Take a drink from the fridges", "Take a drink from the fridges.", "open one of the fridges of the convenience store and pick a drink", "Tall glass fridges of tea, coffee, soda, beer and chilled meals, humming in white light.", 1.5)
 	_spot("mags", 2.6, 7.9, "E · Read the magazines", "Stand at the magazine rack and read.", "stand at the magazine rack by the window of the convenience store and leaf through a magazine", "Magazines and manga along the front window; from here you see the street, and the street sees you.", 1.4)
+	for i in 3:
+		_mark("cust.%d" % i, 9.05, [6.25, 5.3, 4.35][i], PI / 2, Vector3(9.8, 0.95, [6.25, 5.3, 4.35][i]))
+	_mark("till", 10.75, 6.25, -PI / 2, Vector3(9.9, 1.25, 6.25))
+	_mark("hot", 10.75, 4.48, -PI / 2, Vector3(9.9, 1.4, 4.48))
+	for q in [["tea", 2.5], ["coffee", 5.5], ["lunch", 8.5]]:
+		_mark(q[0], q[1], 1.3, PI, Vector3(q[1], 1.5, 0.6))
+	_mark("mags", 2.6, 8.0, 0.0, Vector3(2.6, 1.1, 8.7))
+	_mark("chips", 3.35, 3.1, -PI / 2, Vector3(2.5, 1.3, 3.1))
+	_mark("bread", 3.45, 5.5, PI / 2, Vector3(4.3, 1.3, 3.1 + 2.4))
+	_mark("noodles", 5.75, 5.5, -PI / 2, Vector3(4.9, 1.3, 5.5))
+	_mark("home", 8.15, 4.3, -PI / 2, Vector3(7.3, 1.3, 4.3))
+	_mark("box", 5.6, 8.1, 0.0, Vector3(5.35, 0.0, 8.6))
+	_mark("stock", 0.95, 4.4, -PI / 2, Vector3(0.3, 1.3, 4.4))
 
 
 func _room_bar(_h: String) -> void:
@@ -675,6 +688,16 @@ func _room_bar(_h: String) -> void:
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#4a4f5a", "pants": "#23252b", "dress": false, "beard": true})
 	_spot("counter", 3.1, 3.3, "E · Sit at the counter", "Sit at the counter and order a drink.", "sit down at the counter of the bar and order a drink", "A long dark counter, back-lit bottles, a few regulars; whoever tends the bar tonight hears everything.", 1.5)
 	_spot("table", 2.4, 9.0, "E · Take the corner table", "Take the table in the corner.", "sit down at the quiet corner table of the bar", "A small table in the blue corner of a room full of tables, away from the counter; a place for a private talk or for watching the room.", 1.3)
+	for i in 3: # (who comes for lunch waits by the door to be shown to a table)
+		_mark("queue.%d" % i, [6.5, 8.6, 7.5][i], [9.2, 9.2, 8.2][i], PI)
+	var at := [[4.6, 5.6, -0.38, 0.78], [10.4, 5.4, -0.38, 0.78], [4.4, 8.6, -0.38, 0.78], [10.6, 8.5, -0.38, 0.78], [1.6, 5.2, 0.0, 0.72], [13.4, 5.4, 0.0, 0.72]]
+	for i in at.size():
+		var q: Array = at[i]
+		_mark("seat.%d" % i, q[0] + q[2], q[1] - q[3] - 0.5, 0.0, Vector3(q[0] + q[2], 0.465, q[1] - q[3] + 0.04))
+		_mark("dish.%d" % i, q[0] + q[2], q[1] + 0.2, PI, Vector3(q[0] + q[2], 0.72, q[1] - 0.22))
+	_mark("tap", 9.0, 2.35, -PI / 2, Vector3(7.75, 1.08, 1.95))
+	_mark("hatch", 3.12, 2.95, PI, Vector3(3.3, 1.08, 1.98))
+	_mark("sink", 5.28, 2.95, PI, Vector3(5.28, 1.08, 1.98))
 
 
 func _room_laundry(_h: String) -> void:
@@ -754,6 +777,15 @@ func _room_ramen(_h: String) -> void:
 	_person("goro", "Goro Kumo", 4.4, 1.35, "cook and owner of Kumo Ramen", "the cook and owner of Kumo Ramen, who has boiled the same broth for thirty years",
 		{"skin": "#d9a577", "hair": "#f4f1e8", "style": "short", "shirt": "#f4f1e8", "pants": "#26282e", "dress": false})
 	_spot("order", 3.4, 3.75, "E · Order a bowl", "Buy a ticket and order a bowl of ramen.", "buy a meal ticket from the machine and sit down at the counter of the ramen shop for a bowl", "A narrow ramen counter: steam, the smell of broth, six red stools, the cook working an arm's length away.", 1.6)
+	for i in 5: # (the stools; the sixth stands where the bowls come out)
+		var x := 1.1 + i * 0.92
+		_mark("seat.%d" % i, x, 3.95, PI, Vector3(x, 0.715, 3.3))
+		_mark("dish.%d" % i, x, 3.95, PI, Vector3(x, 1.02, 2.72))
+	for i in 2:
+		_mark("seat.%d" % (5 + i), [0.55, 2.05][i], 4.35, [PI / 2, -PI / 2][i], Vector3([0.59, 2.01][i], 0.465, 5.0))
+		_mark("dish.%d" % (5 + i), [0.9, 1.7][i], 4.3, 0.0, Vector3([1.02, 1.58][i], 0.72, 5.0))
+	_mark("pass", 6.75, 2.45, -PI / 2, Vector3(5.98, 1.02, 2.42))
+	_mark("sink", 6.55, 1.1, -PI / 2, Vector3(5.85, 0.9, 0.45))
 
 
 func _room_arcade(_h: String) -> void:

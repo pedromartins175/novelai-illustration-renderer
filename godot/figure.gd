@@ -45,6 +45,8 @@ var wallrun := 0.0 # running along a wall: -1 it is on the left, 1 on the right
 var wave := 0.0   # 1: an arm up, waving for someone to come (0.5: a tired wave)
 var floor_sit := 0.0 # 1: sitting on the ground, legs out in front (someone hurt)
 var cower := 0.0  # 1: squatting low, arms round the knees, head down (someone who dare not move)
+var hold := 0.0   # 1: carrying something in front of the chest with both arms
+var _hd := 0.0
 var _cw := 0.0
 var _wv := 0.0
 var _fs := 0.0
@@ -452,5 +454,11 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	else:
 		_arm_r.rotation.z = 0.0
 		_arm_l.rotation.z = 0.0
+	_hd = lerpf(_hd, hold, minf(1.0, dt * 12.0))
+	if _hd > 0.001:
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -0.5, _hd)
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -0.5, _hd)
+		_el_l.rotation.x = lerpf(_el_l.rotation.x, -1.0, _hd)
+		_el_r.rotation.x = lerpf(_el_r.rotation.x, -1.0, _hd)
 	if _tail:
 		_tail.rotation.x = 0.08 + (0.5 if fast else 0.25) * m + sin(_t * 2.2) * 0.03

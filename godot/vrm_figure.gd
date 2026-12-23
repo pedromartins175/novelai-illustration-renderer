@@ -175,6 +175,7 @@ func adopt(model: Dictionary) -> bool:
 	var players := root.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
 		_ap = players[0]
+		_ap.mixer_applied.connect(_hold_arms) # (over whatever the file's animation does with them)
 		var hips_name := _sk.get_bone_name(_bones["hips"]) if _bones.has("hips") else ""
 		# (of several that fit, the plainest wins: forward and on the spot, not backward, sideways or holding something)
 		var best := {}
@@ -471,7 +472,21 @@ func _turn(bone: String, rot: Basis) -> void:
 	_sk.set_bone_pose_rotation(b, to if _k >= 1.0 else _sk.get_bone_pose_rotation(b).slerp(to, _k))
 
 
+## Carrying something: the forearms forward, whatever the rest of the body does.
+func _hold_arms() -> void:
+	if _hd < 0.01 or _sk == null:
+		return
+	for q in [["leftUpperArm", Basis(Vector3.RIGHT, -0.35) * Basis(Vector3.BACK, -_down_l)], ["rightUpperArm", Basis(Vector3.RIGHT, -0.35) * Basis(Vector3.BACK, _down_r)],
+			["leftLowerArm", Basis(Vector3.UP, -1.25)], ["rightLowerArm", Basis(Vector3.UP, 1.25)]]:
+		if _bones.has(q[0]):
+			var b: int = _bones[q[0]]
+			var f: Basis = _frame[b]
+			var to := (_rest[b] as Quaternion) * (f.inverse() * (q[1] as Basis) * f).get_rotation_quaternion()
+			_sk.set_bone_pose_rotation(b, _sk.get_bone_pose_rotation(b).slerp(to, _hd))
+
+
 func tick(dt: float, moving: bool, fast: bool) -> void:
+	_hd = lerpf(_hd, hold, minf(1.0, dt * 12.0))
 	if floor_sit > 0.0: # (someone hurt, sitting on the ground; someone who dare not move, crouched low)
 		sit = floor_sit
 		seat = 0.14
@@ -617,6 +632,7 @@ func tick(dt: float, moving: bool, fast: bool) -> void:
 	var bend := 0.16 + (0.75 if fast else 0.22) * _move + 0.5 * _si
 	_turn("leftLowerArm", Basis(Vector3.UP, -bend - maxf(0.0, -s) * swing))
 	_turn("rightLowerArm", Basis(Vector3.UP, bend + maxf(0.0, s) * swing))
+	_hold_arms()
 	# the body: leans into a run, breathes, the head keeps level
 	var lean := (0.2 if fast else 0.05) * _move + 0.22 * _cr + 0.45 * _da + 0.7 * over - (1.1 if slide >= 0.0 else 0.0)
 	# the head looks where it is going first, the shoulders follow, and it leans into a turn taken at a walk
