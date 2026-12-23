@@ -79,7 +79,9 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   await write(); await act({goto:away},1300); j=judges().pop();
   ok(j.kind==='turn-trust'&&/gave a stranger his coat/.test(j.step),'judged as a turning point, with that step');
   ok(E('mariko').t===1&&E('mariko').shown===1&&D().flash==='Marcus Vance: acquaintance'&&E('mariko').pt===1&&E('mariko').ph===1,'it came to pass: a level up ('+D().flash+')');
-  await until(()=>asks.some(x=>x.what==='bond')); let l=asks.find(x=>x.what==='bond')||{};
+  { const b4=asks.filter(x=>x.what==='bond')[0]||{}; ok(b4.shown===0&&/Something is on his mind/.test(b4.text)&&/gave a stranger his coat/.test(b4.text),'before the turning point the entry says so, with the one step that is next, for the one who writes the scene'); }
+  await until(()=>asks.some(x=>x.what==='bond'&&x.shown===1)); let l=asks.find(x=>x.what==='bond'&&x.shown===1)||{};
+  ok(!/on his mind|may let her see/.test(l.text||'on his mind'),'…and no longer once it is behind them');
   ok(l.name==='Marcus Vance'&&l.shown===1&&/Marcus Vance and Selka are acquaintances/.test(l.text)&&l.keys.includes('Marcus')&&/dislikes: questions about money/.test(l.text),'the Lorebook entry is written ('+l.text+' '+JSON.stringify(l.keys)+')');
   asks=[]; await talk('mariko',{ok:true,trust:0,heart:0,why:'they spoke of the weather'}); await W(2000);
   ok(judges().length===1&&!asks.some(x=>x.what==='bond'),'a talk that changed nothing writes nothing there');
