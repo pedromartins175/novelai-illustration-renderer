@@ -369,7 +369,7 @@ func _start_show() -> void:
 ## Every step of the game.
 func tick(dt: float) -> void:
 	_start_show()
-	if not queue.is_empty() and Bridge.is_linked() and g.story.ready and not g.story.waiting:
+	if not queue.is_empty() and Bridge.is_linked() and g.story.ready and not g.story.waiting and not (g.fight and g.fight.on()):
 		var q: Array = queue.pop_front()
 		if q[3] != "":
 			g.bonds.about_key = q[3]

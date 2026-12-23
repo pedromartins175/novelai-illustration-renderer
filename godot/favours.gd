@@ -196,15 +196,17 @@ func ask_daigo(id: String) -> void:
 	if lots.is_empty():
 		return
 	var lot: String = lots[_rng.randi() % lots.size()]
+	var two: bool = not g.rescues.book.is_empty() and _rng.randf() < Rescues.FIGHT and g.rescues.fight_ok(lot)
+	g.rescues.next_kind = "threatened" if two else ""
 	g.rescues.next_lot = lot
 	g.rescues.wait = 12.0
 	var name := str(City.lot(lot).get("n", "a house"))
 	if not g.bonds.begin(id, true):
 		g.known.talked(id)
 	g._turn("do", "Ask %s what he has seen." % g.folk[id].n, "ask %s whether he has seen anyone up on the roofs tonight" % g.folk[id].n,
-		g.bonds.about(id, "He has: a man, up on the roof of %s, who may not get down again by himself. It is not his to climb up there, and he tells her." % name))
+		g.bonds.about(id, ("He has: two men, up on the roof of %s, and one of them means the other no good. It is not his to climb up there, and he tells her." if two else "He has: a man, up on the roof of %s, who may not get down again by himself. It is not his to climb up there, and he tells her.") % name))
 	_did("daigo", "he told her where he had seen someone up on a roof")
-	g._flash("Someone was seen up on the roof of %s." % name, 9.0)
+	g._flash(("Two men were seen up on the roof of %s, and not as friends." if two else "Someone was seen up on the roof of %s.") % name, 9.0)
 
 
 # ---- Dr. Mizuno, after a fall ----

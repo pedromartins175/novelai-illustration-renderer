@@ -151,6 +151,7 @@ var courses: Courses            # runs against the clock (course.gd)
 var day: DayCycle               # the game's own clock: day, part of the day, weather (day.gd)
 var work: Work                  # the job and the money (work.gd)
 var known: Known                # who she knows, and what has passed between them (known.gd)
+var fight: Fights               # fists and feet: a man who threatens another up there, and the dummy (fight.gd)
 var traits: Traits              # what she is known for (traits.gd)
 var favours: Favours            # what close friends do for her (favours.gd)
 var dates: Dates                # going out, gifts, being together (dates.gd)
@@ -250,6 +251,9 @@ func _ready() -> void:
 		known = Known.new()
 		add_child(known)
 		known.setup(self, hud.root)
+		fight = Fights.new()
+		add_child(fight)
+		fight.setup(self, hud.root)
 		traits = Traits.new()
 		add_child(traits)
 		traits.setup(self)
@@ -303,6 +307,8 @@ func _ready() -> void:
 					var bp: Vector3 = rescues.cur.thing.pos if str(args.beside) == "thing" and rescues.cur.has("thing") else rescues.cur.pos
 					hero.position = bp + Vector3(0.0, 0.05, float(args.beside) if float(args.beside) > 1.0 else 2.4)
 					heading = PI)
+		if args.has("fight"): # (for trying it out: --fight=start|white|red|edge|win|lose…[,roof] or train[,lesson]: see Fights.demo)
+			get_tree().create_timer(0.4).timeout.connect(func(): fight.demo(str(args.fight)))
 		if args.has("pic") and FileAccess.file_exists(str(args.pic)): # (for trying it out: a picture from a file)
 			_on_picture({"image": {"id": "file", "jpg": Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(str(args.pic)))}, "pic": {"drawing": args.has("drawing")}})
 			pic_mode = int(args.get("picmode", "1"))
@@ -676,7 +682,7 @@ func _setup_hud() -> void:
 
 
 const KEYS := "W A S D run  ·  Space jump  ·  E talk / go in  ·  F more with someone  ·  T write  ·  K people  ·  H all keys"
-const ALL_KEYS := "W A S D  run  ·  Shift  sprint  ·  Alt  walk  ·  Space  jump / over / up  ·  Q  dash  ·  C  sneak / slide\nDrag  look  ·  Wheel  zoom  ·  E  talk / go in  ·  F  more with someone  ·  T  write  ·  Tab  story  ·  K  people\nG  let time pass (sitting)  ·  N  weather  ·  R  calls for help  ·  P  picture  ·  -  =  0  sound\nM  models folder  ·  V  models  ·  F11  full screen  ·  H  fewer keys"
+const ALL_KEYS := "In a fight:  left click  punch, hold it  kick  ·  right button  guard  ·  Space + W A S D  dodge  ·  Shift + Space  jump\nW A S D  run  ·  Shift  sprint  ·  Alt  walk  ·  Space  jump / over / up  ·  Q  dash  ·  C  sneak / slide\nDrag  look  ·  Wheel  zoom  ·  E  talk / go in  ·  F  more with someone  ·  T  write  ·  Tab  story  ·  K  people\nG  let time pass (sitting)  ·  N  weather  ·  R  calls for help  ·  P  picture  ·  -  =  0  sound\nM  models folder  ·  V  models  ·  F11  full screen  ·  H  fewer keys"
 
 
 ## The line of keys at the bottom: those one needs, or (H) all of them.
@@ -720,6 +726,8 @@ func _near() -> void:
 	var best := 1.0
 	for id in people:
 		var f: Dictionary = folk.get(id, {})
+		if fight and fight.owns(str(id)):
+			continue
 		if f.get("zone", "street") != zone or (f.get("night", false) and not night):
 			continue
 		var away: float = ((people[id].node as Node3D).position - hero.position).length()
@@ -814,6 +822,8 @@ func _start_native() -> void:
 	rooms.show_only(zone)
 	mood_key = ""
 	_apply_mood({"mood": mood_now})
+	if fight:
+		fight.rebuild()
 	if rescues:
 		rescues.rebuild()
 	if courses:
@@ -883,6 +893,8 @@ func _models_begin() -> void:
 func _npc_file(id: String) -> String:
 	if npc_files.is_empty():
 		return ""
+	if fight and fight.owns(id):
+		return fight.file()
 	var f: Dictionary = folk.get(id, {})
 	var key := str(f.get("key", id))
 	if folk.has(key) and key != id: # (someone of the street somewhere else: at your counter, up on a roof)
@@ -895,7 +907,7 @@ func _npc_file(id: String) -> String:
 		if npc_files.has(n):
 			pool.append(n)
 	if pool.is_empty():
-		pool = npc_files.keys()
+		pool = npc_files.keys().filter(func(k): return not str(k).begins_with("thug_"))
 		pool.sort()
 	return npc_files[pool[absi(hash(str(f.get("n", id)))) % pool.size()]]
 
@@ -1118,6 +1130,8 @@ func _roof_moment(dt: float) -> void:
 		return
 	roof_check = 0.3
 	roof_now = _roof_under() if native else ""
+	if fight and (fight.on() or fight.act != ""):
+		return
 	if roof_now == "" or roofs_seen.has(roof_now) or not Bridge.is_linked() or story.waiting or pk != "" or down_t > 0.0 or (courses and (courses.running() or courses.hush)):
 		return
 	# (someone is calling from this very roof: getting to him is what the story is told, not the roof by itself)
@@ -1597,7 +1611,8 @@ func _on_story(d: Dictionary) -> void:
 		story.shown = ln
 		if fresh != "":
 			_story_add(fresh.replace("[", "[lb]"))
-			_story_open()
+			if not (fight and fight.on()): # (nothing comes between her and a fight)
+				_story_open()
 			if fresh.length() > int(story.get("sent_len", 0)) + 60 or Time.get_ticks_msec() / 1000.0 - float(story.since) > 25.0:
 				story.waiting = false # (the answer is there, not only your own line)
 
@@ -1782,7 +1797,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "fight": fight.state() if fight else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1840,6 +1855,8 @@ func _on_got(d: Dictionary) -> void:
 				elif str(d.dbg.day) == "sky": day.next_sky()
 			if d.dbg.has("fav"):
 				favours.dbg(d.dbg.fav)
+			if d.dbg.has("fight"):
+				fight.dbg(d.dbg.fight)
 			if d.dbg.has("trait"): # ({p: {charm: n …}} set · did: [what, who])
 				if d.dbg["trait"].has("p"): (traits.data.p as Dictionary).merge(d.dbg["trait"].p, true)
 				if d.dbg["trait"].has("sim"): traits.sim(d.dbg["trait"].sim)
@@ -2080,6 +2097,8 @@ func _physics_process(dt: float) -> void:
 		bonds.tick(dt)
 	if rescues and native:
 		rescues.tick(dt)
+	if fight and native:
+		fight.tick(dt)
 	if courses and native:
 		courses.tick(dt)
 	if day and native:
@@ -2170,6 +2189,8 @@ func _physics_process(dt: float) -> void:
 		hero_fig.vault = -1.0
 		hero_fig.shimmy = 0.0
 		hero_fig.wallrun = 0.0
+	if fight and native and fight.hero_step(dt, f, r, running, typing): # (a fight is near: she steps, strikes and guards by its rules)
+		return
 	var vel := Vector3.ZERO
 	if f != 0.0 or r != 0.0:
 		walk_to = null
@@ -2293,6 +2314,8 @@ func _physics_process(dt: float) -> void:
 	hero.velocity = vel
 	var before := hero.position
 	hero.move_and_slide()
+	if fight and on_ground:
+		fight.hold_in(before)
 	if not native:
 		hero.position.y = 0.0
 		hero.position.x = clampf(hero.position.x, 1.5 * K, 98.5 * K)
@@ -2403,7 +2426,7 @@ func _physics_process(dt: float) -> void:
 	var moving := moved.length() > 0.6
 	if moving:
 		heading = atan2(moved.x, moved.z)
-		if drag.is_empty() or not drag.get("moved", false):
+		if (drag.is_empty() or not drag.get("moved", false)) and not (fight and fight.on()):
 			yaw += sin(angle_difference(yaw, atan2(moved.x, -moved.z))) * (1.2 if absf(r) < 0.1 else 0.3) * dt # (steering sideways, the camera hardly follows: you would run in circles)
 	elif walk_to != null and Vector2(vel.x, vel.z).length() > 1.2 and absf(turn_rate) < 0.5:
 		walk_to = null # (a wall: stop pushing)
@@ -2442,6 +2465,9 @@ func _process(dt: float) -> void:
 	cam_extra = lerpf(cam_extra, 1.0 if high else 0.0, minf(1.0, dt * 2.5))
 	pivot.rotation = Vector3(-pitch - 0.1 * cam_extra, -yaw, 0)
 	arm.spring_length = dist + 1.8 * cam_extra
+	if fight and native: # (it opens a little, so that both of them are in the picture; it does not turn)
+		pivot.position += fight.cam_look(dt)
+		arm.spring_length += fight.cam_out(dt)
 	arm.collision_mask = 16 if zone == "street" and native else 1 # (out of doors only the houses stop the camera, not every rail and duct)
 	rain.position = cam.global_position + Vector3(0, 13, 0)
 	# everyone else
@@ -2449,6 +2475,9 @@ func _process(dt: float) -> void:
 		roam.tick(dt)
 	for id in people:
 		var a: Dictionary = people[id]
+		if fight and fight.owns(str(id)):
+			fight.show(str(id), a, dt)
+			continue
 		var node: Node3D = a.node
 		var to: Vector3 = (a.t as Vector3) - node.position
 		var dd := to.length()
@@ -2480,10 +2509,11 @@ func _process(dt: float) -> void:
 		var nm := node.get_node_or_null("Name") as Label3D
 		if nm:
 			nm.no_depth_test = native and near_kind == "npc" and near_id == str(id) # (whom E is about: no lantern hides his name)
-			nm.visible = to_me.length() < (42.0 if (a.q.get("foe", false) or a.q.get("goal", false) or with_you) else 17.0)
+			nm.visible = to_me.length() < (42.0 if (a.q.get("foe", false) or a.q.get("goal", false) or with_you) else 17.0) and not (fight and fight.on())
 		var mark := node.get_node_or_null("Mark") as Label3D
 		if mark:
 			mark.position.y = 2.7 + sin(now * 3.0) * 0.1
+			mark.visible = not (fight and fight.on())
 	if town.portal_ring:
 		town.portal_ring.rotation.y = now * 0.9
 	if native:
@@ -2570,7 +2600,7 @@ func _process_native(now: float) -> void:
 		text += ("      " if text != "" else "") + dates.hint()
 	elif dates and not seated.is_empty() and dates.st in ["on", "answer"]:
 		text += "      " + dates.hint()
-	if dates and dates.board.is_open():
+	if (dates and dates.board.is_open()) or (fight and fight.on()):
 		text = ""
 	var night: bool = mood_now.time in ["night", "dusk"]
 	for id in people: # (some are only there after dark)
@@ -2627,7 +2657,8 @@ func _unhandled_input(e: InputEvent) -> void:
 					Bridge.push({"t": "use"})
 			KEY_SPACE:
 				if native and not (story_input and story_input.has_focus()):
-					jump_buf = JUMP_BUFFER
+					if not (fight and fight.space()):
+						jump_buf = JUMP_BUFFER
 				elif level == "town" and map_open:
 					_dash()
 			KEY_MINUS, KEY_EQUAL, KEY_0:
@@ -2681,7 +2712,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				if native and not story_input.has_focus():
 					_help((hud.help as Label).text == KEYS)
 			KEY_F:
-				if native and dates and not story_input.has_focus() and pk == "" and not (known and known.is_open()):
+				if native and dates and not story_input.has_focus() and pk == "" and not (known and known.is_open()) and not (fight and fight.on()):
 					dates.open_menu()
 			KEY_G:
 				if native and day and not story_input.has_focus():
@@ -2745,17 +2776,28 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN and e.pressed:
 			dist = clampf(dist * 1.12, 3.0, 24.0)
 		elif e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			var blow: bool = fight != null and native and e.pressed and fight.press(e.button_index)
+			if fight and not e.pressed:
+				fight.release(e.button_index)
+			if blow and not drag.is_empty() and Input.is_mouse_button_pressed(drag.button) and drag.button != e.button_index: # (a punch while the guard is up: the camera goes on turning with the button that turns it)
+				return
+			if not e.pressed and drag.has("fight") and drag.button != e.button_index:
+				return
 			if e.pressed:
 				drag = {"at": e.position, "yaw": yaw, "pitch": pitch, "moved": false, "button": e.button_index}
+				if blow:
+					drag["fight"] = true
 			elif not drag.is_empty():
 				var was := drag
 				drag = {}
-				if not was.moved and was.button == MOUSE_BUTTON_LEFT:
+				if not was.moved and was.button == MOUSE_BUTTON_LEFT and not was.has("fight"):
 					_click(e.position)
 	elif e is InputEventMouseMotion and not drag.is_empty():
 		var dv: Vector2 = e.position - (drag.at as Vector2)
 		if not drag.moved and absf(dv.x) + absf(dv.y) < 6.0:
 			return
+		if fight and drag.button == MOUSE_BUTTON_LEFT and absf(dv.x) + absf(dv.y) > 12.0:
+			fight.dragged()
 		drag.moved = true
 		yaw = float(drag.yaw) + dv.x * 0.0055
 		pitch = clampf(float(drag.pitch) + dv.y * 0.004, 0.04, 1.25)

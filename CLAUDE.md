@@ -27,6 +27,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
   Um encontro é uma conversa só (`kind: date`), julgada no fim. Lugar novo para dois: uma linha em `DO` (`dates.gd`) com o id do E do lugar.
 - Traços (0.39): só crescem, no máximo 3 por dia cada, passos em `WORDS`; nada depende deles. Vão ao Lorebook na entrada "<Nome> – known for" (pedido `known`, Living World 1.12+).
 - Favores (0.39): confiança 3+, no máximo um por dia por homem, descansam se ele está ocupado ou 3 dias depois de algo grave. Nunca necessários.
+- Lutas (0.40; desenho em `tools/dev/fight.md`): só socos e chutes, sem sangue, ninguém cai do telhado por causa delas. Só com alguém ameaçado (`threatened`, ~1 em 3 chamados, nunca o primeiro)
+  ou com o boneco no telhado da casa dela. Branco = dá para aparar, vermelho = só esquivar (Espaço + direção, nunca Q). A história ouve **um** turno, no fim. Perder leva 20% do dinheiro (¥1.000–5.000).
 - Percursos sem medalhas e sem contar nada à história.
 - Turno de trabalho: 5–6 clientes sorteados com pedidos (4 se começar tarde); vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
@@ -42,6 +44,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 | O que dizem dela (charme, coragem, empatia; em palavras) | `traits.gd` |
 | Favores dos oito amigos próximos; o táxi do Hugo | `favours.gd` (o texto do K em `KNOWN`) |
 | Encontros, presentes, namoro: convite, bilhete, cenas a dois, o par que anda junto (id `date`) | `dates.gd`, desenho em `date_board.gd`, caminhos em `walker.gd` |
+| Lutas: regras, golpes dela, o adversário (lista `foes`, um dicionário por tipo em `TYPES`), o boneco de treino, derrota | `fight.gd` |
+| Clarões, borda escura, as frases do boneco; poses por código | `fight_view.gd`, `fight_pose.gd` |
 | Pedidos dos clientes no turno (os quatro trabalhos são dados em `JOBS`), marcas e cartões na tela | `orders.gd`, `order_board.gd` |
 | Resgates, percursos | `rescue.gd`, `course.gd` |
 | Cidade: planta e pessoas, casas, objetos da rua, salas | `city.gd`, `town.gd`, `street.gd`, `interiors.gd` |
@@ -54,6 +58,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Turnos: os lugares de trabalho e dos clientes vêm de `_mark(…)` em `interiors.gd` (`washer.N`, `fold`, `cust.N`, `seat.N`, `dish.N`, `pass`…); mudou um móvel, mude a marca.
   Os clientes (`customer.0`, `customer.1`…) acham o caminho sozinhos em volta do que é sólido; `gwork` acusa lugar sem caminho desde a porta.
 - No Blender a frente é −y, que vira +z no Godot. As salas ficam em x 300 + 60·i, z 420.
+- Animações de luta: nos arquivos `.glb`, com nome `Fight_…` (tabela em `tools/dev/fight.md`); `vrm_figure.gd` as guarda à parte e mede o momento do contato na própria animação. Sem elas valem as poses de `fight_pose.gd`.
+  O adversário usa `npc/thug_<casual|floral|notie|khaki|suit>.glb`, depois o modelo comum, depois o boneco simples. A plataforma do boneco é `Street.DECK`. Sons de luta: `godot/tools/make_fight_sounds.py`.
 - `Kit.solid` só vale antes de `_k.commit`.
 - Limites de texto por turno: 260 (event) e 900 (about), em `nai-living-map.user.js` e `living-world.novelai-script.ts`.
 
@@ -65,10 +71,10 @@ DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário 
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 40 minutos
 ```
 - `node tools/tests/lwbond.js` e `bondbridge.js`: o lado do NovelAI das relações (sem Godot; ~3 min cada).
-- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
+- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gfight` (118; quatro partes jogadas dentro do jogo por `fight_play.gd`, com teclas e mouse de verdade, e a ponte) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
-- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
+- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--fight=start|white|straight|red|edge|dazed|hit|kick|tired|win|lose|far[,telhado]` ou `train` / `teach,0…4`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
 
 ## Publicar
 1. Commit; `git fetch`; `git merge origin/main`, mantendo o que veio de outra sessão.
@@ -93,6 +99,8 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 **Conferir quando ele jogar:** se o turno dura mesmo 3–4 minutos; se os braços carregando o cesto ficam bem com os modelos dele (`.vrm`/`.glb`).
 
 **Conferir quando ele jogar (0.37–0.39):** se a IA julga as conversas de modo justo; quantas cenas de virada dão certo; o ritmo dos níveis e dos atributos; com que frequência ele convida; o violão do Noel (som sintético).
+
+**Conferir quando ele jogar (0.40):** se o soco parece imediato; se os avisos (0,45–0,7 s) dão tempo; se uma luta de 7 a 20 s é curta ou longa demais; se a câmera abre o bastante. A 0.41 só começa depois disso.
 
 **Pequenas sobras:** o Lorebook Builder pode propor mudanças nas entradas da categoria "Bonds" (devia pular); fechar o jogo no meio de um encontro deixa "Right now" na entrada até abrir de novo; K abre na primeira pessoa, não na página dela; aviso do táxi diz "near Blue Hour Bar" mesmo se ficou na última casa.
 

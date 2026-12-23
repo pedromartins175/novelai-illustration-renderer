@@ -23,6 +23,7 @@ const TOP := ["jacket", "shirt", "hoodie", "sweater", "work jacket", "T-shirt"]
 const PANTS := [["#2b2f3a", "dark"], ["#3b4a6b", "blue"], ["#4a3b2a", "brown"], ["#6b7078", "grey"], ["#c8b88a", "beige"]]
 const AGE := ["in his twenties", "in his twenties", "in his thirties", "in his thirties", "in his forties", "in his fifties", "old"]
 const KINDS := ["stuck", "hurt", "afraid", "lost"]
+const FIGHT := 1.0 / 3.0       # …and so many of the calls are of one whom another man threatens (never the first of a story): fight.gd
 # (the things that get lost up there: what it is called, and how the story is told about it)
 const THINGS := [["cat", "his cat"], ["backpack", "his backpack"], ["cap", "his cap"], ["kite", "a kite"]]
 # the roofs someone can be on: the low ones (two floors) come first in a story, the higher ones later
@@ -43,6 +44,7 @@ var asked := false
 var counts := {"calls": 0, "met": 0, "missed": 0}
 var arrow: Arrow
 var next_lot := ""              # where the next one will be (Officer Hara has seen him)
+var next_kind := ""             # …and what he saw (two men)
 var want_res := ""             # (for tests: this person of the street is the next to call)
 var _call_t := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -215,6 +217,8 @@ func _roof_spot(b: Dictionary, edge: bool) -> Variant:
 			continue
 		found.append(hit.position)
 		low = minf(low, float(hit.position.y))
+	if g.fight and g.fight.dummy: # (not where the dummy stands)
+		found = found.filter(func(p): return (p as Vector3).distance_to(g.fight.dummy.position) > 1.8)
 	var sloped: bool = str(b.get("roof", "flat")) == "slopes"
 	var ok: Array = []
 	for p in found: # (on a flat roof: on the roof itself, not on top of a tank or a duct)
@@ -229,10 +233,18 @@ func roof_ok(lot: String) -> bool:
 	return not b.is_empty() and _roof_spot(b, false) != null
 
 
+## …and whether there is room for a fight on it.
+func fight_ok(lot: String) -> bool:
+	return not g.fight.place(_box(lot)).is_empty()
+
+
 ## Someone new is in trouble somewhere. (kind and lot: for trying it out.) False if no place was found.
 func spawn(kind := "", lot := "", anywhere := false) -> bool:
 	if not cur.is_empty():
 		_remove()
+	if kind == "" and not book.is_empty() and _rng.randf() < FIGHT and not g.dates.with_her():
+		if spawn("threatened", lot, anywhere):
+			return true
 	if kind == "":
 		var last_kind := str(book[-1].get("kind", "")) if not book.is_empty() else ""
 		for i in 8:
@@ -250,7 +262,10 @@ func spawn(kind := "", lot := "", anywhere := false) -> bool:
 		if not anywhere and (str(id) == str(g.roof_now) or mid.distance_to(Vector2(hp.x, hp.z)) < 25.0 + (float(b.z2) - float(b.z1)) / 2.0
 				or (not book.is_empty() and str(book[-1].get("lot", "")) == str(id) and lots.size() > 1)):
 			continue
-		var up: Variant = _roof_spot(b, kind == "afraid")
+		var two: Dictionary = g.fight.place(b) if kind == "threatened" else {}
+		if kind == "threatened" and two.is_empty():
+			continue
+		var up: Variant = two.victim if kind == "threatened" else _roof_spot(b, kind == "afraid")
 		var spot := "the roof of %s" % str(City.lot(str(id)).get("n", "a house"))
 		if kind == "afraid" and str(id) == "bakery" and (_rng.randf() < 0.6 or up == null): # (the scaffold in front of it: one of its upper floors)
 			var lv: Array = [[4.8, 72.7, 74.3], [7.2, 74.7, 76.3]][_rng.randi() % 2]
@@ -283,13 +298,33 @@ func spawn(kind := "", lot := "", anywhere := false) -> bool:
 			cur["look"] = g.folk[res].look
 			cur["text"] = str(g.folk[res].about)
 			g.known.hide(res)
+		if kind == "threatened":
+			cur["face"] = atan2(two.foe.x - at.x, two.foe.z - at.z)
+			g.fight.threaten(two, _body())
 		_build()
 		counts.calls += 1
 		_call_t = 0.6
-		g._flash("Someone is calling for help – follow the whistle and the yellow mark.", 6.0)
+		g._flash("Someone is calling for help, and he is not alone up there – follow the whistle and the yellow mark." if kind == "threatened" else "Someone is calling for help – follow the whistle and the yellow mark.", 6.0)
 		return true
 	cur = {}
 	return false
+
+
+## Which of the town's bodies he has (the man who threatens him must not look the same).
+func _body() -> String:
+	var f: Dictionary = g.folk.get(ID, {})
+	g.folk[ID] = {"n": cur.n, "key": str(cur.res) if cur.has("res") else "n:" + str(cur.n)}
+	var path: String = g._npc_file(ID)
+	if f.is_empty(): g.folk.erase(ID)
+	else: g.folk[ID] = f
+	return path.get_file().get_basename().to_lower().trim_prefix("thug_")
+
+
+## What the matter was with him, in a few words.
+func _note() -> String:
+	if cur.kind == "lost":
+		return "%s lost on the roof of %s" % [cur.thing.his, cur.place]
+	return {"stuck": "stuck on %s", "hurt": "hurt on %s", "afraid": "frozen with fear at the edge of %s", "threatened": "threatened by another man up on %s"}[cur.kind] % cur.on
 
 
 func _q() -> Dictionary:
@@ -302,6 +337,7 @@ func _about() -> String:
 	match str(cur.kind):
 		"stuck": return "%s; he got up onto %s and could not get down again by himself" % [cur.text, cur.on]
 		"hurt": return "%s; he is hurt and sits on %s, not able to walk by himself" % [cur.text, cur.on]
+		"threatened": return "%s; another man had cornered him up on %s" % [cur.text, cur.on]
 		"afraid": return "%s; he crouches at the edge of %s, frozen with fear of the height" % [cur.text, cur.on]
 	return "%s; %s is up on the roof of %s, where he cannot get" % [cur.text, cur.thing.his, cur.place]
 
@@ -384,6 +420,8 @@ func rebuild() -> void:
 
 func _remove() -> void:
 	_thing_clear()
+	if str(cur.get("kind", "")) == "threatened":
+		g.fight.clear_all()
 	if cur.has("res") and g.known:
 		g.known.unhide(str(cur.res))
 	cur = {}
@@ -418,7 +456,7 @@ func _before() -> String:
 		return with_him
 	var parts: Array = []
 	for b in book.slice(maxi(0, book.size() - 2)):
-		parts.append("%s (%s – %s)" % [b.n, str(b.note), "she got to him" if b.end == "met" else "she never went"])
+		parts.append("%s (%s – %s)" % [b.n, str(b.note), {"met": "she got to him", "lost": "she lost the fight for him"}.get(str(b.end), "she never went")])
 	return with_him + " Others who called for help from the roofs before, in this story: " + "; ".join(parts) + "."
 
 
@@ -426,6 +464,9 @@ func _before() -> String:
 func act() -> bool:
 	if cur.is_empty() or cur.st != "calling":
 		return false
+	if cur.kind == "threatened" and not g.fight.up().is_empty():
+		g._flash("Not while that man is still standing.", 2.5)
+		return true
 	if g.story.waiting and Bridge.is_linked(): # (one thing at a time: the story is still writing the last one)
 		g._flash("The story is still being written – a moment, then E again.", 3.0)
 		return true
@@ -456,6 +497,15 @@ func act() -> bool:
 			g._turn("do", "Go over to %s, who is hurt up on %s." % [cur.n, cur.on],
 				"reach %s, a man who sits hurt on %s, about %d metres above %s, and has been calling for help, and kneel down by him" % [cur.n, cur.on, h, City.STREET],
 				"%s is %s. He is hurt and cannot walk by himself; what happened to him and how bad it is, is for the story to say. She came to him over the roofs, climbing, from outside.%s%s%s" % [cur.n, cur.text, open, _before(), _sky()])
+		"threatened":
+			note = _note()
+			var gone: bool = g.fight.ended == "gone"
+			var man: String = Fights.MEN[g.fight.body][0]
+			g._turn("do", "Go over to %s, now that the other man is %s." % [cur.n, "gone" if gone else "down"],
+				"go over to %s, whom another man had cornered up on %s, after beating that man in a fight with her bare fists" % [cur.n, cur.on],
+				"%s is %s. The one who threatened him was %s; %s. %s Who that man was, what he wanted of him and what comes of it is for the story to say.%s%s" % [cur.n, cur.text, man,
+					"beaten, he gave up and limped away" if gone else "she knocked him out, and he lies there on the roof",
+					"She came out of it without a scratch." if g.fight.hits_taken == 0 else ("She took a blow or two herself." if g.fight.hits_taken < 3 else "She has taken hard blows herself."), _before(), _sky()])
 		"afraid":
 			note = "frozen with fear at the edge of %s" % cur.on
 			g._turn("do", "Go over to %s, who crouches at the edge of %s." % [cur.n, cur.on],
@@ -474,7 +524,7 @@ func act() -> bool:
 	if g.known:
 		g.known.rescued(cur, "met", note)
 		if not g.bonds.cur.is_empty():
-			g.bonds.cur.facts = "It was night; he was %s and had been calling for help, and she came to him over the roofs." % note
+			g.bonds.cur.facts = "It was night; he was %s and had been calling for help, and she came to him over the roofs%s." % [note, " and beat that man in a fight" if cur.kind == "threatened" else ""]
 	_build() # (no mark over him any more)
 	if not str(cur.on).begins_with("the scaffold"): # (that roof has had its moment in the story now)
 		g._roof_seen(str(cur.lot))
@@ -485,11 +535,22 @@ func act() -> bool:
 
 ## Nobody came: he is gone, and the story hears of it.
 func _missed() -> void:
-	var note: String = "%s lost on the roof of %s" % [cur.thing.his, cur.place] if cur.kind == "lost" else {"stuck": "stuck on %s", "hurt": "hurt on %s", "afraid": "frozen with fear at the edge of %s"}[cur.kind] % cur.on
+	var note := _note()
+	var tried: bool = cur.kind == "threatened" and g.fight.ended == "left"
+	var freed: bool = cur.kind == "threatened" and g.fight.ended in ["down", "gone"]
+	if tried:
+		note += "; she came up there, and went again while the man still had him"
+	elif freed:
+		note += "; she drove the man off, and went without a word to him"
 	if cur.kind == "lost":
 		g._turn("do", "Leave the man calling in front of %s to himself." % cur.place,
 			"hear a man call for help in the street in front of %s for several minutes, pointing up at its roof, and not go to him; now he has given up and gone" % cur.place,
 			"He was %s, %s by name, though she never learned it. %s was up on that roof. What became of it, and whether anyone else noticed that she did not come, is for the story to say.%s" % [cur.text, cur.n, str(cur.thing.his).capitalize(), _sky()])
+	elif tried or freed:
+		var man: String = Fights.MEN[g.fight.body][0]
+		g._turn("do", "Leave the man up on %s." % cur.on,
+			"%s; now the calling has stopped" % ("go up to %s, where one man had another cornered, fight that man for a while and go away again with nothing decided" % cur.on if tried else "beat a man who had another cornered up on %s, and go away without a word to the one she had freed" % cur.on),
+			"The one who had called was %s, %s by name, though she never learned it. The other was %s. What became of the two is for the story to say.%s" % [cur.text, cur.n, man, _sky()])
 	else:
 		g._turn("do", "Leave the call for help from %s unanswered." % cur.on,
 			"hear a man call for help from %s for several minutes and not go up to him; now the calling has stopped" % cur.on,
@@ -505,11 +566,32 @@ func _missed() -> void:
 		g.day.call_over("missed")
 
 
+## She lost the fight for him: the two are gone, and so is some of her money. The story hears of it when she comes round.
+func beaten(man: String, took: int) -> void:
+	if cur.is_empty():
+		return
+	var note := _note()
+	var purse: String = "The man took %s from her, out of what she had on her." % Work.yen(took) if took > 0 else "She had no money on her that he could have taken."
+	g.work.say("Come round up on %s." % cur.on, "come round up on %s, alone: she had gone up to help a man whom another had cornered there, fought that other man with her bare fists, and lost" % cur.on,
+		"Both men are gone. %s He was %s. The one she had come for was %s, %s by name, though she never learned it. How badly she is hurt, who the two were and what became of them is for the story to say.%s" % [purse, man, cur.text, cur.n, _sky()] if not cur.has("res") else
+		"Both men are gone. %s He was %s. The one she had come for was %s, whom she knows from the street. How badly she is hurt, who the other was and what became of the two is for the story to say.%s" % [purse, man, cur.n, _sky()])
+	counts["lost"] = int(counts.get("lost", 0)) + 1
+	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "lost"})
+	_save()
+	if g.known:
+		g.known.rescued(cur, "lost", note)
+	g._roof_seen(str(cur.lot)) # (that roof has had its moment in the story)
+	_remove()
+	wait = _rng.randf_range(180.0, 300.0)
+	if g.day:
+		g.day.call_over("lost")
+
+
 ## She went to bed while he was still calling: he is gone, unanswered (the turn that tells of the night says so).
 func drop_unanswered() -> void:
 	if cur.is_empty() or cur.st != "calling":
 		return
-	var note: String = "%s lost on the roof of %s" % [cur.thing.his, cur.place] if cur.kind == "lost" else {"stuck": "stuck on %s", "hurt": "hurt on %s", "afraid": "frozen with fear at the edge of %s"}[cur.kind] % cur.on
+	var note := _note()
 	counts.missed += 1
 	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "missed"})
 	_save()
@@ -536,8 +618,10 @@ func tick(dt: float) -> void:
 		if wait <= 0.0 and linked and g.zone == "street" and not g.story.waiting and g.down_t <= 0.0:
 			asked = false
 			var seen := next_lot
+			var saw := next_kind
 			next_lot = ""
-			if not (seen != "" and spawn(["stuck", "hurt"][_rng.randi() % 2], seen, true)) and not spawn(): # (Officer Hara saw a man up there, not one in the street)
+			next_kind = ""
+			if not (seen != "" and spawn(saw if saw != "" else ["stuck", "hurt"][_rng.randi() % 2], seen, true)) and not spawn(): # (Officer Hara saw a man up there, not one in the street)
 				wait = 20.0
 			elif g.day:
 				g.day.called()
@@ -553,23 +637,34 @@ func tick(dt: float) -> void:
 	node.position = cur.pos # (he stays where he is)
 	g.people[ID]["t"] = cur.pos
 	var calling: bool = cur.st == "calling"
+	var held: bool = cur.kind == "threatened" and not g.fight.up().is_empty() # (the other man is still there)
 	if fig:
-		fig.cower = 1.0 if cur.kind == "afraid" else 0.0
+		fig.cower = 1.0 if cur.kind == "afraid" or held else 0.0
 		fig.floor_sit = 1.0 if cur.kind == "hurt" else 0.0
 		fig.wave = 1.0 if calling and cur.kind in ["stuck", "lost"] and away > 3.0 else (0.45 if calling and cur.kind == "hurt" and away > 3.0 else 0.0)
-	if cur.kind in ["hurt", "afraid"] or away > 6.5:
+		if cur.kind == "threatened": # (an arm up: look out)
+			fig.wave = 1.0 if held and g.fight.warns > 0.0 else (0.45 if calling and not held and away > 3.0 else 0.0)
+			if fig is VrmFigure: # (their files have nothing of the kind)
+				fig.cower = 0.0
+				fig.crouch = 0.0
+				fig.wave = 0.0
+				fig.fgt = ("Fight_Warn" if g.fight.warns > 0.0 else "Fight_Cower") if held else ""
+			if held:
+				var by: Vector3 = g.fight.up()[0].p - cur.pos
+				cur.face = atan2(by.x, by.z)
+	if cur.kind in ["hurt", "afraid"] or held or away > 6.5:
 		g.people[ID]["face"] = float(cur.face)
 	if calling:
-		if linked:
+		if linked and not g.fight.on():
 			cur.left -= dt
-		_call_t -= dt
+		_call_t -= dt if not g.fight.on() else 0.0
 		if _call_t <= 0.0 and g.sound:
 			_call_t = 4.2 + _rng.randf() * 1.2
 			g.sound.call_from(node)
 		if cur.has("thing") and not cur.thing.shown and away < 9.0:
 			cur.thing.shown = true
 			g._flash("%s points up at the roof of %s: %s is up there." % [cur.n, cur.place, cur.thing.his], 6.0)
-		var busy: bool = away < 15.0 or (cur.has("thing") and cur.thing.got)
+		var busy: bool = away < 15.0 or g.fight.on() or (cur.has("thing") and cur.thing.got)
 		if cur.left <= 0.0 and not busy and linked and not g.story.waiting:
 			_missed()
 	elif away > 30.0 and Time.get_ticks_msec() / 1000.0 - float(cur.met_at) > 20.0:
@@ -589,7 +684,7 @@ func mark(cam: Camera3D, panel_open: bool) -> void:
 	if cur.has("thing") and cur.thing.shown and not cur.thing.got:
 		to = (cur.thing.pos as Vector3) + Vector3(0, 1.0, 0)
 	var away: float = (g.hero.position as Vector3).distance_to(to)
-	if away < 5.0:
+	if away < 5.0 or g.fight.on():
 		arrow.visible = false
 		return
 	var vs: Vector2 = g.get_viewport().get_visible_rect().size

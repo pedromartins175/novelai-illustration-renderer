@@ -54,6 +54,19 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+FIGHTS ON THE ROOFS (0.40.0)
+  - Now and then the man who calls at night is not alone up there: another one threatens him. Then you have to deal with
+    that one first. Fists and feet only, and nobody ever falls off a roof because of it.
+  - Left click punches, three in a row; hold it for a strong kick, which breaks a guard. The right button guards: press
+    it just as a blow lands and you turn it aside. Space with W A S D dodges, Shift + Space jumps. These hold only while
+    he is near you; everywhere else the mouse and Space do what they always did. Dragging still turns the camera.
+  - A white flash at his fist: guard, or turn it aside. A red one at his foot: only dodging helps.
+  - There is a wooden platform on the roof of your own house now, with a dummy to practise on. The first time it shows
+    you the buttons, one after another; walk away and it stops.
+  - You may lose. Then you wake up on the roof, he is gone and so is some of your money, and the night goes on. You may
+    also go away again.
+  - The story hears of it afterwards, once: who the two were and what comes of it is for the story to say.
+
 WHAT YOU ARE KNOWN FOR, WHAT FRIENDS DO (0.39.0)
   - People on the street begin to say something of you: how you are in company, how much nerve you have, how you treat
     others. It grows by what you do - evenings out, roofs and rescues, good talks and work well done - a little every
