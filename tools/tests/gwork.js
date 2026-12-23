@@ -38,7 +38,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const start=async(place,o={})=>{ dbg={zone:place,goto:DESK[place]}; await P.waitForTimeout(900); dbg={act:1,work:{rush:8,...o}}; await P.waitForTimeout(700); };
   // a whole shift: whatever can be done, the first of it that E really offers there
   const shift=async(place,o={})=>{ await start(place,o); const seen=[]; const seenMax={n:0}; const t0=Date.now();
-    while(W().on&&Date.now()-t0<140000){ seenMax.n=Math.max(seenMax.n,S().men.filter(m=>['in','new','on'].includes(m.st)&&m.id!=='chore').length); const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } const a=c[0]; const p=await doit(a); seen.push([a.do,a.label,p]); }
+    while(W().on&&Date.now()-t0<140000){ seenMax.n=Math.max(seenMax.n,S().men.filter(m=>['in','new','on'].includes(m.st)&&m.id!=='chore').length); seen.shut=S().shut||seen.shut; const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } const a=c[0]; const p=await doit(a); seen.push([a.do,a.label,p]); }
     if(W().on) console.log('   not over:',Math.round((Date.now()-t0)/1000),'s',JSON.stringify(S())); seen.max=seenMax.n; return seen; };
   await P.evaluate(()=>{document.getElementById('cast').textContent='[[illustration-cast]] '+JSON.stringify({loc:'street',hero:'Selka',sv:'3.70.0',c:[{i:0,n:'Selka',l:'cat girl',o:'cloak',a:''}]});}); await P.waitForTimeout(2500);
   dbg={goto:[75,90]}; await P.waitForTimeout(1500); w=W();
@@ -61,6 +61,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   p=await doit(can().find(x=>x.do==='put')); const st0=man('customer.0').station;
   ok(/washing in$/.test(p)&&/^washer\.\d$/.test(st0)&&!S().hold.item&&man('customer.0').left>10,'his washing goes into a free washer: it runs ('+st0+', '+man('customer.0').left+' s)');
   await until(()=>man('customer.0').sit,14000); ok(man('customer.0').sit,'he sits down on the bench meanwhile');
+  ok(S().shut.length===0,'every place of the laundry can be walked to from the door ('+S().shut+')');
   // an ordinary talk with him while it runs
   { const m=man('customer.0'); s0=(await sent()).length; dbg={goto:[m.x-1.1,m.z]}; await P.waitForTimeout(900); p=D().prompt; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); h=await handed();
     ok(/^E · Talk to /.test(p)&&all.length===1&&h.about.includes('brought washing to be washed, dried and folded')&&/washing machine|ready|taken/.test(h.about),'E at him with nothing to do for him: they talk, and the story knows what he waits for ('+h.about.slice(0,300)+')'); }
@@ -104,7 +105,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   for(const pl of ONLY?ONLY.split(','):['mart','ramen','bar']){ dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{phase:'morning',day:dn++}}; await P.waitForTimeout(700); dbg={zone:pl,goto:DESK[pl]}; await P.waitForTimeout(900); s0=(await sent()).length; dbg={act:1}; await quiet(); const got=W().job, m1=W().money, askt=(await sent()).slice(s0);
     s0=(await sent()).length; const sn=await shift(pl); await quiet(); w=W(); all=(await sent()).slice(s0); h=await handed();
     const miss=sn.filter(x=>!x[2].endsWith(x[1])); if(miss.length) console.log('   E offered something else there:',JSON.stringify(miss.slice(0,6)));
-    ok(got===pl&&/^ask at /.test(String(askt[0]))&&!w.on&&w.last.served===w.last.total&&w.money===m1+7500+w.last.tips,NAME[pl]+': taken on, all '+w.last.total+' served, at most '+sn.max+' there at once, paid '+w.last.pay);
+    ok(got===pl&&/^ask at /.test(String(askt[0]))&&!w.on&&sn.shut.length===0&&w.last.served===w.last.total&&w.money===m1+7500+w.last.tips,NAME[pl]+': taken on, all '+w.last.total+' served, at most '+sn.max+' there at once, paid '+w.last.pay+' '+sn.shut);
     ok(miss.length<=sn.length*0.15,'…'+sn.length+' steps, E offering just that: '+[...new Set(sn.map(x=>x[2]))].slice(0,12).join(' / ')+' ('+miss.length+' times another)');
     ok(all.length===1&&h.event.length<260&&h.about.length<=900&&/for the story to say/.test(h.about),'…one turn ('+h.event.length+'/'+h.about.length+'): '+h.event+' | '+h.about); }
   // the clock running out on a shift

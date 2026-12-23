@@ -88,6 +88,7 @@ var _hands: Node3D
 var _grid: AStarGrid2D
 var _grid_for := ""
 var _made := 0
+var _shut: Array = []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -178,6 +179,8 @@ func _map() -> void:
 	if _grid_for == place:
 		return
 	_grid_for = place
+	if g.test_mode:
+		(func(): _shut = shut_off()).call_deferred()
 	var r: Rect2 = g.zones[place].rects[0]
 	_grid = AStarGrid2D.new()
 	_grid.region = Rect2i(0, 0, int(r.size.x / CELL) + 1, int(r.size.y / CELL) + 1)
@@ -397,6 +400,22 @@ func _gone(c: Dictionary) -> void:
 	g._people_refresh()
 
 
+## The places a customer cannot walk to from the door, or only by a long step through things (for tests: none).
+func shut_off() -> Array:
+	_map()
+	var out: Array = []
+	for k in marks():
+		if ["cust.", "wait.", "seat.", "queue."].any(func(q): return str(k).begins_with(q)):
+			var m := mark(k)
+			var to: Vector3 = m.top if str(k).begins_with("wait.") or str(k).begins_with("seat.") else m.pos
+			var end := _cell(to)
+			var ids := _grid.get_id_path(_cell(g.zones[place].spawn), end)
+			var hop := Vector2(_at_cell(end).x - to.x, _at_cell(end).z - to.z).length()
+			if ids.is_empty() or hop > 0.95:
+				out.append("%s %.2f" % [k, hop])
+	return out
+
+
 ## On his way to a place of the room; "wait." and "seat." he sits down at.
 func _send(c: Dictionary, key: String) -> void:
 	c.at = key
@@ -442,6 +461,7 @@ func _walk(c: Dictionary) -> void:
 	else:
 		a.t = Vector3(c.pos.x, _floor(), c.pos.z)
 	c.pos = n.position
+	(n.get_node("Name") as Node3D).position.y = 1.66 if a.has("pose") else 2.08
 	if a.fig:
 		(a.fig as Figure).hold = 1.0 if c.has != "" and not a.has("pose") else 0.0
 	# (what he carries himself: his basket in, his parcel out)
@@ -1012,4 +1032,4 @@ func state() -> Dictionary:
 	for a in acts():
 		var p := stand(a)
 		can.append({"x": snappedf(p.x - org.x, 0.01), "z": snappedf(p.z - org.z, 0.01), "do": a.do, "who": a.c.id, "label": a.label, "no": a.has("no")})
-	return {"men": list, "acts": can, "hold": hold.duplicate(), "busy": str(busy.get("who", "")), "total": total, "to_come": to_come, "tips": tips}
+	return {"men": list, "acts": can, "hold": hold.duplicate(), "busy": str(busy.get("who", "")), "total": total, "to_come": to_come, "tips": tips, "shut": _shut}

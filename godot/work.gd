@@ -340,7 +340,9 @@ func _start_show() -> void:
 	var s := 1.0 + 0.06 * sin(t * 3.0)
 	_start.get_child(0).scale = Vector3(s, 1, s)
 	_start.get_child(1).scale = Vector3(s, 0.35, s)
-	_start_tag.position.y = 2.6 + 0.06 * sin(t * 3.0)
+	var indoors: bool = str(g.zone) != "street" # (small and low there: signs hang on the walls behind it)
+	_start_tag.font_size = 32 if indoors else 50
+	_start_tag.position.y = (1.5 if indoors else 2.6) + 0.06 * sin(t * 3.0)
 
 
 ## Every step of the game.

@@ -93,7 +93,7 @@ func _draw() -> void:
 		if n == null or c.st == "gone":
 			continue
 		var low_by: float = 0.42 if c.sit != "" and c.path.is_empty() else 0.0
-		var ph := _on_screen(n.position + Vector3(0, 2.42 - low_by, 0))
+		var ph := _on_screen(n.position + Vector3(0, 2.46 - low_by, 0))
 		if ph != Vector2.INF:
 			var his := acts.filter(func(a): return a.c == c and not a.has("top"))
 			_man(ph, c, not his.is_empty(), t)
@@ -106,10 +106,11 @@ func _draw() -> void:
 
 ## Pointing down at a place.
 func _arrow(p: Vector2, col: Color, big := 1.0) -> void:
-	var w := 11.0 * _s * big
+	var w := 13.0 * _s * big
 	var pts := PackedVector2Array([p + Vector2(-w, -w * 1.15), p + Vector2(w, -w * 1.15), p])
 	var rim := PackedVector2Array([p + Vector2(-w * 1.45, -w * 1.42), p + Vector2(w * 1.45, -w * 1.42), p + Vector2(0, w * 0.45)])
 	draw_colored_polygon(rim, INK)
+	draw_polyline(PackedVector2Array([rim[0], rim[1], rim[2], rim[0]]), Color(1, 1, 1, 0.85), 2.0 * _s, true)
 	draw_colored_polygon(pts, col)
 
 
