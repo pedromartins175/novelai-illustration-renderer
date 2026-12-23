@@ -56,7 +56,7 @@ DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário 
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 40 minutos
 ```
 - `node tools/tests/lwbond.js` e `bondbridge.js`: o lado do NovelAI das relações (sem Godot; ~3 min cada).
-- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (69; fala com um script simulado e, no fim, pela ponte real). Rode **uma por vez** (mesma porta).
+- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (69; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
 - Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--bonds=demo` com `--list=hugo`…) estão em `_ready()` de `main.gd`.

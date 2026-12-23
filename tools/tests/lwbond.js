@@ -4,7 +4,7 @@ const ts=require((process.env.NODE_GLOBAL||'/home/claude/.npm-global/lib/node_mo
 const src=(f)=>fs.readFileSync(__dirname+'/../../'+f+'.novelai-script.ts','utf8');
 const tr=(f)=>ts.transpileModule(src(f),{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
 const JS={il:tr('story-illustrator'),lw:tr('living-world'),st:tr('story-tools')};
-const EXP={il:'applyCastEdit,listLoreCharacters,loreWorld,loreBody',lw:'bizClock,lwHandle,listLoreCharacters,readLorebook,bondParse,bondLine,bondNum,bondYes,isBondEntry',st:'sumPoints'};
+const EXP={il:'applyCastEdit,castLine,listLoreCharacters,loreWorld,loreBody',lw:'bizClock,lwHandle,listLoreCharacters,readLorebook,bondParse,bondLine,bondNum,bondYes,isBondEntry',st:'sumPoints'};
 let bad=0; const ok=(c,m,x)=>{ if(!c) bad++; console.log((c?'PASS ':'FAIL ')+m+(c||x===undefined?'':'  → '+JSON.stringify(x))); };
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const mk=(o)=>({get:async k=>o[k],getOrDefault:async(k,d)=>k in o&&o[k]!==undefined&&o[k]!==null?o[k]:d,set:async(k,v)=>{o[k]=v===undefined?v:JSON.parse(JSON.stringify(v))},setIfAbsent:async(k,v)=>{if(!(k in o)){o[k]=v;return true}return false},remove:async k=>{delete o[k]},list:async()=>Object.keys(o)});
