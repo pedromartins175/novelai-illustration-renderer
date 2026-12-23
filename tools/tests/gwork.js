@@ -76,8 +76,10 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   await until(()=>man('customer.0').left<=0); await doit(can().find(x=>x.who==='customer.0'&&x.do==='take')); ok(S().hold.item==='basket_dry','out of the dryer: dry');
   dbg={work:{rush:1}}; await doit(can().find(x=>x.do==='do')); const b1=S().busy; dbg={goto:[7,8]}; await P.waitForTimeout(700); ok(b1==='customer.0'&&!S().busy&&man('customer.0').step==='do','walking off while folding: it is still to be done');
   dbg={work:{rush:8}}; await doit(can().find(x=>x.do==='do')); await until(()=>S().hold.item==='parcel',4000); ok(S().hold.item==='parcel','folded: a parcel');
-  { await until(()=>man('customer.1').sit||man('customer.1').st!=='on',9000); const m=man('customer.1'); dbg={goto:[m.x-0.8,m.z+1.1]}; await P.waitForTimeout(900); p=D().prompt; s0=(await sent()).length; const nearer=/not his/.test(p); if(!nearer) console.log('   prompt there:',p,JSON.stringify(m)); dbg={act:1}; await P.waitForTimeout(700); ok((nearer||/back$/.test(p))&&(await sent()).length===s0,'the other customer does not get it ('+p+')'); if(!nearer&&!S().hold.item) console.log('   (the two sit side by side)'); }
-  if(S().hold.item){ p=await doit(can().find(x=>x.do==='give')); } ok(man('customer.0').served&&man('customer.0').st==='out','he does, and goes ('+p+')');
+  { await until(()=>man('customer.1').sit&&man('customer.0').sit,9000); const m=man('customer.1'); s0=(await sent()).length;
+    for(let i=0;i<4;i++){ dbg={goto:[m.x-0.8,m.z+(m.z<man('customer.0').z?-0.1:0.1)]}; await settle(); p=D().prompt; if(!/^E · Take/.test(p)) break; dbg={act:1}; await settle(); } // (someone new at the counter: his order first)
+    dbg={act:1}; await settle(); ok(/^This is .* not his$/.test(p)&&S().hold.item==='parcel'&&(await sent()).length===s0,'the other customer does not get it ('+p+')'); }
+  p=await doit(can().find(x=>x.do==='give')); ok(man('customer.0').served&&man('customer.0').st==='out','he does, and goes ('+p+')');
   { const t0=Date.now(); while(W().on&&Date.now()-t0<100000){ const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } await doit(c[0]); } } await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
   ok(!w.on&&w.last.served===w.last.total&&w.last.pay===7500+w.last.tips&&w.money===12000+w.last.pay&&w.worked&&w.shifts===1,'all served: ¥7,500 and the tips ('+w.last.served+' of '+w.last.total+', '+w.purse+')');
   ok(all.length===1&&/^work her morning shift as the attendant/.test(all[0]),'…told to the story in one turn');

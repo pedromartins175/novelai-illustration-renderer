@@ -404,8 +404,7 @@ func _about(c: Dictionary) -> void:
 func _gone(c: Dictionary) -> void:
 	if c.st == "gone" or not c.man:
 		return
-	c.st = "gone"
-	c.closed = true
+	c.st = "gone" # (his dishes may still be there to clear: "closed" is the order's)
 	if c.res != "" and g.known:
 		g.known.unhide(c.res) # (someone of the street is back at his place)
 	g.folk.erase(c.id)
@@ -826,6 +825,8 @@ func tick(dt: float) -> void:
 				_gone(c)
 			men = []
 		return
+	if not hold.is_empty() and _who(str(hold.who)).get("closed", true): # (nobody's any more: never stuck with it)
+		_free_hands()
 	if not busy.is_empty():
 		var away: float = ((busy.pos as Vector3) - g.hero.position).length()
 		busy.left = float(busy.left) - dt * rush
