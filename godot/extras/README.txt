@@ -54,6 +54,20 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+WORK IS MADE OF ORDERS, NEW ROOMS (0.36.0)
+  - In the morning three or four customers come in one after another, each with a request of his own; two or three
+    may be there at once. "!" over a head: speak to him (E) and take his order. The cards at the top left show who
+    wants what and the next step; each customer has a colour, on his card, his mark, the arrows and his things.
+  - Awa Coin Laundry: take his basket, put it into a free washer, then a free dryer, fold it at the table and give it
+    back to the man it belongs to. Some want only the dryer, or no folding; a stain needs the stain remover first.
+  - Mimasu Mart: fetch what he asks for, ring it up, hand over the bag. Kumo Ramen: take the order, tell Goro, bring
+    the bowl, clear it. Blue Hour Bar: show him to a table, take the order, drink and plate, clear.
+  - While a machine runs or a dish is made, E on a waiting customer talks with him: a turn of the story, as ever.
+  - Nobody waits for ever: a man who has waited too long leaves, and the story hears of it.
+  - Leaving by the door ends the shift: it asks for a second E.
+  - The coin laundry is more than twice as big and all new; so are Niji Karaoke (room 6 is open to walk into) and the
+    reception of Tsuru-no-Yu; Blue Hour Bar has a neon sign.
+
 A CIRCLE FOR WORK, PEOPLE WHO WALK ABOUT (0.35.0)
   - A yellow circle on the ground shows where your shift starts: in the morning before the door of the place you
     work at, and inside at its counter (E there). Without a job it lies where you can ask for one (Mimasu Mart,
@@ -154,12 +168,10 @@ WORK AND MONEY (0.23.0)
   - Four places take you on: Mimasu Mart, Kumo Ramen, Awa Coin Laundry and Blue Hour Bar (which serves lunch).
     Go in and press E at the counter ("Ask for work here"): one turn tells the story, and the job is yours.
     Asking at another place leaves the old job for the new one.
-  - In the morning, E at that counter starts your shift: four things to do, one after the other. Two are for a
-    customer who comes in by the door, with a name and a look of his own and a yellow "!" over him (E on him);
-    two are a yellow mark on the floor (E on it). After the fourth the shift is over, the morning with it, and the
-    story gets one turn: what you did, who the customers were, what you were paid.
-  - Pay: 7,500 yen for a whole shift (6,000 and 1,500 for doing everything); walking out early pays 1,500 for each
-    thing done, and is told as that. A shift that is on when the morning's time is up is given four more minutes.
+  - In the morning, E at that counter starts your shift: the orders of three or four customers (see 0.36.0 above).
+    When the last one is gone the shift is over, the morning with it, and the whole of it goes to the story as one turn.
+  - Pay: 7,500 yen for a whole shift (6,000 and 1,500 for doing everything); otherwise you get
+    a share of 6,000 for each customer served; quick service brings a small tip. A shift that is on when the morning's time is up is given four more minutes.
   - A morning without going (not on Sunday, your day off): no pay, and the story hears of it; the third time in a
     week it is told that the job is in danger. Whether you lose it is the story's to say.
   - Money is in the corner, after the weather. You start with 12,000 yen. The rent, 18,000, goes off every Sunday

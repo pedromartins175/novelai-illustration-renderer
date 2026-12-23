@@ -20,6 +20,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Modelos do Meshy, `.vrm`, pacotes AnimPic e gravações de som ficam só no PC dele. **Este repositório é público: nunca enviar.**
 - Parkour: poucas teclas, sem stamina, sem dano de queda; toda borda sólida é agarrável; rotas sinalizadas só por pistas discretas.
 - Percursos sem medalhas e sem contar nada à história.
+- Turno de trabalho: 3–4 clientes sorteados com pedidos; vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
 ## Arquivos (`godot/`)
 | Assunto | Arquivos |
@@ -47,7 +48,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 ```
 tools/dev/setup.sh                      # baixa o Godot e importa o projeto; imprime o export GODOT=…
 tools/dev/shot.sh /tmp/a.png --zone=mart --pos=6,7.4 --look=0,0.45,4.5 --mood=day     # foto rápida
-DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário (acrescente --wait=6)
+DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário (--wait=6; ~2 min por foto; precisa do pacote mesa-vulkan-drivers)
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 25 minutos
 ```
 - Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15). Rode **uma por vez** (mesma porta).
@@ -73,11 +74,13 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 ## Pendências
 **Abaixo do ideal:** uniforme do policial parece terno; roupa do zelador do santuário parece comum (depende de uma imagem nova que o usuário gera no Meshy).
 
-**Interiores ainda simples:** lavanderia, karaokê, recepção da casa de banho (oferecido, sem resposta). Casa, mercado, clínica e posto policial já foram refeitos.
+**Interiores ainda simples:** ramen, fliperama e o bar (só o neon é novo). Casa, mercado, clínica, posto policial, lavanderia, karaokê e casa de banho já foram refeitos.
+
+**Conferir quando ele jogar:** se o turno dura mesmo 3–4 minutos; se os braços carregando o cesto ficam bem com os modelos dele (`.vrm`/`.glb`).
 
 **Confirmar com o usuário:** fachadas de loja com o Meshy – combinado antes do estilo anime.
 
-**Só oferecido, sem resposta:** letreiro "BLUE HOUR" dentro do bar; aceno dos resgatados com modelo; tecla para zerar os "telhados já vistos";
+**Só oferecido, sem resposta:** aceno dos resgatados com modelo; tecla para zerar os "telhados já vistos";
 voz nos pulos; ajustar a duração das fases e os valores em ienes depois que ele jogar.
 
 ## Limites conhecidos
