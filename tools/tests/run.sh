@@ -9,6 +9,6 @@ for t in "$@"; do
 	timeout 560 node $t.js > $L/$t.log 2>&1 9>&-; r=$?
 	n=$(grep -c '^PASS' $L/$t.log); f=$(grep -c '^FAIL' $L/$t.log); echo "$t: $n passed, $f failed (exit $r)"
 	grep -E '^FAIL|Error' $L/$t.log | cut -c1-250; { [ $r != 0 ] || [ $f != 0 ] || [ $n = 0 ]; } && bad=1
-	pkill -f -- '--headless --path .*/godot -- --test'; sleep 1
+	pkill -f -- "--headless --path $(cd ../.. && pwd)/godot -- --test"; sleep 1
 done
 exit $bad

@@ -1053,4 +1053,4 @@ func state() -> Dictionary:
 		if not str(k).begins_with("n:") or e.size() < 24:
 			var b: Dictionary = book[k]
 			e[k] = {"t": int(b.trust), "h": int(b.heart), "pt": snappedf(b.pt, 0.01), "ph": snappedf(b.ph, 0.01), "r": ready(k), "tg": b.together, "shown": int(b.shown), "sec": b.secret, "why": b.why, "likes": b.likes}
-	return {"sid": sid, "hello": hello, "cur": cur.duplicate(), "due": due.size(), "q": _q.size(), "out": _out.values().map(func(q): return q.what), "story": story_id, "n": book.size(), "e": e, "signs": g.known.view.signs(), "hinted": hinted, "picked": _picked}
+	return {"sid": sid, "hello": hello, "ai": ai, "cur": cur.duplicate(), "due": due.size(), "q": _q.size(), "out": _out.values().map(func(q): return q.what), "story": story_id, "n": book.size(), "e": e, "signs": g.known.view.signs(), "hinted": hinted, "picked": _picked}
