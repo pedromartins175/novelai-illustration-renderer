@@ -54,6 +54,19 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+WHAT YOU ARE KNOWN FOR, WHAT FRIENDS DO (0.39.0)
+  - People on the street begin to say something of you: how you are in company, how much nerve you have, how you treat
+    others. It grows by what you do - evenings out, roofs and rescues, good talks and work well done - a little every
+    day, and is never lost. K shows it on your own page, the first in the book.
+  - It opens nothing and shuts nothing. The story knows it, and people may act on it.
+  - The eight with a story of their own do something for you once you are close friends, each in his own way: a drink on
+    the house, a ride through the night, a song when you pass. You find out by being there; after that his page in K
+    says what it is. None of it is needed, and most of it comes once a day at most. It rests while he is busy, or when
+    something has come between you.
+  - Hugo's taxi stands near Blue Hour Bar.
+  - On a date, a place for two waits for him if you have run ahead.
+  - For the entry about you in the Lorebook, import LIVING WORLD 1.12 anew. With 1.11 everything else works.
+
 DATES, GIFTS, BEING TOGETHER (0.38.0)
   - F next to someone you know well opens a small menu: talk, invite him out, give him something. Whether he comes
     along is his to say: the AI answers for him, from your story.
@@ -68,7 +81,6 @@ DATES, GIFTS, BEING TOGETHER (0.38.0)
     the story's Lorebook. You can end it at any time.
   - The line at the bottom shows only the keys you need most; H shows all of them.
   - If you tell him no, he does not ask again for some days; and what you said no to for good he does not bring up again.
-  - The line of keys at the bottom is short now; H shows them all.
   - The scripts are those of 0.37 (Living World 1.11, Godot bridge 1.4). Without them all of this still works; then the
     game itself says yes or no for him, without a reason.
 
