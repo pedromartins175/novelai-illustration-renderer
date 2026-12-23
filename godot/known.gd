@@ -115,7 +115,7 @@ func talked(id: String) -> void:
 	if f.is_empty():
 		return
 	var key := key_for(id)
-	var e := _entry(key, str(f.n), f.get("look", {}), str(f.get("about", "")), str(f.get("kind", "resident")))
+	var e := _entry(key, str(f.n), f.get("look", {}), str(f.get("text", f.get("about", ""))), str(f.get("kind", "resident"))) # ("text": who he is; a customer's "about" also says how far his order is just now)
 	e.talks = int(e.talks) + 1
 	e.at = int(g.day.day)
 	_save()

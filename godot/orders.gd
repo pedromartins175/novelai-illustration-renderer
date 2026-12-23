@@ -361,7 +361,7 @@ func _chore() -> void:
 
 func _put_man(c: Dictionary) -> void:
 	var p: Vector3 = c.pos
-	g.folk[c.id] = {"id": c.id, "key": c.key, "kind": "customer", "n": c.n, "x": p.x, "z": p.z, "y": _floor(), "zone": place, "look": c.look, "about": "", "where": "inside " + _name()}
+	g.folk[c.id] = {"id": c.id, "key": c.key, "kind": "customer", "n": c.n, "x": p.x, "z": p.z, "y": _floor(), "zone": place, "look": c.look, "text": c.text, "about": "", "where": "inside " + _name()}
 	_about(c)
 	var list: Array = _others(c.id)
 	list.append({"id": c.id, "n": c.n, "x": p.x / g.K, "y": p.z / g.KZ, "look": (c.look as Dictionary).duplicate(), "beast": "", "foe": false, "boss": false,
@@ -893,7 +893,10 @@ func _tick_man(c: Dictionary, dt: float) -> void:
 			else:
 				var k: String = c.station.get_slice("#", 0)
 				if c.station.contains("#"): # (it stands ready on the counter)
-					var slot := men.filter(func(o): return o != c and o.lies.begins_with(k + "#")).size()
+					var slot := 0
+					while men.any(func(o): return o != c and o.lies.begins_with(k + "#") and int(o.get("slot", 0)) == slot): # (the first gap in the row)
+						slot += 1
+					c["slot"] = slot
 					c.lies = k + "#" + str(c.id)
 					_lay(c, str(s.gives) + "_down", (mark(k).top as Vector3) + Vector3(-0.36 * (slot % 3), 0, 0))
 				else:

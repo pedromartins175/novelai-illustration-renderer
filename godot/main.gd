@@ -1461,6 +1461,7 @@ func _on_story(d: Dictionary) -> void:
 			day.load_state()
 		if work:
 			work.load_state()
+			work.other_day()
 		if known:
 			known.load_state()
 		if rescues:

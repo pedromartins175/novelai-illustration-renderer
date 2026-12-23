@@ -74,6 +74,13 @@ func load_state() -> void:
 			shifts = int(s.get("shifts", 0))
 
 
+## Her name came (or another story was opened) with a shift on: it goes on only if it is a working morning of hers there.
+func other_day() -> void:
+	if on_shift() and (g.day.phase != "morning" or g.day.day_off() or job != str(shift.place) or worked_today()):
+		orders.drop_all()
+		shift = {}
+
+
 func _save() -> void:
 	if g.test_mode:
 		return
