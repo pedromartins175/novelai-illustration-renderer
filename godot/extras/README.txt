@@ -68,6 +68,7 @@ DATES, GIFTS, BEING TOGETHER (0.38.0)
     the story's Lorebook. You can end it at any time.
   - The line at the bottom shows only the keys you need most; H shows all of them.
   - If you tell him no, he does not ask again for some days; and what you said no to for good he does not bring up again.
+  - The line of keys at the bottom is short now; H shows them all.
   - The scripts are those of 0.37 (Living World 1.11, Godot bridge 1.4). Without them all of this still works; then the
     game itself says yes or no for him, without a reason.
 
