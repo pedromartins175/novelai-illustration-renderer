@@ -166,7 +166,20 @@ func rules() -> void:
 	await click(); await secs(0.20); await click(); await secs(0.7)
 	var names: Array = F.stamps.filter(func(s): return s[0] == "contact").map(func(s): return snappedf(s[1] - t, 0.01))
 	ok(first >= 0.12 and first <= 0.18, "a punch lands %.3f s after the press" % first)
-	ok(n("contact") == 3 and n("hit") == 3 and F._chain == 3 and f.hp < 7.5 - 3.4, "three clicks, a row of three: %s (hp %.1f)" % [str(names), f.hp])
+	ok(n("contact") == 3 and n("hit") == 2 and n("he_blocks") == 1 and f.st == "guard", "three clicks, a row of three: %s; two get through, then his arms are up (hp %.1f)" % [str(names), f.hp])
+	f = await ring()
+	F._begin(f, "parried", 1.25)
+	await click(); await secs(0.37); await click(); await secs(0.20); await click(); await secs(0.7)
+	ok(n("hit") == 3 and n("he_blocks") == 0 and F.TYPES.common.hp - f.hp > 3.1, "…when he is open the whole row lands (-%.1f)" % (F.TYPES.common.hp - f.hp))
+	# nobody is kept against a wall, or kicked over and over, until he drops
+	f = await ring("sushi", 1.2, false)
+	F.luck = 0.5
+	for i in 4:
+		F._kicks += 1.0
+	F._strike("Fight_Kick"); await steps(2)
+	ok(f.st == "slip", "a fifth kick in a row: he steps out of the way")
+	await secs(0.7)
+	ok(n("slips") == 1 and n("hit") == 0 and f.st in ["close", "blow"], "…it misses, and he is at her (%s)" % f.st)
 	# early presses are kept
 	f = await ring()
 	await click(1); await steps(3); await click(1); await secs(0.6)
@@ -184,13 +197,14 @@ func rules() -> void:
 	F._begin(f, "guard", 9.0)
 	t = F.clock
 	mouse(MOUSE_BUTTON_LEFT, true); await secs(0.65); mouse(MOUSE_BUTTON_LEFT, false)
-	ok(n("guard_broken") == 1 and n("he_blocks") == 1 and F._hold_t < 0.0, "held: a punch (he blocks it), then the kick, which breaks his guard (lands after %.2f s)" % (when("guard_broken") - t))
+	ok(n("guard_broken") == 1 and n("he_blocks") == 1 and F._hold_t < 0.0, "held: a punch (he blocks it), then the kick, which breaks his guard (lands after %.2f s) %s %s %s" % [when("guard_broken") - t, F.log, f.st, F.act])
 	ok(f.st == "hit" and f.open, "…and he is open")
 	# …and his guard against fists: after two he answers
 	f = await ring()
 	F._begin(f, "guard", 9.0)
 	await click(); await secs(0.2); await click(); await secs(0.25)
-	ok(n("he_blocks") == 2 and n("hit") == 0 and f.st == "circle" and f.gap <= 0.0, "fists on his guard do nothing, and then it is his turn")
+	await secs(0.75)
+	ok(n("he_blocks") == 2 and n("hit") == 0 and f.st in ["circle", "close"] and f.gap <= 0.0, "fists on his guard do nothing, and then it is his turn (%s %s %.2f)" % [F.log, f.st, f.gap])
 	# dragging
 	f = await ring()
 	var yaw0: float = g.yaw
@@ -226,7 +240,7 @@ func rules() -> void:
 			mouse(MOUSE_BUTTON_RIGHT, false)
 			var hp0: float = f.hp
 			await click(); await secs(0.3)
-			ok(f.hp < hp0 - 1.2, "…and he is open to more (%.2f)" % (hp0 - f.hp))
+			ok(f.hp < hp0 - 1.0, "…and he is open to more (%.2f)" % (hp0 - f.hp))
 		mouse(MOUSE_BUTTON_RIGHT, false)
 	# tapping the guard over and over is no parry
 	f = await ring()
@@ -291,6 +305,8 @@ func rules() -> void:
 	await steps(2)
 	F._strike("Fight_Kick"); await secs(0.55)
 	ok(n("dazed") == 1 and f.st == "dazed", "kicked against something solid he is dazed")
+	await secs(0.1); F._strike("Fight_Kick"); await secs(0.55)
+	ok(n("dazed") == 1, "…but not again at once")
 	box.queue_free()
 	# the end of it
 	f = await ring()

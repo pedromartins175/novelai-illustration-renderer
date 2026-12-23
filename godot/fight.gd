@@ -359,7 +359,7 @@ func _may(what: String) -> bool:
 		"parry": return act_t >= 0.10
 		"down": return false
 	var h: Dictionary = HERS[act]
-	return act_t >= (float(h.next) + _bounce if what in ["strike", "kick"] else float(h.hit) + 0.05)
+	return act_t >= (float(h.next) + (_bounce if what == "strike" else 0.0) if what in ["strike", "kick"] else float(h.hit) + 0.05)
 
 
 func _start(what: String) -> void:
@@ -435,6 +435,12 @@ func _sees(t: Dictionary, what: String, way: Vector3) -> void:
 	_press += 1.0
 	var p: float = float(t.k.guard) * (0.5 if t.st == "close" else 1.0) # (coming at her he thinks of his own fists)
 	if t.st in ["alert", "circle", "close"] and (float(t.armour) > 0.0 or _dice() < clampf(p + 0.12 * (_press - 3.0), p, 0.9) + 0.25 * minf(0.0, level())):
+		if _kicks > 1.8 and t.st != "alert": # (behind his arms he would only be kicked again: he comes through it)
+			t.armour = maxf(t.armour, 0.8)
+			t.gap = 0.0
+			if t.st == "circle":
+				_begin(t, "close")
+			return
 		_begin(t, "guard", _rng.randf_range(0.6, 1.0))
 
 
@@ -695,10 +701,10 @@ func _lands(what: String) -> void:
 	if best.st == "guard" and not kick or covered and not kick:
 		best.blocks += 1
 		best.blocked = 0.0
-		best.v = _aim * 0.35 * 9.0
+		best.v = _aim * 0.2 * 9.0
 		_bounce = 0.22
 		_chain = 0
-		_hv = -_aim * 0.35 * 9.0
+		_hv = -_aim * 0.25 * 9.0
 		_note("he_blocks")
 		view.spark(at, "block")
 		_bang("block", 0.03)
@@ -1110,6 +1116,7 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 			if far <= 1.4:
 				_blow(f)
 				f.again = _dice() < float(f.k.combo) + 0.45 * minf(0.0, level())
+				f["third"] = f.again and _dice() < 0.45 + 0.3 * level()
 			elif f.t > 2.6 or not reach_her:
 				f.gap = _gap() * 0.5
 				_begin(f, "circle")
@@ -1129,7 +1136,8 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 			else:
 				turn = 0.6
 				if f.again and f.t > f.warn + 0.12 and f.st == "blow" and act != "down" and far < 2.4 and reach_her:
-					f.again = false
+					f.again = f.get("third", false)
+					f["third"] = false
 					_blow(f, "Fight_Straight" if f.blow != "Fight_Straight" else "Fight_Hook", 0.46)
 				elif f.t >= f.len:
 					f.gap = _gap() * (0.45 if f.get("got", false) else 1.0) # (one that got through: he presses on)
@@ -1137,8 +1145,8 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 					f.row = 0
 					_begin(f, "circle")
 		"guard":
-			if f.t < (1.0 if f.get("kept", false) else 0.55) and reach_her and far < 3.0: # (behind it he gets out of her reach)
-				v = -dir * 3.4
+			if f.t < (1.0 if f.get("kept", false) else 0.4) and reach_her and far < 3.0: # (behind it he gets out of her reach)
+				v = -dir * (3.4 if f.get("kept", false) else 2.0)
 			if f.t >= f.len:
 				if not f.get("kept", false):
 					f.gap = 0.0 if f.blocks >= 2 else _rng.randf_range(0.35, 0.9)
