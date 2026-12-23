@@ -681,9 +681,11 @@ func _room_bar(_h: String) -> void:
 	_hang(1, 4.5, 1.72, 0.95, "in_koi")
 	_hang(1, 6.6, 1.75, 1.3, "in_cat")
 	_hang(1, 8.8, 1.75, 1.5, "in_alley")
-	_poster(3, 3.2, 1.7, 1.4, 0.9, Color("27408a"), true)
+	_neon_light(3, 5.55, 1.86, Vector2(5.4, 3.6), Color("3f6dff")) # the bar's own neon: its light on the wall, a painted board, the tubes before it
+	_hang(3, 5.55, 1.86, 2.5, "in_blue_hour")
+	_wall("neon_blue_hour", 3, 5.55, 1.86)
+	_lamp(0.8, 5.55, 2.2, Color("5a86ff"), 1.1, 3.6, false)
 	_hang(2, 3.0, 1.7, 1.0, "in_sax")
-	_words("BLUE HOUR", 0.06, 1.7, 3.2, 0.26, Color("cfe0ff"), PI / 2)
 	_person("hugo", "Hugo Tanabe", 7.44, 2.95, "regular of Blue Hour Bar", "a taxi driver off shift; he drinks one slow beer at the end of the counter of Blue Hour Bar every night",
 		{"skin": "#d9a577", "hair": "#2b2b33", "style": "short", "shirt": "#4a4f5a", "pants": "#23252b", "dress": false, "beard": true})
 	_spot("counter", 3.1, 3.3, "E · Sit at the counter", "Sit at the counter and order a drink.", "sit down at the counter of the bar and order a drink", "A long dark counter, back-lit bottles, a few regulars; whoever tends the bar tonight hears everything.", 1.5)
@@ -700,50 +702,183 @@ func _room_bar(_h: String) -> void:
 	_mark("sink", 5.28, 2.95, PI, Vector3(5.28, 1.08, 1.98))
 
 
+const TILED := "shader_type spatial;
+render_mode cull_back;
+#include \"res://drawn.gdshaderinc\"
+uniform vec2 size = vec2(14.0, 10.0);
+uniform vec2 cell = vec2(0.5);
+uniform vec3 a : source_color = vec3(1.0);
+uniform vec3 b : source_color = vec3(0.8);
+uniform vec3 rim : source_color = vec3(0.5);
+uniform float edge_of = 0.0; // how wide a border of the third colour runs round it
+void fragment() {
+	vec2 p = UV * size;
+	float px = max(length(fwidth(p)) * 0.7, 1e-4);
+	vec2 id = floor(p / cell + 0.001);
+	vec3 c = mod(id.x + id.y, 2.0) < 0.5 ? a : b;
+	vec2 m = min(p, size - p);
+	float d = min(m.x, m.y);
+	if (edge_of > 0.0) {
+		c = mix(c, rim, 1.0 - step(edge_of, d));
+	}
+	c = tones(c, 0.24 + 0.72 * h21(id + 3.0));
+	vec2 f = (fract(p / cell) - 0.5) * cell; // a gleam on some of them
+	float k = f.x + f.y;
+	c = mix(c, pale(c, 0.55), step(0.84, h21(id + 9.0)) * step(abs(f.x), cell.x * 0.36) * step(abs(f.y), cell.y * 0.36) * max(ln(k, cell.x * 0.045, px), ln(k - cell.x * 0.22, cell.x * 0.016, px)));
+	vec2 g = grid(p, cell);
+	c = mix(c, deep(rim, 0.25), 0.7 * max(ln(g.x, cell.x * 0.016, px), ln(g.y, cell.x * 0.016, px)));
+	ALBEDO = c;
+	ROUGHNESS = 0.95;
+	SPECULAR = 0.1;
+}
+#include \"res://lit.gdshaderinc\"
+"
+
+
+## Tiles in two colours: laid over the floor (wall -1) or along a wall, "h" high.
+func _tiled(wall: int, h: float, cell: Vector2, a: Color, b: Color, rim: Color, border := 0.0) -> void:
+	var sz: Vector3 = zones[_id].size
+	var m := AnimeProps._mat(TILED)
+	var s := Vector2(sz.x, sz.z) if wall < 0 else Vector2(sz.x if wall % 2 == 0 else sz.z, h)
+	for q in [["size", s], ["cell", cell], ["a", a], ["b", b], ["rim", rim], ["edge_of", border]]:
+		m.set_shader_parameter(q[0], q[1])
+	var mi: MeshInstance3D
+	if wall < 0:
+		var pl := PlaneMesh.new()
+		pl.size = s
+		mi = town._mesh(_root, pl, m, Vector3(sz.x / 2, 0.004, sz.z / 2))
+	else:
+		var qm := QuadMesh.new()
+		qm.size = s
+		mi = town._mesh(_root, qm, m, [Vector3(sz.x / 2, h / 2, 0.006), Vector3(sz.x - 0.006, h / 2, sz.z / 2), Vector3(sz.x / 2, h / 2, sz.z - 0.006), Vector3(0.006, h / 2, sz.z / 2)][wall])
+		mi.rotation.y = [0.0, -PI / 2, PI, PI / 2][wall]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## The light a neon sign throws on the wall behind it: added to what is there, in a few steps, like everything drawn here.
+func _neon_light(wall: int, a: float, y: float, size: Vector2, col: Color) -> void:
+	var sz: Vector3 = zones[_id].size
+	var m := AnimeProps._mat("shader_type spatial;
+render_mode unshaded, blend_add, cull_back, shadows_disabled;
+uniform vec3 col : source_color;
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float d = pow(pow(abs(p.x), 3.0) + pow(abs(p.y), 3.0), 1.0 / 3.0);
+	float k = 0.0;
+	for (int i = 0; i < 4; i++) { k += 1.0 - smoothstep(0.0, 0.03, d - 0.95 + float(i) * 0.13); }
+	ALBEDO = col * k * 0.045;
+}
+")
+	m.set_shader_parameter("col", col)
+	var q := QuadMesh.new()
+	q.size = Vector2(size.x, minf(size.y, 2.0 * minf(y, sz.y - y) + 0.0))
+	var mi := town._mesh(_root, q, m, [Vector3(a, y, 0.009), Vector3(sz.x - 0.009, y, a), Vector3(a, y, sz.z - 0.009), Vector3(0.009, y, a)][wall])
+	mi.rotation.y = [0.0, -PI / 2, PI, PI / 2][wall]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func _room_laundry(_h: String) -> void:
-	_shell(14.0, 10.0, 3.1, "", Color("dfe5ea"), "", Color("eef4f8"), 7.0, "Awa Coin Laundry", 0.42, Color("f4f4f4"))
-	_tiles(14.0, 10.0, Color("b8c4cc"), 0.5)
+	_shell(14.0, 10.0, 3.1, "", Color("e8eef0"), "", Color("f3efe2"), 7.0, "Awa Coin Laundry", 0.36, Color("f4f4f0"))
+	_tiled(-1, 0.0, Vector2(0.5, 0.5), Color("f6f2e6"), Color("a9dbe2"), Color("4fa9bd"), 0.5)
+	for w in 4:
+		_tiled(w, 1.2, Vector2(0.2, 0.2), Color("bfe6ea"), Color("b2dfe5"), Color("4fa9bd"))
+	_band(1.23, 0.07, Color("ffd257"))
 	for q in [[3.5, 3.0], [10.5, 3.0], [3.5, 7.2], [10.5, 7.2]]:
-		_lamp(q[0], q[1], 3.1, Color("eaf4ff"), 0.7, 8.0)
+		_lamp(q[0], q[1], 3.1, Color("fff8ea"), 0.55, 8.0)
 	# washers along the west wall, dryers (two high) along the north: the lower ones are those one works with
 	for i in 6:
 		var z := 1.6 + i * 0.95
 		_pen(0.42, z, PI / 2)
 		_machine("washer.%d" % i, "washer", "washer_on")
-		_mark("washer.%d" % i, 1.45, z, -PI / 2, Vector3(0.42, 1.0, z))
+		_mark("washer.%d" % i, 1.45, z, -PI / 2, Vector3(0.42, 1.1, z))
 	_k.solid(Vector3(0.42, 0.55, 3.98), Vector3(0.84, 1.1, 5.7))
+	_hang(3, 3.975, 1.42, 5.7, "in_awa_washers")
+	for i in 3:
+		_wall("soap_shelf%d" % (i + 1), 3, 5.85 - i * 1.88, 1.86)
+	for i in 2: # the giant ones, for quilts
+		_pen(0.48, 7.62 + i * 1.24, PI / 2)
+		_prop("giant_washer_on" if i == 0 else "giant_washer")
+	_k.solid(Vector3(0.48, 1.0, 8.24), Vector3(0.94, 2.0, 2.4))
 	for i in 4:
 		var x := 3.2 + i * 1.05
 		for lv in 2:
-			_pen(x, 0.42, 0.0, lv * 1.05)
+			_pen(x, 0.42, 0.0, lv * 1.03)
 			if lv == 0:
 				_machine("dryer.%d" % i, "dryer", "dryer_on")
 			else:
 				_prop("dryer_on" if i % 3 == 1 else "dryer")
 		_mark("dryer.%d" % i, x, 1.45, PI, Vector3(x, 0.5, 0.42))
 	_k.solid(Vector3(4.775, 1.05, 0.42), Vector3(4.2, 2.1, 0.84))
-	# the folding table
-	_table(5.2, 4.6, 2.6, 1.0, 0.85, Color("e4e6e8"))
+	_hang(0, 4.775, 2.205, 4.2, "in_awa_dryers")
+	_hang(0, 4.775, 2.72, 2.8, "in_awa_name")
+	_hung.append([AnimeProps.place(_root, "laundry_duct", Vector3(0.0, 3.1, 3.975), PI / 2, Vector3(1.22, 1, 1)), _id, 3])
+	# a deep sink to scrub by hand, how it is done, a plant in the corner
+	_pen(1.62, 0.29)
+	_prop("scrub_sink")
+	_sol(Vector3.ZERO, Vector3(0.95, 0.9, 0.55))
+	_hang(0, 1.62, 2.0, 0.92, "in_awa_steps")
+	_plant(0.62, 0.58, 1.0)
+	# the folding table: its middle is free for a load
+	_pen(5.2, 4.6)
+	_prop("fold_table")
+	_sol(Vector3.ZERO, Vector3(2.62, 0.85, 1.02))
 	_mark("fold", 5.2, 5.6, PI, Vector3(5.2, 0.85, 4.6))
-	# the attendant's counter, its shelf of finished parcels
-	_counter(10.6, 3.2, 3.4, 0.0, Color("3f9fd8"), Color("f4f8fb"), 1.0, 0.65)
+	# the attendant's counter (free but for its two ends), its shelf of finished parcels, the prices over it
+	_pen(10.6, 3.2)
+	_prop("laundry_counter")
+	_sol(Vector3.ZERO, Vector3(3.5, 1.0, 0.72))
+	_put("till", 12.07, 1.0, 3.17, PI)
 	_mark("desk", 10.6, 2.3, 0.0, Vector3(10.6, 1.0, 3.2))
 	for i in 3:
 		_mark("cust.%d" % i, 9.7 + i * 0.9, 4.15, PI, Vector3(9.7 + i * 0.9, 1.0, 3.2))
-	_shelf(10.6, 0.35, 3.0, 0.0, 1.7, false, [Color("f4f8fb"), Color("9fd0ff"), Color("f2a7c3")])
-	_mark("shelf", 10.6, 1.35, PI, Vector3(10.6, 1.0, 0.35))
-	_pen(8.1, 0.42)
+	_pen(10.6, 0.02)
+	_prop("parcel_shelf")
+	_k.solid(Vector3(10.6, 1.0, 0.26), Vector3(3.04, 2.0, 0.52))
+	_mark("shelf", 10.6, 1.35, PI, Vector3(10.6, 1.0, 0.28))
+	_hang(0, 10.6, 2.54, 2.35, "in_awa_prices")
+	# change, soap, the clock over them
+	_pen(7.28, 0.30)
+	_prop("change_machine")
+	_sol(Vector3.ZERO, Vector3(0.7, 1.5, 0.5))
+	_pen(8.1, 0.36)
 	_prop("soap_machine")
 	_sol(Vector3.ZERO, Vector3(0.8, 1.8, 0.6))
 	_mark("soap", 8.1, 1.45, PI, Vector3(8.1, 1.0, 0.42))
-	# where one waits: a long bench along the east wall
+	_wall("wall_clock", 0, 7.7, 2.35)
+	# behind the counter: shirts in their covers, the socks nobody came for
+	_pen(13.62, 1.75, -PI / 2)
+	_prop("garment_rail")
+	_sol(Vector3.ZERO, Vector3(1.84, 1.7, 0.48))
+	_wall("sock_line", 1, 1.75, 2.3)
+	_hang(1, 1.75, 2.56, 0.95, "in_awa_socks")
+	# where one waits: a long bench under the shop window, something to drink, something to read
+	_pen(13.6, 4.3, -PI / 2)
+	_prop("vending_blue")
+	_sol(Vector3.ZERO, Vector3(1.0, 1.85, 0.66))
+	_pane(1, 7.2, 1.92, 4.2, 1.35, Color("2f9fb8"))
 	_pen(13.5, 7.2, -PI / 2)
-	_b(Vector3(0, 0.42, 0), Vector3(4.2, 0.07, 0.42), Color("3f9fd8"))
+	_prop("laundry_bench")
 	_sol(Vector3.ZERO, Vector3(4.2, 0.45, 0.42))
 	for i in 4:
 		_mark("wait.%d" % i, 12.85, 5.7 + i * 1.0, -PI / 2, Vector3(13.5, 0.455, 5.7 + i * 1.0))
-	_pen(3.0, 8.3, 0.4)
-	_prop("laundry_cart")
+	_put("laundry_cat", 13.45, 0.0, 9.6, -PI / 2 + 0.35)
+	_pen(10.6, 9.98, PI)
+	_prop("magazine_rack")
+	_k.solid(Vector3(10.6, 0.62, 9.74), Vector3(3.4, 1.25, 0.48))
+	_hang(2, 10.6, 2.12, 3.6, "in_awa_roof")
+	# under the other window: baskets to take, carts, the ironing board
+	_pane(2, 3.5, 1.95, 4.4, 1.3, Color("2f9fb8"))
+	_pen(3.55, 9.35, PI)
+	_prop("ironing_board")
+	_sol(Vector3.ZERO, Vector3(1.35, 0.87, 0.4))
+	_put("laundry_baskets", 4.75, 0.0, 9.6, 0.08)
+	_k.solid(Vector3(4.75, 0.28, 9.6), Vector3(0.54, 0.56, 0.4))
+	_pen(5.62, 9.45, 0.25)
+	_prop("wire_cart", Vector3.ZERO, Color("ff9a8a"))
+	_sol(Vector3.ZERO, Vector3(0.86, 1.0, 0.56))
+	_pen(2.05, 9.45, -0.2)
+	_prop("wire_cart", Vector3.ZERO, Color("a9c4ff"))
+	_sol(Vector3.ZERO, Vector3(0.86, 1.0, 0.56))
 	_spot("wash", 1.6, 8.2, "E · Do your laundry", "Put a load of laundry into a machine.", "put a load of laundry into a washing machine at the coin laundry and wait for it", "Coin machines that hum and tumble; the wait is long, and the laundry is where neighbours end up talking.", 1.5)
 	_spot("bench", 12.6, 7.2, "E · Sit on the bench", "Sit on the bench and wait.", "sit down on the bench in the coin laundry and wait, watching the machines turn", "A blue bench under white light, the smell of soap, rain on the window.", 1.3)
 
