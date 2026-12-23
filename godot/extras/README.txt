@@ -16,7 +16,7 @@ What it is
 
 What you need
   - In Violentmonkey: NovelAI Illustration Renderer, NovelAI Living Map (1.8.1 or newer) and
-    "NovelAI Living Map - Godot bridge" (1.2.0 or newer).
+    "NovelAI Living Map - Godot bridge" (1.4.0 or newer).
   - Your story open in NovelAI (browser), with the Story Illustrator script's panel open.
   - This program running on the same computer.
 
@@ -53,6 +53,23 @@ If the picture is black, broken or slow
 
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
+
+RELATIONS (0.37.0)
+  - The people of the street come to feel something about you, and the story decides what: when a talk is over, the AI
+    reads the scene once and says whether he trusts you more or less, and whether there is more to it. What you do
+    counts too: serving him at work, coming to him at night on a roof.
+  - When enough has gathered, a small thought hangs over him: the next talk with him is a turning point. It can bring
+    you closer, or go wrong; then try again another day. Nothing is lost by time passing, only by what happens.
+  - Eight of the people have something they keep to themselves and tell you bit by bit. It is written for your story
+    and kept in its Lorebook (category "Bonds"): "<Name> - secret" is switched off, so that the AI does not tell it
+    too soon. You can change it there (and spoil it for yourself by reading it).
+  - K opens your book of people: what you are to each other in words, what you learned about them, what they have told
+    you. Wheel, click or W / S.
+  - All of this belongs to the story, not to the heroine's name, and goes on in a new chapter. Whom you knew before
+    moves into the first story you open with her.
+  - NEEDED: import the script LIVING WORLD 1.11 anew in NovelAI, and allow it to edit the Lorebook when it asks. The
+    Godot bridge script (1.4.0) updates itself in Violentmonkey. Without them the game works as before and only what
+    you do counts.
 
 WORK IS MADE OF ORDERS, NEW ROOMS (0.36.0)
   - In the morning five or six customers come in one after another, each with a request of his own; two or three
