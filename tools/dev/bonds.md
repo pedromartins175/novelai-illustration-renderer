@@ -33,21 +33,29 @@ gives the rhythm and hands facts over. UI of the game in English. All people are
 Game (Godot) → bridge userscript, as an event: `{t:"ask", id:"g…", what:"judge", …fields}`.
 Bridge → `S.sendCastRequest({ bizbond: { id, what, … } })` (the Story Illustrator already forwards every `biz…` request, so only LIVING WORLD must be imported anew).
 Living World → `showMapAnswer(id, {...})`; the bridge polls `S.readMapAnswer(id)` and hands it to the game in the next sync body: `answers: [{id, data}]` until the game has acknowledged
-(the game replies `got: [ids]`). No answer after ~75 s: `data: {err:"timeout"}`. One request at a time, the others wait in a queue (sendCastRequest shares one text box with the turns: a turn goes first).
-Body also gains `storyId` (the NovelAI story's id if it is known for sure, else "").
+(the game replies `got: [ids]`). No answer after ~75 s (`hello`: 20 s): `data: {err:"timeout"}`. Other errors of the bridge itself: `no panel` (the Illustration panel is closed),
+`another story was opened`, `too many requests` (more than 40 waiting). Ids need to be new only within one run of the game. One request at a time, the others wait in a queue (sendCastRequest shares one text box with the turns: a turn goes first –
+asks wait until its text is in the story, 32 s at most).
+Body also gains `storyId` (the NovelAI story's id if it is known for sure, else ""). A new chapter (Story Tools) is a new story id; the Lorebook entries go along with it.
 
 | what | fields | answer |
 |---|---|---|
-| `hello` | – | `{ok, v:"1.11.0"}` at once, no AI. The game asks once per connection: no answer = old script → a hint once ("import Living World 1.11 anew"), the game goes on without the AI's part |
-| `mark` | – | `{ok}`; remembers the end of the story now: a talk begins (no AI) |
-| `judge` | `name, role, bond` (relation in words), `kind` ("talk","work","date","gift","turn-trust","turn-heart","confess","breakup"), `facts` (≤300), `step` (text of the secret's step handed to this scene, or "") | `{ok, trust:-2..2, heart:-2..2, why:"≤12 words", turned:true/false (only turn-…/confess), shown:true/false (the step came out), like:"", dislike:"" (something learned about him), grave:true/false}`. Reads the story from the mark (at most ~5000 characters); too little text → `{ok, trust:0, heart:0, why:""}` without AI |
-| `secret` | `name, role, about, bond, have` (0–4 steps already shown) | makes "<Name> – secret" (OFF) unless it is there; `{ok, steps:4, likes:n}`. With `remake:true` the steps after `have` are written anew to fit the story |
-| `step` | `name, n` (1–4) | reads the entry as it is now (the player may have edited it): `{ok, text}` |
-| `bond` | `name, keys[], text` (what the relation is, by the game, ≤600), `shown` (number of steps shown) | writes/updates "<Name> – bond" (ON) from the text and the shown steps, no AI; `{ok}` or `{err}` |
+| `hello` | – | `{ok, v:"1.11.0", ai:true/false}` (ai: false = switched off in the Illustrator's settings) at once, no AI. The game asks once per connection: no answer = old script → a hint once ("import Living World 1.11 anew"), the game goes on without the AI's part |
+| `mark` | – | `{ok}`; remembers the end of the story now: a talk begins (no AI). Ask it BEFORE the turn that opens the talk: the bridge notes the end of the story at that moment (`tail`), so it holds even if the turn is written first |
+| `judge` | `name, role, bond` (relation in words), `kind` ("talk","work","date","gift","turn-trust","turn-heart","confess","breakup"), `facts` (≤300), `step` (text of the secret's step handed to this scene, or "") | `{ok, trust:-2..2, heart:-2..2, why:"≤12 words", turned:true/false (only turn-…/confess), shown:true/false (the step came out), like:"", dislike:"" (something learned about him), grave:true/false}`. Reads the story from the mark (at most ~5000 characters); too little text → `{ok, trust:0, heart:0, why:"", little:true}` without AI, after ~7 s of waiting for text. A scene still being written is waited for (30 s). A judged scene is not judged twice (the mark moves on); after an `err` it can be. `turned`/`shown` are left out when not asked for; `grave` only with a loss of trust or heart |
+| `secret` | `name, role, about, bond, have` (0–4 steps already shown) | makes "<Name> – secret" (OFF) unless it is there; `{ok, steps:4, likes:n}` (`had:true`, and as many steps as the player left in it, if it was there). With `remake:true` the steps after `have` are written anew to fit the story |
+| `step` | `name, n` (1–4) | reads the entry as it is now (the player may have edited it): `{ok, text}`, or `{err}` if there is no such step |
+| `bond` | `name, keys[], text` (what the relation is, by the game, ≤600), `shown` (number of steps shown) | writes/updates "<Name> – bond" (ON) from the text and the shown steps, no AI; `{ok}` (`same:true`: nothing new, not touched) or `{err}`. Lines the player added below the first stay; the first is ours and is written anew when text or shown steps change |
 | `decide` | `name, role, bond, kind` ("invite","confess","gift","makeup"), `facts` (≤400) | `{ok, yes:true/false, taste:-1/0/1 (gift), why:"≤14 words"}` as that man, from the end of the story, the bond and his secret entry's likes |
 | `note` | `name, role, bond, kind` ("invite","sorry","end"), `facts` | `{ok, text:"≤40 words"}` a note in his own hand, in the story's language |
 
 All texts cleaned of brackets/quotes as `bizClean` does. Every AI call: `glmGenerate(..., 'background')`, small max_tokens, `Label: value` lines, tolerant parsing, retry once if unusable.
+Errors of Living World: `no AI tokens left just now`, `the AI is switched off in the Illustrator settings`, `the AI gave no usable answer`, `permission to edit the Lorebook was not granted`, …
+
+**The entries.** Category "Bonds". Ours are known by the exact displayName AND the first words of the text ("Bond secret of …" / "World: the bond between …") or an id we made.
+The ON entry begins with "World:" and is ONE line on purpose: the Story Illustrator (unchanged) takes any other enabled entry for a character or a place and would draw "<Name> – bond";
+of a World entry it puts everything but the first line into the pictures' background.
+Tests: `node tools/tests/lwbond.js` (3 min), `node tools/tests/bondbridge.js` (3 min).
 
 ## Saved by the game
 `user://lantern_bonds.cfg`, one section per story id: key (as in known.gd) → {trust, heart, pt, ph (gathered), ready ("", "trust", "heart"), together, likes, dislikes, shown, why, …}.
