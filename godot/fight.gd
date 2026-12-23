@@ -202,7 +202,7 @@ func threaten(at: Dictionary, not_like: String) -> void:
 	clear_all()
 	area = at.area
 	floor_y = float(at.y)
-	_lay_net()
+	_lay_net(at.victim)
 	var bodies: Array = MEN.keys().filter(func(k): return k != not_like)
 	body = bodies[_rng.randi() % bodies.size()]
 	ended = ""
@@ -978,7 +978,7 @@ func _go(p: Vector3, by: Vector3) -> Array:
 		q.motion = by
 		var got := space.cast_motion(q)
 		var k: float = got[0] if got.size() > 0 else 1.0
-		if k <= 0.001: # (he touches it already: off it, a hand's breadth)
+		if k < 1.0 and k * by.length() < 0.004: # (he touches it already: off it, a hand's breadth)
 			var on_it := space.get_rest_info(q)
 			var off: Vector3 = on_it.get("normal", Vector3.ZERO)
 			p += Vector3(off.x, 0, off.z) * 0.03
@@ -1215,13 +1215,19 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 	for o in foes:
 		if o.id != f.id and o.type != "dummy" and _flat(o.p - f.p) < 1.1:
 			v += Vector3(f.p.x - o.p.x, 0, f.p.z - o.p.z).normalized() * 1.5
-	if not f.st in ["threat", "back"] and _flat(f.to - f.p) < 1.1 and _flat(f.to - f.p) > 0.01:
+	if not f.st in ["threat", "back"] and _flat(f.to - f.p) < (1.1 if f.get("via") == null else 0.6) and _flat(f.to - f.p) > 0.01:
 		v += Vector3(f.p.x - f.to.x, 0, f.p.z - f.to.z).normalized() * 1.6
-	if far < 0.75 and far > 0.01 and f.st != "blow" and reach_her:
+	if far < 0.75 and far > 0.01 and not f.st in ["blow", "leave", "back"] and reach_her:
 		v -= dir * 1.5
 	var push: Vector3 = f.v
 	f.v = push.move_toward(Vector3.ZERO, maxf(1.5, push.length() * 9.0) * dt)
 	var got := _go(f.p, (v + push) * dt)
+	if goal != null and f.get("via") != null and push.length() < 0.5 and _flat(got[0] - f.p) < v.length() * dt * 0.3: # (caught at a corner: along it)
+		for a: float in [0.5, -0.5, 1.0, -1.0, 1.5, -1.5]:
+			var other := _go(f.p, (v * dt).rotated(Vector3.UP, a))
+			if _flat(other[0] - f.p) > v.length() * dt * 0.6:
+				got = other
+				break
 	var p: Vector3 = got[0]
 	if f.st == "hit" and push.length() > 2.4 and float(got[1]) > 0.4 and f.daze_ok <= 0.0:
 		f.daze_ok = 6.0
@@ -1252,7 +1258,7 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 
 
 ## Where one can stand up there, in small cells: the way round what is on the roof.
-func _lay_net() -> void:
+func _lay_net(who: Vector3) -> void:
 	_net = AStarGrid2D.new()
 	_net.region = Rect2i(0, 0, int(area.size.x / CELL) + 1, int(area.size.y / CELL) + 1)
 	_net.cell_size = Vector2.ONE * CELL
@@ -1264,6 +1270,8 @@ func _lay_net() -> void:
 			var q := _net.get_point_position(Vector2i(i, j))
 			var at := Vector3(q.x, floor_y, q.y)
 			_net.set_point_solid(Vector2i(i, j), _clamp(at) != at or not clear(at, 0.38))
+			if _flat(at - who) < 1.0: # (past the one who cowers there only when there is no other way)
+				_net.set_point_weight_scale(Vector2i(i, j), 5.0)
 
 
 func _cell(p: Vector3) -> Vector2i:
