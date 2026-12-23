@@ -424,6 +424,8 @@ func act() -> bool:
 	var open := " Who he is, how he came to be in this fix, how the two of them get on and how it ends is for the story to say – it need not end well."
 	if cur.has("res"):
 		open = " He is no stranger: she knows him from the street.%s How he came to be in this fix, how the two of them get on now and how it ends is for the story to say – it need not end well." % (g.known.line(str(cur.res)) if g.known else "")
+	if g.bonds and Bridge.is_linked():
+		g.bonds.begin(ID, true)
 	if cur.kind == "lost" and not cur.thing.got:
 		cur.thing.shown = true
 		g._turn("do", "Talk to %s." % cur.n,
@@ -462,6 +464,8 @@ func act() -> bool:
 	_save()
 	if g.known:
 		g.known.rescued(cur, "met", note)
+		if not g.bonds.cur.is_empty():
+			g.bonds.cur.facts = "It was night; he was %s and had been calling for help, and she came to him over the roofs." % note
 	_build() # (no mark over him any more)
 	if not str(cur.on).begins_with("the scaffold"): # (that roof has had its moment in the story now)
 		g._roof_seen(str(cur.lot))

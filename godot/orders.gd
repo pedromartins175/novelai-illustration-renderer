@@ -304,7 +304,7 @@ func _come() -> void:
 	elif kn.has("res"): # (someone of the street: he is not at his usual place meanwhile)
 		g.known.hide(str(kn.res))
 	var c := {"id": "%s%d" % [Work.CID, _made], "man": true, "key": str(kn.key), "n": str(kn.n), "look": kn.look, "text": str(kn.text), "res": str(kn.get("res", "")),
-		"first": str(kn.n).get_slice(" ", 0), "tint": _tint(), "before": g.known.line(str(kn.key)).strip_edges() if g.known else "",
+		"first": str(kn.n).get_slice(" ", 0), "tint": _tint(), "before": g.known.brief(str(kn.key)) if g.known else "",
 		"st": "in", "at": at, "path": [], "pos": g.zones[place].spawn + Vector3(0, 0, 0.8), "sit": "", "station": "", "lies": "", "thing": null, "has": "", "got": [], "i": -1,
 		"left": 0.0, "dur": 1.0, "run": false, "kitchen": 0.0, "pat": PATIENT, "pat_max": PATIENT, "low": false, "long": false, "served": false, "lost": false, "closed": false, "asked": false, "cheer": 0.0}
 	if men.any(func(o): return o.first == c.first and o.st != "gone"):
@@ -561,7 +561,7 @@ func _lose(c: Dictionary) -> void:
 	if c.brings != "":
 		c.has = c.brings # (he takes his washing with him)
 	if g.known:
-		g.known.note(c.key, "he waited too long at %s, where she works, and left without what he came for" % _name())
+		g.known.unserved(c, _name())
 	g._flash("%s has left." % c.n, 3.0)
 	_go_out(c)
 
@@ -926,9 +926,9 @@ func _tick_man(c: Dictionary, dt: float) -> void:
 			_lose(c)
 
 
-## The story is being written, or she is typing: time to read, not to hurry.
+## The story is being written, or she is typing, or looks at her people: time to read, not to hurry.
 func telling() -> bool:
-	return (g.story.waiting and Bridge.is_linked()) or g.story_input.has_focus()
+	return (g.story.waiting and Bridge.is_linked()) or g.story_input.has_focus() or (g.known != null and g.known.is_open())
 
 
 ## All have been and gone.

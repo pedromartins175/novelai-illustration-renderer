@@ -151,6 +151,7 @@ var courses: Courses            # runs against the clock (course.gd)
 var day: DayCycle               # the game's own clock: day, part of the day, weather (day.gd)
 var work: Work                  # the job and the money (work.gd)
 var known: Known                # who she knows, and what has passed between them (known.gd)
+var bonds: Bonds                # how far they trust her and what they feel, and the asking about it (bonds.gd)
 var street: Street
 var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
@@ -240,6 +241,9 @@ func _ready() -> void:
 		work = Work.new()
 		add_child(work)
 		work.setup(self)
+		bonds = Bonds.new()
+		add_child(bonds)
+		bonds.setup(self)
 		known = Known.new()
 		add_child(known)
 		known.setup(self, hud.root)
@@ -247,6 +251,12 @@ func _ready() -> void:
 		add_child(roam)
 		roam.setup(self)
 		_start_native()
+		if args.has("bonds"): # (for trying it out: --bonds=demo – people she has known for a while; --list[=hugo] the list of them open)
+			bonds.demo()
+		if args.has("list"):
+			get_tree().create_timer(0.6).timeout.connect(func():
+				known.toggle()
+				if known.book.has(str(args.list)): known.view.pick(str(args.list)))
 		if args.has("hired"): # (--hired=mart: that job, the shift not begun)
 			work.job = str(args.hired)
 		if args.has("job"): # (for trying it out: --job=mart[,n] – that job, the shift on, the first n steps done by themselves; --orders=fold,stain the kinds of order, --rush=4 machines and arrivals so much faster)
@@ -651,6 +661,9 @@ func _send_typed(kind: String) -> void:
 		return
 	story_input.text = ""
 	story_input.release_focus()
+	if native and near_kind == "npc" and folk.has(near_id) and Bridge.is_linked(): # (said to the one who stands there)
+		if not bonds.begin(near_id, true) and not bonds.cur.is_empty():
+			known.talked(near_id)
 	_turn(kind, t)
 
 
@@ -987,6 +1000,8 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 	if not Bridge.is_linked():
 		_story_add("[color=#ff9a8a]Not connected to NovelAI: open your story there (with the \"NovelAI Living Map – Godot bridge\" script in Violentmonkey) and try again.[/color]")
 		return
+	if bonds:
+		bonds.before_turn()
 	var e := {"t": "turn", "kind": kind, "text": text}
 	if event != "":
 		e["event"] = event
@@ -995,7 +1010,8 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 			e["about"] = (about.left(895 - cl.length()).strip_edges() + " " + cl) if about.length() + cl.length() > 895 else (about + " " + cl)
 		else:
 			e["about"] = about
-	Bridge.push(e)
+	if bonds == null or not bonds.hold(e):
+		Bridge.push(e)
 	story.waiting = true
 	story["sent_len"] = text.length()
 	story.since = Time.get_ticks_msec() / 1000.0
@@ -1407,8 +1423,15 @@ func _act() -> void:
 		return
 	if near_kind == "npc" and folk.has(near_id):
 		var p: Dictionary = folk[near_id]
-		_turn("do", "Talk to %s." % p.n, "walk up to %s, %s, and start talking with them" % [p.n, p.where], "%s is %s.%s%s" % [p.n, p.about, known.line(known.key_for(near_id)) if known else "", sky])
-		if known and Bridge.is_linked():
+		if not Bridge.is_linked():
+			_turn("do", "Talk to %s." % p.n)
+			return
+		if bonds.wait_first(near_id): # (the last talk is still being written: it is not over yet)
+			_flash("The story is still being written – a moment, then E again.", 3.0)
+			return
+		var on: bool = bonds.begin(near_id)
+		_turn("do", "Talk to %s." % p.n, ("go on talking with %s, %s" if on else "walk up to %s, %s, and start talking with them") % [p.n, p.where], bonds.about(near_id, sky))
+		if not on:
 			known.talked(near_id)
 	elif near_kind == "seat":
 		if seated.is_empty(): _sit_down(near_seat)
@@ -1462,8 +1485,6 @@ func _on_story(d: Dictionary) -> void:
 		if work:
 			work.load_state()
 			work.other_day()
-		if known:
-			known.load_state()
 		if rescues:
 			rescues.load_book()
 		var keep := hero.position
@@ -1676,7 +1697,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1706,6 +1727,9 @@ func _on_got(d: Dictionary) -> void:
 				_act()
 			if d.dbg.has("say"):
 				_turn("say", str(d.dbg.say))
+			if d.dbg.has("typed"): # (…written in the line under the story)
+				story_input.text = str(d.dbg.typed)
+				_send_typed("do")
 			if d.dbg.has("rescue"): # (for tests: {kind, lot} someone in trouble at once · "late" his time is up · "key" R · "soon" the next call is due)
 				if typeof(d.dbg.rescue) == TYPE_DICTIONARY:
 					rescues.want_res = str(d.dbg.rescue.get("res", ""))
@@ -1731,6 +1755,7 @@ func _on_got(d: Dictionary) -> void:
 				elif str(d.dbg.day) == "sky": day.next_sky()
 			if d.dbg.has("known"): # (for tests: "k" the list)
 				if str(d.dbg.known) == "k": known.toggle()
+				elif known.is_open(): known.view.pick(str(d.dbg.known)) # (…or that one in it)
 			if d.dbg.has("work"): # (for tests: {job, money, misses} set)
 				for f in ["job", "money", "misses", "debt"]:
 					if d.dbg.work.has(f):
@@ -1748,7 +1773,10 @@ func _on_got(d: Dictionary) -> void:
 				elif str(d.dbg.course) == "x": courses.stop()
 		if typeof(d.get("taken")) == TYPE_ARRAY and rescues:
 			rescues.set_taken(d.taken)
+		if test_mode and typeof(d.get("dbg")) == TYPE_DICTIONARY and d.dbg.has("bond"):
+			bonds.dbg(d.dbg.bond)
 		_on_story(d)
+		bonds.body(d)
 		Bridge.shown = int(story.shown)
 		Bridge.where = zone
 		Bridge.report_pos = false
@@ -1949,6 +1977,8 @@ func _physics_process(dt: float) -> void:
 		if hero_fig:
 			hero_fig.tick(dt, false, false)
 		return
+	if bonds and native:
+		bonds.tick(dt)
 	if rescues and native:
 		rescues.tick(dt)
 	if courses and native:
@@ -1961,7 +1991,7 @@ func _physics_process(dt: float) -> void:
 		known.tick(dt)
 	var f := (1.0 if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN) else 0.0)
 	var r := (1.0 if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT) else 0.0)
-	var typing: bool = story_input != null and story_input.has_focus() # (you are writing: the keys are letters)
+	var typing: bool = (story_input != null and story_input.has_focus()) or (known != null and known.is_open()) # (you are writing, or turning the pages of your book: the keys do not walk)
 	var running := (Input.is_physical_key_pressed(KEY_SHIFT) or force_run) and not typing
 	if running and (f != 0.0 or r != 0.0):
 		sneaking = false # (running stands you up)
@@ -2454,10 +2484,14 @@ func _process_native(now: float) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if known and known.is_open() and known.view.key(e):
+		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
 			KEY_E:
 				if native:
+					if known and known.is_open():
+						known.toggle()
 					_act()
 				elif level == "town" and map_open:
 					Bridge.push({"t": "use"})
@@ -2552,7 +2586,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_ESCAPE:
 				if native:
 					story_input.release_focus()
-					if pic_mode == 2:
+					if known and known.is_open():
+						known.toggle()
+					elif pic_mode == 2:
 						_pic_cycle(1)
 				else:
 					Bridge.push({"t": "close"})

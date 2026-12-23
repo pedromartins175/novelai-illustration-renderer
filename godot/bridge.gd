@@ -10,7 +10,7 @@ const VERSION := "0.36.0"
 
 var _server := TCPServer.new()
 var _peers: Array = []
-var events: Array = []          # what you did here, for the map: {t:"use"} {t:"tap", id} {t:"close"}
+var events: Array = []          # what you did here, for the map: {t:"use"} {t:"tap", id} {t:"close"} – {t:"turn", …} for the story, {t:"ask", id, what, …} for its script (bonds.gd)
 var need_world := true          # ask the map for the whole town again
 var pos := Vector2(50, 85)      # where you stand, in % of the map
 var report_pos := false         # only while a town is shown
@@ -104,6 +104,8 @@ func _answer(c: Dictionary) -> bool:
 	last_at = Time.get_ticks_msec() / 1000.0
 	got.emit(parsed)
 	var out := {"ver": VERSION, "mode": mode, "events": events.duplicate()}
+	if typeof(parsed.get("answers")) == TYPE_ARRAY and not (parsed.answers as Array).is_empty(): # (what the script answered is here: it need not be sent again)
+		out["got"] = (parsed.answers as Array).filter(func(a): return typeof(a) == TYPE_DICTIONARY).map(func(a): return str(a.get("id", "")))
 	if mode == "native":
 		out["shown"] = shown
 		out["where"] = where

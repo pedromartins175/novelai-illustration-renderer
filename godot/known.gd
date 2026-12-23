@@ -5,6 +5,8 @@ extends Node
 ## the two meet again, so that it can let them know each other. The men she helped at night are about in the
 ## street the next afternoons (six of them at most, the latest), and come in as customers; so do people of the
 ## street; and now and then it is one of those who calls for help at night.
+## What there is between them (how far he trusts her, what he feels) is kept by bonds.gd, which also keeps this book
+## with the story it belongs to; the list of people (K) is drawn by bond_view.gd.
 
 const SPOTS := [Vector2(70.6, 24.0), Vector2(79.4, 45.6), Vector2(70.6, 60.2), Vector2(79.4, 82.4), Vector2(70.6, 92.6), Vector2(79.4, 56.4), Vector2(70.6, 78.2), Vector2(79.4, 28.6)]
 const STREET_FOLK := ["tomas", "juno", "kazu", "noel", "mariko"] # people of the street who can be a customer, or call at night
@@ -14,8 +16,7 @@ var g: Node
 var book := {}                 # key → {n, look, text, kind, talks, notes: [{d, t}], back, at}
 var hidden := {}               # people of the street who are somewhere else just now (id → true)
 var out: Array = []            # ids of those who are about in the street this afternoon
-var panel: PanelContainer
-var list: RichTextLabel
+var view: BondView
 var _phase := ""
 var _count := 0
 var _rng := RandomNumberGenerator.new()
@@ -24,49 +25,22 @@ var _rng := RandomNumberGenerator.new()
 func setup(game: Node, hud_root: Control) -> void:
 	g = game
 	_rng.randomize()
-	panel = PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", g._panel(Color(0.05, 0.07, 0.11, 0.94)))
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.custom_minimum_size = Vector2(640, 460)
-	panel.position = Vector2(-320, -230)
-	panel.visible = false
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	list = RichTextLabel.new()
-	list.bbcode_enabled = true
-	list.scroll_active = true
-	list.add_theme_font_size_override("normal_font_size", 17)
-	list.add_theme_font_size_override("bold_font_size", 18)
-	panel.add_child(list)
-	hud_root.add_child(panel)
-	load_state()
-
-
-func _file() -> String:
-	return "user://lantern_people.cfg"
-
-
-func _who() -> String:
-	return str(g.hero_name) if str(g.hero_name) != "" else "-"
-
-
-func load_state() -> void:
-	book = {}
-	if g.test_mode:
-		return
-	var cfg := ConfigFile.new()
-	if cfg.load(_file()) == OK:
-		var s: Variant = cfg.get_value("people", _who(), {})
-		if typeof(s) == TYPE_DICTIONARY:
-			book = s
+	view = BondView.new()
+	view.k = self
+	hud_root.add_child(view)
 
 
 func _save() -> void:
-	if g.test_mode:
-		return
-	var cfg := ConfigFile.new()
-	cfg.load(_file())
-	cfg.set_value("people", _who(), book)
-	cfg.save(_file())
+	if g.bonds:
+		g.bonds.touch()
+
+
+## Another book was opened (another story): who is about in the street follows it.
+func changed() -> void:
+	_take_in()
+	if _phase == "afternoon":
+		_put_out()
+	view.fill()
 
 
 ## The key someone is kept under: a person of the town by their id, anyone else by their name.
@@ -85,6 +59,9 @@ func note(key: String, text: String) -> void:
 	if not book.has(key):
 		return
 	var e: Dictionary = book[key]
+	for i in range((e.notes as Array).size() - 1, -1, -1): # (the same again: only the latest time counts)
+		if str(e.notes[i].t) == text:
+			(e.notes as Array).remove_at(i)
 	(e.notes as Array).append({"d": int(g.day.day), "t": text})
 	while (e.notes as Array).size() > 8:
 		(e.notes as Array).pop_front()
@@ -92,33 +69,70 @@ func note(key: String, text: String) -> void:
 	_save()
 
 
-## For the story, when the two meet again: what the game knows has passed between them ("" nothing yet).
-func line(key: String) -> String:
-	if not book.has(key):
-		return ""
+## The latest that has passed between them, as the game knows it ("n" things at most; "" nothing).
+func facts(key: String, n := 3) -> String:
+	var parts := _parts(key, n)
+	return "" if parts.is_empty() else "What has passed between her and %s so far, as a matter of fact: %s." % [book[key].n, "; ".join(parts)]
+
+
+func _parts(key: String, n: int) -> Array:
+	if not book.has(key) or n <= 0:
+		return []
 	var e: Dictionary = book[key]
 	var parts: Array = []
 	if int(e.talks) > 0:
 		parts.append("they have talked %s before" % ("once" if int(e.talks) == 1 else "%d times" % int(e.talks)))
 	var notes: Array = e.notes
-	for nt in notes.slice(maxi(0, notes.size() - 3)):
+	for nt in notes.slice(maxi(0, notes.size() - n)):
 		var ago: int = int(g.day.day) - int(nt.d)
 		parts.append("%s (%s)" % [nt.t, "today" if ago <= 0 else ("yesterday" if ago == 1 else "%d days ago" % ago)])
-	if parts.is_empty():
+	return parts
+
+
+## For the story, when the two meet: what they are to each other and what has passed ("" they never met).
+func line(key: String, n := 3) -> String:
+	if not book.has(key):
 		return ""
-	return " What has passed between her and %s so far, as a matter of fact: %s." % [e.n, "; ".join(parts)]
+	return (" " + g.bonds.relation(key) + " " + facts(key, n)).strip_edges(false)
 
 
-## She talked with someone (E): counted, with the place.
-func talked(id: String) -> void:
+## The same in a few words, for a list of several people.
+func brief(key: String) -> String:
+	if not book.has(key):
+		return ""
+	var parts := _parts(key, 1)
+	return "; ".join([str(g.bonds.relation(key)).trim_suffix(".").to_lower().replace("they ", "she and he ")] + (parts.slice(-1) if not parts.is_empty() else []))
+
+
+## Someone she has to do with is in the book from now on.
+func meet(id: String) -> String:
 	var f: Dictionary = g.folk.get(id, {})
-	if f.is_empty():
-		return
 	var key := key_for(id)
-	var e := _entry(key, str(f.n), f.get("look", {}), str(f.get("text", f.get("about", ""))), str(f.get("kind", "resident"))) # ("text": who he is; a customer's "about" also says how far his order is just now)
+	if not f.is_empty():
+		_entry(key, str(f.n), f.get("look", {}), str(f.get("text", f.get("about", ""))), str(f.get("kind", "resident"))) # ("text": who he is; a customer's "about" also says how far his order is just now)
+	return key
+
+
+## A talk with someone begins (E): counted.
+func talked(id: String) -> void:
+	if not g.folk.has(id):
+		return
+	var e: Dictionary = book[meet(id)]
 	e.talks = int(e.talks) + 1
 	e.at = int(g.day.day)
+	_prune()
 	_save()
+
+
+## The book does not grow for ever: who was only served once, long ago, is forgotten.
+func _prune() -> void:
+	if book.size() <= 160:
+		return
+	var ks: Array = book.keys().filter(func(k): return str(book[k].kind) == "customer" and int(book[k].talks) == 0 and int(book[k].at) < int(g.day.day) and g.bonds.trust(k) == 0)
+	ks.sort_custom(func(a, b): return int(book[a].at) < int(book[b].at))
+	for k in ks.slice(0, book.size() - 140):
+		book.erase(k)
+		g.bonds.book.erase(k)
 
 
 ## She got to him at night (or did not, and it was someone she knows).
@@ -129,6 +143,7 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 	var e := _entry(key, str(cur.n), cur.look, str(cur.text), "resident" if cur.has("res") else "rescued")
 	if how == "met":
 		note(key, "one night she climbed up to him when he was %s" % note_text)
+		g.bonds.fact(key, "rescued", "you climbed up to him when he was %s" % note_text)
 		if not cur.has("res"):
 			e.back = true
 			e.kind = "rescued"
@@ -139,6 +154,7 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 				book[bs.pop_back()].back = false
 	else:
 		note(key, "one night he was %s and called for help, and she did not come" % note_text)
+		g.bonds.fact(key, "left", "he called for help and you did not come")
 	_save()
 
 
@@ -147,6 +163,16 @@ func served(c: Dictionary, place: String) -> void:
 	var key: String = str(c.get("key", "n:" + str(c.n)))
 	_entry(key, str(c.n), c.look, str(c.text), "customer")
 	note(key, "she served him at %s, where she works" % place)
+	g.bonds.fact(key, "served")
+	_prune()
+
+
+## …or he waited in vain.
+func unserved(c: Dictionary, place: String) -> void:
+	var key: String = str(c.get("key", "n:" + str(c.n)))
+	if book.has(key):
+		note(key, "he waited too long at %s, where she works, and left without what he came for" % place)
+		g.bonds.fact(key, "waited")
 
 
 ## The men she helped at night who are still about by day, the latest first.
@@ -188,6 +214,21 @@ func _free_folk() -> Array:
 ## Who comes in as the next customer: someone she helped at night, someone of the street, a customer of before –
 ## or {} (a new face). {key, n, look, text, res?}
 func pick_customer(not_keys: Array) -> Dictionary:
+	# (friends look in on her where she works, wherever they are otherwise; the closer the oftener)
+	var pals: Array = []
+	for k in book:
+		var lv: int = g.bonds.trust(k)
+		if lv < 2 or not_keys.has(k) or _is_out(k) or hidden.has(k) or (book[k].look as Dictionary).is_empty():
+			continue
+		if g.folk.has(k) and str(g.folk[k].get("zone", "street")) == str(g.work.orders.place): # (he is there anyway)
+			continue
+		for i in lv:
+			pals.append(k)
+	if not pals.is_empty() and _rng.randf() < 0.3:
+		var p: String = pals[_rng.randi() % pals.size()]
+		if g.folk.has(p):
+			return {"key": p, "res": p, "n": g.folk[p].n, "look": g.folk[p].look, "text": str(g.folk[p].about)}
+		return {"key": p, "n": book[p].n, "look": book[p].look, "text": book[p].text}
 	var roll := _rng.randf()
 	if roll < 0.35:
 		var bs: Array = backs().filter(func(k): return not not_keys.has(k) and not _is_out(k))
@@ -271,6 +312,7 @@ func rebuild() -> void:
 
 
 func tick(_dt: float) -> void:
+	view.signs_tick(_dt)
 	var ph: String = g.day.phase
 	if ph != _phase:
 		_phase = ph
@@ -282,22 +324,11 @@ func tick(_dt: float) -> void:
 
 ## K: who she knows.
 func toggle() -> void:
-	panel.visible = not panel.visible
-	if not panel.visible:
-		return
-	var ks: Array = book.keys()
-	ks.sort_custom(func(a, b): return int(book[a].at) > int(book[b].at))
-	var t := "[b]People you know[/b]   [color=#8a93a8](K closes)[/color]\n"
-	if ks.is_empty():
-		t += "\nNobody yet. Talk to people (E), work, answer a call at night."
-	for k in ks:
-		var e: Dictionary = book[k]
-		var what: String = {"resident": str(g.folk.get(k, {}).get("job", "of the street")), "rescued": "helped at night", "customer": "customer"}.get(str(e.kind), "")
-		t += "\n[b][color=#ffe08a]%s[/color][/b]  [color=#8a93a8]%s · talked %d×[/color]" % [e.n, what, int(e.talks)]
-		var notes: Array = e.notes
-		for nt in notes.slice(maxi(0, notes.size() - 3)):
-			t += "\n    day %d: %s" % [int(nt.d), nt.t]
-	list.text = t
+	view.open(not view.visible)
+
+
+func is_open() -> bool:
+	return view != null and view.visible
 
 
 ## (for tests)
@@ -308,4 +339,4 @@ func state() -> Dictionary:
 	var bn: Array = []
 	for k in backs():
 		bn.append(str(book[k].n))
-	return {"n": book.size(), "backs": bn, "out": names, "hidden": hidden.keys(), "open": panel.visible, "text": list.text if panel.visible else ""}
+	return {"n": book.size(), "backs": bn, "out": names, "hidden": hidden.keys(), "open": view.visible, "text": view.plain() if view.visible else ""}
