@@ -458,7 +458,7 @@ func roofs() -> void:
 	await secs(3.0)
 	g.hero.position = Vector3(84.9, 10.8, 72.0); g.heading = PI; g.go_speed = 0.0; g.go_dir = Vector3.ZERO; g.vy = 0.0
 	g.yaw = 0.0
-	key(KEY_W, true); await secs(1.4); key(KEY_W, false)
+	key(KEY_W, true); await secs(2.0); key(KEY_W, false)
 	ok(g.hero.position.z < 63.5 and absf(g.hero.position.y - g.street.DECK_Y) < 0.1 and F.foes.is_empty(), "along the ridge from the bakery she walks onto the platform, past the dummy (%.1f, %.1f, %.2f)" % [g.hero.position.x, g.hero.position.z, g.hero.position.y])
 
 

@@ -631,7 +631,7 @@ func _lands(what: String) -> void:
 		return
 	var kick := what == "Fight_Kick"
 	_teach("kick" if kick else "punch")
-	var at: Vector3 = best.p.lerp(g.hero.position, 0.35) + Vector3(0, 1.0 if kick else 1.35, 0)
+	var at: Vector3 = _touch(g.hero_fig, what, best.p.lerp(g.hero.position, 0.35) + Vector3(0, 1.0 if kick else 1.35, 0))
 	if best.type == "dummy":
 		best["rock"] = 1.0 if kick or what == "Fight_Upper" else 0.55
 		_note("hit")
@@ -695,6 +695,14 @@ func _lands(what: String) -> void:
 	best.open = guarded
 	if best.row >= 4 or what == "Fight_Upper" or kick:
 		best["then"] = true # (after this he will not simply be hit again)
+
+
+## Where the fist or the foot is just then (or about where it should be).
+func _touch(fig: Figure, blow: String, about: Vector3) -> Vector3:
+	if fig == null:
+		return about
+	var p := fig.tip(fig.blow_tip(blow))
+	return p if p.distance_to(about) < 0.8 else about
 
 
 func _bang(sound: String, stop: float) -> void:
@@ -788,7 +796,7 @@ func _his(f: Dictionary) -> void:
 		return
 	if far > reach or facing < 0.35 or _safe > 0.0:
 		return
-	var at: Vector3 = g.hero.position.lerp(f.p, 0.35) + Vector3(0, 0.9 if b.red else 1.35, 0)
+	var at: Vector3 = _touch(g.people[f.id].fig if g.people.has(f.id) else null, f.blow, g.hero.position.lerp(f.p, 0.35) + Vector3(0, 0.9 if b.red else 1.35, 0))
 	if (act == "guard" or act == "blocked") and not b.red:
 		if guard_t <= PARRY and _parry_ok:
 			_start("parry")

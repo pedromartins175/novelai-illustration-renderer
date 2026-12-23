@@ -293,13 +293,14 @@ func _fight_read(hips_name: String) -> void:
 					a.track_set_key_value(t, k, Vector3(home.x, (a.track_get_key_value(t, k) as Vector3).y, home.z))
 		q["hit"] = 0.0
 		if FightPose.BLOWS.has(n):
-			var got := _lands(a, ["foot_l", "foot_r"] if n == "Fight_Kick" else ["hand_l", "hand_r"])
+			var got := _lands(a, ["foot_l", "foot_r"] if n == "Fight_Kick" else ["hand_l", "hand_r"], n == "Fight_Upper")
 			q["hit"] = got[0]
 			q["tip"] = got[1]
 
 
-## When a blow lands (seconds into its animation): the hand or the foot is farthest from the hips then, and in front. [when, which]
-func _lands(a: Animation, with: Array) -> Array:
+## When a blow lands (seconds into its animation): the hand or the foot is farthest from the hips then, and in front; in an
+## uppercut it is the one that comes up from below, near the top of its way. [when, which]
+func _lands(a: Animation, with: Array, rising := false) -> Array:
 	var on := {} # (bone → its tracks)
 	for t in a.get_track_count():
 		var path := str(a.track_get_path(t))
@@ -317,6 +318,7 @@ func _lands(a: Animation, with: Array) -> Array:
 		while b2 >= 0:
 			chain.push_front(b2)
 			b2 = _sk.get_bone_parent(b2)
+		var ys: Array = []
 		for i in 61:
 			var time := a.length * i / 60.0
 			var x := Transform3D.IDENTITY
@@ -332,11 +334,24 @@ func _lands(a: Animation, with: Array) -> Array:
 				if b == int(_bones.get("hips", -1)):
 					hip = to_fig * x.origin
 			var d := to_fig * x.origin - hip
+			ys.append(d.y)
 			var far := Vector2(d.x, d.z).length() * signf(d.z) + 0.5 * d.y
-			if far > best:
+			if far > best and not rising:
 				best = far
 				at = time
 				which = w
+		if rising:
+			if w == with[0]:
+				best = -1e9
+			var low := ys.find(ys.min())
+			var top: float = ys.slice(low).max()
+			if top - float(ys[low]) > best:
+				best = top - float(ys[low])
+				which = w
+				for i in range(low, 61):
+					if float(ys[i]) >= float(ys[low]) + 0.9 * best:
+						at = a.length * i / 60.0
+						break
 	return [at, which]
 
 

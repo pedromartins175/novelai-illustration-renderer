@@ -294,7 +294,7 @@ func tip(what: String) -> Vector3:
 
 ## With which hand or foot it does that.
 func blow_tip(blow: String) -> String:
-	return "foot_r" if blow == "Fight_Kick" else "hand_r"
+	return "foot_r" if blow == "Fight_Kick" else ("hand_l" if blow == "Fight_Jab_L" else "hand_r")
 
 
 ## The pose of the move it is in, on its way there from the one before. True: there is some of it to show.
