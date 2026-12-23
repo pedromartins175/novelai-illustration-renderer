@@ -42,8 +42,14 @@ func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, na :=
 
 
 ## A box: its middle, its size, its colour; turned by "rot" around the upright axis and tipped by "tilt" (around its own x).
+static var taken: Array = []   # (see AnimeProps.taken)
+var _low: Array = []
+
+
 func box(c: Vector3, s: Vector3, col: Color, rot := 0.0, glow := false, tilt := 0.0) -> void:
 	var st := _sg if glow else _st
+	var ext := Basis(Vector3.UP, rot).x.abs() * s.x + Vector3(0, s.y, 0) + Basis(Vector3.UP, rot).z.abs() * s.z
+	_low.append(AABB(c - ext / 2.0, ext))
 	if glow:
 		_ng += 1
 	else:
@@ -126,6 +132,8 @@ func solid(c: Vector3, s: Vector3) -> void:
 
 
 func commit(parent: Node3D, energy := 2.2) -> Array:
+	for b in _low:
+		taken.append([parent, b])
 	if seen != null:
 		seen.append([parent, solids, self])
 	var out: Array = []

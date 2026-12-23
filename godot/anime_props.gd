@@ -58,6 +58,7 @@ void fragment() {
 }
 "
 
+static var taken: Array = []   # what stands where: [node, its box] (the people of the town walk round it)
 static var _meshes := {}       # name → [mesh, outline mesh or null]
 static var _toon: ShaderMaterial
 static var _leaf: ShaderMaterial
@@ -137,6 +138,7 @@ static func place(parent: Node3D, name: String, pos: Vector3, rot := 0.0, scl :=
 	var h := Node3D.new()
 	h.transform = Transform3D(Basis(Vector3.UP, rot).scaled_local(scl), pos)
 	parent.add_child(h)
+	taken.append([h, _foot(name, m[0])])
 	for i in 2:
 		if m[i] == null:
 			continue
@@ -148,6 +150,14 @@ static func place(parent: Node3D, name: String, pos: Vector3, rot := 0.0, scl :=
 			mi.visibility_range_end = 45.0
 		h.add_child(mi)
 	return h
+
+
+## The room a thing takes up; of what stands on a pole or a trunk only that.
+static func _foot(name: String, mesh: Mesh) -> AABB:
+	var b := mesh.get_aabb()
+	if name.begins_with("tree") or name in ["lamp", "park_lamp", "utility_pole"]:
+		return AABB(Vector3(-0.25, b.position.y, -0.25), Vector3(0.5, b.size.y, 0.5))
+	return b
 
 
 ## Many of one kind.
@@ -166,6 +176,9 @@ static func many(parent: Node3D, name: String, at: Array[Transform3D], tint := C
 			mm.set_instance_transform(k, at[k])
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
+		if i == 0:
+			for k in at:
+				taken.append([mi, (k as Transform3D) * _foot(name, m[0])])
 		mi.set_meta("at", at) # (where they stand, for tools/props/audit.gd)
 		mi.material_override = material(name, tint) if i == 0 else line_material()
 		if name.begins_with("awning"):

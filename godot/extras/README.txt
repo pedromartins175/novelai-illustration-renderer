@@ -54,6 +54,13 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+A CIRCLE FOR WORK, PEOPLE WHO WALK ABOUT (0.35.0)
+  - A yellow circle on the ground shows where your shift starts: in the morning before the door of the place you
+    work at, and inside at its counter (E there). Without a job it lies where you can ask for one (Mimasu Mart,
+    Kumo Ramen, Awa Coin Laundry, Blue Hour Bar). When the shift is done it is gone until the next working day.
+  - The people of the town no longer stand still: every few seconds one takes a walk to somewhere near his place,
+    up to 3 m in the street and 1.7 m in a room. They go round things, stay off the road and stop when you come near.
+
 ASSET PACKS (0.6.0)
 If you own asset packs, the game can use their models (washing machines, fridge, bed, bins, trees...).
 Put the file "animpic.pck" next to LivingMap3D.exe, or in your models folder (key M picks it).

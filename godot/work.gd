@@ -6,7 +6,7 @@ extends Node
 ## drink, the bath and the like cost a little. No job, no shift: then the morning is your own.
 
 const JOBS := {
-	"mart": {"as": "at the till and the shelves of Mimasu Mart, the convenience store", "desk": Vector2(9.0, 7.6), "tasks": [
+	"mart": {"as": "at the till and the shelves of Mimasu Mart, the convenience store", "desk": Vector2(8.5, 7.3), "tasks": [
 		["cust", "Serve %s at the till", Vector2(9.0, 4.6), "served %s at the till"],
 		["point", "Restock the shelves", Vector2(3.4, 6.9), "restocked the shelves"],
 		["cust", "Serve %s at the till", Vector2(9.0, 5.8), "served %s at the till"],
@@ -47,6 +47,8 @@ var shifts := 0
 var shift := {}                # the shift that is on: {i, done: [..], names: [..]}
 var queue: Array = []          # turns for the story that wait for it to be free: [text, event, about]
 var _marker: Node3D
+var _start: Node3D             # the circle where work begins (or where you ask for some)
+var _start_tag: Label3D
 var _leaving := false
 
 
@@ -403,8 +405,80 @@ func price_note(spot_id: String) -> String:
 	return (" She pays %s for it." % yen(int(PRICES[spot_id]))) if PRICES.has(spot_id) else ""
 
 
+## Where the circle is just now and what it says: at the counter where your shift starts, at the door of that place
+## while you are still in the street; without a job, at the counters that would take you on. Empty: nowhere.
+func start_at() -> Dictionary:
+	var z := str(g.zone)
+	if on_shift() or g.day == null:
+		return {}
+	if job == "":
+		if JOBS.has(z):
+			return {"pos": _desk_pos(z), "text": "Ask for work"}
+		return {}
+	if g.day.phase != "morning" or g.day.day_off() or worked_today():
+		return {}
+	if z == job:
+		return {"pos": _desk_pos(z), "text": "Start work"}
+	if z == "street" and g.town.doors.has(job):
+		var p: Vector3 = g.town.doors[job]
+		return {"pos": Vector3(p.x, Street.height(p.x, p.z), p.z), "text": "Your work"}
+	return {}
+
+
+func _desk_pos(place: String) -> Vector3:
+	var d: Vector2 = JOBS[place].desk
+	return (g.rooms.rooms[place] as Node3D).position + Vector3(d.x, 0, d.y)
+
+
+func _start_show() -> void:
+	var at := start_at()
+	if at.is_empty():
+		if _start:
+			_start.visible = false
+		return
+	if _start == null or not is_instance_valid(_start):
+		_start = Node3D.new()
+		for k in 2: # (a filled circle, and its rim)
+			var mi := MeshInstance3D.new()
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			if k == 0:
+				var cy := CylinderMesh.new()
+				cy.top_radius = 0.80
+				cy.bottom_radius = 0.80
+				cy.height = 0.01
+				mi.mesh = cy
+				m.albedo_color = Color(1.0, 0.81, 0.29, 0.32)
+				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			else:
+				var tm := TorusMesh.new()
+				tm.inner_radius = 0.76
+				tm.outer_radius = 0.90
+				mi.mesh = tm
+				mi.scale.y = 0.35
+				m.albedo_color = Color("ffcf4a")
+			mi.material_override = m
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.position.y = 0.035
+			_start.add_child(mi)
+		_start_tag = g._name_label("", Color("ffcf4a"), 2.6, 50)
+		_start_tag.no_depth_test = true # (seen over curtains, shelves and people)
+		_start_tag.render_priority = 2
+		_start.add_child(_start_tag)
+		g.people_root.add_child(_start)
+	_start.visible = true
+	_start.position = at.pos
+	_start_tag.text = str(at.text)
+	var t := Time.get_ticks_msec() / 1000.0
+	var s := 1.0 + 0.06 * sin(t * 3.0)
+	_start.get_child(0).scale = Vector3(s, 1, s)
+	_start.get_child(1).scale = Vector3(s, 0.35, s)
+	_start_tag.position.y = 2.6 + 0.06 * sin(t * 3.0)
+
+
 ## Every step of the game.
 func tick(_dt: float) -> void:
+	_start_show()
 	if not queue.is_empty() and Bridge.is_linked() and g.story.ready and not g.story.waiting:
 		var q: Array = queue.pop_front()
 		g._turn("do", q[0], q[1], q[2])
@@ -422,7 +496,12 @@ func tick(_dt: float) -> void:
 
 ## (for tests)
 func state() -> Dictionary:
-	var out := {"job": job, "money": money, "debt": debt, "misses": misses, "worked": worked_today(), "shifts": shifts, "queue": queue.size(), "purse": purse(), "on": on_shift()}
+	var out := {"job": job, "money": money, "debt": debt, "misses": misses, "worked": worked_today(), "shifts": shifts, "queue": queue.size(), "purse": purse(), "on": on_shift(), "circle": ""}
+	var c := start_at()
+	if not c.is_empty():
+		out["circle"] = str(c.text)
+		out["cx"] = snappedf((c.pos as Vector3).x, 0.01)
+		out["cz"] = snappedf((c.pos as Vector3).z, 0.01)
 	if on_shift():
 		var tk: Array = _tasks()[mini(int(shift.i), _tasks().size() - 1)]
 		var o := _origin()

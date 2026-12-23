@@ -143,6 +143,7 @@ var roof_check := 0.0
 const FALL_HEAVY := 3.0
 const FALL_BAD := 7.0
 const DOWN_RISE := 1.6          # getting up after a bad fall takes so long (after 1.3 s lying)
+var roam: Roam
 var folk := {}                 # the people of the town, by id
 var rescues: Rescues            # someone up on a roof who needs help (rescue.gd)
 var courses: Courses            # runs against the clock (course.gd)
@@ -241,7 +242,12 @@ func _ready() -> void:
 		known = Known.new()
 		add_child(known)
 		known.setup(self, hud.root)
+		roam = Roam.new()
+		add_child(roam)
+		roam.setup(self)
 		_start_native()
+		if args.has("hired"): # (--hired=mart: that job, the shift not begun)
+			work.job = str(args.hired)
 		if args.has("job"): # (for trying it out: --job=mart[,n] – that job, the shift on, n things done already)
 			var jb: PackedStringArray = str(args.job).split(",")
 			get_tree().create_timer(0.5).timeout.connect(func():
@@ -1147,14 +1153,17 @@ func _ledge(reach: float, passed := false) -> Dictionary:
 	# (room to stand on it: nothing just above the edge)
 	if back <= 0.0 and not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(hero.position.x, ty + 0.35, hero.position.z), Vector3(edge.x, ty + 0.35, edge.z) - n * 0.45, 1)).is_empty():
 		return {}
-	var far: Vector3 = edge - n * 1.3
+	# (where you would come down behind it: 1.3 m on, or as far as a wall there leaves room; if that is still on the thing
+	# itself you get up onto it instead of over it)
+	var up := Vector3(edge.x, ty + 0.35, edge.z)
+	var stop := space.intersect_ray(PhysicsRayQueryParameters3D.create(up + n * 0.1, up - n * 1.62, 1))
+	var clear: float = 1.62 if stop.is_empty() else maxf(0.0, (up - (stop.position as Vector3)).dot(n))
+	var far: Vector3 = edge - n * clampf(clear - 0.32, 0.1, 1.3)
 	var fh := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(far.x, ty + 0.5, far.z), Vector3(far.x, hero.position.y - 0.45, far.z), 1))
 	var land: float = fh.position.y if not fh.is_empty() else hero.position.y
 	if zone == "street":
 		land = maxf(land, Street.height(far.x, far.z))
-	# (over it only where there is room to come down: with a wall right behind, you get up onto it instead)
-	var room := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(edge.x, ty + 0.35, edge.z) + n * 0.1, Vector3(far.x, ty + 0.35, far.z) - n * 0.25, 1)).is_empty()
-	return {"top": ty, "rel": ty - hero.position.y, "n": n, "edge": edge, "thin": land < ty - 0.3 and room, "land": land, "far": Vector3(far.x, land, far.z)}
+	return {"top": ty, "rel": ty - hero.position.y, "n": n, "edge": edge, "thin": land < ty - 0.3, "land": land, "far": Vector3(far.x, land, far.z)}
 
 
 func _pk_begin(lg: Dictionary) -> void:
@@ -1646,12 +1655,14 @@ func _on_got(d: Dictionary) -> void:
 			pk_up = true
 		if d.dbg.has("drop"):
 			pk_drop = true
+		if d.dbg.has("roam") and roam:
+			roam.on = bool(d.dbg.roam)
 		if d.dbg.has("face"):
 			heading = float(d.dbg.face)
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -2272,6 +2283,8 @@ func _process(dt: float) -> void:
 	arm.collision_mask = 16 if zone == "street" and native else 1 # (out of doors only the houses stop the camera, not every rail and duct)
 	rain.position = cam.global_position + Vector3(0, 13, 0)
 	# everyone else
+	if roam and native:
+		roam.tick(dt)
 	for id in people:
 		var a: Dictionary = people[id]
 		var node: Node3D = a.node
@@ -2279,6 +2292,9 @@ func _process(dt: float) -> void:
 		var dd := to.length()
 		var with_you: bool = a.q.get("withYou", false)
 		var speed := clampf(dd * 2.2, 2.5, 13.0) if with_you else 2.6
+		var pace: float = roam.pace(str(id)) if roam and native else 0.0
+		if pace > 0.0:
+			speed = pace
 		if dd > 40.0:
 			node.position = a.t
 		elif dd > 0.08:
@@ -2289,6 +2305,7 @@ func _process(dt: float) -> void:
 		if not walking and to_me.length() < 6.5 and not with_you:
 			a.face = atan2(to_me.x, to_me.z)
 		if a.fig:
+			(a.fig as Figure).speed = pace if pace > 0.0 and walking else -1.0
 			(a.fig as Figure).turn_to(a.face, dt, 0.7)
 			(a.fig as Figure).tick(dt, walking, speed > 6.0 and walking)
 		var nm := node.get_node_or_null("Name") as Label3D
