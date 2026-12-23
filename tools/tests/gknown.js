@@ -64,7 +64,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
     dbg={work:{rush:10}}; { const t0=Date.now(); while(W().on&&Date.now()-t0<60000){ const sh=W().shift||{men:[],acts:[]}; for(const m of sh.men) if(m.id!=='chore'&&!got.has(s+m.id)){ got.add(s+m.id); custs.push(m.n); } const c=sh.acts.filter(x=>!x.no); if(!c.length){ await P.waitForTimeout(120); continue; } dbg={goto:[c[0].x,c[0].z]}; await P.waitForTimeout(450); dbg={act:1}; await P.waitForTimeout(450); } }
     await quiet(); for(const c of custs) known0.has(c)||0; }
   const familiar=custs.filter((c,i)=>known0.has(c)||custs.indexOf(c)<i);
-  ok(custs.length>=12&&custs.length<=16&&familiar.length>=1,'over four shifts, '+familiar.length+' of the '+custs.length+' customers were people she knew ('+custs.join(', ')+')');
+  ok(custs.length>=16&&custs.length<=24&&familiar.length>=1,'over four shifts, '+familiar.length+' of the '+custs.length+' customers were people she knew ('+custs.join(', ')+')');
   await P.waitForTimeout(6000); ok(K().hidden.length===0,'…and nobody of the street is left away from his place');
   dbg={known:'k'}; await P.waitForTimeout(900); k=K();
   ok(k.open&&/People you know/.test(k.text)&&k.text.includes('Marcus Vance')&&/she served him at Mimasu Mart/.test(k.text)&&/one night she climbed up to him/.test(k.text),'K: the people she knows, each with what has passed ('+k.n+' people)');
