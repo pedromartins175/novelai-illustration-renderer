@@ -19,6 +19,7 @@ var g: Node
 var data := {}                 # with the story: {word, word_d, bad, bad_d, fell_d, seen_d}
 var taxi: StaticBody3D
 var ride := ""                 # who drove her to the one who calls now
+var _off_we_go := false        # the picture is going dark for the ride
 var luck := -1                 # (tests: which slip)
 var _tune := 0.0
 var _notes: Array = []
@@ -135,24 +136,38 @@ func can_ride() -> bool:
 
 
 func drive() -> void:
-	if not can_ride():
+	if not can_ride() or _off_we_go: # (E pressed twice)
 		return
 	var lot := str(g.rescues.cur.lot)
 	var to: Vector3 = g.town.doors.get(lot, g.rescues.cur.pos)
+	_off_we_go = true
 	g.day._blink(func():
-		if g.rescues.cur.is_empty():
+		_off_we_go = false
+		if not can_ride(): # (he has given up just now, or the night is over)
 			return
 		ride = str(g.rescues.cur.n)
 		if g.zone != "street":
 			g._leave()
-		var at: Vector3 = g.dates.walker.stand("street", Vector3(to.x, 0, to.z + 1.2))
+		var at := Vector3.ZERO
+		for dz in [1.2, -1.2, 2.4, -2.4, 4.0, -4.0]: # (on the pavement, clear of the taxi)
+			at = g.dates.walker.stand("street", Vector3(to.x, 0, to.z + dz))
+			if absf(at.x - 75.0) > 3.3:
+				break
 		g.hero.position = at
+		g.hero.velocity = Vector3.ZERO # (nothing of what she was doing goes on over there: a jump, a climb, sitting)
+		g.vy = 0.0
+		g.pk = ""
+		g.jump_buf = 0.0
+		g.seated = {}
 		g.walk_to = null
 		g.go_speed = 0.0
 		g.fall_top = at.y
 		g.yaw = -PI / 2.0 if at.x < 75.0 else PI / 2.0 # (looking at the house)
-		g.heading = g.yaw + PI
-		_park(Vector2(73.05 if at.x < 75.0 else 76.95, clampf(at.z, 16.0, 108.0)))
+		g.heading = PI - g.yaw # (…and so does she)
+		var tz := clampf(at.z, 16.0, 108.0)
+		if absf(at.x - 75.0) <= 3.3: # (no room beside it: he stops a little further on)
+			tz = at.z + (3.4 if at.z < 100.0 else -3.4)
+		_park(Vector2(73.05 if at.x < 75.0 else 76.95, tz))
 		_did("hugo", "he drove her through the night to someone who was calling")
 		_spot()
 		if g.sound:
@@ -177,6 +192,9 @@ func menu(id: String) -> Array:
 
 func ask_daigo(id: String) -> void:
 	var lots: Array = Rescues.LOW + (Rescues.HIGH if g.rescues.book.size() >= 2 else [])
+	lots = lots.filter(g.rescues.roof_ok) # (what he tells her has to be true)
+	if lots.is_empty():
+		return
 	var lot: String = lots[_rng.randi() % lots.size()]
 	g.rescues.next_lot = lot
 	g.rescues.wait = 12.0
@@ -274,6 +292,8 @@ func _noel(dt: float) -> void:
 				g.dates.fact("Noel Ibarra played his guitar for the two of them as they passed.")
 		if hears:
 			_float(n)
+			if g.sound:
+				g.sound.tune_level(n)
 	_tune = maxf(0.0, _tune - dt)
 	if not hears and _tune > 0.0 and g.people.has("noel"):
 		_tune = 0.0
@@ -318,7 +338,7 @@ func tick(dt: float) -> void:
 			g._flash("Someone is calling. Hugo's taxi is standing near Blue Hour Bar.", 6.0)
 	if g.rescues.cur.is_empty():
 		ride = ""
-		if Vector2(taxi.position.x, taxi.position.z).distance_to(TAXI) > 1.0 and taxi.position.distance_to(g.hero.position) > 45.0: # (he has driven back, unseen)
+		if Vector2(taxi.position.x, taxi.position.z).distance_to(TAXI) > 1.0 and taxi.position.distance_to(g.hero.position) > 45.0 and Vector2(g.hero.position.x, g.hero.position.z).distance_to(TAXI) > 25.0: # (he has driven back, unseen)
 			_park(TAXI)
 
 
@@ -329,4 +349,4 @@ func dbg(d: Dictionary) -> void:
 
 
 func state() -> Dictionary:
-	return {"data": data, "ride": ride, "tune": snappedf(_tune, 0.1), "notes": _notes.size(), "taxi": [snappedf(taxi.position.x, 0.1), snappedf(taxi.position.z, 0.1)] if taxi else [], "can": g.bonds.EIGHT.filter(func(k): return would(k)), "known": g.bonds.EIGHT.filter(_known)}
+	return {"data": data, "ride": ride, "dark": snappedf(g.day.fade.color.a, 0.01), "tune": snappedf(_tune, 0.1), "notes": _notes.size(), "taxi": [snappedf(taxi.position.x, 0.1), snappedf(taxi.position.z, 0.1)] if taxi else [], "can": g.bonds.EIGHT.filter(func(k): return would(k)), "known": g.bonds.EIGHT.filter(_known)}

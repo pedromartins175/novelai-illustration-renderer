@@ -242,7 +242,7 @@ func _morning() -> void:
 
 ## The picture goes dark for a moment while the time passes.
 func _blink(then: Callable) -> void:
-	if g.test_mode:
+	if g.test_mode and not OS.get_cmdline_user_args().has("--fade"):
 		then.call()
 		return
 	var tw := create_tween()

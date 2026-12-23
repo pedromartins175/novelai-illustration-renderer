@@ -22,6 +22,7 @@ const ORDER := ["charm", "courage", "empathy"]
 
 var g: Node
 var data := {}
+var _again := 0
 
 
 static func _fresh() -> Dictionary:
@@ -112,7 +113,7 @@ func _her() -> String:
 ## (bonds.gd asks when it has a quiet moment) True: something was asked.
 func write() -> bool:
 	var t := lore()
-	if t == str(data.lore) or str(g.hero_name) == "" or (t == "" and str(data.lore) == "") or not g.bonds.can_known:
+	if Time.get_ticks_msec() < _again or t == str(data.lore) or str(g.hero_name) == "" or (t == "" and str(data.lore) == "") or not g.bonds.can_known:
 		return false
 	if t == "":
 		t = "Nobody on %s says much about %s yet." % [City.STREET, _her()]
@@ -122,6 +123,7 @@ func write() -> bool:
 			data.lore = said
 			g.bonds.touch()
 		else:
+			_again = Time.get_ticks_msec() + 120000 # (not over and over)
 			g.bonds._no(d), true)
 
 

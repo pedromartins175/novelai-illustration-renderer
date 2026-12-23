@@ -3,7 +3,7 @@ compatibilityVersion: naiscript-1.0
 id: c130e94b-be14-4856-8569-72192c7b34df
 name: Living World
 createdAt: 1797480000000
-updatedAt: 1798030166613
+updatedAt: 1798044738998
 version: 1.12.0
 author: Story Illustrator
 description: The AI side of the living map, the fights and the business (the NovelAI Living Map, Battle and Business Violentmonkey add-ons). Reads the story and the Lorebook for them and keeps the saved game in the story. Needs the Story Illustrator.
@@ -2419,6 +2419,10 @@ async function bondKnown(r: BondReq) {
   if (!text) { await bondAnswer(r.id, { err: 'nothing to write' }); return; }
   await bondPut(r, 'known for', 'World: what ' + r.name + ' is known for. ' + text.replace(/([^.!?…])$/, '$1.'), [...new Set([r.name, nameShort(r.name)])].filter((k) => k.length > 1).map((k) => k.slice(0, 40)));
 }
+// …of a protagonist who has another name now: there is one such entry in a story, not one for every name.
+async function bondOther(): Promise<any> {
+  return (((await api.v1.lorebook.entries()) || []) as any[]).find((e) => isBondEntry(e) && / – known for$/i.test(String(e.displayName || '').trim())) || null;
+}
 // The player may write in it too: lines he added below stay, and his changes to the first line stay until something is really new.
 async function bondPut(r: BondReq, kind: 'bond' | 'known for', line: string, keys: string[]) {
   const entry = await bondEntry(r.name, kind), first = String((entry && entry.text) || '').split('\n')[0];
@@ -2427,8 +2431,9 @@ async function bondPut(r: BondReq, kind: 'bond' | 'known for', line: string, key
   if (!(await bondAllowed())) { await bondAnswer(r.id, { err: 'permission to edit the Lorebook was not granted' }); return; }
   if (Date.now() > r.until + 15000) { await bondAnswer(r.id, { err: 'timeout' }); return; } // (the permission came late: the game has given this up and asks again with what is true by then)
   await bondOne(async () => {
-    const now = await bondEntry(r.name, kind);
-    if (now) await api.v1.lorebook.updateEntry(now.id, { text: [line, ...String(now.text || '').split('\n').slice(1)].join('\n') } as any);
+    const now = await bondEntry(r.name, kind), other = !now && kind === 'known for' ? await bondOther() : null;
+    if (other) await api.v1.lorebook.updateEntry(other.id, { displayName: r.name + ' – ' + kind, keys, text: [line, ...String(other.text || '').split('\n').slice(1)].join('\n') } as any);
+    else if (now) await api.v1.lorebook.updateEntry(now.id, { text: [line, ...String(now.text || '').split('\n').slice(1)].join('\n') } as any);
     else await bondCreate(r.name, kind, line, keys);
     const all: any = (await api.v1.storyStorage.getOrDefault('lw-bondSigs', null)) || {};
     all[slot] = line;

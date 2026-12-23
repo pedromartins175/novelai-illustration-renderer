@@ -245,6 +245,9 @@ func _claim(nameless := false) -> void:
 	else:
 		people = _dict(store.get_value(from, "people", {}))
 		had = _dict(store.get_value(from, "bonds", {}))
+		for f in ["dates", "traits", "favours"]: # (her bag, what she is known for: they go along to the story that is being opened)
+			if store.has_section_key(from, f) and not store.has_section_key(sid, f):
+				store.set_value(sid, f, store.get_value(from, f))
 		if store.has_section(from):
 			store.erase_section(from)
 	store.set_value("moved", who, sid)

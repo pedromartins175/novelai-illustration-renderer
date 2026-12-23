@@ -220,17 +220,28 @@ func tune_from(node: Node3D) -> void:
 		p.max_distance = 40.0
 		p.position.y = 1.0
 		node.add_child(p)
+	if _tune_fade:
+		_tune_fade.kill()
 	p.stream = list[_rng.randi() % list.size()]
-	p.volume_db = linear_to_db(maxf(0.001, volume)) - 2.0
+	tune_level(node)
 	p.play()
+
+var _tune_fade: Tween
+
+
+## …as loud as the keys - = 0 have it, also while he plays.
+func tune_level(node: Node3D) -> void:
+	var p := node.get_node_or_null("Tune") as AudioStreamPlayer3D
+	if p:
+		p.volume_db = -80.0 if muted else linear_to_db(maxf(0.001, volume)) - 2.0
 
 
 func tune_stop(node: Node3D) -> void:
 	var p := node.get_node_or_null("Tune") as AudioStreamPlayer3D
 	if p and p.playing:
-		var tw := create_tween()
-		tw.tween_property(p, "volume_db", -50.0, 1.2)
-		tw.tween_callback(p.stop)
+		_tune_fade = p.create_tween() # (it goes with him, when the street is built anew)
+		_tune_fade.tween_property(p, "volume_db", -50.0, 1.2)
+		_tune_fade.tween_callback(p.stop)
 
 
 ## Someone calls from where that thing is: a whistle, heard from its side and fainter from far off.

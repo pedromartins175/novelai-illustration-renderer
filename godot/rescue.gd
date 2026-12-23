@@ -223,6 +223,12 @@ func _roof_spot(b: Dictionary, edge: bool) -> Variant:
 	return null if ok.is_empty() else ok[_rng.randi() % ok.size()]
 
 
+## Whether someone can be up on that roof at all (some houses have none that will do).
+func roof_ok(lot: String) -> bool:
+	var b := _box(lot)
+	return not b.is_empty() and _roof_spot(b, false) != null
+
+
 ## Someone new is in trouble somewhere. (kind and lot: for trying it out.) False if no place was found.
 func spawn(kind := "", lot := "", anywhere := false) -> bool:
 	if not cur.is_empty():
@@ -531,7 +537,7 @@ func tick(dt: float) -> void:
 			asked = false
 			var seen := next_lot
 			next_lot = ""
-			if not spawn("", seen, seen != "") and not spawn():
+			if not (seen != "" and spawn(["stuck", "hurt"][_rng.randi() % 2], seen, true)) and not spawn(): # (Officer Hara saw a man up there, not one in the street)
 				wait = 20.0
 			elif g.day:
 				g.day.called()
