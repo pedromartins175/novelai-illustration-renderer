@@ -46,7 +46,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   ok(/^ask Tomas Abe whether he wants to spend tonight out with her/.test(t.event)&&/He says no: his back hurts today\./.test(t.about)&&order[0].what==='mark','no: the story is told so, with his reason ('+t.about.slice(0,150)+')'); await write();
   await f('f'); ok(/Invite him out \(no\) – not again today/.test(menu()[1])&&E('tomas').pt===0,'it costs nothing, and he is not asked twice a day'); await f('esc');
   // ---- now
-  await act({day:{phase:'afternoon',day:4}},700); await by(72.0,51.5); await f('f'); await pick(/Invite/); await pick(/^Now/); await until(()=>T().st==='on',9000); t=turnIs(); await write();
+  await act({day:{phase:'afternoon',day:4}},700); await by(72.0,51.5); await f('f'); await pick(/Invite/); await pick(/^Now/); await until(()=>T().st==='on',9000); console.log('   ',JSON.stringify({held:B().held,o:B().out,slots:T().slots,h:K().hidden})); await until(()=>/right away/.test((lastTurn()||{}).about)); t=turnIs(); await write();
   ok(T().st==='on'&&T().key==='tomas'&&T().slots===3&&/They set out right away/.test(t.about)&&K().hidden.includes('tomas'),'yes, now: they are out together, and he is not at his place meanwhile');
   ok(B().cur.kind==='date'&&B().cur.key==='tomas','all is one thing now, until the end of it');
   // ---- he walks along
