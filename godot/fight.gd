@@ -23,12 +23,12 @@ const LOST := [0.2, 1000, 5000] # what is taken from her: this part of it, at le
 
 # what each kind of opponent is like (0.41 adds more of them)
 const TYPES := {
-	"common": {"hp": 8.4, "walk": 1.5, "run": 3.5, "ring": 3.2, "blows": {"Fight_Hook": 4, "Fight_Straight": 4, "Fight_Kick": 3}, "guard": 0.85, "combo": 0.65, "hurt": 1.0, "still": false},
+	"common": {"hp": 8.4, "walk": 1.5, "run": 3.5, "ring": 3.2, "blows": {"Fight_Hook": 4, "Fight_Straight": 4, "Fight_Kick": 4}, "guard": 0.85, "combo": 0.8, "hurt": 1.0, "still": false},
 	"dummy": {"hp": 1e9, "walk": 0.0, "run": 0.0, "ring": 0.0, "blows": {"high": 1, "low": 1}, "guard": 0.0, "combo": 0.0, "hurt": 0.0, "still": true},
 }
 # their blows. red: only a dodge helps (a kick); the others can be parried
 const BLOWS := {
-	"Fight_Hook": {"red": false, "hurt": 1.3, "after": 0.5}, "Fight_Straight": {"red": false, "hurt": 1.3, "after": 0.45}, "Fight_Kick": {"red": true, "hurt": 1.4, "after": 0.65},
+	"Fight_Hook": {"red": false, "hurt": 1.3, "after": 0.5}, "Fight_Straight": {"red": false, "hurt": 1.3, "after": 0.45}, "Fight_Kick": {"red": true, "hurt": 1.5, "after": 0.65},
 	"high": {"red": false, "hurt": 0.0, "after": 0.7}, "low": {"red": true, "hurt": 0.0, "after": 0.7}}
 # hers: when it lands, when the next may follow, when it is over; what it does; how far it shoves him; how long he reels
 const HERS := {
@@ -415,7 +415,7 @@ func _strike(what: String) -> void:
 
 ## How long he keeps away after he has been hit: less when she only flails.
 func _breather() -> float:
-	return _gap() * _rng.randf_range(0.8, 1.3) * (0.35 if _press > 3.5 else 1.0)
+	return _gap() * _rng.randf_range(1.0, 1.5) * (0.35 if _press > 3.5 else 1.0)
 
 
 ## He sees it coming, or not. Now and then he gets his arms up in time; the longer she goes on without a pause, the surer
@@ -434,7 +434,7 @@ func _sees(t: Dictionary, what: String, way: Vector3) -> void:
 		return
 	_press += 1.0
 	var p: float = float(t.k.guard) * (0.5 if t.st == "close" else 1.0) # (coming at her he thinks of his own fists)
-	if t.st in ["alert", "circle", "close"] and (float(t.armour) > 0.0 or _dice() < clampf(p + 0.12 * (_press - 3.0), p, 0.9)):
+	if t.st in ["alert", "circle", "close"] and (float(t.armour) > 0.0 or _dice() < clampf(p + 0.12 * (_press - 3.0), p, 0.9) + 0.25 * minf(0.0, level())):
 		_begin(t, "guard", _rng.randf_range(0.6, 1.0))
 
 
@@ -787,7 +787,7 @@ func warn_time(red: bool) -> float:
 
 
 func _gap() -> float:
-	return clampf(1.8 - 0.5 * level(), 1.1, 2.4) * _rng.randf_range(0.7, 1.3)
+	return clampf(1.6 - 0.5 * level(), 1.0, 2.2) * _rng.randf_range(0.7, 1.3)
 
 
 ## He has seen her.
@@ -825,7 +825,7 @@ func _blow(f: Dictionary, what := "", warn := 0.0) -> void:
 	_begin(f, "blow")
 	f.blow = what
 	f.warn = warn if warn > 0.0 else warn_time(BLOWS[what].red)
-	if f.armour > 0.0 or _press > 3.0 and f.type != "dummy": # (his answer, or she only flails: fists do not stop it)
+	if f.armour > 0.0 or _press > 3.0 - 2.5 * minf(0.0, level()) and f.type != "dummy": # (his answer, or she only flails: fists do not stop it)
 		f.armour = maxf(f.armour, f.warn + 0.1)
 	_note("warn_red" if BLOWS[what].red else "warn_white")
 	view.flash(f, BLOWS[what].red)
@@ -1011,7 +1011,7 @@ func tick(dt: float) -> void:
 	_press = maxf(0.0, _press - sd * 1.5)
 	_kicks = maxf(0.0, _kicks - sd * 0.2)
 	if _quiet > REST and act != "down":
-		breath = minf(BREATH, breath + sd * 0.7)
+		breath = minf(BREATH, breath + sd * (0.4 if _on else 0.8))
 	if breath < BREATH * 0.55 and _on:
 		_pant -= dt
 		if _pant <= 0.0:
@@ -1109,7 +1109,7 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 			v = dir * float(f.k.run) if far > 1.35 else Vector3.ZERO
 			if far <= 1.4:
 				_blow(f)
-				f.again = _dice() < float(f.k.combo)
+				f.again = _dice() < float(f.k.combo) + 0.45 * minf(0.0, level())
 			elif f.t > 2.6 or not reach_her:
 				f.gap = _gap() * 0.5
 				_begin(f, "circle")
