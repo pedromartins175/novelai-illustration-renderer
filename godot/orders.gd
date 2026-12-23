@@ -171,7 +171,20 @@ func _place_free(key: String) -> bool:
 
 func _pick_place(at: String) -> String:
 	var ks: Array = _keys(at).filter(_place_free)
-	return "" if ks.is_empty() else str(ks[_rng.randi() % ks.size()])
+	if ks.is_empty():
+		return ""
+	var taken: Array = men.filter(func(c): return c.man and c.at != "").map(func(c): return mark(c.at).top)
+	ks.shuffle()
+	var best := ""
+	var most := -1.0
+	for k in ks: # (not elbow to elbow while there is room)
+		var off := 2.5
+		for p in taken:
+			off = minf(off, (mark(k).top as Vector3).distance_to(p))
+		if off > most:
+			most = off
+			best = str(k)
+	return best
 
 
 ## Where there is room to walk: a man's breadth off all that is solid or stands on the floor.
@@ -461,7 +474,11 @@ func _walk(c: Dictionary) -> void:
 	else:
 		a.t = Vector3(c.pos.x, _floor(), c.pos.z)
 	c.pos = n.position
-	(n.get_node("Name") as Node3D).position.y = 1.66 if a.has("pose") else 2.08
+	var tag := n.get_node("Name") as Label3D # (small, in his colour: the cards have the whole name)
+	tag.position.y = 1.62 if a.has("pose") else 2.04
+	tag.font_size = 30
+	tag.text = c.first
+	tag.modulate = (c.tint as Color).lerp(Color.WHITE, 0.45)
 	if a.fig:
 		(a.fig as Figure).hold = 1.0 if c.has != "" and not a.has("pose") else 0.0
 	# (what he carries himself: his basket in, his parcel out)
@@ -991,7 +1008,7 @@ func _thing(parent: Node3D, item: String, c: Dictionary, tray := true) -> Node3D
 				for i in c.got.size():
 					k.box(Vector3(-0.12 + 0.12 * i, 0.13, 0.02 * (i - 1)), Vector3(0.1, 0.22, 0.12), Color(str(GOODS[c.got[i]][3])), 0.2 * (i - 1))
 		_:
-			if AnimeProps.place(n, item, Vector3.ZERO, 0.0, Vector3.ONE, Color.WHITE if item == "card_box" else tint) == null:
+			if AnimeProps.place(n, item, Vector3.ZERO, 0.0, Vector3.ONE * (0.75 if item == "card_box" else 1.0), Color.WHITE if item == "card_box" else tint) == null:
 				if item == "parcel":
 					k.box(Vector3(0, 0.12, 0), Vector3(0.42, 0.24, 0.3), tint)
 					k.box(Vector3(0, 0.125, 0), Vector3(0.06, 0.25, 0.31), Color("f4f1e8"))

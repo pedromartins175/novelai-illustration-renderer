@@ -32,6 +32,7 @@ var shift := {}                # the shift that is on: {place}
 var orders: Orders             # its customers
 var last := {}                 # (tests: how the last shift ended)
 var queue: Array = []          # turns for the story that wait for it to be free: [text, event, about]
+var _out_until := 0.0
 var _start: Node3D             # the circle where work begins (or where you ask for some)
 var _start_tag: Label3D
 
@@ -166,6 +167,16 @@ func _begin() -> void:
 ## What E would do for the shift just now ({} nothing): the game asks before it looks at anything else.
 func near() -> Dictionary:
 	return orders.near() if on_shift() else {}
+
+
+## E at the way out with a shift on: said first what it means, done when E is pressed again.
+func stay() -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	if not on_shift() or now < _out_until:
+		return false
+	_out_until = now + 4.0
+	g._flash("There are customers still. E again leaves – your shift is over then.", 4.0)
+	return true
 
 
 ## Whether that belongs to the shift's room and is not for now: she is at work, not a guest.

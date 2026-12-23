@@ -1417,6 +1417,8 @@ func _act() -> void:
 		var sp := near_spot
 		match str(sp.kind):
 			"exit":
+				if work and work.stay(): # (a shift is on: only the second E goes out)
+					return
 				_leave()
 			"take":
 				rescues.take()

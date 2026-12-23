@@ -28,6 +28,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 | Ligação com o navegador (porta 47811) | `bridge.gd`, `nai-godot-bridge.user.js` na raiz |
 | Corpos e animações | `figure.gd` (boneco simples), `vrm_figure.gd` (.vrm e .glb) |
 | Relógio, trabalho e dinheiro, memória das pessoas, NPCs andando | `day.gd`, `work.gd`, `known.gd`, `roam.gd` |
+| Pedidos dos clientes no turno (os quatro trabalhos são dados em `JOBS`), marcas e cartões na tela | `orders.gd`, `order_board.gd` |
 | Resgates, percursos | `rescue.gd`, `course.gd` |
 | Cidade: planta e pessoas, casas, objetos da rua, salas | `city.gd`, `town.gd`, `street.gd`, `interiors.gd` |
 | Móveis de caixas, props do Blender, água | `kit.gd`, `anime_props.gd`, `water.gd` |
@@ -36,6 +37,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 
 - Props: `tools/props/lotN.py` (Blender por script, `anime.py` e `kit.py` são a base) → `tools/props/out/*.glb` → copiar para `godot/props/`.
 - Letreiros, pôsteres e portas: `tools/signs/` → `godot/signs/`. `shop_art.py` precisa da fonte Fredoka (npm `@fontsource/fredoka`) instalada como "FredokaBold".
+- Turnos: os lugares de trabalho e dos clientes vêm de `_mark(…)` em `interiors.gd` (`washer.N`, `fold`, `cust.N`, `seat.N`, `dish.N`, `pass`…); mudou um móvel, mude a marca.
+  Os clientes (`customer.0`, `customer.1`…) acham o caminho sozinhos em volta do que é sólido; `gwork` acusa lugar sem caminho desde a porta.
 - No Blender a frente é −y, que vira +z no Godot. As salas ficam em x 300 + 60·i, z 420.
 - `Kit.solid` só vale antes de `_k.commit`.
 - Limites de texto por turno: 260 (event) e 900 (about), em `nai-living-map.user.js` e `living-world.novelai-script.ts`.
@@ -50,7 +53,7 @@ tools/tests/run.sh [suite…]             # joga por script com um NovelAI simul
 - Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (23) `gknown` (20) `groam` (15). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
-- Os outros argumentos de teste (`--phase`, `--job`, `--rescue`, `--course`, `--walkto`…) estão em `_ready()` de `main.gd`.
+- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`…) estão em `_ready()` de `main.gd`.
 
 ## Publicar
 1. Commit; `git fetch`; `git merge origin/main`, mantendo o que veio de outra sessão.

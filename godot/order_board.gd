@@ -62,11 +62,17 @@ func _draw() -> void:
 	var near: Dictionary = o.g.near_act
 	# the places of the present steps
 	var done := {}
+	var seen := {}     # what is to be done somewhere → true: in the picture · else the nearest place out of it
 	for a in acts:
 		if a.has("top") and not a.has("no"):
 			var here: bool = not near.is_empty() and near.get("top", Vector3.INF) == a.top
 			var p := _on_screen((a.top as Vector3) + Vector3(0, 0.42, 0))
-			if p != Vector2.INF and not done.has(a.top):
+			var what := "%s %s %s" % [a.c.id, a.do, a.get("key", "") if str(a.do) == "fetch" else ""]
+			if p != Vector2.INF and p.x > 0 and p.x < _w() and p.y > 0 and p.y < size.y:
+				seen[what] = true
+			elif not seen.has(what) or (typeof(seen[what]) == TYPE_DICTIONARY and (a.pos as Vector3).distance_to(o.g.hero.position) < (seen[what].pos as Vector3).distance_to(o.g.hero.position)):
+				seen[what] = a
+			if p != Vector2.INF and not done.has(a.top) and str(a.do) != "take": # (what is ready has its tick)
 				done[a.top] = true
 				_arrow(p + Vector2(0, sin(t * 4.0) * 3.0 * _s), a.c.tint, 1.25 if here else (0.72 if str(a.do) == "put" and str(a.key).contains(".") else 1.0))
 	# what is running, and what is ready
@@ -98,6 +104,9 @@ func _draw() -> void:
 			var his := acts.filter(func(a): return a.c == c and not a.has("top"))
 			_man(ph, c, not his.is_empty(), t)
 	# off the picture: where he is who can be served just now
+	for k in seen:
+		if typeof(seen[k]) == TYPE_DICTIONARY:
+			_edge(seen[k].top, seen[k].c.tint)
 	for a in acts:
 		if not a.has("top"):
 			_edge((a.pos as Vector3) + Vector3(0, 1.6, 0), a.c.tint)
