@@ -40,7 +40,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const zs=['street','mart','bar','laundry','ramen','arcade','karaoke','sento','clinic','koban'];
   await go('street'); dbg={goto:[75,104]}; await P.waitForTimeout(400); dbg={roam:true}; await P.waitForTimeout(300);
   const max={}, road=[], far=[], jump=[]; let prev={};
-  for(const z of zs){ await go(z); dbg={goto:{street:[75,104],mart:[2,7.4],bar:[2,9.5],laundry:[7,4.6],ramen:[1.2,4.2],arcade:[10,8],karaoke:[1,1.5],sento:[1.5,7.2],clinic:[8.8,7.4],koban:[1.2,4.6]}[z]}; prev={}; const n=z==='street'?300:170;
+  for(const z of zs){ await go(z); dbg={goto:{street:[75,104],mart:[2,7.4],bar:[2,9.5],laundry:[7,4.6],ramen:[1.2,4.2],arcade:[10,8],karaoke:[7,8],sento:[7,10.5],clinic:[8.8,7.4],koban:[1.2,4.6]}[z]}; prev={}; const n=z==='street'?300:170;
     for(let k=0;k<n;k++){ const r=D().roam||{}; for(const id in r){ const [x,zz,d]=r[id]; max[id]=Math.max(max[id]||0,d); if(z==='street'){ if(x>72.1&&x<77.9&&zz>12&&zz<115) road.push(id); if(d>3.1) far.push(id+d); } if(prev[id]&&Math.hypot(prev[id][0]-x,prev[id][1]-zz)>0.7) jump.push(id); prev[id]=[x,zz]; } await P.waitForTimeout(130); }
   }
   console.log('   farthest from his place:',JSON.stringify(max));
