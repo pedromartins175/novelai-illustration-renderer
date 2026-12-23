@@ -28,6 +28,8 @@ var shown := -1                 # native: how much of the story the window has s
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args(): # (only a picture is taken: the door stays free for a game or a test that runs beside it)
 		if a.begins_with("--shot"):
+			listening = true # (no word about the port in the picture)
+			set_process(false)
 			return
 	listening = _server.listen(PORT, "127.0.0.1") == OK
 	if not listening:
