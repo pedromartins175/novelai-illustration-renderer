@@ -239,6 +239,7 @@ func _ready() -> void:
 			cfg.set_value("models", "vrm", true)
 			cfg.save("user://lantern_street.cfg")
 		sound = Sound.new()
+		sound.g = self
 		add_child(sound)
 		sound.volume = float(sound_cfg.volume)
 		sound.muted = bool(sound_cfg.muted) or args.has("quiet")
@@ -391,7 +392,7 @@ func _ready() -> void:
 				yaw = float(ll[0]); pitch = float(ll[1]); dist = float(ll[2])
 	if native:
 		start_view = [yaw, pitch, dist]
-		if args.has("menu"): # (for pictures: --menu=title|pause|save|load|new)
+		if args.has("menu"): # (for pictures: --menu=title|pause|save|load|new|sound)
 			get_tree().create_timer(1.2).timeout.connect(func(): menu.demo(str(args.menu)))
 		elif not test_mode and not args.has("shot") and args.keys().all(func(a): return a in ["models", "vrm", "nohero", "quiet", "native", "pack", "sounds"]):
 			menu.open_title()
@@ -1025,6 +1026,7 @@ func _pick_models() -> void:
 func _enter(to: String) -> void:
 	if not zones.has(to):
 		return
+	if sound: sound.door(zone, to)
 	came_from = {"pos": hero.position, "yaw": yaw, "dist": dist, "pitch": pitch}
 	zone = to
 	var z: Dictionary = zones[to]
@@ -1041,6 +1043,7 @@ func _enter(to: String) -> void:
 
 
 func _leave() -> void:
+	if sound: sound.door(zone, "street")
 	var z: Dictionary = zones.get(zone, {})
 	var out: Vector3 = City.START
 	if z.has("out"):
@@ -1267,7 +1270,7 @@ func _slide_begin() -> void:
 	slide_v = maxf(go_speed, 6.5)
 	walk_to = null
 	follow = null
-	if sound: sound.dash()
+	if sound: sound.slide()
 
 
 ## Parkour is for out of doors (the street, the roofs): in a room the furniture is furniture.
@@ -1370,7 +1373,7 @@ func _pk_grab(lg: Dictionary) -> void:
 	_pk_begin(lg)
 	pk = "hang"
 	pk_to = Vector3(pk_edge.x + pk_n.x * 0.36, pk_top - reach, pk_edge.z + pk_n.z * 0.36)
-	if sound: sound.land(3.0)
+	if sound: sound.grab()
 
 
 ## Up over the edge, onto what it is the edge of.
@@ -1384,6 +1387,7 @@ func _pk_climb(lg: Dictionary) -> void:
 	var reach: float = hero_fig.hang_reach() if hero_fig else 1.9
 	pk_start = clampf(1.0 - (pk_top - hero.position.y) / reach, 0.0, 0.6)
 	pk_dur = clampf(0.45 + (pk_top - hero.position.y) * 0.45, 0.6, 1.35)
+	if sound: sound.climb()
 
 
 ## Over something low and thin, a hand on it, without losing the run.
@@ -1540,6 +1544,7 @@ func _sit_down(st: Dictionary) -> void:
 	if not on_ground:
 		return
 	seated = st
+	if sound: sound._play("sit")
 	walk_to = null
 	follow = null
 	sneaking = false
@@ -1610,6 +1615,7 @@ func _act() -> void:
 					return
 				_leave()
 			"take":
+				if sound: sound.spot(sp)
 				rescues.take()
 			"course":
 				courses.begin(int(sp.route))
@@ -1648,6 +1654,7 @@ func _act() -> void:
 				if str(sp.id) == "arcade.crane":
 					sky += " " + dates.crane()
 				sky += dates.along()
+				if sound: sound.spot(sp)
 				_turn("do", sp.text, "%s (%s)" % [sp.event, _where_now()] if not outdoors else str(sp.event), str(sp.about) + sky)
 				if free != "":
 					favours.used(str(sp.id))
@@ -1947,7 +1954,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"log": story_log.get_parsed_text().right(1600), "more": story_more.visible, "menu": menu.state(), "roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "fight": fight.state() if fight else {}, "mood": mood_now, "wait": story.waiting, "busy": busy(), "line": story_input.text, "people": people.size()}
+		Bridge.dbg_state = {"log": story_log.get_parsed_text().right(1600), "more": story_more.visible, "menu": menu.state(), "roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "sound": sound.state() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "fight": fight.state() if fight else {}, "mood": mood_now, "wait": story.waiting, "busy": busy(), "line": story_input.text, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1979,6 +1986,11 @@ func _on_got(d: Dictionary) -> void:
 				_turn("say", str(d.dbg.say))
 			if d.dbg.has("turn"): # ([text, event, about])
 				_turn("do", str(d.dbg.turn[0]), str(d.dbg.turn[1]), str(d.dbg.turn[2]))
+			if d.dbg.has("rec") and sound:
+				sound.record(str(d.dbg.rec[0]), float(d.dbg.rec[1]))
+			if d.dbg.has("sound") and sound: # (voice, wet: rain now)
+				for f in d.dbg.sound:
+					sound.set(f, int(d.dbg.sound[f]) if f == "voice" else d.dbg.sound[f])
 			if d.dbg.has("gap"):
 				gap = float(d.dbg.gap)
 			if d.dbg.has("menu"): # (open · title · shut · press,<button> · card,<n>)
@@ -2255,6 +2267,8 @@ func _physics_process(dt: float) -> void:
 	if bonds and native:
 		bonds.tick(dt)
 	if menu and menu.on: # (nobody plays yet: the clock stands still, and so does she)
+		if sound and native:
+			sound.around(zone, str(mood_now.time), str(mood_now.sky) in ["rain", "storm"], dt)
 		if hero_fig:
 			hero_fig.tick(dt, false, false)
 		return
@@ -2674,6 +2688,8 @@ func _process(dt: float) -> void:
 		if mark:
 			mark.position.y = 2.7 + sin(now * 3.0) * 0.1
 			mark.visible = not (fight and fight.on())
+	if sound and native and fight:
+		sound.others(people, fight.owns)
 	if town.portal_ring:
 		town.portal_ring.rotation.y = now * 0.9
 	if native:
@@ -2834,11 +2850,7 @@ func _unhandled_input(e: InputEvent) -> void:
 						KEY_0: sound.muted = not sound.muted
 					if e.physical_keycode in [KEY_MINUS, KEY_EQUAL]:
 						sound.muted = false
-					var cfg := ConfigFile.new()
-					cfg.load("user://lantern_street.cfg")
-					cfg.set_value("sound", "volume", sound.volume)
-					cfg.set_value("sound", "muted", sound.muted)
-					cfg.save("user://lantern_street.cfg")
+					sound.keep()
 					_flash("Sound: off." if sound.muted else "Sound: %d %%" % int(round(sound.volume * 100.0)), 1.8)
 			KEY_ALT:
 				if native and not (story_input and story_input.has_focus()):

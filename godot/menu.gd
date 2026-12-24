@@ -11,7 +11,7 @@ const RED := Color("ff9a8a")
 var g: Node
 var on := false
 var title := false             # the window has just opened: nobody plays yet
-var page := ""                 # "" the menu itself · "save" · "load" · "ask"
+var page := ""                 # "" the menu itself · "save" · "load" · "ask" · "sound"
 var shot: Image = null         # the street as it was when the menu was opened: the picture of a saved game
 var _busy := false
 var _root: Control
@@ -192,6 +192,8 @@ func open(to := "") -> void:
 func shut() -> void:
 	if not on:
 		return
+	if g.sound:
+		g.sound.stop_test()
 	if title:
 		g.yaw = _cam[0]
 		g.pitch = _cam[1]
@@ -240,6 +242,8 @@ func _link() -> String:
 
 func _main() -> void:
 	page = ""
+	if g.sound:
+		g.sound.stop_test()
 	_right.visible = false
 	_clear(_left)
 	_logo.visible = title
@@ -253,6 +257,7 @@ func _main() -> void:
 	_button("Load game", _open_page.bind("load"), _left)
 	if not (title and _known() and _untouched()):
 		_button("New game", _ask_new, _left, no)
+	_button("Sound", _open_sound, _left)
 	_button("Quit", _quit, _left)
 	_say()
 	(_left.get_child(0) as Button).grab_focus()
@@ -381,6 +386,147 @@ static func _when(unix: int) -> String:
 	var off: int = int(Time.get_time_zone_from_system().bias) * 60
 	var d := Time.get_datetime_dict_from_unix_time(unix + off)
 	return "%d %s %d, %02d:%02d" % [d.day, ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.month - 1], d.year, d.hour, d.minute]
+
+
+# ---- sound ----
+const KINDS := {"Ambience": "Rooms and street", "Steps": "Footsteps", "Fight": "Fights", "Voices": "Voices", "Music": "Music"}
+const VOICES := ["None", "Voice 1", "Voice 2", "Voice 3", "Voice 4"]
+
+
+## How loud each kind is, which voice she has, and every sound there is: to hear, and to say no to.
+func _open_sound() -> void:
+	page = "sound"
+	_right.visible = true
+	_clear(_rbox)
+	var head := HBoxContainer.new()
+	_rbox.add_child(head)
+	var t := _label("Sound", 28, Color.WHITE)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(t)
+	_button("Back", _main, head).grab_focus()
+	var grid := GridContainer.new()
+	grid.columns = 6
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 8)
+	_rbox.add_child(grid)
+	_slider(grid, "Everything", 0.0 if g.sound.muted else float(g.sound.volume), func(v): g.sound.muted = false; g.sound.volume = v)
+	for k in KINDS:
+		_slider(grid, KINDS[k], float(g.sound.levels[k]), func(v):
+			g.sound.levels[k] = v
+			g.sound._apply())
+	var vr := HBoxContainer.new()
+	vr.add_theme_constant_override("separation", 8)
+	_rbox.add_child(vr)
+	var vl := _label("Her voice", 17, AMBER)
+	vl.custom_minimum_size.x = 110
+	vl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vr.add_child(vl)
+	var vb: Array = []
+	for i in VOICES.size():
+		var b := _small(VOICES[i], vr)
+		b.pressed.connect(func():
+			g.sound.voice = i
+			g.sound.keep()
+			for j in vb.size():
+				vb[j].modulate = AMBER if j == i else Color.WHITE
+			if i > 0:
+				_say_all(i))
+		b.modulate = AMBER if i == int(g.sound.voice) else Color.WHITE
+		vb.append(b)
+	_rbox.add_child(_label("Sound test: ▶ plays one, and the next of the same kind each time. \"Not good\" and it is not played any more; press again and it comes back.", 15, SOFT))
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.follow_focus = true
+	_rbox.add_child(sc)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 4)
+	sc.add_child(list)
+	for grp in SoundMap.GROUPS:
+		list.add_child(_label(grp, 18, AMBER))
+		for name in SoundMap.GROUPS[grp]:
+			if not (g.sound.sets[name] as Array).is_empty():
+				_sound_row(str(name), str(SoundMap.GROUPS[grp][name][0]), list)
+
+
+func _small(text: String, into: Node) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.add_theme_font_size_override("font_size", 16)
+	into.add_child(b)
+	return b
+
+
+func _slider(into: Node, text: String, v: float, to: Callable) -> void:
+	var l := _label(text, 16, Color(0.86, 0.89, 0.97))
+	l.custom_minimum_size.x = 122
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	into.add_child(l)
+	var s := HSlider.new()
+	s.name = "Level_" + text.replace(" ", "_")
+	s.max_value = 1.0
+	s.step = 0.05
+	s.value = v
+	s.custom_minimum_size = Vector2(170, 24)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	into.add_child(s)
+	var n := _label("%d" % roundi(v * 100.0), 15, SOFT)
+	n.custom_minimum_size.x = 34
+	into.add_child(n)
+	s.value_changed.connect(func(x):
+		to.call(x)
+		n.text = "%d" % roundi(x * 100.0))
+	s.drag_ended.connect(func(_c): g.sound.keep())
+	s.focus_exited.connect(func(): g.sound.keep())
+
+
+## One kind of sound: play it (the next of them each time), and say no to the one that was heard last.
+func _sound_row(name: String, what: String, into: Node) -> void:
+	var row := HBoxContainer.new()
+	row.name = "Row_" + name
+	row.add_theme_constant_override("separation", 10)
+	into.add_child(row)
+	var n: int = (g.sound.sets[name] as Array).size()
+	var at := [-1]
+	var play := _small("▶", row)
+	play.name = "Play"
+	var l := _label(what, 16, Color(0.9, 0.92, 0.98))
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	var which := _label("", 15, SOFT)
+	which.autowrap_mode = TextServer.AUTOWRAP_OFF
+	which.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(which)
+	var no := _small("Not good", row)
+	no.name = "No"
+	no.disabled = true
+	var show := func():
+		var out := range(n).filter(func(i): return g.sound.is_bad(name, i)).size()
+		var gone: bool = at[0] >= 0 and g.sound.is_bad(name, at[0])
+		which.text = ("%d of %d" % [at[0] + 1, n] if at[0] >= 0 else ("%d" % n if n > 1 else "")) + ("  ·  %d out" % out if out > 0 else "")
+		no.text = "Out" if gone else "Not good"
+		no.modulate = RED if gone else Color.WHITE
+	play.pressed.connect(func():
+		at[0] = (at[0] + 1) % n
+		no.disabled = false
+		g.sound.test(name, at[0])
+		show.call())
+	no.pressed.connect(func():
+		g.sound.mark(name, at[0])
+		show.call())
+	show.call()
+
+
+## The voice that was chosen: a blow, a jump, a hit.
+func _say_all(i: int) -> void:
+	for k in ["attack", "jump", "hurt"]:
+		g.sound.test("her%d_%s" % [i, k], 0)
+		await get_tree().create_timer(0.75, true).timeout
+		if page != "sound" or int(g.sound.voice) != i:
+			return
 
 
 ## A question before something is replaced: what it means, and yes or no.
@@ -524,6 +670,13 @@ func dbg(what: String) -> void:
 			e.physical_keycode = KEY_ESCAPE
 			e.pressed = true
 			Input.parse_input_event(e)
+		"play", "no": # (a row of the page of sounds)
+			var row := _root.find_child("Row_" + w[1], true, false)
+			if row:
+				(row.find_child("Play" if w[0] == "play" else "No", true, false) as Button).pressed.emit()
+		"level": # (level,Footsteps=0.3)
+			var q := w[1].split("=")
+			(_root.find_child("Level_" + q[0], true, false) as HSlider).value = float(q[1])
 		"press", "card":
 			var n := 0
 			for b in _root.find_children("*", "Button", true, false):
@@ -540,6 +693,10 @@ func dbg(what: String) -> void:
 func demo(what: String) -> void:
 	if what == "title":
 		open_title()
+		return
+	if what == "sound":
+		await open()
+		_open_sound()
 		return
 	if what in ["save", "load"]:
 		g.saves.dir = "user://saves_demo"

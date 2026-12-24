@@ -171,7 +171,7 @@ func drive() -> void:
 		_did("hugo", "he drove her through the night to someone who was calling")
 		_spot()
 		if g.sound:
-			g.sound._play("land_hard", 0.2, 0.7))
+			g.sound._play("door", 0.7, 0.85))
 
 
 ## For the story, with what happens up there.

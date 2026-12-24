@@ -319,7 +319,7 @@ func _come() -> void:
 	_put_man(c)
 	_send(c, at)
 	if g.sound:
-		g.sound._play("ring", 0.16, 0.75, 0.0) # (the door)
+		g.sound.at(str(SoundMap.BELLS.get(place, SoundMap.DOORS.get(place, "door"))), g.zones[place].spawn + Vector3(0, 2, 0), 0.8, 7.0, 1.0, 0.0)
 
 
 func _order(c: Dictionary) -> void:
@@ -548,7 +548,7 @@ func _serve(c: Dictionary) -> void:
 	if g.known:
 		g.known.served(c, _name())
 	if g.sound:
-		g.sound._play("ring", 0.35, 1.12, 0.0)
+		g.sound._play("register" if place in ["mart", "laundry"] else "done")
 	if c.has("dish"): # (nobody else sits down there before it is cleared)
 		c.lies = c.at
 	_go_out(c)
@@ -608,7 +608,7 @@ func _carry(c: Dictionary, item: String) -> void:
 	g.hero.add_child(_hands)
 	_thing(_hands, item, c).position = _grip(item)
 	if g.sound:
-		g.sound._play("land", 0.22, 1.5)
+		g.sound.handled(item)
 
 
 static func _grip(item: String) -> Vector3:
@@ -749,7 +749,7 @@ func act(a: Dictionary) -> void:
 				if w != "":
 					_send(c, w)
 			if g.sound:
-				g.sound._play("ring", 0.2, 1.4, 0.0)
+				g.sound._play("paper", 0.8)
 		"pick":
 			_unlay(c)
 			_carry(c, c.brings)
@@ -764,15 +764,19 @@ func act(a: Dictionary) -> void:
 				if s.get("runs", false):
 					g.rooms.machine(place, c.station, true)
 				if g.sound:
-					g.sound._play("land_hard", 0.18, 1.5)
+					g.sound._play("machine_on" if s.get("runs", false) else "put")
 			_next(c)
 		"take":
+			if g.sound and c.station != "" and place == "laundry":
+				g.sound._play("machine_open")
 			_unlay(c)
 			_carry(c, str(s.gives))
 			c.station = ""
 			_next(c)
 		"do":
 			busy = {"who": c.id, "left": float(s.secs), "dur": float(s.secs), "pos": a.pos, "top": a.top, "text": str(s.now) + " …"}
+			if g.sound:
+				g.sound._play({"till": "scan", "tap": "pour", "fold": "cloth", "soap": "coin"}.get(str(a.get("key", "")).get_slice(".", 0), "cloth"))
 		"fetch":
 			c.got.append(a.key)
 			_carry(c, "goods")
@@ -785,16 +789,17 @@ func act(a: Dictionary) -> void:
 			_more(c)
 			_given(c, it)
 			if g.sound:
-				g.sound._play("land", 0.2, 1.3)
+				g.sound.handled(it, true)
 			_next(c)
 		"clear":
 			_unlay(c)
 			_carry(c, str(s.gives))
 			_next(c)
 		"stow":
+			var was: String = str(hold.get("item", ""))
 			_free_hands()
 			if g.sound:
-				g.sound._play("land", 0.3, 1.1)
+				g.sound.handled(str(was), true)
 			if c.kind == "chore":
 				c.served = true
 			_next(c)
@@ -856,7 +861,7 @@ func tick(dt: float) -> void:
 			if s.has("gives"):
 				_carry(c, str(s.gives))
 			if g.sound:
-				g.sound._play("ring", 0.25, 1.3, 0.0)
+				g.sound._play("done")
 			_next(c)
 	# who comes next, and when: never a long while with nothing to do
 	if to_come > 0:
@@ -914,7 +919,7 @@ func _tick_man(c: Dictionary, dt: float) -> void:
 				else:
 					g.rooms.machine(place, k, false)
 				if g.sound:
-					g.sound._play("ring", 0.4, 0.95, 0.0)
+					g.sound._play("done")
 	if c.man and not c.closed and not c.served and (c.st == "new" or (c.st == "on" and str(_step(c).get("t", "")) != "eat")):
 		if not telling(): # (nobody loses patience while she talks with someone or writes)
 			c.pat = float(c.pat) - dt

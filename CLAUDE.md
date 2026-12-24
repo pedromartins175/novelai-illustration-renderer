@@ -17,7 +17,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - A IA cria o contexto da história: mandar fatos, não frases prontas. O jogo não julga se um resgate deu certo e não mostra pontos.
 - Objetos, paredes, chão e letreiros em estilo desenhado de anime. **Os NPCs não**: usam os modelos de meia-idade do usuário.
 - Todos os NPCs são homens.
-- Modelos do Meshy, `.vrm`, pacotes AnimPic e gravações de som ficam só no PC dele. **Este repositório é público: nunca enviar.**
+- Modelos do Meshy, `.vrm`, pacotes AnimPic e gravações de som ficam só no PC dele. **Este repositório é público: nunca enviar.** Exceção: sons CC0, em `godot/sfx` (0.41).
 - Parkour: poucas teclas, sem stamina, sem dano de queda; toda borda sólida é agarrável; rotas sinalizadas só por pistas discretas.
 - Relações (0.37+): pertencem à HISTÓRIA (raiz dada pelo script), não ao nome dela. Uma conversa = E até ela se afastar (6 m), mudar de lugar, falar com outro ou 90 s sem turno; julgada uma vez.
   Nível só sobe por cena de virada, só cai por algo grave; sem números nem barras na tela; nunca "juntos" sem escolha do jogador. Nada no jogo espera por uma resposta do script.
@@ -39,6 +39,10 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
   Carregar ou começar de novo guarda antes o que havia ("before"); toda manhã salva sozinho ("auto"); 3 de cada por história. Jogo de outra história só se carrega com o NovelAI desligado.
 - Envios (0.40.2): escalar, subir a um telhado e cair **não** vão para a história (poluía). Um envio por vez e 5 s de intervalo depois que a história termina (`GAP`, `busy()`, `too_soon()` em `main.gd`);
   o que o jogo manda sozinho espera na fila; E logo depois de atender um cliente não abre conversa. Nova ação que envia: passar por `too_soon()`. Nos testes o intervalo é 0 (`{gap: 5}` liga).
+- Sons (0.41): mundo discreto, batalha exagerada. O que soa onde está em `sound_map.gd` (pisos, salas, objetos, portas, o som de cada E); `sound.gd` toca. Arquivos: `tools/sounds/make.py <fontes> <pasta particular>`:
+  CC0 → `godot/sfx/*.ogg` (publicado); Sonniss GDC 2026 → só `D:\modelos_vroid\sounds` (a licença proíbe repassar), com o mesmo nome, no lugar do livre. As fontes estão em `D:\modelos_vroid\sounds_originais`.
+  Ninguém ouviu os sons aqui: o ouvido é o do usuário. Ele marca em Esc → Sound; **ler `D:\modelos_vroid\sounds\marcas.txt`** antes de mexer. `REC=<pasta> tools/tests/run.sh gsound` grava o que sai, para medir.
+  Som novo: nome em `GROUPS` + arquivo; trilha de fundo não (ele lê enquanto joga); a voz dela é escolha dele (0 = muda).
 - Percursos sem medalhas e sem contar nada à história.
 - Turno de trabalho: 5–6 clientes sorteados com pedidos (4 se começar tarde); vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
@@ -62,7 +66,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 | Cidade: planta e pessoas, casas, objetos da rua, salas | `city.gd`, `town.gd`, `street.gd`, `interiors.gd` |
 | Móveis de caixas, props do Blender, água | `kit.gd`, `anime_props.gd`, `water.gd` |
 | Superfícies desenhadas | `*.gdshader`, `*.gdshaderinc` |
-| Modelos e sons do usuário | `assets.gd`, `sound.gd` |
+| Modelos do usuário | `assets.gd` |
+| Som: motor; pisos, salas, objetos e a lista de todos os sons | `sound.gd`; `sound_map.gd` |
 
 - Props: `tools/props/lotN.py` (Blender por script, `anime.py` e `kit.py` são a base) → `tools/props/out/*.glb` → copiar para `godot/props/`.
 - Letreiros, pôsteres e portas: `tools/signs/` → `godot/signs/`. `shop_art.py` precisa da fonte Fredoka (npm `@fontsource/fredoka`) instalada como "FredokaBold".
@@ -70,7 +75,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
   Os clientes (`customer.0`, `customer.1`…) acham o caminho sozinhos em volta do que é sólido; `gwork` acusa lugar sem caminho desde a porta.
 - No Blender a frente é −y, que vira +z no Godot. As salas ficam em x 300 + 60·i, z 420.
 - Animações de luta: nos arquivos `.glb`, com nome `Fight_…` (tabela em `tools/dev/fight.md`); `vrm_figure.gd` as guarda à parte e mede o momento do contato na própria animação. Sem elas valem as poses de `fight_pose.gd`.
-  O adversário usa `npc/thug_<casual|floral|notie|khaki|suit>.glb`, depois o modelo comum, depois o boneco simples. A plataforma do boneco é `Street.DECK`. Sons de luta: `godot/tools/make_fight_sounds.py`.
+  O adversário usa `npc/thug_<casual|floral|notie|khaki|suit>.glb`, depois o modelo comum, depois o boneco simples. A plataforma do boneco é `Street.DECK`.
 - `Kit.solid` só vale antes de `_k.commit`.
 - Limites de texto por turno: 260 (event) e 900 (about), em `nai-living-map.user.js` e `living-world.novelai-script.ts`.
 
@@ -82,10 +87,10 @@ DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário 
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de uma hora
 ```
 - `node tools/tests/lwbond.js` e `bondbridge.js`: o lado do NovelAI das relações (sem Godot; ~3 min cada).
-- Suítes: `gturn` (33; o limite de 3 continuações, página que perde o começo, scripts de verdade) `gnative` (64) `gpk` (56) `gresc` (37) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (19) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gfight` (146; cinco partes jogadas dentro do jogo por `fight_play.gd`, com teclas e mouse de verdade, e a ponte) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade) `gpace` (12; o intervalo entre envios; sem navegador) `gsave` (42; menu, salvar, carregar, jogo novo, duas histórias, reinício; sem navegador, menos de 2 min). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
+- Suítes: `gturn` (33; o limite de 3 continuações, página que perde o começo, scripts de verdade) `gnative` (64) `gpk` (56) `gresc` (37) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (19) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gfight` (146; cinco partes jogadas dentro do jogo por `fight_play.gd`, com teclas e mouse de verdade, e a ponte) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade) `gpace` (12; o intervalo entre envios; sem navegador) `gsound` (19; pisos, salas, luta, a página de som; `OWNSND=<pasta>` com os do usuário) `gsave` (42; menu, salvar, carregar, jogo novo, duas histórias, reinício; sem navegador, menos de 2 min). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
-- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--menu=title|pause|save|load|new`, `--fight=start|white|straight|red|edge|dazed|hit|kick|tired|win|lose|far[,telhado]` ou `train` / `teach,0…4`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
+- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--menu=title|pause|save|load|new|sound`, `--fight=start|white|straight|red|edge|dazed|hit|kick|tired|win|lose|far[,telhado]` ou `train` / `teach,0…4`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
 
 ## Publicar
 1. Commit; `git fetch`; `git merge origin/main`, mantendo o que veio de outra sessão.
@@ -112,11 +117,13 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 **Conferir quando ele jogar (0.39.1):** se o clique da ponte no ▶ Continue story conta mesmo como uso do script no NovelAI real; se a cota do Living World (2.048 tokens, só volta com uso de um botão dele ou geração manual) acaba no meio do jogo.
 **Ainda na ligação:** o jogo manda cada ação uma vez só (resposta perdida = o jogo avisa em 14 s, mas não repete); sem cota, os fatos não vão junto.
 
-**Conferir quando ele jogar (0.37–0.39):** se a IA julga as conversas de modo justo; quantas cenas de virada dão certo; o ritmo dos níveis e dos atributos; com que frequência ele convida; o violão do Noel (som sintético).
+**Conferir quando ele jogar (0.37–0.39):** se a IA julga as conversas de modo justo; quantas cenas de virada dão certo; o ritmo dos níveis e dos atributos; com que frequência ele convida; o violão do Noel (som sintético, sem gravação ainda).
 
-**Conferir quando ele jogar (0.40):** se o soco parece imediato; se os avisos (0,45–0,7 s) dão tempo; se uma luta de 10 a 20 s é curta ou longa demais, e difícil na medida (nos robôs de teste: só clicar perde, um jogador razoável ganha ~80%); se a câmera abre o bastante. A 0.41 só começa depois disso.
+**Conferir quando ele jogar (0.40):** se o soco parece imediato; se os avisos (0,45–0,7 s) dão tempo; se uma luta de 10 a 20 s é curta ou longa demais, e difícil na medida (nos robôs de teste: só clicar perde, um jogador razoável ganha ~80%); se a câmera abre o bastante. Os grupos de inimigos (agora 0.42) só começam depois disso.
 
 **Conferir quando ele jogar (0.40.1):** se a primeira história aberta depois de atualizar recebe os dias e o dinheiro de antes; as fotos dos jogos salvos com os modelos dele.
+
+**Conferir quando ele jogar (0.41):** `marcas.txt`; qual voz ele escolheu; se os passos em telha e carpete convencem (montados com outros materiais); fliperama, karaokê e neon são sintetizados; não há música no bar nem na lavanderia (ele pode pôr `music_bar.mp3`).
 
 **Pequenas sobras:** o Lorebook Builder pode propor mudanças nas entradas da categoria "Bonds" (devia pular); fechar o jogo no meio de um encontro deixa "Right now" na entrada até abrir de novo; K abre na primeira pessoa, não na página dela; aviso do táxi diz "near Blue Hour Bar" mesmo se ficou na última casa.
 

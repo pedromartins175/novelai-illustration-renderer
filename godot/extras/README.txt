@@ -55,6 +55,23 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+SOUND (0.41.0)
+  Recordings instead of arithmetic, nearly everywhere.
+  - Her steps sound like what she walks on: road, pavement, flat roof, roof tiles, metal, wood, tiles, carpet,
+    sand; on wet ground there is water in them. Others are heard when they walk near her.
+  - A fight: the air, the blow, his voice, from where it happens. The last blow has a sound of its own, and the
+    world is dull for a moment. The street gives way meanwhile, so that the two warnings stand out.
+  - Each room has its own bed, its echo, and things that sound from where they are: fridges, washers, the broth,
+    arcade games, singing next door, water, a clock. Doors, the till, the machines, dishes and seats sound too.
+  - The street: crickets, neon, wind on the roofs, rain (another one from inside), thunder, a train far off.
+  - Esc, "Sound": how loud each kind is; her voice (none, or one of four); and a list of every sound, to hear and
+    to say "Not good" to. What is marked is not played any more, and noted in sounds/marcas.txt.
+  - While the story is being written the surroundings are a little quieter.
+  - Your own music: sounds/music_bar.mp3 plays in Blue Hour Bar, sounds/music_laundry.mp3 in the laundry,
+    sounds/guitar.mp3 is what Noel plays. Her voice: voice_attack, voice_hurt, voice_jump, voice_land, voice_dash.
+  Thanks to those who gave their sounds to everybody (CC0): Kenney (kenney.nl); on opengameart.org Fantozzi,
+  [kdd], Thimras, Independent.nu, qubodup, rubberduck, Cici Fyre, AuraVoice and thebardofblasphemy.
+
 LESS IN THE STORY (0.40.2)
   Climbing onto a roof and falling off something are no longer told to the story. What happens up there with
   someone (getting to him, a fight) still is.

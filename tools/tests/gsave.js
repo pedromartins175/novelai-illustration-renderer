@@ -31,7 +31,7 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   ok(B().e.mariko.t===2&&P().n===1,'she knows Marcus Vance there');
 
   console.log('— the menu');
-  await act({menu:'esc'},700); ok(M().on&&!M().title&&M().buttons.join()==='Back to the street,Save game,Load game,New game,Quit','Esc: '+M().buttons.join(', '));
+  await act({menu:'esc'},700); ok(M().on&&!M().title&&M().buttons.join()==='Back to the street,Save game,Load game,New game,Sound,Quit','Esc: '+M().buttons.join(', '));
   { const t0=Y().t; slow=0; const h0=asks.filter(a=>a.what==='hello').length; await W(6000); ok(Y().t===t0&&slow<1000&&asks.filter(a=>a.what==='hello').length===h0,'the game stands still, NovelAI stays connected ('+slow+' ms at most)'); }
   await act({menu:'esc'}); ok(!M().on,'Esc again: back'); const t1=Y().t; await W(1500); ok(Y().t>t1,'and the clock goes on');
 

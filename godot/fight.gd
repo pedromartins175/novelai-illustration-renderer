@@ -430,7 +430,9 @@ func _strike(what: String) -> void:
 		_aim = _dir
 	g.heading = atan2(_aim.x, _aim.z)
 	_note("strike")
-	if g.sound: g.sound.hit("swing")
+	if g.sound:
+		g.sound.hit("swing_big" if what == "Fight_Kick" else "swing")
+		g.sound.her("attack", 0.55 if what in ["Fight_Kick", "Fight_Upper"] else 0.12)
 
 
 ## How long he keeps away after he has been hit: less when she only flails.
@@ -708,7 +710,7 @@ func _lands(what: String) -> void:
 		best["rock"] = 1.0 if kick or what == "Fight_Upper" else 0.55
 		_note("hit")
 		view.spark(at, "hit")
-		_bang("kick" if kick or what == "Fight_Upper" else "punch", float(h.stop) * 0.7)
+		_bang("kick" if kick or what == "Fight_Upper" else "punch", float(h.stop) * 0.7, at)
 		return
 	if best.st == "threat": # (he did not see her come)
 		_wake(best)
@@ -727,7 +729,7 @@ func _lands(what: String) -> void:
 		_hv = -_aim * 0.25 * 9.0
 		_note("he_blocks")
 		view.spark(at, "block")
-		_bang("block", 0.03)
+		_bang("block", 0.03, at)
 		if covered:
 			best["then"] = false
 			best.gap = _breather()
@@ -749,10 +751,12 @@ func _lands(what: String) -> void:
 	best.row += 1
 	_note("hit")
 	view.spark(at, "hit")
-	_bang("kick" if kick or what == "Fight_Upper" else "punch", float(h.stop))
-	if best.hp <= 0.0:
+	if best.hp <= 0.0: # (the last one: the blow that ends it has a sound of its own)
+		_bang("ko", float(h.stop), at)
 		_finish(best)
 		return
+	_bang("kick" if kick or what == "Fight_Upper" else "punch", float(h.stop), at)
+	if g.sound: g.sound.him("hurt", str(best.id), best.p + Vector3(0, 1.5, 0), 0.6 if kick or what == "Fight_Upper" else 0.3)
 	if best.hp <= 1.6 and not best.asked:
 		best.asked = true
 		if _dice() < 0.45: # (he has had enough)
@@ -786,9 +790,9 @@ func _touch(fig: Figure, blow: String, about: Vector3) -> Vector3:
 	return p if p.distance_to(about) < 0.8 else about
 
 
-func _bang(sound: String, stop: float) -> void:
+func _bang(sound: String, stop: float, where := Vector3.INF) -> void: # ("where": what sounds from there)
 	_stop = maxf(_stop, stop)
-	if g.sound: g.sound.hit(sound)
+	if g.sound: g.sound.hit(sound, where)
 
 
 # ---- them ----
@@ -855,7 +859,7 @@ func _blow(f: Dictionary, what := "", warn := 0.0) -> void:
 		f.armour = maxf(f.armour, f.warn + 0.1)
 	_note("warn_red" if BLOWS[what].red else "warn_white")
 	view.flash(f, BLOWS[what].red)
-	if g.sound: g.sound.hit("red" if BLOWS[what].red else "white")
+	if g.sound: g.sound.hit("red" if BLOWS[what].red else "white", f.p + Vector3(0, 1.4, 0))
 	if f.type != "dummy" and BLOWS[what].red and _rng.randf() < 0.5:
 		warns = 0.7
 
@@ -867,6 +871,10 @@ func _his(f: Dictionary) -> void:
 	var far := _flat(to)
 	var facing: float = Vector3(sin(f.face), 0, cos(f.face)).dot(Vector3(to.x, 0, to.z).normalized())
 	_note("his")
+	if g.sound:
+		g.sound.hit("swing_big" if b.red else "swing", f.p + Vector3(0, 1.2, 0))
+		if f.type != "dummy":
+			g.sound.him("effort", str(f.id), f.p + Vector3(0, 1.5, 0), 0.85 if b.red else 0.4)
 	var reach := 1.75 if f.type == "dummy" else 1.42
 	if act == "down" or not _free_hero() or absf(to.y) > 0.55 or not g.on_ground:
 		return
@@ -885,7 +893,7 @@ func _his(f: Dictionary) -> void:
 			_start("parry")
 			_note("parry")
 			view.spark(at, "parry")
-			_bang("parry", 0.09)
+			_bang("parry", 0.09, at)
 			_teach("parry")
 			if f.type == "dummy":
 				f["rock"] = 1.0
@@ -897,7 +905,7 @@ func _his(f: Dictionary) -> void:
 		_start("blocked")
 		_note("blocked")
 		view.spark(at, "block")
-		_bang("block", 0.03)
+		_bang("block", 0.03, at)
 		if f.type == "dummy":
 			return
 		_hv = Vector3(to.x, 0, to.z).normalized() * 0.55 * 9.0
@@ -915,7 +923,8 @@ func _his(f: Dictionary) -> void:
 	f["got"] = true
 	_note("hurt")
 	view.spark(at, "hurt")
-	_bang("kick" if b.red else "punch", 0.07)
+	_bang("kick" if b.red else "punch", 0.07, at)
+	if g.sound: g.sound.her("hurt", 0.9)
 	_safe = 0.5
 	hits_taken += 1
 	_hurt(float(b.hurt) * float(f.k.hurt))
@@ -934,7 +943,9 @@ func _finish(f: Dictionary) -> void:
 	f.v = Vector3.ZERO
 	_lie(f)
 	_stop = 0.12
-	if g.sound: g.sound.hit("fall")
+	if g.sound:
+		g.sound.hit("fall", f.p)
+		g.sound.him("out", str(f.id), f.p + Vector3(0, 1, 0))
 	view.unflash(f)
 	_won("down")
 
@@ -944,7 +955,9 @@ func _give_up(f: Dictionary) -> void:
 	_begin(f, "giveup", 1.25)
 	f.v = Vector3.ZERO
 	_lie(f)
-	if g.sound: g.sound.hit("fall")
+	if g.sound:
+		g.sound.hit("fall", f.p)
+		g.sound.him("out", str(f.id), f.p + Vector3(0, 1, 0))
 	view.unflash(f)
 	_won("gone")
 
@@ -1262,7 +1275,7 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 		_note("dazed")
 		f.v = Vector3.ZERO
 		_begin(f, "dazed", 1.3)
-		_bang("block", 0.05)
+		_bang("block", 0.05, f.p + Vector3(0, 1, 0))
 	var kept := _clamp(p, 0.12 if f.st == "edge" else EDGE)
 	if kept != p:
 		var out := Vector3(p.x - kept.x, 0, p.z - kept.z).normalized()
@@ -1423,7 +1436,10 @@ func _lost() -> void:
 	_hv = Vector3(spot[0].x - g.hero.position.x, 0, spot[0].z - g.hero.position.z) * 9.0
 	g.heading = spot[1]
 	_note("lost")
-	if g.sound: g.sound.hit("fall")
+	if g.sound:
+		g.sound.hit("ko")
+		g.sound.hit("fall")
+		g.sound.her("hurt")
 	for f in foes:
 		if f.type != "dummy":
 			_begin(f, "alert", 99.0) # (he stands over her)
