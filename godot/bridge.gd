@@ -6,7 +6,7 @@ extends Node
 signal got(d: Dictionary)
 
 const PORT := 47811
-const VERSION := "0.40.1"
+const VERSION := "0.40.2"
 
 var _server := TCPServer.new()
 var _peers: Array = []

@@ -71,11 +71,11 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js'), {openStory,E
   ok(E('mariko').t===2&&E('mariko').shown===1&&E('mariko').h===0,'friends now; the first step is out ('+JSON.stringify(E('mariko'))+')');
   ok(await until(()=>/are friends/.test(find(S1,'Marcus Vance – bond')[0].text),40000)&&/\(1\) Marcus keeps a brass key/.test(find(S1,'Marcus Vance – bond')[0].text)&&!/Osaka/.test(find(S1,'Marcus Vance – bond')[0].text),'the entry says so: '+find(S1,'Marcus Vance – bond')[0].text);
 
-  console.log('— a stranger on a roof');
-  await act({goto:away},500); await act({day:{phase:'night',calls:9}},900); await act({rescue:{kind:'stuck',lot:'ramen'}},900); const r=D().resc;
+  console.log('— a man of the street on a roof');
+  await act({goto:away},500); await act({day:{phase:'night',calls:9}},900); await act({rescue:{kind:'stuck',lot:'ramen',res:'kazu'}},900); const r=D().resc;
   ok(await talk([r.x+1.1,r.z+0.4,r.y+0.1],'He held on to her sleeve all the way down.\n"I only wanted to see the lights," he said, and thanked her twice.',J('+1',0,'she got him down')),'told and judged'); jp=S1.lwAsked().filter(x=>/how two adults stand/.test(x.t)).pop().t;
-  ok(new RegExp(r.n+', a grown man, \\S').test(jp)&&/came to him over the roofs/.test(jp)&&!/undefined|null|, ,/.test(jp),'the AI knows who he is without a Lorebook entry: '+(/and ([^\n]*a grown man[^\n]*)/.exec(jp)||[])[1]);
-  const rk='n:'+r.n; ok(E(rk).pt===3,'he counts ('+JSON.stringify(E(rk))+')'); await act({rescue:'gone'},600);
+  ok(new RegExp(r.n+', [^\\n]*Nami Sushi').test(jp)&&/came to him over the roofs/.test(jp)&&!/undefined|null|, ,/.test(jp),'the AI knows who he is without a Lorebook entry: '+(/[^\n]*Kazu Ibe[^\n]*/.exec(jp)||[])[0]);
+  const rk='kazu'; ok(E(rk).pt===3,'he counts ('+JSON.stringify(E(rk))+')'); await act({rescue:'gone'},600);
   ok(passages.length===turnsSent.length&&(await P.evaluate(()=>window.__sent.length))===0,'every turn was written once: '+turnsSent.length+' sent, '+passages.length+' told, none a second time in plain words');
 
   console.log('— the game goes down and is started again');

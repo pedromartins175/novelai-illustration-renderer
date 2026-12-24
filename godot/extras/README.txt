@@ -55,6 +55,12 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+WHO CALLS FOR HELP (0.40.2)
+  It is always someone of the town now, not a stranger the game makes up: a man of a shop, a neighbour, the
+  musician of the park. He is not at his usual place while he calls, nobody calls twice within a few nights,
+  and what happened up there counts between the two of you like any other meeting. The story is told whether
+  she knows him already. The strangers a story has from before stay in it; no new ones come.
+
 MENU, SAVED GAMES, NEW GAME (0.40.1)
   The window opens with a title: Continue, Load game, New game, Quit. While playing, Esc opens the menu and
   the game stands still; Esc again goes back.

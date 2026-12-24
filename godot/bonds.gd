@@ -1117,6 +1117,12 @@ func dbg(d: Dictionary) -> void:
 			g.known._entry("n:" + n, n, me.look, me.text, "customer")
 			g.known.note("n:" + n, "she served him at Mimasu Mart, where she works")
 			of("n:" + n).trust = i % 3
+	if d.has("backs"): # (men the game made up for the roofs before 0.40.2, as an old story has them)
+		for i in int(d.backs):
+			var old: Dictionary = g.rescues._look()
+			var name: String = g.rescues._name()
+			g.known._entry("n:" + name, name, old.look, old.text, "rescued").merge({"back": true, "helped": i + 1}, true)
+			g.known.note("n:" + name, "one night she climbed up to him when he was stuck on the roof of Kumo Ramen")
 	if d.has("pick"): # (who would come in as the next customers)
 		_picked = []
 		for i in int(d.pick):

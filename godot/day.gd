@@ -228,7 +228,7 @@ func bed() -> void:
 		return
 	var left := ""
 	if g.rescues and not g.rescues.cur.is_empty() and g.rescues.cur.st == "calling": # (someone was still calling: he is left to himself)
-		left = " When she lay down, a man was still calling for help from %s; she did not go." % str(g.rescues.cur.on if g.rescues.cur.kind != "lost" else "the street in front of " + str(g.rescues.cur.place))
+		left = " When she lay down, %s was still calling for help from %s; she did not go." % [g.rescues.cur.n, str(g.rescues.cur.on if g.rescues.cur.kind != "lost" else "the street in front of " + str(g.rescues.cur.place))]
 		g.rescues.drop_unanswered()
 	var told := "Tonight nobody called for help." if calls_made == 0 else "Tonight %d %s for help from the roofs: she went to %d, and %d went unanswered.%s" % [calls_made, "man called" if calls_made == 1 else "men called", _went(), int(night.missed), _beaten()]
 	var next_day := day + 1

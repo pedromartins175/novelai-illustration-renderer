@@ -28,12 +28,13 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   let r, d, s0, all;
   dbg={zone:'street',goto:[75,103]}; await P.waitForTimeout(1500); r=R(); const base=D().people;
   ok(r.on===true&&r.st===''&&r.wait<=90&&r.wait>30,'at night, with a story listening, the first call is on its way (in '+r.wait+' s); '+base+' people in the town');
+  const TOWN=['Riku Okabe','Marcus Vance','Tomas Abe','Jun Park','Daichi Mori','Hugo Tanabe','Goro Kumo','Mikio Hoshino','Leo Navarro','Fumio Arai','Dr. Seiji Mizuno','Isao Kato','Kazu Ibe','Akira Kisaragi','Noel Ibarra','Benji Oda'];
   // by itself
   dbg={rescue:'soon'}; await P.waitForTimeout(3500); r=R(); d=D();
   const LOW=['ramen','tailor','grill','sushi','bakery','home','bar'];
   ok(r.st==='calling'&&LOW.includes(r.lot)&&D().people===base+1,'then someone calls: '+r.n+', '+r.kind+' at '+r.lot+' ('+r.look+')');
   ok(Math.hypot(r.x-d.x,r.z-d.z)>25,'…not near you ('+Math.hypot(r.x-d.x,r.z-d.z).toFixed(0)+' m away)');
-  ok(((D().known||{}).hidden||[]).length>0||(/^[A-Z][a-z]+ [A-Z][a-z]+$/.test(r.n)&&!/Riku|Okabe|Marcus|Vance|Tomas|Abe|Jun|Park|Selka/.test(r.n)),'he has a name of his own (or is someone of the street: '+r.n+')');
+  ok(TOWN.includes(r.n)&&(D().known||{}).hidden.join()===r.res,'he is someone of the town, and not at his usual place meanwhile ('+r.n+')');
   ok((d.snd.call||0)>=1&&r.mark===true,'a whistle is heard and the yellow mark shows ('+d.snd.call+' calls, at the edge: '+r.edge+')');
   const c1=d.snd.call; await P.waitForTimeout(6000); ok(D().snd.call>c1,'…and he goes on calling ('+D().snd.call+')');
   // stuck
@@ -75,7 +76,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   dbg={goto:[r.x+(r.x<65?3:-3),r.z,r.y+0.1]}; await P.waitForTimeout(700); s0=(await sent()).length; dbg={rescue:'late'}; await P.waitForTimeout(2500);
   ok(R().st==='calling'&&(await sent()).length===s0,'his time is up while you are with him: he stays');
   dbg={goto:[75,103]}; await quiet(); all=(await sent()).slice(s0); r=R();
-  ok(all.length===1&&/unanswered/.test(all[0])&&r.st===''&&r.c.missed===1&&r.book===bk+1&&D().people===base,'…and when you are not: he is gone, and the story hears that nobody came ('+String(all[0]).slice(0,90)+')');
+  ok(all.length===1&&/unanswered/.test(all[0])&&(D().known||{}).hidden.length===0&&r.st===''&&r.c.missed===1&&r.book===bk+1&&D().people===base,'…and when you are not: he is gone, and the story hears that nobody came ('+String(all[0]).slice(0,90)+')');
   // R
   dbg={rescue:{kind:'stuck',lot:'ramen'}}; await P.waitForTimeout(900); dbg={rescue:'key'}; await P.waitForTimeout(900); r=R();
   ok(r.on===false&&r.st==='','R: the calls are off, and whoever was calling is gone');
@@ -86,8 +87,10 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   await P.waitForTimeout(3500); dbg={rescue:'soon'}; await P.waitForTimeout(4000);
   console.log('   story ends:',await P.evaluate(()=>window.__NAIIL.storyText().slice(-50)), '| taken sent', bodies.map(x=>JSON.parse(x)).filter(x=>Array.isArray(x.taken)).length, '| asked', replies.slice(-40).filter(x=>/"names"/.test(x)).length);
   const tk=bodies.map(x=>JSON.parse(x)).filter(x=>Array.isArray(x.taken)); ok(tk.length>=1&&['haru','ono','daichi','kenta','mori'].every(n=>tk[tk.length-1].taken.map(z=>z.toLowerCase()).includes(n)),'the page tells the game which names the story has ('+(tk.length?tk[tk.length-1].taken.join(' '):'-')+')');
-  const names=[]; for(let i=0;i<40;i++){ dbg={rescue:{kind:'stuck',lot:''}}; await P.waitForTimeout(320); if(R().n) names.push(R().n); }
-  const uniq=[...new Set(names)]; ok(uniq.length>12&&!uniq.some(n=>/Haru|Ono|Daichi|Kenta|Mori\b/.test(n)),'…and none of them is given to anyone ('+uniq.length+' names: '+uniq.slice(0,6).join(', ')+' …)');
+  const names=[]; for(let i=0;i<48;i++){ dbg={rescue:{kind:'stuck',lot:''}}; await P.waitForTimeout(320); if(R().n) names.push(R().n); }
+  const uniq=[...new Set(names)]; ok(names.length>40&&uniq.length>=7&&uniq.every(n=>TOWN.includes(n)),'forty-eight calls: nobody who is not of the town ('+uniq.length+' of '+TOWN.length+' men; never '+TOWN.filter(n=>!uniq.includes(n)).join(', ')+')');
+  dbg={goto:[72.0,31.5]}; await P.waitForTimeout(900); const by=[]; for(let i=0;i<20;i++){ dbg={rescue:{kind:'stuck',lot:''}}; await P.waitForTimeout(320); if(R().n) by.push(R().n); } ok(by.length>15&&!by.includes('Marcus Vance'),'beside Marcus Vance: it is never he who vanishes');
+  dbg={rescue:'gone'}; await P.waitForTimeout(500); dbg={bond:{crowd:40}}; await P.waitForTimeout(700); dbg={known:'k'}; await P.waitForTimeout(900); const kt=(D().known||{}).text||''; ok((D().known||{}).n>=40&&!/Haru|\bOno\b|Daichi (?!Mori)|Kenta/.test(kt)&&kt.length>400,'…and new customers get none of the names the story has ('+(D().known||{}).n+' people)');
   await P.waitForTimeout(500);
   console.log('   godot log errors:', out.split('\n').filter(l=>/SCRIPT ERROR|ERROR:/.test(l)&&!/ALSA|audio|status < 0/.test(l)).slice(0,4).join(' | ').slice(0,600));
   g.kill(); await browser.close();

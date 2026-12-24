@@ -27,6 +27,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
   Um encontro é uma conversa só (`kind: date`), julgada no fim. Lugar novo para dois: uma linha em `DO` (`dates.gd`) com o id do E do lugar.
 - Traços (0.39): só crescem, no máximo 3 por dia cada, passos em `WORDS`; nada depende deles. Vão ao Lorebook na entrada "<Nome> – known for" (pedido `known`, Living World 1.12+).
 - Favores (0.39): confiança 3+, no máximo um por dia por homem, descansam se ele está ocupado ou 3 dias depois de algo grave. Nunca necessários.
+- Quem pede socorro (0.40.2): sempre alguém da cidade (`Known.pick_caller`), nunca um desconhecido inventado, para não encher o livro de pessoas dela. Não é quem está perto dela, nem um dos 6 últimos, nem o Daigo (é ele quem avisa).
+  Os desconhecidos de histórias antigas ficam como estão. Nos turnos de trabalho o jogo ainda inventa clientes.
 - Lutas (0.40; desenho em `tools/dev/fight.md`): só socos e chutes, sem sangue, ninguém cai do telhado por causa delas. Só com alguém ameaçado (`threatened`, ~1 em 3 chamados, nunca o primeiro)
   ou com o boneco no telhado da casa dela. Branco = dá para aparar, vermelho = só esquivar (Espaço + direção, nunca Q). A história ouve **um** turno, no fim. Perder leva 20% do dinheiro (¥1.000–5.000).
 - Ligação com a história (0.39.1): o NovelAI só deixa um script continuar a história **3 vezes** até alguém usar um botão dele. Por isso o Living World só escreve a ação (`cont`) e

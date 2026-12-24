@@ -31,32 +31,26 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   ok(/Marcus Vance/.test(h.event)&&!/What has passed/.test(h.about)&&K().n===1,'the first talk with Marcus Vance: nothing between them yet; he is in the record now');
   dbg={act:1}; await quiet(); h=await handed();
   ok(/What has passed between her and Marcus Vance so far.*they have talked once before/.test(h.about),'the second: the story is told they have talked once before ('+(h.about.match(/What has passed[^.]*\./)||[''])[0]+')');
-  // a man helped at night is about the next afternoon, and the story knows what he is to her
-  dbg={day:{phase:'night',calls:9}}; await P.waitForTimeout(800); dbg={rescue:{kind:'stuck',lot:'ramen'}}; await P.waitForTimeout(900); r=R(); const who=r.n;
-  dbg={goto:[r.x+1.1,r.z+0.4,r.y+0.1]}; await P.waitForTimeout(900); dbg={act:1}; await quiet(); h=await handed();
-  ok(R().st==='met'&&!/knows him from the street/.test(h.about)&&K().backs.includes(who),'at night she gets to '+who+', a stranger: he is in the record');
-  dbg={goto:[75,103]}; await P.waitForTimeout(900); dbg={rescue:'gone'}; await P.waitForTimeout(1200); const base=D().people;
+  // a story of before 0.40.2: the strangers she helped are still about in the afternoon
+  dbg={bond:{backs:6}}; await P.waitForTimeout(900); k=K(); const base=D().people, who=k.backs[0]; ok(k.backs.length===6,'the men of an older story are kept ('+k.backs.join(', ')+')');
   dbg={day:{phase:'afternoon',day:2}}; await P.waitForTimeout(1500); k=K();
-  ok(k.out.length===1&&k.out[0]===who&&D().people===base+1,'the next afternoon he is about in the street ('+k.out.join(', ')+')');
+  ok(k.out.length===3&&k.out.every(n=>k.backs.includes(n))&&D().people===base+3,'three of them are about on an afternoon ('+k.out.join(', ')+')');
   { const spots=[[70.6,24.0],[79.4,45.6],[70.6,60.2],[79.4,82.4],[70.6,92.6],[79.4,56.4],[70.6,78.2],[79.4,28.6]]; let found=null;
-    for(const sp of spots){ dbg={goto:[sp[0]+(sp[0]<75?1.2:-1.2),sp[1]]}; await P.waitForTimeout(700); if(D().near==='npc'){ found=sp; break; } }
-    console.log('   found',found,D().near,JSON.stringify(K().out)); dbg={act:1}; await quiet(); h=await handed(); console.log('   H1',JSON.stringify(h).slice(0,700));
-    ok(!!found&&h.event.includes(who)&&/helped at night/.test(h.about)&&/one night she climbed up to him when he was stuck on the roof of Kumo Ramen \(yesterday\)/.test(h.about),'talking to him there: the story is told what happened that night ('+(h.about.match(/What has passed[^.]*\./)||[''])[0].slice(0,150)+')'); }
-  dbg={day:{phase:'night',calls:9}}; await P.waitForTimeout(1500); ok(K().out.length===0&&D().people===base,'at night he is gone from the street again');
+    for(const sp of spots){ dbg={goto:[sp[0]+(sp[0]<75?1.2:-1.2),sp[1]]}; await P.waitForTimeout(700); if(D().near==='npc'&&k.out.some(n=>D().prompt.includes(n))){ found=sp; break; } }
+    dbg={act:1}; await quiet(); h=await handed(); ok(!!found&&/one night she climbed up to him when he was stuck on the roof of Kumo Ramen/.test(h.about),'talking to one: the story is told what happened that night ('+(h.about.match(/What has passed[^.]*\./)||[''])[0].slice(0,150)+')'); }
+  dbg={day:{phase:'night',calls:9}}; await P.waitForTimeout(1500); ok(K().out.length===0&&D().people===base,'at night they are gone from the street again');
   // someone of the street calls
   dbg={goto:[75,103]}; await P.waitForTimeout(700); dbg={rescue:{kind:'hurt',lot:'tailor',res:'juno'}}; await P.waitForTimeout(900); r=R();
-  ok(r.n==='Jun Park'&&K().hidden.includes('juno')&&D().people===base+1,'now and then it is someone she knows who calls: Jun Park, who is not at his door meanwhile');
+  ok(r.n==='Jun Park'&&K().hidden.includes('juno')&&D().people===base+1,'Jun Park calls: he is not at his door meanwhile');
   dbg={goto:[r.x+1.1,r.z+0.4,r.y+0.1]}; await P.waitForTimeout(900); dbg={act:1}; await quiet(); h=await handed();
   console.log('   H2',R().st,JSON.stringify(h).slice(0,900));
-  ok(R().st==='met'&&/Jun Park/.test(h.event)&&/knows him from the street/.test(h.about)&&/neighbour from two doors down/.test(h.about),'getting to him: the story is told she knows him ('+h.about.slice(0,110)+')');
+  ok(R().st==='met'&&/Jun Park/.test(h.event)&&/the two have never spoken/.test(h.about)&&/Jun Park is a neighbour/.test(h.about),'getting to him: the story is told who he is, and that they never spoke ('+h.about.slice(0,110)+')');
   dbg={goto:[75,103]}; await P.waitForTimeout(900); dbg={rescue:'gone'}; await P.waitForTimeout(1200);
   ok(K().hidden.length===0&&!K().backs.includes('Jun Park'),'afterwards he is back at his place (and is not one of the strangers who turn up by day)');
   dbg={goto:[78.0,73.0]}; await P.waitForTimeout(900); dbg={act:1}; await quiet(); h=await handed();
   ok(/Jun Park/.test(h.event)&&/one night she climbed up to him when he was hurt on the roof of Hoshi Tailor/.test(h.about),'talking to him at his door later: that night is between them now');
-  // six at most are about by day
-  for(let i=0;i<7;i++){ dbg={rescue:{kind:'stuck',lot:'ramen'}}; await P.waitForTimeout(700); r=R(); dbg={goto:[r.x+1.1,r.z+0.4,r.y+0.1]}; await P.waitForTimeout(800); dbg={act:1}; await quiet(); dbg={goto:[75,103]}; await P.waitForTimeout(500); dbg={rescue:'gone'}; await P.waitForTimeout(700); }
-  k=K(); ok(k.backs.length===6&&!k.backs.includes(who),'after seven more nights\' worth: six are kept for the day, the one longest ago no longer ('+k.backs.length+')');
-  dbg={day:{phase:'afternoon',day:3}}; await P.waitForTimeout(1500); ok(K().out.length===3,'three of them are about on an afternoon ('+K().out.join(', ')+')');
+  { const n0=K().n; dbg={goto:[75,60]}; await P.waitForTimeout(700); dbg={day:{phase:'night',calls:9}}; await P.waitForTimeout(700); dbg={rescue:{kind:'stuck',lot:'ramen',res:'mariko'}}; await P.waitForTimeout(900); r=R(); dbg={goto:[r.x+1.1,r.z+0.4,r.y+0.1]}; await P.waitForTimeout(900); dbg={act:1}; await quiet(); h=await handed();
+    ok(/She|she knows him from the street/.test(h.about)&&/they have talked/.test(h.about)&&h.about.length<=900&&K().n===n0,'one she has talked with: that is told, too, and nobody new is in the book ('+h.about.length+' characters)'); dbg={goto:[75,103]}; await P.waitForTimeout(700); dbg={rescue:'gone'}; await P.waitForTimeout(700); }
   // customers: people she knows come in, and serving is noted
   dbg={zone:'mart',goto:[9.0,7.6]}; await P.waitForTimeout(900); dbg={act:1}; await quiet();
   const known0=new Set([...K().backs,'Jun Park','Tomas Abe','Kazu Ibe','Noel Ibarra','Marcus Vance']); const custs=[], got=new Set(); let dn=8;

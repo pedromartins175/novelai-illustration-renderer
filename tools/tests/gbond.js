@@ -122,9 +122,9 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   await act({bond:{set:{tomas:{trust:0,pt:0,heart:0,ph:0,again:0}}}}); let talks=0; for(let d=5;d<12&&(E('tomas').t||0)<2;d++){ await act({day:{day:d}}); await talk('tomas',{ok:true,trust:2,heart:0,why:'good talk '+d,turned:true}); talks++; if(E('tomas').t<2){ await talk('tomas',{ok:true,trust:1,heart:0,why:'more '+d,turned:true}); talks++; } }
   ok(E('tomas').t===2&&talks>=3&&talks<=5,'good talks make a friend in '+talks);
   // a man helped at night starts with a push; the whole talk on the roof is judged
-  await act({goto:away},700); await act({day:{phase:'night',calls:9}},900); await act({rescue:{kind:'stuck',lot:'ramen'}},900); let r=D().resc; n=judges().length;
+  await act({goto:away},700); await act({day:{phase:'night',calls:9}},900); await act({rescue:{kind:'stuck',lot:'ramen',res:'kazu'}},900); let r=D().resc; n=judges().length;
   await act({goto:[r.x+1.1,r.z+0.4,r.y+0.1]},900); await act({act:1},400); say.judge=[{ok:true,trust:1,heart:0,why:'she got him down'}]; await write(); await act({goto:away},1300); j=judges().pop();
-  const rk='n:'+r.n; ok(judges().length===n+1&&/came to him over the roofs/.test(j.facts)&&E(rk).pt===3&&E(rk).r==='trust','a man she came to at night: a push from the start ('+E(rk).pt+')');
+  const rk='kazu'; ok(judges().length===n+1&&/came to him over the roofs/.test(j.facts)&&E(rk).pt===3&&E(rk).r==='trust','a man she came to at night: a push from the start ('+E(rk).pt+')');
   await act({rescue:'gone'},800);
   // limits, at the worst
   const long='x'.repeat(90)+' and so on for a very long while'; await act({day:{phase:'afternoon',sky:'storm',day:20}}); say.step=[{ok:true,text:('He once '+'did something that takes a great many words to tell '.repeat(9))}];

@@ -4,13 +4,14 @@ extends Node
 ## got to him on a roof one night, that she serves him at work. The story is handed the latest of it whenever
 ## the two meet again, so that it can let them know each other. The men she helped at night are about in the
 ## street the next afternoons (six of them at most, the latest), and come in as customers; so do people of the
-## street; and now and then it is one of those who calls for help at night.
+## street. Who calls for help at night is always someone of the town. (Before 0.40.2 those were strangers the game made up: the ones a
+## story has already stay in it, no new ones come.)
 ## What there is between them (how far he trusts her, what he feels) is kept by bonds.gd, which also keeps this book
 ## with the story it belongs to; the list of people (K) is drawn by bond_view.gd.
 
 const SPOTS := [Vector2(70.6, 24.0), Vector2(79.4, 45.6), Vector2(70.6, 60.2), Vector2(79.4, 82.4), Vector2(70.6, 92.6), Vector2(79.4, 56.4), Vector2(70.6, 78.2), Vector2(79.4, 28.6)]
-const STREET_FOLK := ["tomas", "juno", "kazu", "noel", "mariko"] # people of the street who can be a customer, or call at night
-const BACK := 6
+const STREET_FOLK := ["tomas", "juno", "kazu", "noel", "mariko"] # people of the street who can be a customer
+const NEVER_CALLS := ["daigo"]  # (Officer Hara is the one who sees them up there)
 
 var g: Node
 var book := {}                 # key → {n, look, text, kind, talks, notes: [{d, t}], back, at}
@@ -18,7 +19,6 @@ var hidden := {}               # people of the street who are somewhere else jus
 var out: Array = []            # ids of those who are about in the street this afternoon
 var view: BondView
 var _phase := ""
-var _count := 0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -135,26 +135,14 @@ func _prune() -> void:
 		g.bonds.book.erase(k)
 
 
-## She got to him at night (or did not, and it was someone she knows).
+## She got to him at night (or did not).
 func rescued(cur: Dictionary, how: String, note_text: String) -> void:
-	var key: String = str(cur.res) if cur.has("res") else "n:" + str(cur.n)
-	if how == "missed" and not book.has(key):
-		return # (a stranger nobody came for: he is not seen again)
-	if how == "lost" and not book.has(key) and not cur.has("res"):
-		return
-	var e := _entry(key, str(cur.n), cur.look, str(cur.text), "resident" if cur.has("res") else "rescued")
+	var key := str(cur.res)
+	_entry(key, str(cur.n), cur.look, str(g.folk[key].about) if g.folk.has(key) else str(cur.text), "resident")
 	if how == "met":
 		note(key, "one night she climbed up to him when he was %s%s" % [note_text, " and drove the other man off with her fists" if str(cur.get("kind", "")) == "threatened" else ""])
 		g.traits.did("rescue", str(cur.n))
 		g.bonds.fact(key, "rescued", "you climbed up to him when he was %s" % note_text)
-		if not cur.has("res"):
-			e.back = true
-			e.kind = "rescued"
-			e["helped"] = book.size() * 1000 + int(Time.get_ticks_msec() / 100) % 1000000 + _count # (the order they were helped in)
-			_count += 1000000
-			var bs: Array = backs()
-			while bs.size() > BACK: # (six at most are about by day: the one longest ago is not seen any more)
-				book[bs.pop_back()].back = false
 	elif how == "lost":
 		note(key, "one night he was %s; she came up to help him and was beaten down herself" % note_text)
 	else:
@@ -242,13 +230,13 @@ func pick_customer(not_keys: Array) -> Dictionary:
 		if not bs.is_empty():
 			var k: String = bs[_rng.randi() % bs.size()]
 			return {"key": k, "n": book[k].n, "look": book[k].look, "text": book[k].text}
-	elif roll < 0.55:
+	if roll < 0.55:
 		var ids: Array = _free_folk().filter(func(i): return not not_keys.has(i))
 		if not ids.is_empty():
 			var id: String = ids[_rng.randi() % ids.size()]
 			var f: Dictionary = g.folk[id]
 			return {"key": id, "res": id, "n": f.n, "look": f.look, "text": str(f.about)}
-	elif roll < 0.8:
+	if roll < 0.8:
 		var cs: Array = []
 		for k in book:
 			if str(book[k].kind) == "customer" and not not_keys.has(k) and not (book[k].look as Dictionary).is_empty():
@@ -259,9 +247,20 @@ func pick_customer(not_keys: Array) -> Dictionary:
 	return {}
 
 
-## Someone of the street who calls for help tonight ("" nobody free).
-func pick_caller() -> String:
-	var ids := _free_folk()
+## Someone of the town who calls for help tonight ("" nobody is free): not one she stands by or talks with, or has plans with, and none of
+## those who called last ("not_names") as long as there are others.
+func pick_caller(not_names: Array) -> String:
+	var ids: Array = []
+	for id in g.folk:
+		var f: Dictionary = g.folk[id]
+		if str(f.get("job", "")) == "" or f.has("key") or id in NEVER_CALLS or hidden.has(id) or g.dates.has(id) or str(g.bonds.cur.get("key", "")) == id:
+			continue
+		if str(f.get("zone", "street")) == str(g.zone) and Vector2(float(f.x) - g.hero.position.x, float(f.z) - g.hero.position.z).length() < 25.0: # (he does not vanish before her eyes)
+			continue
+		ids.append(id)
+	var others: Array = ids.filter(func(i): return not not_names.has(str(g.folk[i].n)))
+	if not others.is_empty():
+		ids = others
 	return "" if ids.is_empty() else str(ids[_rng.randi() % ids.size()])
 
 
