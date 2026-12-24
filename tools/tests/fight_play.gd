@@ -602,7 +602,13 @@ func story() -> void:
 	g.story.waiting = false
 	await secs(3.0)
 	ok(sent().is_empty() and g.roof_now == "grill", "…and nothing more is told of that roof")
-	ok("beaten and robbed" in g.day._beaten(), "the night's summary knows: %s" % g.day._beaten())
+	ok("beaten, and robbed on 4 of them" in g.day._beaten(), "the night's summary knows, and calls nothing robbed when she had nothing: %s" % g.day._beaten())
+	var n0: Dictionary = g.day.night.duplicate()
+	g.day.night["lost"] = 1; g.day.night["robbed"] = 0
+	var plain: String = g.day._beaten()
+	g.day.night["robbed"] = 1
+	ok(plain == " On one of the roofs she was beaten." and g.day._beaten() == " On one of the roofs she was beaten and robbed.", "…for one roof:%s /%s" % [plain, g.day._beaten()])
+	g.day.night = n0
 	ok("lost the fight" in g.rescues._before(), "…and the next one she comes to:%s" % g.rescues._before())
 	ok(float(F.data.level) < -0.9 and int(F.data.lost) == 5, "…it has become a little easier (%.2f)" % float(F.data.level))
 	g.down_t = 0.0

@@ -247,7 +247,9 @@ func _went() -> int:
 
 func _beaten() -> String:
 	var n := int(night.get("lost", 0))
-	return "" if n == 0 else " On one of the roofs she was beaten and robbed." if n == 1 else " On %d of the roofs she was beaten and robbed." % n
+	var took := int(night.get("robbed", 0)) # (with nothing on her there was nothing to take)
+	var how := "beaten and robbed" if took == n else ("beaten" if took == 0 else "beaten, and robbed on %s of them" % ("one" if took == 1 else str(took)))
+	return "" if n == 0 else " On one of the roofs she was %s." % how if n == 1 else " On %d of the roofs she was %s." % [n, how]
 
 
 ## The picture goes dark for a moment while the time passes.

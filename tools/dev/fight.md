@@ -35,6 +35,10 @@ O código da 0.40 já trata os adversários como **lista**, com um dicionário p
 - **Aviso:** brilho no punho (ou no pé) + som antes do golpe. **Branco** = dá para aparar. **Vermelho** = só esquivar. O aviso dura 0,45–0,7 s. Forma e som também diferem, não só a cor.
 - **Aparar** = guarda apertada até 0,2 s antes do contato: ele cambaleia e fica aberto. Guarda segurada = o golpe entra fraco e empurra. Vermelho atravessa a guarda.
 - **Fôlego dela:** uns 4 golpes. Postura mais curvada, borda da tela escurece, respiração. Recupera depois de ~4 s sem apanhar.
+- **Ele se defende** (é isso que dá a dificuldade, não a quantidade de golpes): costuma levantar a guarda contra socos soltos, e mais ainda contra quem só martela o botão; depois de dois socos cobre-se, a não ser que esteja aberto
+  (aparado, desequilibrado, tonto, guarda quebrada): aí a sequência inteira entra. Dois socos na guarda = é a vez dele, e quem martela não o interrompe. Um chute isolado costuma entrar; chutes seguidos ele evita e responde.
+  Uma parede o deixa tonto no máximo uma vez a cada 6 s. Golpes em até três seguidos. Acha o caminho em volta das caixas (`_lay_net`, `_via`).
+- **Pausa:** com o livro aberto, escrevendo ou com outra janela na frente ele não começa golpe. No chão ou recém-atingida, nem pulo nem dash a tiram dali. Outra história aberta no meio: acaba sem nada tirado nem contado.
 - **Ele:** uns 6–8 socos ou o equivalente; mostra pelo corpo (cambaleia, mão no rosto, respira curvado).
 - **Beirada:** ninguém cai. Empurrado até a borda, ele perde o equilíbrio, volta para dentro e fica aberto a um golpe. Ela também é segurada por dentro da borda **enquanto luta**; se quiser sair pulando, pode.
 - **Fim dele:** nocauteado no chão, ou desiste e vai embora mancando (sorteio; quem apanhou pouco no fim desiste). Depois de um tempo longe da vista, some.
@@ -74,5 +78,5 @@ O momento do contato de cada golpe é medido na própria animação (mão ou pé
 `sound.gd`, sintético como o resto: soco, chute, bloqueio, aparar (metálico curto), aviso branco (agudo), aviso vermelho (grave), esquiva, queda.
 
 ## Testes
-`--fight=start|train|edge|win|lose` para fotos e uma suíte `gfight` que joga por script: sequência, chute, guarda, aparar, esquiva, vermelho, beirada (ninguém cai em 200 empurrões, em todos os telhados usados),
+`--fight=start|train|edge|win|lose` para fotos e uma suíte `gfight` (e `fight_play.gd --part=bots --who=mash,kick,wild,guard,human,good --n=40 [--level=0] [--series] [--trace]`: quantas lutas cada tipo de jogador ganha) que joga por script: sequência, chute, guarda, aparar, esquiva, vermelho, beirada (ninguém cai em 200 empurrões, em todos os telhados usados),
 derrota com 0 / ¥800 / ¥4.000 / ¥60.000, fuga, turno único no fim, clique fora da luta igual a antes, Espaço igual a antes, percurso e encontro não abrem luta.

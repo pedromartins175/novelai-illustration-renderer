@@ -584,6 +584,8 @@ func beaten(man: String, took: int) -> void:
 	_remove()
 	wait = _rng.randf_range(180.0, 300.0)
 	if g.day:
+		if took > 0:
+			g.day.night["robbed"] = int(g.day.night.get("robbed", 0)) + 1
 		g.day.call_over("lost")
 
 
