@@ -926,7 +926,7 @@ func _npc_file(id: String) -> String:
 	if npc_files.is_empty():
 		return ""
 	if fight and fight.owns(id):
-		return fight.file()
+		return fight.file(id)
 	var f: Dictionary = folk.get(id, {})
 	var key := str(f.get("key", id))
 	if folk.has(key) and key != id: # (someone of the street somewhere else: at your counter, up on a roof)
@@ -1566,6 +1566,8 @@ func _stand_up() -> void:
 
 
 func _act() -> void:
+	if fight and native and fight.gang.act(): # (in the middle of a fight, or just before it)
+		return
 	var outdoors: bool = zones.get(zone, {}).get("kind", "out") != "in"
 	var sky := (" " + _weather_line()) if outdoors else ""
 	if near_kind == "npc" and near_id == Rescues.ID and rescues and rescues.act():
@@ -2748,6 +2750,10 @@ func _process_native(now: float) -> void:
 			text = work.orders.refused(near_id)
 	elif near_kind == "seat":
 		text = "E · Stand up" if not seated.is_empty() else ("E · Sit down" if dates == null or not dates.bench(near_seat) else "E · Sit down with %s" % dates.n.get_slice(" ", 0))
+	if fight and fight.gang.prompt() != "":
+		text = fight.gang.prompt()
+	elif fight and (fight.on() or fight.gang.facing()):
+		text = ""
 	if pk == "hang":
 		text = "W · Climb up     A D · Along it     Space · Jump off     C · Let go"
 	elif not near_act.is_empty() and not near_act.has("no"):

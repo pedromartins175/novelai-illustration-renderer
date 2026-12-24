@@ -55,6 +55,27 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+MORE THAN ONE (0.42.0)
+  - After the first fights you have won, two or three of them may stand up there. One strikes at a time, the others
+    walk round you. An arrow at the edge of the picture shows a blow from where you cannot see it.
+  - Two new kinds. The quick one steps out of your punches and comes back at once. The giant is not stopped by
+    punches: kick him. He lowers his head and runs at you - step aside, and he runs into a wall, to the edge, or
+    into his own friends.
+  - Before it begins they look at you. E: speak to them. Whether they let the man go is for the story to say. If you
+    strike, come too near or do nothing for a while, it begins. Coming at a run, you begin it.
+  - You need not beat them. E beside the man they have cornered: he runs with you. Every such roof has a hatch now
+    (yellow edges): E opens it, and the two of you are down in the street. They try to get him back on the way.
+  - What the street says of your courage (K, your own page) brings moves, one with each step:
+      1  a flying kick: jump (Shift + Space) and click in the air
+      2  a spinning kick at everyone around you: turn a white blow aside and click at once
+      3  sliding into someone (Shift, then C) takes his feet away
+      4  run at a wall, Space, click in the air: a kick off the wall that throws all who stand near him
+    The dummy on your roof shows each new one the next time you come by.
+  - The blow that ends a fight goes slowly for a moment.
+  - Who got away may stand on another roof some other night, and the story is told that you have met.
+  - For the story to answer when you speak to them: import Living World 1.14 anew in NovelAI. Without it, luck and what
+    people say of you decide.
+
 SOUND (0.41.0)
   Recordings instead of arithmetic, nearly everywhere.
   - Her steps sound like what she walks on: road, pavement, flat roof, roof tiles, metal, wood, tiles, carpet,

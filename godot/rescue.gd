@@ -297,6 +297,7 @@ func spawn(kind := "", lot := "", anywhere := false) -> bool:
 		if kind == "threatened":
 			cur["face"] = atan2(two.foe.x - at.x, two.foe.z - at.z)
 			g.fight.threaten(two, _body())
+			cur["many"] = g.fight.gang.men().size()
 		_build()
 		counts.calls += 1
 		_call_t = 0.6
@@ -325,7 +326,12 @@ func _body() -> String:
 func _note() -> String:
 	if cur.kind == "lost":
 		return "%s lost on the roof of %s" % [cur.thing.his, cur.place]
-	return {"stuck": "stuck on %s", "hurt": "hurt on %s", "afraid": "frozen with fear at the edge of %s", "threatened": "threatened by another man up on %s"}[cur.kind] % cur.on
+	return {"stuck": "stuck on %s", "hurt": "hurt on %s", "afraid": "frozen with fear at the edge of %s", "threatened": "threatened by " + _by() + " up on %s"}[cur.kind] % cur.on
+
+## (how many of them there were)
+func _by() -> String:
+	return ["another man", "another man", "two men", "three men"][mini(3, int(cur.get("many", 1)))]
+
 
 
 func _q() -> Dictionary:
@@ -338,7 +344,7 @@ func _about() -> String:
 	match str(cur.kind):
 		"stuck": return "%s; he got up onto %s and could not get down again by himself" % [cur.text, cur.on]
 		"hurt": return "%s; he is hurt and sits on %s, not able to walk by himself" % [cur.text, cur.on]
-		"threatened": return "%s; another man had cornered him up on %s" % [cur.text, cur.on]
+		"threatened": return "%s; %s had cornered him up on %s" % [cur.text, _by(), cur.on]
 		"afraid": return "%s; he crouches at the edge of %s, frozen with fear of the height" % [cur.text, cur.on]
 	return "%s; %s is up on the roof of %s, where he cannot get" % [cur.text, cur.thing.his, cur.place]
 
@@ -349,7 +355,7 @@ func _build() -> void:
 		return
 	var p: Vector3 = cur.pos
 	g.folk[ID] = {"id": ID, "n": cur.n, "x": p.x, "z": p.z, "y": p.y, "zone": "street", "look": cur.look, "rescue": true, "key": str(cur.res), "kind": "resident", "text": str(g.folk[cur.res].about),
-		"about": _about(), "where": ("in the street in front of %s" % cur.place) if cur.kind == "lost" else ("up on %s" % cur.on)}
+		"about": _about(), "where": ("in the street in front of %s" % cur.place) if cur.kind == "lost" or cur.has("fled") else ("up on %s" % cur.on)}
 	var list: Array = g.last.get("people", [])
 	for i in range(list.size() - 1, -1, -1):
 		if str(list[i].get("id", "")) == ID:
@@ -466,7 +472,7 @@ func act() -> bool:
 	if cur.is_empty() or cur.st != "calling":
 		return false
 	if cur.kind == "threatened" and not g.fight.up().is_empty():
-		g._flash("Not while that man is still standing.", 2.5)
+		g._flash("Not while %s still standing." % ("they are" if g.fight.up().size() > 1 else "that man is"), 2.5)
 		return true
 	if g.busy(): # (one thing at a time: the story is still writing the last one)
 		g._flash("The story is still being written – a moment, then E again.", 3.0)
@@ -500,13 +506,26 @@ func act() -> bool:
 				"%s is %s. He is hurt and cannot walk by himself; what happened to him and how bad it is, is for the story to say. She came to him over the roofs, climbing, from outside.%s%s%s" % [cur.n, cur.text, open, _before(), _sky()])
 		"threatened":
 			note = _note()
+			var gang: Gang = g.fight.gang
 			var gone: bool = g.fight.ended == "gone"
-			var man: String = Fights.MEN[g.fight.body][0]
-			g._turn("do", "Go over to %s, now that the other man is %s." % [cur.n, "gone" if gone else "down"],
-				"go over to %s, whom another man had cornered up on %s, after beating that man in a fight with her bare fists" % [cur.n, cur.on],
-				"%s is %s.%s The one who threatened him was %s; %s. %s Who that man was, what he wanted of him and what comes of it is for the story to say.%s%s" % [cur.n, cur.text, him, man,
-					"beaten, he gave up and limped away" if gone else "she knocked him out, and he lies there on the roof",
-					"She came out of it without a scratch." if g.fight.hits_taken == 0 else ("She took a blow or two herself." if g.fight.hits_taken < 3 else "She has taken hard blows herself."), _before(), _sky()])
+			var many: int = int(cur.get("many", 1))
+			var after := " Who %s, what %s wanted of him and what comes of it is for the story to say." % (["that man was", "he"] if many < 2 else ["these men were", "they"])
+			if cur.has("fled"):
+				cur["way"] = "got him away"
+				g._turn("do", "Go over to %s, down in the street." % cur.n,
+					"turn to %s, whom %s had cornered up on %s: she fought them off long enough to take him with her, down through the hatch in the roof and out into the street" % [cur.n, _by(), cur.on],
+					"%s is %s.%s They were %s; nobody won that fight, and %s left standing up there.%s%s%s%s" % [cur.n, cur.text, him, cur.fled[0], "they were" if many > 1 else "he was", cur.fled[2], after, _before(), _sky()])
+			elif g.fight.ended == "talked":
+				cur["way"] = "talked"
+				g._turn("do", "Go over to %s, now that %s." % [cur.n, "they have let him go" if many > 1 else "the man has let him go"],
+					"go over to %s, whom %s had cornered up on %s, after talking %s into letting him go, without a blow" % [cur.n, _by(), cur.on, "them" if many > 1 else "the man"],
+					"%s is %s.%s Those who threatened him: %s.%s %s%s%s%s" % [cur.n, cur.text, him, gang.who(), gang.again_line(), gang.end_line(), after, _before(), _sky()])
+			elif many > 1:
+				g._turn("do", "Go over to %s, now that the men are %s." % [cur.n, "gone" if gone else "beaten"],
+					"go over to %s, whom %s had cornered up on %s, after beating them all in a fight with her bare fists" % [cur.n, _by(), cur.on],
+					"%s is %s.%s Those who threatened him: %s; %s.%s %s%s%s%s" % [cur.n, cur.text, him, gang.who(), gang.end_line(), gang.again_line(), _took(), after, _before(), _sky()])
+			else:
+				_beat_one(him, gone, after)
 		"afraid":
 			note = "frozen with fear at the edge of %s" % cur.on
 			g._turn("do", "Go over to %s, who crouches at the edge of %s." % [cur.n, cur.on],
@@ -525,13 +544,24 @@ func act() -> bool:
 	if g.known:
 		g.known.rescued(cur, "met", note)
 		if not g.bonds.cur.is_empty():
-			g.bonds.cur.facts = "It was night; he was %s and had been calling for help, and she came to him over the roofs%s." % [note, " and beat that man in a fight" if cur.kind == "threatened" else ""]
+			g.bonds.cur.facts = "It was night; he was %s and had been calling for help, and she came to him over the roofs%s." % [note, {"talked": " and talked them into letting him go", "got him away": " and got him away from them"}.get(str(cur.get("way", "")), " and won the fight for him") if cur.kind == "threatened" else ""]
 	_build() # (no mark over him any more)
 	if not str(cur.on).begins_with("the scaffold"): # (that roof has had its moment in the story now)
 		g._roof_seen(str(cur.lot))
 	g.folk[ID]["about"] = "%s – the man she came to help a little while ago (%s)" % [cur.text, note]
 	arrow.visible = false
 	return true
+
+
+func _took() -> String:
+	return "She came out of it without a scratch." if g.fight.hits_taken == 0 else ("She took a blow or two herself." if g.fight.hits_taken < 3 else "She has taken hard blows herself.")
+
+
+func _beat_one(him: String, gone: bool, after: String) -> void:
+	var gang: Gang = g.fight.gang
+	g._turn("do", "Go over to %s, now that the other man is %s." % [cur.n, "gone" if gone else "down"],
+		"go over to %s, whom another man had cornered up on %s, after beating that man in a fight with her bare fists" % [cur.n, cur.on],
+		"%s is %s.%s The one who threatened him was %s; %s.%s %s%s%s%s" % [cur.n, cur.text, him, gang.who(), gang.end_line(), gang.again_line(), _took(), after, _before(), _sky()])
 
 
 ## …and whether she knows him, for a turn in which the two do not meet.
@@ -543,20 +573,21 @@ func _known_to() -> String:
 func _missed() -> void:
 	var note := _note()
 	var tried: bool = cur.kind == "threatened" and g.fight.ended == "left"
-	var freed: bool = cur.kind == "threatened" and g.fight.ended in ["down", "gone"]
+	var freed: bool = cur.kind == "threatened" and g.fight.ended in ["down", "gone", "talked", "fled"]
 	if tried:
-		note += "; she came up there, and went again while the man still had him"
+		note += "; she came up there, and went again while they still had him" if int(cur.get("many", 1)) > 1 else "; she came up there, and went again while the man still had him"
 	elif freed:
-		note += "; she drove the man off, and went without a word to him"
+		note += "; she freed him, and went without a word to him"
 	if cur.kind == "lost":
 		g._turn("do", "Leave the man calling in front of %s to himself." % cur.place,
 			"hear a man call for help in the street in front of %s for several minutes, pointing up at its roof, and not go to him; now he has given up and gone" % cur.place,
 			"It was %s, %s.%s %s was up on that roof. What became of it, and whether he knows that she heard him, is for the story to say.%s" % [cur.n, cur.text, _known_to(), str(cur.thing.his).capitalize(), _sky()])
 	elif tried or freed:
-		var man: String = Fights.MEN[g.fight.body][0]
+		var man: String = cur.fled[0] if cur.has("fled") else g.fight.gang.who()
+		var many: bool = int(cur.get("many", 1)) > 1
 		g._turn("do", "Leave the man up on %s." % cur.on,
-			"%s; now the calling has stopped" % ("go up to %s, where one man had another cornered, fight that man for a while and go away again with nothing decided" % cur.on if tried else "beat a man who had another cornered up on %s, and go away without a word to the one she had freed" % cur.on),
-			"The one who had called was %s, %s.%s The other was %s. What became of the two is for the story to say.%s" % [cur.n, cur.text, _known_to(), man, _sky()])
+			"%s; now the calling has stopped" % ("go up to %s, where %s, fight for a while and go away again with nothing decided" % [cur.on, _by() + " had a man of the street cornered" if many else "one man had another cornered"] if tried else "%s up on %s, and go away without a word to the one she had freed" % ["free a man whom %s had cornered" % _by() if many or g.fight.ended in ["talked", "fled"] else "beat a man who had another cornered", cur.on]),
+			"The one who had called was %s, %s.%s %s. What became of them is for the story to say.%s" % [cur.n, cur.text, _known_to(), ("The others were " if many else "The other was ") + man, _sky()])
 	else:
 		g._turn("do", "Leave the call for help from %s unanswered." % cur.on,
 			"hear a man call for help from %s for several minutes and not go up to him; now the calling has stopped" % cur.on,
@@ -573,13 +604,14 @@ func _missed() -> void:
 
 
 ## She lost the fight for him: the two are gone, and so is some of her money. The story hears of it when she comes round.
-func beaten(man: String, took: int) -> void:
+func beaten(man: Array, took: int) -> void: # (man: [who they were, how many, whether she knew one])
 	if cur.is_empty():
 		return
 	var note := _note()
-	var purse: String = "The man took %s from her, out of what she had on her." % Work.yen(took) if took > 0 else "She had no money on her that he could have taken."
-	g.work.say("Come round up on %s." % cur.on, "come round up on %s, alone: she had gone up to help a man whom another had cornered there, fought that other man with her bare fists, and lost" % cur.on,
-		"Both men are gone. %s He was %s. The one she had come for was %s, %s.%s How badly she is hurt, who the other was and what became of the two is for the story to say.%s" % [purse, man, cur.n, cur.text, _known_to(), _sky()], "", true)
+	var many: bool = int(man[1]) > 1
+	var purse: String = ("They took %s from her, out of what she had on her." if many else "The man took %s from her, out of what she had on her.") % Work.yen(took) if took > 0 else "She had no money on her that %s could have taken." % ("they" if many else "he")
+	g.work.say("Come round up on %s." % cur.on, "come round up on %s, alone: she had gone up to help a man whom %s had cornered there, fought %s with her bare fists, and lost" % [cur.on, _by() if many else "another", "them" if many else "that other man"],
+		"%s gone. %s %s %s.%s The one she had come for was %s, %s.%s How badly she is hurt, who the %s and what became of them is for the story to say.%s" % ["All of them are" if many else "Both men are", purse, "They were" if many else "He was", man[0], man[2], cur.n, cur.text, _known_to(), "others were" if many else "other was", _sky()], "", true)
 	counts["lost"] = int(counts.get("lost", 0)) + 1
 	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "lost"})
 	_save()
@@ -644,22 +676,33 @@ func tick(dt: float) -> void:
 	node.position = cur.pos # (he stays where he is)
 	g.people[ID]["t"] = cur.pos
 	var calling: bool = cur.st == "calling"
-	var held: bool = cur.kind == "threatened" and not g.fight.up().is_empty() # (the other man is still there)
+	var gang: Gang = g.fight.gang
+	var held: bool = cur.kind == "threatened" and not g.fight.up().is_empty() and gang.esc != "with" # (the other man is still there)
+	var runs: bool = cur.kind == "threatened" and not g.fight.up().is_empty() and gang.esc == "with"
 	if fig:
 		fig.cower = 1.0 if cur.kind == "afraid" or held else 0.0
 		fig.floor_sit = 1.0 if cur.kind == "hurt" else 0.0
 		fig.wave = 1.0 if calling and cur.kind in ["stuck", "lost"] and away > 3.0 else (0.45 if calling and cur.kind == "hurt" and away > 3.0 else 0.0)
-		if cur.kind == "threatened": # (an arm up: look out)
+		if runs:
+			fig.cower = 0.0
+			fig.wave = 0.0
+			fig.fgt = "Fight_Run" if gang.pace > 0.4 else "Fight_Stand"
+			fig.fgt_pace = gang.pace
+			fig.fgt_len = 0.0
+			fig.fgt_tired = 0.0
+		elif cur.kind == "threatened": # (an arm up: look out)
 			fig.wave = 1.0 if held and g.fight.warns > 0.0 else (0.45 if calling and not held and away > 3.0 else 0.0)
 			if fig is VrmFigure: # (their files have nothing of the kind)
 				fig.cower = 0.0
 				fig.crouch = 0.0
 				fig.wave = 0.0
 				fig.fgt = ("Fight_Warn" if g.fight.warns > 0.0 else "Fight_Cower") if held else ""
+			elif fig.fgt != "":
+				fig.fgt = ""
 			if held:
 				var by: Vector3 = g.fight.up()[0].p - cur.pos
 				cur.face = atan2(by.x, by.z)
-	if cur.kind in ["hurt", "afraid"] or held or away > 6.5:
+	if cur.kind in ["hurt", "afraid"] or held or runs or away > 6.5:
 		g.people[ID]["face"] = float(cur.face)
 	if calling:
 		if linked and not g.fight.on():
@@ -667,7 +710,7 @@ func tick(dt: float) -> void:
 		_call_t -= dt if not g.fight.on() else 0.0
 		if _call_t <= 0.0 and g.sound:
 			_call_t = 4.2 + _rng.randf() * 1.2
-			g.sound.call_from(node)
+			if not cur.has("fled") and g.fight.ended != "talked": g.sound.call_from(node)
 		if cur.has("thing") and not cur.thing.shown and away < 9.0:
 			cur.thing.shown = true
 			g._flash("%s points up at the roof of %s: %s is up there." % [cur.n, cur.place, cur.thing.his], 6.0)

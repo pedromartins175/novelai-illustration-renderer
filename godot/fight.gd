@@ -2,7 +2,8 @@ class_name Fights
 extends Node
 ## Fights on the roofs, with fists and feet only (the design: tools/dev/fight.md). A man who threatens another up there
 ## (rescue.gd, kind "threatened") has to be driven off first; the dummy on the roof of her home is there to practise on.
-## They are kept as a list, each with what his kind is like (TYPES), and one attacks at a time. Nobody ever falls off a
+## They are kept as a list, each with what his kind is like (TYPES), and one attacks at a time. Who they are, what comes
+## before it (a word) and the way out of it (the hatch) are in gang.gd. Nobody ever falls off a
 ## roof because of a fight. Nothing here waits for the story, and nothing is told to it before it is over.
 ## What there is to see and read of it is drawn by fight_view.gd; the poses are in fight_pose.gd.
 
@@ -21,21 +22,29 @@ const EDGE := 0.42             # nobody stands nearer to the edge than this
 const CELL := 0.35
 const LOST := [0.2, 1000, 5000] # what is taken from her: this part of it, at least, at most
 
-# what each kind of opponent is like (0.41 adds more of them)
+# what each kind of opponent is like. quick: he is out of the way of fists, too; tough: fists do not stop him, and he comes running
 const TYPES := {
 	"common": {"hp": 8.4, "walk": 1.5, "run": 3.5, "ring": 3.2, "blows": {"Fight_Hook": 4, "Fight_Straight": 4, "Fight_Kick": 4}, "guard": 0.85, "combo": 0.8, "hurt": 1.0, "still": false},
+	"fast": {"hp": 6.6, "walk": 1.9, "run": 4.8, "ring": 3.9, "blows": {"Fight_Hook": 4, "Fight_Straight": 5, "Fight_Round": 3}, "guard": 0.5, "combo": 0.95, "hurt": 1.0, "still": false, "warn": 0.9, "size": 0.94, "quick": true},
+	"heavy": {"hp": 9.2, "walk": 1.2, "run": 2.6, "ring": 3.1, "blows": {"Fight_Shove": 4, "Fight_Hook": 4, "Fight_Kick": 2}, "guard": 0.3, "combo": 0.25, "hurt": 1.0, "still": false, "warn": 1.15, "size": 1.1, "tough": true},
 	"dummy": {"hp": 1e9, "walk": 0.0, "run": 0.0, "ring": 0.0, "blows": {"high": 1, "low": 1}, "guard": 0.0, "combo": 0.0, "hurt": 0.0, "still": true},
 }
 # their blows. red: only a dodge helps (a kick); the others can be parried
 const BLOWS := {
 	"Fight_Hook": {"red": false, "hurt": 1.3, "after": 0.5}, "Fight_Straight": {"red": false, "hurt": 1.3, "after": 0.45}, "Fight_Kick": {"red": true, "hurt": 1.5, "after": 0.65},
+	"Fight_Round": {"red": true, "hurt": 1.3, "after": 0.6}, "Fight_Shove": {"red": false, "hurt": 1.5, "after": 0.65, "push": 2.0}, "Fight_Charge": {"red": true, "hurt": 1.6, "after": 0.7, "push": 1.9},
 	"high": {"red": false, "hurt": 0.0, "after": 0.7}, "low": {"red": true, "hurt": 0.0, "after": 0.7}}
 # hers: when it lands, when the next may follow, when it is over; what it does; how far it shoves him; how long he reels
 const HERS := {
 	"Fight_Jab_L": {"hit": 0.13, "next": 0.21, "end": 0.34, "hurt": 0.85, "shove": 0.18, "reel": 0.42, "stop": 0.045},
 	"Fight_Jab_R": {"hit": 0.14, "next": 0.23, "end": 0.38, "hurt": 0.85, "shove": 0.22, "reel": 0.46, "stop": 0.05},
 	"Fight_Upper": {"hit": 0.17, "next": 0.40, "end": 0.52, "hurt": 1.3, "shove": 1.5, "reel": 0.85, "stop": 0.085},
-	"Fight_Kick": {"hit": 0.22, "next": 0.44, "end": 0.56, "hurt": 1.3, "shove": 1.7, "reel": 0.95, "stop": 0.09}}
+	"Fight_Kick": {"hit": 0.22, "next": 0.44, "end": 0.56, "hurt": 1.3, "shove": 1.7, "reel": 0.95, "stop": 0.09},
+	"Fight_Fly": {"hit": 0.3, "next": 0.55, "end": 0.7, "hurt": 2.0, "shove": 2.1, "reel": 1.1, "stop": 0.11},
+	"Fight_Spin": {"hit": 0.2, "next": 0.46, "end": 0.62, "hurt": 1.5, "shove": 1.8, "reel": 1.0, "stop": 0.10}}
+const STRONG := ["Fight_Kick", "Fight_Fly", "Fight_Spin"] # (feet: they push, and break a guard)
+# what she dares when the street knows her for her courage (the steps of traits.gd)
+const DARES := {"fly": 1, "spin": 2, "sweep": 3, "wall": 4}
 const CHAIN := ["Fight_Jab_L", "Fight_Jab_R", "Fight_Upper"]
 const LUNGE := 1.2
 const DODGE := 0.36            # a dodge lasts so long, over so many metres; nothing touches her until SAFE
@@ -49,6 +58,7 @@ const HALVES := {"mart": [Rect2(80.4, 27.0, 9.0, 5.3), Rect2(80.4, 33.7, 9.0, 5.
 
 var g: Node
 var view: FightView
+var gang: Gang
 var foes: Array = []           # who there is: see _foe()
 var data := {}                 # with the story: {level (-1 easier … 1 harder), taught, won, lost}
 var area := Rect2()            # the roof they are on
@@ -82,6 +92,11 @@ var _hit_kind := "Fight_Hit_Face"
 var _safe := 0.0
 var _quiet := 9.0              # since the last blow she took
 var _pant := 0.0
+var _slow := 0.0               # the last blow of a fight: so much longer it goes slowly
+var _lull := 0.0               # several of them: a moment between one's turn and the next one's
+var _fly := {}                 # a flying kick: {from, to, T, wall, down}
+var _parried := 9.0            # since she turned one aside
+var dares := -1                # (tests: so many steps of courage)
 var _stop := 0.0               # a blow lands: everything stands still for a moment
 var _dir := Vector3.ZERO       # where the keys point
 var _was_panel := false
@@ -99,6 +114,7 @@ var log := {}                  # (tests: what happened, counted)
 var stamps := []               # (tests: when)
 var clock := 0.0
 var still := false             # (tests, pictures: he does nothing by himself)
+var hold_at := -1.0            # (pictures: so far into her move everything stands still)
 var luck := -1.0               # (tests: what the dice say)
 var _rng := RandomNumberGenerator.new()
 
@@ -110,10 +126,13 @@ func setup(game: Node, hud_root: Control) -> void:
 	view = FightView.new()
 	add_child(view)
 	view.setup(self, hud_root)
+	gang = Gang.new()
+	add_child(gang)
+	gang.setup(self)
 
 
 static func _fresh() -> Dictionary:
-	return {"level": 0.0, "taught": false, "won": 0, "lost": 0}
+	return {"level": 0.0, "taught": false, "won": 0, "lost": 0, "men": [], "moves": 0}
 
 
 ## What is kept with the story that was opened.
@@ -130,6 +149,18 @@ func join(d: Dictionary) -> void: # (two of them turn out to be the same story)
 	data.level = minf(float(data.level), float(d.get("level", 1.0)))
 	for k in ["won", "lost"]:
 		data[k] = int(data[k]) + int(d.get(k, 0))
+	data.moves = maxi(int(data.moves), int(d.get("moves", 0)))
+	data.men = ((data.men as Array) + (d.get("men", []) as Array)).slice(-Gang.KNOWN)
+
+
+## Whether she dares it already.
+func knows(what: String) -> bool:
+	return (dares if dares >= 0 else (g.traits.step("courage") if g.traits else 0)) >= int(DARES[what])
+
+
+## How fast it goes just now: a blow that lands stops everything for a moment, the last one slows it down.
+func _pace() -> float:
+	return 0.0 if _stop > 0.0 else (0.3 if _slow > 0.0 else 1.0)
 
 
 func _dice() -> float:
@@ -180,7 +211,7 @@ func place(b: Dictionary) -> Dictionary:
 	if corners.is_empty():
 		return {}
 	var pick: Array = corners[_rng.randi() % corners.size()]
-	return {"area": r, "y": y, "victim": pick[0], "foe": pick[1]}
+	return {"area": r, "y": y, "victim": pick[0], "foe": pick[1], "room": free * 0.49, "lot": str(b.tile)}
 
 
 ## Nothing solid within "wide" metres of a place on the roof, and roof under it.
@@ -205,16 +236,15 @@ func threaten(at: Dictionary, not_like: String) -> void:
 	area = at.area
 	floor_y = float(at.y)
 	_lay_net(at.victim)
-	var bodies: Array = MEN.keys().filter(func(k): return k != not_like)
-	body = bodies[_rng.randi() % bodies.size()]
 	ended = ""
-	_add("common", at.foe, at.victim)
+	_slow = 0.0
+	gang.come(at, not_like)
 
 
-func _add(type: String, at: Vector3, to: Vector3) -> Dictionary:
+func _add(type: String, at: Vector3, to: Vector3, looks := "") -> Dictionary:
 	var f := {"id": ID + str(foes.size()), "type": type, "k": TYPES[type], "p": at, "home": at, "to": to, "face": atan2(to.x - at.x, to.z - at.z), "st": "threat", "t": 0.0, "n": 0, "len": 0.0,
 		"hp": float(TYPES[type].hp), "v": Vector3.ZERO, "blow": "", "warn": 0.6, "landed": false, "gap": 1.0, "side": 1.0 if _rng.randf() < 0.5 else -1.0, "armour": 0.0, "row": 0, "blocks": 0,
-		"open": false, "edge_ok": 0.0, "daze_ok": 0.0, "slip_ok": 0.0, "again": false, "asked": false, "pace": 0.0, "hitk": "Fight_Hit_Face", "seen": 0.0, "lie": 0.0, "out": Vector3.ZERO, "blocked": 9.0, "round": 0.0}
+		"open": false, "edge_ok": 0.0, "daze_ok": 0.0, "slip_ok": 0.0, "again": false, "asked": false, "pace": 0.0, "hitk": "Fight_Hit_Face", "seen": 0.0, "lie": 0.0, "out": Vector3.ZERO, "blocked": 9.0, "round": 0.0, "body": looks, "full": float(TYPES[type].hp), "rush": 0.0, "rush_ok": 2.0, "end": ""}
 	foes.append(f)
 	if type != "dummy":
 		_put(f)
@@ -223,7 +253,7 @@ func _add(type: String, at: Vector3, to: Vector3) -> Dictionary:
 
 ## Into the town's people, so that he has a body (and a model, where there is one).
 func _put(f: Dictionary) -> void:
-	var man: Array = MEN[body]
+	var man: Array = MEN[f.body]
 	var list: Array = g.last.get("people", [])
 	list = list.filter(func(q): return str(q.get("id", "")) != f.id)
 	list.append({"id": f.id, "n": "", "x": f.p.x / g.K, "y": f.p.z / g.KZ, "look": {"skin": "#d9a577", "hair": "#1d1d24", "style": "short", "shirt": man[1], "pants": man[2], "shoes": "#15161a", "dress": false, "beard": false},
@@ -237,8 +267,11 @@ func owns(id: String) -> bool:
 
 
 ## The model he uses ("" the simple figure in dark clothes).
-func file() -> String:
-	for n in ["thug_" + body, body]:
+func file(id: String) -> String:
+	var looks := body
+	for f in foes:
+		if f.id == id: looks = f.body
+	for n in ["thug_" + looks, looks]:
 		if g.npc_files.has(n):
 			return g.npc_files[n]
 	return ""
@@ -249,6 +282,7 @@ func rebuild() -> void:
 	if dummy and is_instance_valid(dummy):
 		dummy.queue_free()
 	_dummy()
+	gang.build()
 	for f in foes:
 		if f.type != "dummy":
 			_put(f)
@@ -261,6 +295,7 @@ func clear_all() -> void:
 	var had := foes.any(func(f): return f.type != "dummy")
 	foes = []
 	_on = false
+	gang.over()
 	_over_view()
 	if had:
 		g._people_refresh()
@@ -292,11 +327,11 @@ func _free_hero() -> bool:
 func engaged() -> bool:
 	if g == null or foes.is_empty() or not _free_hero() or act == "down":
 		return false
-	return not _targets().is_empty()
+	return foes.any(_in_reach)
 
 
-func _targets() -> Array:
-	return foes.filter(_in_reach)
+func _targets() -> Array: # (who lies there is not struck)
+	return foes.filter(func(f): return _in_reach(f) and not f.st in ["trip", "rise"])
 
 
 func _in_reach(f: Dictionary) -> bool:
@@ -377,7 +412,9 @@ func _may(what: String) -> bool:
 		"dodge": return act_t >= DODGE - 0.04
 		"hit": return act_t >= 0.32
 		"parry": return act_t >= 0.10
-		"down": return false
+		"down", "Fight_Fly": return false
+		"talk": return true
+		"open": return what in ["dodge", "guard"]
 	var h: Dictionary = HERS[act]
 	return act_t >= (float(h.next) + (_bounce if what == "strike" else 0.0) if what in ["strike", "kick"] else float(h.hit) + 0.05)
 
@@ -414,6 +451,7 @@ func _face(p: Vector3) -> void:
 
 
 func _strike(what: String) -> void:
+	gang.struck()
 	var t := _target()
 	_start(what)
 	_aim = Vector3(sin(g.heading), 0, cos(g.heading))
@@ -431,8 +469,8 @@ func _strike(what: String) -> void:
 	g.heading = atan2(_aim.x, _aim.z)
 	_note("strike")
 	if g.sound:
-		g.sound.hit("swing_big" if what == "Fight_Kick" else "swing")
-		g.sound.her("attack", 0.55 if what in ["Fight_Kick", "Fight_Upper"] else 0.12)
+		g.sound.hit("swing_big" if what in STRONG else "swing")
+		g.sound.her("attack", 0.55 if what in STRONG or what == "Fight_Upper" else 0.12)
 
 
 ## How long he keeps away after he has been hit: less when she only flails.
@@ -443,6 +481,14 @@ func _breather() -> float:
 ## He sees it coming, or not. Now and then he gets his arms up in time; the longer she goes on without a pause, the surer
 ## he is of it. A kick he steps out of – seldom the first one, but the third in a row for certain (if there is room behind him).
 func _sees(t: Dictionary, what: String, way: Vector3) -> void:
+	if what == "Fight_Spin": # (out of a parry: there is no time to)
+		return
+	if t.k.has("quick") and what != "Fight_Kick" and t.st in ["alert", "circle", "close"] and t.slip_ok <= 0.0 and _dice() < 0.34:
+		t.slip_ok = 1.1
+		_begin(t, "slip", 0.36)
+		t.v = _way_out(t.p, way) * 1.2 * 9.0
+		_note("slips")
+		return
 	if what == "Fight_Kick":
 		_kicks = minf(5.0, _kicks + 1.0)
 		var p := clampf(0.3 + 0.4 * (_kicks - 1.0), 0.0, 0.95)
@@ -491,6 +537,13 @@ func hero_step(dt: float, f: float, r: float, running: bool, typing: bool) -> bo
 	if _holds and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_holds = false
 	var near := engaged()
+	_parried += dt * _pace()
+	if act == "" and near and not g.on_ground and _buf.get("what", "") == "strike" and knows("fly"):
+		_buf = {}
+		_take_off()
+	if act == "Fight_Fly":
+		_flies(dt * _pace())
+		return true
 	if (not near and act == "") or not g.on_ground or g.jump_buf > 0.0 or g.dash_left > 0.0 or g.slide_t >= 0.0 or g.roll_t >= 0.0 or g.pk != "":
 		if act != "down":
 			act = ""
@@ -498,7 +551,7 @@ func hero_step(dt: float, f: float, r: float, running: bool, typing: bool) -> bo
 		_holds = _holds and near
 		if fig: fig.fgt = ""
 		return false
-	var sd := 0.0 if _stop > 0.0 else dt
+	var sd := dt * _pace()
 	act_t += sd
 	guard_t += sd
 	_last_guard += sd
@@ -517,7 +570,13 @@ func hero_step(dt: float, f: float, r: float, running: bool, typing: bool) -> bo
 		elif _may(_buf.what):
 			var what: String = _buf.what
 			_buf = {}
-			if what == "strike":
+			if what == "strike" and _parried < 0.75 and knows("spin"):
+				_parried = 9.0
+				_chain = 0
+				_chain_t = 9.0
+				_strike("Fight_Spin")
+				_teach("spin")
+			elif what == "strike":
 				if _chain_t > 0.42 or _chain > 2:
 					_chain = 0
 				_strike(CHAIN[_chain])
@@ -578,6 +637,16 @@ func hero_step(dt: float, f: float, r: float, running: bool, typing: bool) -> bo
 		"down":
 			clip = "Fight_Down"
 			ln = 1.3
+		"talk": # (she speaks to them; walking or striking ends it)
+			clip = "Fight_Talk"
+			ln = 9.0
+			if act_t > 0.4 and _dir != Vector3.ZERO or not gang.asking(): act = ""
+		"open": # (bent over the hatch)
+			clip = "Fight_Open"
+			ln = Gang.OPEN
+			if act_t >= ln:
+				act = ""
+				gang.opened()
 		_:
 			clip = act
 			var h: Dictionary = HERS[act]
@@ -598,7 +667,7 @@ func hero_step(dt: float, f: float, r: float, running: bool, typing: bool) -> bo
 				_lands(act)
 			if act_t >= ln:
 				act = ""
-	if act in ["", "guard", "blocked", "parry", "dodge"] and not target.is_empty() and (act != "dodge" or act_t < 0.1):
+	if act in ["", "guard", "blocked", "parry", "dodge", "talk"] and not target.is_empty() and (act != "dodge" or act_t < 0.1):
 		_face(target.p)
 	v += _hv
 	_hv = _hv.move_toward(Vector3.ZERO, maxf(2.0, _hv.length() * 9.0) * sd)
@@ -643,11 +712,127 @@ func hero_step(dt: float, f: float, r: float, running: bool, typing: bool) -> bo
 		fig.fgt_pace = pace
 		fig.fgt_tired = clampf((1.0 - breath / BREATH) * 0.9, 0.0, 0.8)
 		fig.speed = absf(pace)
-		if sd > 0.0:
+		if act == "Fight_Spin" and not fig.has_move("Fight_Spin"): # (its file has no such kick: the body goes round once by itself)
+			fig.rotation.y = g.heading + TAU * smoothstep(0.0, 1.0, act_t / 0.4)
+		elif sd > 0.0:
 			fig.turn_to(g.heading, dt, 5.0)
 		fig.tick(sd, false, false)
 	Bridge.pos = Vector2(g.hero.position.x / g.K, g.hero.position.z / g.KZ)
 	return true
+
+
+## In the air, and one of them before her: feet first, at him. Off a wall it is harder, and all who stand by him feel it.
+func _take_off() -> void:
+	var t := _target()
+	if t.is_empty():
+		return
+	var to: Vector3 = t.p - g.hero.position
+	to.y = 0.0
+	var wall: bool = g.kick_air and knows("wall")
+	if to.length() > (6.5 if wall else 5.0) or to.length() < 0.5 or not _open_way(Vector3(g.hero.position.x, t.p.y, g.hero.position.z), t.p) and t.type != "dummy":
+		return
+	gang.struck()
+	_start("Fight_Fly")
+	_aim = to.normalized()
+	g.heading = atan2(_aim.x, _aim.z)
+	var far := maxf(0.0, to.length() - 0.95)
+	_fly = {"from": g.hero.position, "to": Vector3(g.hero.position.x, t.p.y, g.hero.position.z) + _aim * far, "T": clampf(far / 9.5, 0.2, 0.5), "wall": wall, "done": false, "t": 0.0}
+	_note("fly")
+	_kicks = minf(5.0, _kicks + 0.8)
+	if not still and t.type != "dummy" and _kicks > 1.7 and t.st in ["alert", "circle", "close"] and t.slip_ok <= 0.0 and _dice() < 0.5: # (not over and over)
+		t.slip_ok = 1.3
+		_begin(t, "slip", 0.5)
+		t.v = _way_out(t.p, _aim) * 1.5 * 9.0
+		_note("slips")
+	if g.sound:
+		g.sound.hit("swing_big")
+		g.sound.her("attack", 0.7)
+
+
+func _flies(sd: float) -> void:
+	act_t += sd
+	_fly.t += sd
+	var k := clampf(float(_fly.t) / float(_fly.T), 0.0, 1.0)
+	var before: Vector3 = g.hero.position
+	if not _fly.done:
+		var want: Vector3 = (_fly.from as Vector3).lerp(_fly.to, k)
+		want.y = lerpf(_fly.from.y, _fly.to.y + 0.35, k) + 0.9 * k * (1.0 - k)
+		g.hero.velocity = (want - g.hero.position) * Engine.physics_ticks_per_second if sd > 0.0 else Vector3.ZERO
+		g.hero.move_and_slide()
+		if k >= 1.0:
+			_fly.done = true
+			_fly.t = 0.0
+			_teach("fly")
+			_lands("Fight_Fly")
+	else: # (down on her feet again)
+		g.hero.velocity = Vector3(_aim.x * -0.6, -7.0, _aim.z * -0.6) if sd > 0.0 else Vector3.ZERO
+		g.hero.move_and_slide()
+	if inside(Vector3(g.hero.position.x, floor_y, g.hero.position.z)) and foes.any(func(f): return f.type != "dummy"):
+		var c := _clamp(g.hero.position, 0.32)
+		if before.y < floor_y + 3.0: g.hero.position = c
+	elif dummy_near():
+		_on_deck(Vector3(clampf(before.x, Street.DECK.position.x + 0.3, Street.DECK.end.x - 0.3), before.y, clampf(before.z, Street.DECK.position.y + 0.3, Street.DECK.end.y - 0.3)))
+	g.on_ground = false
+	g.vy = 0.0
+	g.fall_top = g.hero.position.y
+	g.go_speed = 0.0
+	g.go_dir = Vector3.ZERO
+	g.walk_to = null
+	var fig: Figure = g.hero_fig
+	if fig:
+		for q in ["air", "hang", "shimmy", "wallrun", "crouch", "dash", "sit", "bank", "land", "down", "plunge", "rise"]:
+			fig.set(q, 0.0)
+		for q in ["climb", "vault", "slide", "roll", "rise_up"]:
+			fig.set(q, -1.0)
+		fig.fgt = "Fight_Fly"
+		fig.fgt_n = act_n
+		fig.fgt_at = act_t
+		fig.fgt_hit = float(_fly.T)
+		fig.fgt_len = float(_fly.T) + 0.4
+		fig.fgt_pace = 0.0
+		fig.turn_to(g.heading, sd, 8.0)
+		fig.tick(sd, false, false)
+	Bridge.pos = Vector2(g.hero.position.x / g.K, g.hero.position.z / g.KZ)
+	if _fly.done and (float(_fly.t) > 0.12 and _floor_under() or float(_fly.t) > 0.6):
+		act = ""
+		_buf = {}
+		_chain_t = 9.0
+		g.on_ground = _floor_under()
+		g.jumped = false
+		g.kick_air = false
+		g.vy = -2.0 if g.on_ground else 0.0
+		if g.sound: g.sound.land(4.0)
+
+
+## Sliding into one of them takes his feet from under him.
+func _sweeps() -> void:
+	if g.slide_t < 0.0 or not knows("sweep"):
+		return
+	for f in _targets():
+		if f.type == "dummy":
+			if _flat(f.p - g.hero.position) < 1.1 and float(f.get("rock", 0.0)) < 0.3:
+				f["rock"] = 1.0
+				_bang("kick", 0.05, f.p + Vector3(0, 0.4, 0))
+				_teach("sweep")
+			continue
+		if _flat(f.p - g.hero.position) > 1.05 or f.st in ["down", "giveup", "getup", "leave"]:
+			continue
+		if f.st in ["threat", "face"]:
+			_wake(f)
+		_note("sweep")
+		view.spark(f.p + Vector3(0, 0.35, 0), "hit")
+		_bang("kick", 0.08, f.p + Vector3(0, 0.3, 0))
+		f.hp -= 1.1 if not f.k.has("tough") else 0.7
+		if f.hp <= 0.0:
+			_finish(f)
+			continue
+		view.unflash(f)
+		_begin(f, "trip", 1.5 if not f.k.has("tough") else 1.1)
+		f.v = Vector3.ZERO
+		_lie(f)
+		if g.sound:
+			g.sound.hit("fall", f.p)
+			g.sound.him("hurt", str(f.id), f.p + Vector3(0, 0.6, 0))
 
 
 func _floor_under() -> bool:
@@ -658,7 +843,7 @@ func _floor_under() -> bool:
 ## Nobody stands in anybody.
 func _apart() -> void:
 	for f in foes:
-		if f.st in ["down", "getup"] or absf(f.p.y - g.hero.position.y) > 1.5:
+		if f.st in ["down", "getup", "trip", "rise"] or absf(f.p.y - g.hero.position.y) > 1.5:
 			continue
 		var to: Vector3 = g.hero.position - f.p
 		to.y = 0.0
@@ -689,22 +874,38 @@ func _on_deck(before: Vector3) -> void:
 		g.hero.position.z = clampf(g.hero.position.z, r.position.y, r.end.y)
 
 
-## Her blow lands – on whoever stands there.
+## Her blow lands – on whoever stands there; a spin on all round her, a kick off a wall on those beside him, too.
 func _lands(what: String) -> void:
 	_note("contact")
-	var h: Dictionary = HERS[what]
+	var all: bool = what == "Fight_Spin" or what == "Fight_Fly" and _fly.wall
 	var best := {}
-	var near := 1.45 if what == "Fight_Kick" else 1.25
+	var many: Array = []
+	var near: float = {"Fight_Kick": 1.45, "Fight_Fly": 1.7, "Fight_Spin": 1.75}.get(what, 1.25)
 	for f in _targets():
 		var to: Vector3 = f.p - g.hero.position
 		to.y = 0.0
-		if to.length() < near and _aim.dot(to.normalized()) > 0.6:
+		if all and to.length() < (2.0 if what == "Fight_Fly" else 1.75):
+			many.append(f)
+		elif not all and to.length() < near and _aim.dot(to.normalized()) > 0.6:
 			near = to.length()
 			best = f
-	if best.is_empty():
+	if all:
+		var on := _aim
+		for f in many:
+			_aim = Vector3(f.p.x - g.hero.position.x, 0, f.p.z - g.hero.position.z).normalized()
+			_strikes(f, what)
+		_aim = on
+		if many.size() > 1: _note("several")
+	elif not best.is_empty():
+		_strikes(best, what)
+
+
+func _strikes(best: Dictionary, what: String) -> void:
+	var h: Dictionary = HERS[what]
+	if not foes.has(best):
 		return
-	var kick := what == "Fight_Kick"
-	_teach("kick" if kick else "punch")
+	var kick := what in STRONG
+	if what in ["Fight_Kick", "Fight_Jab_L", "Fight_Jab_R", "Fight_Upper"]: _teach("kick" if kick else "punch")
 	var at: Vector3 = _touch(g.hero_fig, what, best.p.lerp(g.hero.position, 0.35) + Vector3(0, 1.0 if kick else 1.35, 0))
 	if best.type == "dummy":
 		best["rock"] = 1.0 if kick or what == "Fight_Upper" else 0.55
@@ -712,7 +913,7 @@ func _lands(what: String) -> void:
 		view.spark(at, "hit")
 		_bang("kick" if kick or what == "Fight_Upper" else "punch", float(h.stop) * 0.7, at)
 		return
-	if best.st == "threat": # (he did not see her come)
+	if best.st in ["threat", "face", "back"]: # (he did not see her come)
 		_wake(best)
 	var hurt: float = h.hurt * (1.3 if best.open and best.st != "hit" else 1.0)
 	var shove: float = h.shove
@@ -747,6 +948,8 @@ func _lands(what: String) -> void:
 	if guarded:
 		hurt *= 0.45
 		_note("guard_broken")
+	if what == "Fight_Fly" and _fly.wall:
+		hurt *= 1.4
 	best.hp -= hurt
 	best.row += 1
 	_note("hit")
@@ -757,15 +960,19 @@ func _lands(what: String) -> void:
 		return
 	_bang("kick" if kick or what == "Fight_Upper" else "punch", float(h.stop), at)
 	if g.sound: g.sound.him("hurt", str(best.id), best.p + Vector3(0, 1.5, 0), 0.6 if kick or what == "Fight_Upper" else 0.3)
-	if best.hp <= 1.6 and not best.asked:
+	if best.hp <= (2.4 if foes.size() > 1 and up().size() == 1 else 1.6) and not best.asked:
 		best.asked = true
-		if _dice() < 0.45: # (he has had enough)
+		if _dice() < (0.45 if not knows("wall") else 0.6): # (he has had enough; sooner of one the whole street talks about)
 			_give_up(best)
 			return
 	# a blow he has begun: a kick of his goes on through her fists, the others are cut short unless they are about to land
 	if best.st == "blow" and not kick and (BLOWS[best.blow].red or best.t > best.warn - 0.16):
 		return
 	if spent or best.armour > 0.0 and (not kick or best.st == "blow") and not best.open:
+		return
+	if best.k.has("tough") and not kick and not best.open: # (fists he feels, but they do not stop him)
+		best.v = _aim * 0.12 * 9.0
+		best.row = mini(best.row, 1)
 		return
 	var from: String = best.st
 	var wide: bool = best.open and from != "blow"
@@ -778,6 +985,9 @@ func _lands(what: String) -> void:
 	best.open = guarded or wide
 	if guarded: # (a broken guard is good for two more; one he was turned aside in, for a whole row)
 		best.row = maxi(best.row, 2)
+	if best.k.has("tough"):
+		best.len *= 0.8
+		best.v *= 0.7
 	if best.row >= 4 or what == "Fight_Upper" or kick:
 		best["then"] = true # (after this he will not simply be hit again)
 
@@ -820,10 +1030,15 @@ func _gap() -> float:
 	return clampf(1.6 - 0.5 * level(), 1.0, 2.2) * _rng.randf_range(0.7, 1.3)
 
 
-## He has seen her.
+## He has seen her – and so have the others.
 func _wake(f: Dictionary) -> void:
 	_begin(f, "alert", 0.9)
 	f.gap = _gap() * 0.6
+	gang.begins()
+	for o in foes:
+		if o.id != f.id and o.type != "dummy" and o.st in ["threat", "back", "face"]:
+			_begin(o, "alert", _rng.randf_range(0.8, 1.4))
+			o.gap = _gap() * _rng.randf_range(1.0, 1.8)
 	if not _on:
 		_on = true
 		_away = 0.0
@@ -853,8 +1068,12 @@ func _blow(f: Dictionary, what := "", warn := 0.0) -> void:
 				what = k
 				break
 	_begin(f, "blow")
+	f["got"] = false
 	f.blow = what
-	f.warn = warn if warn > 0.0 else warn_time(BLOWS[what].red)
+	f.warn = warn if warn > 0.0 else clampf(warn_time(BLOWS[what].red) * float(f.k.get("warn", 1.0)), 0.44, 0.78)
+	if what == "Fight_Charge":
+		f.warn = maxf(f.warn, 0.72)
+		f.rush = 0.8
 	if f.armour > 0.0 or _press > 3.0 - 2.5 * minf(0.0, level()) and f.type != "dummy": # (his answer, or she only flails: fists do not stop it)
 		f.armour = maxf(f.armour, f.warn + 0.1)
 	_note("warn_red" if BLOWS[what].red else "warn_white")
@@ -891,6 +1110,7 @@ func _his(f: Dictionary) -> void:
 	if (act == "guard" or act == "blocked") and not b.red:
 		if guard_t <= PARRY and _parry_ok:
 			_start("parry")
+			_parried = 0.0
 			_note("parry")
 			view.spark(at, "parry")
 			_bang("parry", 0.09, at)
@@ -908,8 +1128,8 @@ func _his(f: Dictionary) -> void:
 		_bang("block", 0.03, at)
 		if f.type == "dummy":
 			return
-		_hv = Vector3(to.x, 0, to.z).normalized() * 0.55 * 9.0
-		_hurt(0.25)
+		_hv = Vector3(to.x, 0, to.z).normalized() * (0.55 if not b.has("push") else 1.3) * 9.0
+		_hurt(0.25 if not b.has("push") else 0.55)
 		return
 	if f.type == "dummy": # (it never hurts)
 		_note("dummy_past")
@@ -917,7 +1137,7 @@ func _his(f: Dictionary) -> void:
 	_start("hit")
 	_buf = {}
 	_hit_kind = "Fight_Hit_Body" if b.red else "Fight_Hit_Face"
-	_hv = Vector3(to.x, 0, to.z).normalized() * (1.1 if b.red else 0.6) * 9.0
+	_hv = Vector3(to.x, 0, to.z).normalized() * float(b.get("push", 1.1 if b.red else 0.6)) * 9.0
 	f.len = f.warn + 0.3 # (it got through: he is out of it sooner)
 	f.armour = maxf(f.armour, 0.8)
 	f["got"] = true
@@ -941,8 +1161,11 @@ func _hurt(much: float) -> void:
 func _finish(f: Dictionary) -> void:
 	_begin(f, "down", 1.3)
 	f.v = Vector3.ZERO
+	f.end = "down"
 	_lie(f)
 	_stop = 0.12
+	if up().is_empty(): # (the last of them: that one is seen)
+		_slow = 0.8
 	if g.sound:
 		g.sound.hit("fall", f.p)
 		g.sound.him("out", str(f.id), f.p + Vector3(0, 1, 0))
@@ -953,6 +1176,7 @@ func _finish(f: Dictionary) -> void:
 ## He has had enough: down he goes, gets up again and limps off.
 func _give_up(f: Dictionary) -> void:
 	_begin(f, "giveup", 1.25)
+	f.end = "gone"
 	f.v = Vector3.ZERO
 	_lie(f)
 	if g.sound:
@@ -963,11 +1187,14 @@ func _give_up(f: Dictionary) -> void:
 
 
 func _won(how: String) -> void:
-	if not up().is_empty():
+	if not up().is_empty(): # (one less: she gets some of her breath back)
+		breath = minf(BREATH, breath + 0.9)
+		_lull = maxf(_lull, 0.9)
 		return
 	_on = false
 	_falling = 0.0
-	ended = how
+	ended = how if foes.filter(func(f): return f.type != "dummy").all(func(f): return f.end == how) else "down"
+	gang.settled(ended)
 	data.won += 1
 	data.level = clampf(float(data.level) + (0.2 if hits_taken == 0 else (0.06 if hits_taken < 3 else 0.0)), -1.0, 1.0)
 	g.bonds.touch()
@@ -1041,10 +1268,14 @@ func _go(p: Vector3, by: Vector3) -> Array:
 func tick(dt: float) -> void:
 	clock += dt
 	warns = maxf(0.0, warns - dt)
+	if hold_at > 0.0 and act != "" and act_t >= hold_at: _stop = 9e9
 	view.tick(dt)
 	_stop = maxf(0.0, _stop - dt)
+	if _stop <= 0.0: _slow = maxf(0.0, _slow - dt)
 	_practise()
-	var sd := 0.0 if _stop > 0.0 else dt
+	var sd := dt * _pace()
+	gang.tick(sd)
+	_sweeps()
 	_safe = maxf(0.0, _safe - sd)
 	_quiet += sd
 	_press = maxf(0.0, _press - sd * 1.5)
@@ -1067,8 +1298,14 @@ func tick(dt: float) -> void:
 	for f in foes:
 		if f.st in ["close", "blow"]:
 			busy = f.id
+	if busy != "":
+		_lull = clampf(0.75 - 0.4 * level(), 0.35, 1.2)
+	else:
+		_lull = maxf(0.0, _lull - sd)
+		if _lull > 0.0 and up().size() > 1: busy = "-"
 	for f in foes:
 		_foe(f, sd, busy)
+		if f.st == "close" and busy == "": busy = f.id
 	_leaving(dt)
 	for i in range(foes.size() - 1, -1, -1):
 		if foes[i].get("off", false):
@@ -1090,7 +1327,7 @@ func _leaving(dt: float) -> void:
 		_note("left")
 		for f in up():
 			_begin(f, "back")
-			f.hp = maxf(f.hp, float(f.k.hp) * 0.7)
+			f.hp = maxf(f.hp, float(f.full) * 0.7)
 			f.asked = false
 			view.unflash(f)
 		_over_view()
@@ -1106,6 +1343,9 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 	f.slip_ok = maxf(0.0, f.slip_ok - dt)
 	f.daze_ok = maxf(0.0, f.daze_ok - dt) # (once in a while: he is not kept against a wall until he drops)
 	f.blocked += dt
+	f.rush_ok = maxf(0.0, f.rush_ok - dt)
+	if g.rescues and not g.rescues.cur.is_empty() and f.st != "leave":
+		f.to = g.rescues.cur.pos
 	var hp: Vector3 = g.hero.position
 	var to := Vector3(hp.x - f.p.x, 0, hp.z - f.p.z)
 	var far := to.length()
@@ -1118,16 +1358,32 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 		"threat":
 			want = atan2(f.to.x - f.p.x, f.to.z - f.p.z)
 			if reach_her and far < NEAR and g.on_ground and not (g.courses and g.courses.running()) and not (g.dates and g.dates.st == "on" and g.dates._off() < 6.0) and not (still and not _on and f.t < 1e8):
-				_wake(f)
+				gang.sees_her(f, far)
 		"back": # (to where he was)
 			var home: Vector3 = f.home - f.p
 			home.y = 0.0
 			want = atan2(home.x, home.z)
 			v = home.normalized() * minf(1.6, home.length() * 6.0)
 			if reach_her and far < NEAR and g.on_ground:
-				_wake(f)
+				gang.sees_her(f, far)
 			elif home.length() < 0.15 or f.t > 12.0:
 				_begin(f, "threat")
+		"face": # (they have seen her, and wait for what she will do: gang.gd)
+			turn = 4.0
+		"fetch": # (after the one who runs with her)
+			var after := Vector3(f.to.x - f.p.x, 0, f.to.z - f.p.z)
+			want = atan2(after.x, after.z)
+			v = after.normalized() * float(f.k.run) * 1.05
+			if gang.esc != "with" or not reach_her and f.t > 1.0 or f.t > 5.0:
+				_begin(f, "circle")
+			elif after.length() < 0.95:
+				gang.caught(f)
+		"hold":
+			want = atan2(f.to.x - f.p.x, f.to.z - f.p.z)
+			if f.t > 2.8 or gang.esc != "held":
+				gang.let_go(f)
+				f.gap = _gap() * 0.4
+				_begin(f, "circle")
 		"alert":
 			if f.t >= f.len:
 				_begin(f, "circle")
@@ -1140,13 +1396,20 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 			v = around * 0.9 + dir * clampf((far - ring) * 2.2, -2.7, f.k.run)
 			if v.length() > 0.2 and int(f.t * 10.0) % 17 == 16 and _rng.randf() < 0.12:
 				f.side = -f.side
-			if f.gap <= 0.0 and busy in ["", f.id] and not still:
+			if gang.wants(f) and not still:
+				_begin(f, "fetch")
+			elif f.gap <= 0.0 and busy in ["", f.id] and not still:
 				_begin(f, "close")
 			elif still:
 				v = Vector3.ZERO
 		"close":
 			v = dir * float(f.k.run) if far > 1.35 else Vector3.ZERO
-			if far <= 1.4:
+			if f.k.has("tough") and f.rush_ok <= 0.0 and far > 2.3 and far < 6.5 and reach_her and _dice() < 0.7 and _open_way(f.p, hp):
+				f.rush_ok = 6.5
+				_blow(f, "Fight_Charge")
+			elif f.k.has("tough") and f.rush_ok <= 0.0 and far > 2.3:
+				f.rush_ok = 1.5
+			elif far <= 1.4:
 				_blow(f)
 				f.again = _dice() < float(f.k.combo) + 0.45 * minf(0.0, level())
 				f["third"] = f.again and _dice() < 0.45 + 0.3 * level()
@@ -1155,7 +1418,13 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 				_begin(f, "circle")
 		"blow":
 			var b: Dictionary = BLOWS[f.blow]
-			if f.t < f.warn - 0.16:
+			if f.blow == "Fight_Charge" and (f.rush > 0.0 or f.t < f.warn):
+				turn = 5.0 if f.t < f.warn - 0.15 else 0.7
+				if f.t >= f.warn:
+					v = Vector3(sin(f.face), 0, cos(f.face)) * 7.6
+					f.rush -= dt
+					_charges(f, far)
+			elif f.t < f.warn - 0.16:
 				turn = 6.0
 				if far > 1.6: v = dir * 1.3
 			elif f.t < f.warn: # (the step into it)
@@ -1186,6 +1455,19 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 				f["kept"] = false
 				f.armour = maxf(f.armour, 1.0)
 				f.row = 0
+				_begin(f, "circle")
+		"trip":
+			f.p = f.p.lerp(Vector3(f.out.x, f.p.y, f.out.z), minf(1.0, dt * 5.0))
+			f.face += angle_difference(f.face, f.lie) * minf(1.0, dt * 6.0)
+			want = f.face
+			if f.t >= f.len:
+				_begin(f, "rise", 1.0)
+		"rise":
+			want = f.face
+			if f.t >= f.len:
+				f.armour = 0.9
+				f.row = 0
+				f.gap = _gap() * 0.6
 				_begin(f, "circle")
 		"slip": # (out of the way of a kick, and at her while she still stands on one leg)
 			if f.t >= f.len:
@@ -1219,46 +1501,38 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 		"getup":
 			want = f.face
 			if f.t >= f.len:
-				_begin(f, "leave")
-				# (as far from her as the roof lets him)
-				var best := -1.0
-				f.out = f.p
-				for c in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
-					var q := _clamp(Vector3(area.position.x + c.x * area.size.x, f.p.y, area.position.y + c.y * area.size.y), 0.8)
-					if clear(q) and _flat(q - hp) > best and _flat(q - f.to) > 2.0 and _reaches(f.p, q):
-						best = _flat(q - hp)
-						f.out = q
+				_walks_off(f)
 		"leave":
 			var off: Vector3 = f.out - f.p
 			off.y = 0.0
 			want = atan2(off.x, off.z)
 			turn = 2.5
-			v = off.normalized() * 0.95 if off.length() > 0.2 else Vector3.ZERO
+			v = off.normalized() * (1.5 if f.end == "talked" else 0.95) if off.length() > 0.2 else Vector3.ZERO
 			if off.length() <= 0.2:
 				want = f.face
 			_unseen(f, dt)
 	f.round = maxf(0.0, f.round - dt)
-	var goal: Variant = hp if f.st in ["circle", "close"] and reach_her else (f.home if f.st == "back" else (f.out if f.st == "leave" else null))
+	var goal: Variant = hp if f.st in ["circle", "close"] and reach_her else (f.home if f.st == "back" else (f.out if f.st == "leave" else (f.to if f.st == "fetch" else null)))
 	if goal != null and dt > 0.0:
 		if f.round <= 0.0:
 			f.round = 0.15
 			f["via"] = _via(f.p, goal, 1.0 if goal == hp else 0.1)
 		if f.get("via") != null: # (something stands in his way: round it)
 			var on := Vector3(f.via.x - f.p.x, 0, f.via.z - f.p.z).normalized()
-			v = on * (0.95 if f.st == "leave" else (1.6 if f.st == "back" else float(f.k.run)))
+			v = on * ((1.5 if f.end == "talked" else 0.95) if f.st == "leave" else (1.6 if f.st == "back" else float(f.k.run)))
 			if goal != hp:
 				want = atan2(on.x, on.z)
 	f.face += clampf(angle_difference(f.face, want), -turn * dt, turn * dt)
 	f.pace = v.length() * (1.0 if v.dot(Vector3(sin(f.face), 0, cos(f.face))) >= -0.05 else -1.0)
-	if dt <= 0.0 or f.st in ["down", "giveup", "getup"]:
+	if dt <= 0.0 or f.st in ["down", "giveup", "getup", "trip", "rise"]:
 		return
 	# nobody walks into the others, nor into the one who cowers there
 	for o in foes:
-		if o.id != f.id and o.type != "dummy" and _flat(o.p - f.p) < 1.1:
+		if o.id != f.id and o.type != "dummy" and f.rush <= 0.0 and _flat(o.p - f.p) < (2.0 if f.st == "circle" and o.st == "circle" else 1.1):
 			v += Vector3(f.p.x - o.p.x, 0, f.p.z - o.p.z).normalized() * 1.5
-	if not f.st in ["threat", "back"] and _flat(f.to - f.p) < (1.1 if f.get("via") == null else 0.6) and _flat(f.to - f.p) > 0.01:
+	if not f.st in ["threat", "back", "face", "fetch", "hold"] and _flat(f.to - f.p) < (1.1 if f.get("via") == null else 0.6) and _flat(f.to - f.p) > 0.01:
 		v += Vector3(f.p.x - f.to.x, 0, f.p.z - f.to.z).normalized() * 1.6
-	if far < 0.75 and far > 0.01 and not f.st in ["blow", "leave", "back"] and reach_her:
+	if far < 0.75 and far > 0.01 and not f.st in ["blow", "leave", "back", "hold"] and reach_her:
 		v -= dir * 1.5
 	var push: Vector3 = f.v
 	f.v = push.move_toward(Vector3.ZERO, maxf(1.5, push.length() * 9.0) * dt)
@@ -1277,7 +1551,23 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 		_begin(f, "dazed", 1.3)
 		_bang("block", 0.05, f.p + Vector3(0, 1, 0))
 	var kept := _clamp(p, 0.12 if f.st == "edge" else EDGE)
-	if kept != p:
+	if f.st == "blow" and f.blow == "Fight_Charge" and f.t >= f.warn and f.rush > 0.0 and (float(got[1]) > 0.4 or kept != p): # (he does not stop in time)
+		var on := Vector3(sin(f.face), 0, cos(f.face))
+		view.unflash(f)
+		f.rush = 0.0
+		f.daze_ok = 6.0
+		if kept == p or _wall(kept, on):
+			_note("ran_into")
+			_begin(f, "dazed", 1.9)
+			_bang("block", 0.06, f.p + Vector3(0, 1, 0))
+		else:
+			_note("edge")
+			_begin(f, "edge", 1.35)
+			f.edge_ok = 6.0
+			f.out = Vector3(p.x - kept.x, 0, p.z - kept.z).normalized()
+			f.face = atan2(-f.out.x, -f.out.z)
+			kept = _clamp(p, 0.12)
+	elif kept != p:
 		var out := Vector3(p.x - kept.x, 0, p.z - kept.z).normalized()
 		if f.st == "hit" and push.dot(out) > 2.0 and f.edge_ok <= 0.0:
 			f.v = Vector3.ZERO
@@ -1296,6 +1586,47 @@ func _foe(f: Dictionary, dt: float, busy: String) -> void:
 				f.face = atan2(-out.x, -out.z)
 				kept = _clamp(p, 0.12)
 	f.p = Vector3(kept.x, floor_y, kept.z)
+
+
+## Head down, straight on: into her, or into whoever else is in the way.
+func _charges(f: Dictionary, far: float) -> void:
+	var on := Vector3(sin(f.face), 0, cos(f.face))
+	for o in foes:
+		if o.id != f.id and o.type != "dummy" and not o.st in ["down", "giveup", "getup", "leave", "trip", "rise", "hit"] and _flat(o.p - f.p) < 1.0 and on.dot((o.p - f.p).normalized()) > 0.3:
+			_note("bowled")
+			o.hp = maxf(0.5, o.hp - 1.4)
+			view.unflash(o)
+			o.v = on * 1.5 * 9.0
+			_begin(o, "hit", 1.1)
+			o.open = true
+			_bang("kick", 0.06, o.p + Vector3(0, 1, 0))
+	if not f.landed and far < 1.15 and f.st == "blow":
+		f.landed = true
+		view.unflash(f)
+		_his(f)
+		if f.get("got", false): f.rush = minf(f.rush, 0.1)
+	if f.rush <= 0.0 and f.st == "blow":
+		if not f.landed:
+			_note("dodged")
+			_teach("dodge")
+		f.landed = true
+		view.unflash(f)
+		f.open = not f.get("got", false)
+		f.again = false
+		f.len = f.t + (0.95 if f.open else 0.4)
+
+
+## Off to a corner, as far from her as the roof lets him.
+func _walks_off(f: Dictionary) -> void:
+	_begin(f, "leave")
+	var hp: Vector3 = g.hero.position
+	var best := -1.0
+	f.out = f.p
+	for c in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+		var q := _clamp(Vector3(area.position.x + c.x * area.size.x, f.p.y, area.position.y + c.y * area.size.y), 0.8)
+		if clear(q) and _flat(q - hp) > best and _flat(q - f.to) > 2.0 and _reaches(f.p, q):
+			best = _flat(q - hp)
+			f.out = q
 
 
 ## Where one can stand up there, in small cells: the way round what is on the roof.
@@ -1391,15 +1722,24 @@ func show(id: String, a: Dictionary, dt: float) -> void:
 		var fig := a.fig as Figure
 		if fig == null:
 			return
-		var sd := 0.0 if _stop > 0.0 else dt
+		var sd := dt * _pace()
+		var size: float = f.k.get("size", 1.0)
+		if not is_equal_approx(fig.scale.x, size): fig.scale = Vector3.ONE * size
 		var clip := "Fight_Idle"
 		var ln := 0.0
 		match str(f.st):
 			"threat": clip = "Fight_Threat"
 			"back": clip = "Fight_Walk"
 			"alert": clip = "Fight_Alert"; ln = 3.0
+			"face": clip = "Fight_Talk" if gang.speaks(f) else ("Fight_Pound" if f.k.has("tough") and fig.has_move("Fight_Pound") else "Fight_Alert"); ln = 3.0 if clip == "Fight_Alert" else 9.0
+			"fetch": clip = "Fight_Run"
+			"hold": clip = "Fight_Threat"
+			"trip": clip = "Fight_Down"; ln = 1.0
+			"rise": clip = "Fight_GetUp"; ln = f.len
 			"circle", "close":
-				if absf(f.pace) > 0.25: clip = "Fight_Walk" if f.pace > 0.0 else "Fight_Back"
+				if absf(f.pace) > 3.6:
+					clip = "Fight_Run"
+				elif absf(f.pace) > 0.25: clip = "Fight_Walk" if f.pace > 0.0 else "Fight_Back"
 			"blow": clip = f.blow; ln = f.warn + 0.5
 			"slip": clip = "Fight_Back"
 			"guard":
@@ -1410,18 +1750,23 @@ func show(id: String, a: Dictionary, dt: float) -> void:
 			"edge": clip = "Fight_Balance"; ln = f.len
 			"down", "giveup": clip = "Fight_Down"; ln = 1.3
 			"getup": clip = "Fight_GetUp"; ln = f.len
-			"leave": clip = "Fight_Limp" if f.pace > 0.1 else "Fight_Hit_Body"; ln = 1e6 if f.pace <= 0.1 else 0.0
+			"leave":
+				if f.end == "talked":
+					clip = "" if fig is VrmFigure or f.pace <= 0.1 else "Fight_Walk"
+				else:
+					clip = "Fight_Limp" if f.pace > 0.1 else "Fight_Hit_Body"
+					ln = 1e6 if f.pace <= 0.1 else 0.0
 		fig.fgt = clip
 		fig.fgt_n = f.n
 		fig.fgt_at = f.t if not (clip == "Fight_Block" and ln > 0.0) else f.blocked
 		fig.fgt_hit = f.warn
 		fig.fgt_len = ln
 		fig.fgt_pace = f.pace
-		fig.fgt_tired = clampf(1.0 - f.hp / float(f.k.hp), 0.0, 1.0) * 0.75 if not f.st in ["down", "giveup"] else 0.0
+		fig.fgt_tired = clampf(1.0 - f.hp / float(f.full), 0.0, 1.0) * 0.75 if not f.st in ["down", "giveup"] else 0.0
 		fig.speed = absf(f.pace)
 		fig.rotation.y += angle_difference(fig.rotation.y, f.face) * minf(1.0, dt * 14.0)
 		fig.turn = 0.0
-		fig.tick(sd, false, false)
+		fig.tick(sd, clip == "" and f.pace > 0.1, false)
 		return
 
 
@@ -1441,8 +1786,8 @@ func _lost() -> void:
 		g.sound.hit("fall")
 		g.sound.her("hurt")
 	for f in foes:
-		if f.type != "dummy":
-			_begin(f, "alert", 99.0) # (he stands over her)
+		if f.type != "dummy" and not f.st in ["down", "giveup", "getup", "leave"]:
+			_begin(f, "alert", 99.0) # (they stand over her)
 
 
 static func takes(money: int) -> int:
@@ -1467,7 +1812,8 @@ func _wake_up() -> void:
 	var took := takes(g.work.money)
 	g.work.money -= took
 	g.work._save()
-	var what: String = MEN[body][0]
+	var what: Array = [gang.who(), gang.men().size(), gang.again_line()]
+	gang.settled("lost")
 	clear_all()
 	if g.hero_fig: g.hero_fig.fgt = ""
 	g.down_t = g.DOWN_RISE + 0.9
@@ -1535,26 +1881,39 @@ func _practise() -> void:
 			lesson = 0
 			_did = 0
 			_idle = 0.0
+		elif int(data.moves) < MORE.size() and knows(MORE[int(data.moves)][0]):
+			lesson = 10 + int(data.moves)
+			_idle = 0.0
 	elif has and not there and (act == "" or not dummy_near()):
 		foes = foes.filter(func(f): return f.type != "dummy")
 		view.unflash({"id": "dummy"})
-		if lesson >= 0: # (she has seen enough of it)
+		if lesson >= 10:
+			lesson = -1
+		elif lesson >= 0: # (she has seen enough of it)
 			lesson = -1
 			if not dummy_near():
 				data.taught = true
 				g.bonds.touch()
 
 
+# what she comes to dare: [the move, the step of her courage, what it says by the dummy, whether that can be tried on it]
+const MORE := [["fly", "New: jump (Shift + Space) and click in the air – a flying kick. It breaks a guard.", true], ["spin", "New: turn a white blow aside and click at once – a spinning kick. It hits everyone around you.", true],
+	["sweep", "New: run (Shift) and slide (C) into someone – it takes his feet away. Up here it works on the dummy, too.", true], ["wall", "New: run at a wall, Space, and click in the air – a kick off the wall that throws everyone near him.", false]]
 const LESSONS := ["Left click: punch. Click again as it lands – three make a row.", "Hold the left button: a strong kick. It pushes, and breaks a guard.",
 	"White flash: hold the right button to guard. Press it just as the blow lands, and you turn it aside.", "Red flash: no guard helps. Space with W A S D dodges.", "That is all there is to it."]
 
 
 func teaching() -> String:
-	return LESSONS[lesson] if lesson >= 0 and foes.any(func(f): return f.type == "dummy") else ""
+	return (MORE[lesson - 10][1] if lesson >= 10 else LESSONS[lesson]) if lesson >= 0 and foes.any(func(f): return f.type == "dummy") else ""
 
 
 func _teach(what: String) -> void:
 	if lesson < 0 or what == "":
+		return
+	if lesson >= 10:
+		if MORE[lesson - 10][0] == what and _idle < 90.0:
+			_idle = 90.0
+			if g.sound: g.sound._play("finish", 0.16, 1.25, 0.0)
 		return
 	if lesson == 0 and what == "punch" or lesson == 1 and what == "kick" or lesson == 2 and what == "parry" or lesson == 3 and what == "dodge":
 		_did += 1
@@ -1588,6 +1947,13 @@ func _swing(f: Dictionary, dt: float) -> void:
 				if f.t > f.warn + 0.3:
 					a = lerpf(-rest * 0.35, rest, smoothstep(0.0, 0.4, f.t - f.warn - 0.3))
 		arm.rotation.y = a
+	if lesson >= 10: # (done, or read long enough)
+		_idle += dt
+		if _idle > (40.0 if MORE[lesson - 10][2] else 9.0) and _idle < 90.0 or _idle > 91.5:
+			data.moves = lesson - 9
+			g.bonds.touch()
+			lesson = 10 + int(data.moves) if int(data.moves) < MORE.size() and knows(MORE[int(data.moves)][0]) else -1
+			_idle = 0.0
 	if lesson == 4:
 		_idle += dt
 		if _idle > 3.0:
@@ -1597,7 +1963,7 @@ func _swing(f: Dictionary, dt: float) -> void:
 	match str(f.st):
 		"wait":
 			f.gap -= dt if not still else 0.0
-			if f.gap <= 0.0 and act in ["", "guard"] and lesson in [-1, 2, 3]:
+			if f.gap <= 0.0 and act in ["", "guard"] and (lesson in [-1, 2, 3] or lesson >= 10):
 				_blow(f, "high" if lesson == 2 else ("low" if lesson == 3 else ("high" if _rng.randf() < 0.55 else "low")), 0.75 if lesson >= 0 else 0.0)
 		"blow":
 			if f.t >= f.warn and not f.landed:
@@ -1619,7 +1985,15 @@ func cam_out(dt: float) -> float:
 		for f in foes:
 			if not f.st in ["down", "leave", "giveup", "getup"] and _flat(f.p - g.hero.position) < NEAR + 1.0:
 				far = maxf(far, _flat(f.p - g.hero.position))
-		want = clampf((far - 2.4) * 0.6, -0.8, 2.4)
+		want = clampf((far - 2.4) * 0.6, -0.8, 2.4 if up().size() < 2 else 3.4)
+	if _slow > 0.0: want = -1.4
+	if want != 0.0: # (a higher roof beside this one: not so far back that its edge hides the ground she stands on)
+		var from: Vector3 = g.hero.position + Vector3(0, 0.25, 0)
+		var back: Vector3 = g.pivot.global_transform.basis.z
+		var base: float = g.arm.spring_length
+		var space: PhysicsDirectSpaceState3D = g.hero.get_world_3d().direct_space_state
+		while base + want > 2.7 and not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, g.pivot.global_position + back * (base + want + 0.9), 17)).is_empty():
+			want -= 0.3
 	_cam = lerpf(_cam, want, minf(1.0, dt * 1.8))
 	return _cam
 
@@ -1651,6 +2025,8 @@ func demo(how: String) -> void:
 		return
 	if a.size() < 2 or a[1] == "":
 		a = PackedStringArray([a[0], "sushi"])
+	gang.only = {"group": ["heavy", "common", "fast"], "talk": ["common", "heavy"], "face": ["heavy", "common"], "hatch": ["common", "fast"], "run": ["common", "fast"], "charge": ["heavy"], "shove": ["heavy"], "round": ["fast"], "spin": ["common", "fast", "common"], "flywall": ["common", "common"]}.get(a[0], ["common"])
+	if a.size() > 2: hold_at = float(a[2]) # (--fight=spin,tea,0.2)
 	g.day.phase = "night" if not g.day.frozen else g.day.phase
 	if not g.rescues.spawn("threatened", a[1], true) or foes.is_empty():
 		return
@@ -1664,8 +2040,19 @@ func demo(how: String) -> void:
 	f.p = Vector3(c.x + 0.6, floor_y, c.y - 0.2)
 	g.hero.position = f.p + Vector3(0, 0.05, 1.25)
 	g.heading = PI
+	if a[0] in ["talk", "face"]:
+		for i in foes.size(): # (they and the one they have cornered, she a few steps off)
+			foes[i].p = Vector3(c.x + 0.9 * i - 0.4, floor_y, c.y - 1.2 + 0.3 * i)
+		g.rescues.cur.pos = Vector3(c.x, floor_y, c.y - 2.4)
+		g.hero.position = Vector3(c.x + 0.2, floor_y + 0.05, c.y + 2.0)
+		gang.mood = "face"
+		for o in foes: _begin(o, "face")
+		if a[0] == "talk": get_tree().create_timer(0.6).timeout.connect(gang._ask)
+		return
+	for i in range(1, foes.size()):
+		foes[i].p = f.p + Vector3([0, -2.0, 1.9][i], 0, [0, 0.7, 1.0][i])
 	_wake(f)
-	_begin(f, "circle")
+	for o in foes: _begin(o, "circle")
 	get_tree().create_timer(0.7).timeout.connect(_pose.bind(a[0], f))
 
 
@@ -1680,6 +2067,32 @@ func _pose(what: String, f: Dictionary) -> void:
 			f.out = Vector3(-1, 0, 0)
 			f.face = PI / 2.0
 			g.hero.position = f.p + Vector3(1.3, 0.05, 0.2)
+		"charge", "shove", "round":
+			if what == "charge": g.hero.position.z += 1.4
+			_blow(f, {"charge": "Fight_Charge", "shove": "Fight_Shove", "round": "Fight_Round"}[what], 60.0)
+		"rush": pass
+		"fly", "flywall":
+			dares = 4
+			g.hero.position.z += 1.6
+			g.hero.position.y += 0.9
+			g.on_ground = false
+			g.kick_air = what == "flywall"
+			_take_off()
+		"spin":
+			for i in foes.size(): foes[i].p = g.hero.position + Vector3([0, -1.25, 1.2][i], -0.05, [-1.1, -0.1, 0.35][i])
+			_strike("Fight_Spin")
+		"sweep":
+			_begin(f, "trip", 60.0)
+			_lie(f)
+		"hatch", "run":
+			gang.esc = "with"
+			gang._grab = 99.0
+			var h := gang.hatch()
+			var on := Vector3(sin(h.rot), 0, cos(h.rot))
+			g.hero.position = h.pos + on * (1.2 if what == "hatch" else 3.0) + Vector3(0, 0.05, 0)
+			g.heading = float(h.rot) + PI
+			g.rescues.cur.pos = h.pos + on * (2.4 if what == "hatch" else 5.6) + Vector3(0.8, 0, 0)
+			if what == "hatch": _start("open")
 		"win": _finish(f)
 		"dazed": _begin(f, "dazed", 60.0)
 		"hit": _strike("Fight_Jab_R")
@@ -1695,12 +2108,15 @@ func state() -> Dictionary:
 	var out: Array = []
 	for f in foes:
 		out.append({"id": f.id, "st": f.st, "hp": snappedf(minf(f.hp, 99.0), 0.01), "x": snappedf(f.p.x, 0.01), "y": snappedf(f.p.y, 0.01), "z": snappedf(f.p.z, 0.01)})
-	return {"foes": out, "on": _on, "near": engaged() if g.hero else false, "act": act, "breath": snappedf(breath, 0.01), "ended": ended, "body": body, "data": data, "log": log, "lesson": lesson, "teach": teaching(),
+	return {"foes": out, "gang": gang.state(), "on": _on, "near": engaged() if g.hero else false, "act": act, "breath": snappedf(breath, 0.01), "ended": ended, "body": body, "data": data, "log": log, "lesson": lesson, "teach": teaching(),
 		"area": [area.position.x, area.position.y, area.end.x, area.end.y], "hits": hits_taken}
 
 
 ## (tests, through the browser's side: {luck, still, level} set · win: "down" / "gone" · lose · leave)
 func dbg(d: Dictionary) -> void:
+	if d.has("gang"): gang.only = d.gang
+	if d.has("dares"): dares = int(d.dares)
+	if d.has("e"): gang.act()
 	if d.has("luck"): luck = float(d.luck)
 	if d.has("still"): still = bool(d.still)
 	if d.has("level"): data.level = float(d.level)

@@ -204,9 +204,9 @@ func ask_daigo(id: String) -> void:
 	if not g.bonds.begin(id, true):
 		g.known.talked(id)
 	g._turn("do", "Ask %s what he has seen." % g.folk[id].n, "ask %s whether he has seen anyone up on the roofs tonight" % g.folk[id].n,
-		g.bonds.about(id, ("He has: two men, up on the roof of %s, and one of them means the other no good. It is not his to climb up there, and he tells her." if two else "He has: a man, up on the roof of %s, who may not get down again by himself. It is not his to climb up there, and he tells her.") % name))
+		g.bonds.about(id, ("He has: a man, up on the roof of %s, and not alone; whoever is with him means him no good. It is not his to climb up there, and he tells her." if two else "He has: a man, up on the roof of %s, who may not get down again by himself. It is not his to climb up there, and he tells her.") % name))
 	_did("daigo", "he told her where he had seen someone up on a roof")
-	g._flash(("Two men were seen up on the roof of %s, and not as friends." if two else "Someone was seen up on the roof of %s.") % name, 9.0)
+	g._flash(("Someone was seen up on the roof of %s, and not among friends." if two else "Someone was seen up on the roof of %s.") % name, 9.0)
 
 
 # ---- Dr. Mizuno, after a fall ----

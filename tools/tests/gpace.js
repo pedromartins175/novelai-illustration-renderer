@@ -8,7 +8,7 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   const W=(ms)=>new Promise(r=>setTimeout(r,ms));
   let busy=false, text='The rain had stopped an hour ago and the street was empty.\n', on=false, story='s-one', hero='Selka', dbg=null, last={}, asks=[], turns=[], answers=[], seq=0, slow=0;
   const root=()=>story;
-  const say=(e)=>({hello:{ok:true,v:'1.13.0',root:root(),ai:true},mark:{ok:true,root:root()},judge:{ok:true,trust:0,heart:0,why:''},secret:{ok:true,steps:4,likes:3},step:{ok:true,text:'x'},bond:{ok:true},known:{ok:true}})[e.what]||{err:'?'};
+  const say=(e)=>({hello:{ok:true,v:'1.14.0',root:root(),ai:true},mark:{ok:true,root:root()},judge:{ok:true,trust:0,heart:0,why:''},secret:{ok:true,steps:4,likes:3},step:{ok:true,text:'x'},bond:{ok:true},known:{ok:true},decide:{ok:true,yes:yes,why:'they were only paid to frighten him'}})[e.what]||{err:'?'};
   const post=()=>new Promise(res=>{ const o={v:1,seq:++seq,native:true,ready:true,heroName:hero,storyId:story,story:{len:text.length,settled:true,tail:text.slice(-6000)},busy}; if(dbg){ o.dbg=dbg; dbg=null; } if(answers.length) o.answers=answers.slice(); const data=JSON.stringify(o), t0=Date.now();
     const r=http.request({host:'127.0.0.1',port:47811,path:'/sync',method:'POST',headers:{'Content-Type':'application/json','X-NAI-Bridge':'1','Content-Length':Buffer.byteLength(data)}},x=>{ let t=''; x.on('data',c=>t+=c); x.on('error',()=>res()); x.on('end',()=>{ try{ last=JSON.parse(t); slow=Math.max(slow,Date.now()-t0); for(const id of last.got||[]) answers=answers.filter(a=>a.id!==id); for(const e of last.events||[]){ if(e.t==='turn'){ turns.push(e); busy=true; setTimeout(()=>{ busy=false; text+='And so it went, passage '+turns.length+' of that night, with the lanterns swaying over the wet street and somebody closing a shutter far away.\n'; },1500); } if(e.t==='ask'){ asks.push(e); answers.push({id:e.id,data:say(e)}); } } }catch(e){} res(); }); }); r.on('error',()=>res()); r.setTimeout(3000,()=>r.destroy()); r.end(data); });
   let end=false; (async()=>{ while(!end){ if(on) await post(); await W(110); } })();
@@ -18,6 +18,7 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   const press=(b)=>act({menu:'press,'+b}), now=()=>[Y().day,Y().phase,K().money,K().job,P().n].join('/');
   const mine=(k)=>M().saves.filter(s=>s.mine&&(!k||s.kind===k)), cfg=(f)=>path.join(user(),f);
 
+  var yes=true;
   let writes=true; // (the story answers after a while)
   await start(); on=true; await until(()=>B().sid==='s-one',15000); await act({gap:5}); await until(()=>!D().busy,9000); turns=[];
   const mark=()=>turns.length, bar=[72.0,31.5];
@@ -37,6 +38,11 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   const talks=turns.slice(n).filter(t=>/Talk to/.test(t.text)); await until(()=>turns.slice(n).some(t=>!/Talk to/.test(t.text)),15000); ok(did>=8&&talks.length===0&&turns.slice(n).length===1,'a whole shift with E pressed four times each time ('+spam+'): the one turn at its end, no talk by accident ('+turns.slice(n).map(t=>t.text).join(' | ')+')');
   console.log('— what the game tells by itself waits');
   await act({zone:'street',goto:bar},500); await until(()=>!D().busy,12000); n=mark(); await act({act:1},300); await act({day:{phase:'night',calls:0}}); await act({day:{t:838}},500); await W(3500); const early=turns.length-n; await until(()=>turns.length===n+2,16000); ok(early===1&&turns.length===n+2&&/Stay up/.test(turns[n+1].text),'the night ends while a talk is being written: it is told after it ('+turns.slice(n).map(t=>t.text).join(' | ')+')');
+
+  console.log('— speaking to men on a roof: the story says whether they listen');
+  for(const y of [true,false]){ yes=y; await until(()=>!D().busy,16000); await act({goto:[75,40]},600); await act({day:{phase:'night',calls:9}},700); await act({fight:{gang:['common','heavy']}},300); await act({rescue:{kind:'threatened',lot:'tea'}},700); const F=()=>D().fight||{}, f=F().foes[0], a=F().area, cx=(a[0]+a[2])/2, cz=(a[1]+a[3])/2, l=Math.hypot(cx-f.x,cz-f.z);
+    asks=[]; n=mark(); await act({goto:[f.x+(cx-f.x)/l*4.2,f.z+(cz-f.z)/l*4.2,f.y+0.1]},500); const saw=F().gang; await act({fight:{e:1}},300); const q=asks.find(e=>e.what==='decide')||{}; await until(()=>F().ended==='talked'||F().on,9000); await W(200);
+    ok(/Speak to them/.test(saw.prompt)&&q&&q.kind==='stand'&&q.facts.length<=400&&/two men/.test(q.facts)&&q.name==='the two men on the roof'&&(y?F().ended==='talked'&&!F().on:F().on)&&/only paid to frighten him/.test(D().flash)&&turns.length===n,(y?'they go':'they do not')+' ('+JSON.stringify(q)+' → '+D().flash+')'); await act({rescue:'key'},300); await act({rescue:'key'},300); }
 
   const bad=out.split('\n').filter(l=>/SCRIPT ERROR|ERROR:/.test(l)&&!/ALSA|audio|status < 0/i.test(l)); ok(bad.length===0,'no errors in the log '+bad.slice(0,5).join(' | ').slice(0,700));
   end=true; g.kill(); fs.rmSync(home,{recursive:true,force:true}); process.exit(0);

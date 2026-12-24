@@ -18,6 +18,7 @@ var words: Label
 var keys: Label
 var _k := 0.0
 var _beat := 0.0
+var edges: Control   # a blow that comes from outside the picture: a mark at its edge
 var _flashes := {}   # id → {node, red, foe, t}
 var _sparks: Array = []
 var _meshes := {}
@@ -36,6 +37,11 @@ func setup(fights: Fights, root: Control) -> void:
 	dark.visible = false
 	root.add_child(dark)
 	root.move_child(dark, 0) # (behind everything written)
+	edges = Control.new()
+	edges.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	edges.set_anchors_preset(Control.PRESET_FULL_RECT)
+	edges.draw.connect(_edges)
+	root.add_child(edges)
 	words = Label.new()
 	words.add_theme_font_size_override("font_size", 24)
 	words.add_theme_stylebox_override("normal", f.g._panel(Color(0.05, 0.07, 0.11, 0.86)))
@@ -123,10 +129,10 @@ func unflash(foe: Dictionary) -> void:
 func _place(q: Dictionary, dt: float) -> void:
 	q.t += dt
 	var foe: Dictionary = q.foe
-	var at: Vector3 = foe.p + Vector3(0, 0.4 if q.red else 1.4, 0)
+	var at: Vector3 = foe.p + Vector3(0, 0.4 if q.red and foe.blow != "Fight_Charge" else 1.4, 0)
 	if foe.type == "dummy":
 		at = (f._arms["low" if q.red else "high"] as Node3D).global_transform * Vector3(0, 0, 0.95)
-	elif f.g.people.has(foe.id) and f.g.people[foe.id].fig:
+	elif foe.blow != "Fight_Charge" and f.g.people.has(foe.id) and f.g.people[foe.id].fig:
 		var fig: Figure = f.g.people[foe.id].fig
 		at = fig.tip(fig.blow_tip(foe.blow))
 	(q.node as Node3D).global_position = at
@@ -159,13 +165,37 @@ func spark(at: Vector3, what: String) -> void:
 	_sparks.append([n, 0.0, 0.24 if what == "parry" else 0.12])
 
 
+## Someone strikes whom she cannot see: from which side, and white or red.
+func _edges() -> void:
+	var cam: Camera3D = f.g.cam
+	var vs: Vector2 = f.g.get_viewport().get_visible_rect().size
+	for id in _flashes:
+		var q: Dictionary = _flashes[id]
+		if not is_instance_valid(q.node): continue
+		var at: Vector3 = q.foe.p + Vector3(0, 1.0, 0)
+		var sp := cam.unproject_position(at)
+		var behind := cam.is_position_behind(at)
+		if not behind and Rect2(Vector2(20, 20), vs - Vector2(40, 40)).has_point(sp): continue
+		var to: Vector3 = cam.global_transform.basis.inverse() * (at - cam.global_position)
+		var d := Vector2(to.x, 1.2 if behind else -to.y).normalized()
+		var k := minf((vs.x / 2.0 - 46.0) / maxf(0.001, absf(d.x)), (vs.y / 2.0 - 46.0) / maxf(0.001, absf(d.y)))
+		var c := vs / 2.0 + d * k
+		var pts := PackedVector2Array()
+		for p: Vector2 in ([Vector2(26, 0), Vector2(-14, -20), Vector2(-4, 0), Vector2(-14, 20)] if not q.red else [Vector2(28, 0), Vector2(6, -9), Vector2(4, -26), Vector2(-8, -10), Vector2(-20, 0), Vector2(-8, 10), Vector2(4, 26), Vector2(6, 9)]):
+			pts.append(c + p.rotated(d.angle()))
+		edges.draw_colored_polygon(pts, Color(1.0, 0.16, 0.10, 0.95) if q.red else Color(1, 1, 1, 0.95))
+		edges.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0, 0, 0, 0.7), 2.0, true)
+
+
 func tick(dt: float) -> void:
+	edges.visible = not _flashes.is_empty()
+	if edges.visible: edges.queue_redraw()
 	for id in _flashes.keys():
 		var q: Dictionary = _flashes[id]
 		if not is_instance_valid(q.node) or not f.foes.any(func(x): return x.id == id and x.st == "blow" and not x.landed):
 			unflash({"id": id})
 		else:
-			_place(q, dt if f._stop <= 0.0 else 0.0)
+			_place(q, dt * f._pace())
 	for i in range(_sparks.size() - 1, -1, -1):
 		var s: Array = _sparks[i]
 		s[1] += dt

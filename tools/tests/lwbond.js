@@ -54,7 +54,7 @@ if(require.main===module) (async()=>{
   await wait(400); const before=JSON.stringify(ENTRIES());
 
   console.log('— hello, mark, no scene');
-  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.13.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
+  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.14.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
   a=await W.ask('mark',{}); ok(a&&a.ok,'mark');
   a=await W.ask('judge',{...MARCUS,bond:'strangers',kind:'talk',facts:''}); ok(a&&a.ok&&a.trust===0&&a.heart===0&&a.why===''&&a.little===true,'judged before any new text: nothing, after '+W.took+' ms',a);
   ok(W.lwAsked().length===0,'…and without the AI');
@@ -142,6 +142,7 @@ if(require.main===module) (async()=>{
   console.log('— decide');
   const decide=(text,f)=>{ W.answer=typeof text==='function'?text:()=>text; return W.ask('decide',f); };
   a=await decide('Why: he closes early on Wednesdays and the roof is his place\nAnswer: yes',{...MARCUS,bond:'friends',kind:'invite',facts:'She asks him to come up to the roof of Kaze Mansion this afternoon.'}); ok(a.yes===true&&a.why&&!('taste' in a),'invite: '+JSON.stringify(a)); p=W.lwAsked().pop().t; print(p); ok(/He likes: chess, oden at the stall/.test(p)&&/He dislikes: rain/.test(p)&&!/Paul|Emi/.test(p.split('The end of the story')[0]),'knows his tastes; his secret is not in it');
+  a=await decide('Why: they were only paid to frighten him\nAnswer: yes',{name:'two men – a man in a black suit and a man in a dark red shirt',role:'threatening another man on a roof',bond:'strangers',kind:'stand',facts:'At night, up on the roof of Taka Grill, two men have Hugo Tanabe cornered. She tells them to let him go.'}); ok(a.yes===true&&/frighten/.test(a.why),'men on a roof: '+JSON.stringify(a)); p=W.lwAsked().pop().t; print(p); ok(/has? a man cornered|have a man cornered/.test(p)&&/lets the man go/.test(p),'asked whether they let him go');
   a=await decide('**Answer:** No, he has the late shift.\n**Why:** the late shift',{...SEIJI,kind:'invite',facts:'x'}); ok(a.yes===false&&a.why==='the late shift','he may say no',a);
   a=await decide('Why: he plays every night\nAnswer: yes\nTaste: likes it',{...MARCUS,kind:'gift',facts:'A pocket chess set.'}); ok(a.taste===1&&a.yes,'gift: '+JSON.stringify(a)); print(W.lwAsked().pop().t);
   a=await decide('Taste: -1\nWhy: he cannot stand sweets',{...MARCUS,kind:'gift',facts:'Candy.'}); ok(a.taste===-1&&a.yes===true,'gift, Answer left out',a);

@@ -1,6 +1,7 @@
 """Puts the fight animations into the player's models (never into the repository).
-python3 fight_merge.py CLIPS_DIR OUT_DIR PREFIX MODEL.glb… [--from=MODEL.glb]
+python3 fight_merge.py CLIPS_DIR OUT_DIR PREFIX MODEL.glb… [--from=MODEL.glb] [--keep]
 CLIPS_DIR holds PREFIX_jab_l.glb …; each becomes the animation "Fight_Jab_L" of every MODEL (an older one of that name goes).
+--keep: the other fight animations a MODEL has stay (only those of the same name go).
 --from: the model the clips were made on, when it is another man of the same skeleton. Both have Meshy's "Walking": how each bone of the one
 lies to the same bone of the other is read from it (right to 5 degrees at worst), and the hips go as high as his own."""
 import sys, os, json, struct, glob
@@ -90,10 +91,11 @@ if __name__=='__main__':
     src=None; a=[]; FROM=''
     for x in sys.argv[1:]:
         if x.startswith('--from='): FROM=x[7:]; src=load(FROM)
+        elif x=='--keep': pass
         else: a.append(x)
     clips=sorted(glob.glob(os.path.join(a[0],a[2]+'_*.glb'))); assert clips,'no clips'
     for m in a[3:]:
-        J,B=load(m); off=fit(src,(J,B)) if src and os.path.basename(m)!=os.path.basename(FROM) else None; high=hips_h(J)/hips_h(src[0]) if src else 1.0; J['animations']=[x for x in J.get('animations',[]) if not x.get('name','').startswith('Fight_')]; out=prune(J,B)
+        J,B=load(m); off=fit(src,(J,B)) if src and os.path.basename(m)!=os.path.basename(FROM) else None; high=hips_h(J)/hips_h(src[0]) if src else 1.0; gone={name_of(c,a[2]) for c in clips}; J['animations']=[x for x in J.get('animations',[]) if not (x.get('name','') in gone if '--keep' in sys.argv else x.get('name','').startswith('Fight_'))]; out=prune(J,B)
         for c in clips:
             cj,cb=load(c); out=add(J,out,cj,cb,name_of(c,a[2]),off,high)
         p=os.path.join(a[1],os.path.basename(m)); save(p,J,out); print(os.path.basename(m),len(clips),'clips',round(len(out)/1e6,2),'MB')

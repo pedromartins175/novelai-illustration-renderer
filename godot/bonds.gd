@@ -32,6 +32,7 @@ var book := {}                 # key (as in known.gd) → what there is between 
 var cur := {}                  # the talk that is on: {key, id, n, kind, turns, last, where, step, n_step, facts}
 var due: Array = []            # talks that are over and not judged yet
 var hello := ""                # "" not asked · "asked" · "ok" the script knows the way · "old" it does not
+var can_stand := false         # (1.14: it can say whether men on a roof listen to her)
 var can_known := false         # (Living World 1.12: it keeps an entry about her, too)
 var ai := true                 # (the script may be there with its AI switched off)
 var story_id := ""             # the story that is open in NovelAI (its bonds may have begun in another: roots)
@@ -870,6 +871,7 @@ func _answered(id: String, d: Dictionary) -> void:
 			_vain = 0
 			ai = bool(d.get("ai", true))
 			can_known = not g._after("1.12.0", str(d.get("v", "0")))
+			can_stand = not g._after("1.14.0", str(d.get("v", "0")))
 			_rooted(d)
 		elif str(d.get("err", "")) == "timeout":
 			hello = "old"

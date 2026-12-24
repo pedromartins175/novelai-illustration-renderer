@@ -83,10 +83,13 @@ func f0() -> Dictionary:
 
 
 ## A man up there, she before him, he does nothing by himself.
+var kinds: Array = ["common"]
 func ring(lot := "sushi", d := 1.2, still := true, kind_away := false) -> Dictionary:
 	key(KEY_W, false); key(KEY_A, false); key(KEY_S, false); key(KEY_D, false); key(KEY_SHIFT, false)
 	mouse(MOUSE_BUTTON_LEFT, false); mouse(MOUSE_BUTTON_RIGHT, false)
 	g.story.waiting = false
+	F.gang.only = kinds
+	F.gang.chance = -1.0
 	g.rescues.spawn("threatened", lot, true)
 	F.still = still
 	F.luck = -1.0
@@ -140,6 +143,8 @@ func _go() -> void:
 		"real": await real()
 		"break": await breaks()
 		"bots": await bots()
+		"gang": await gangs()
+		"moves": await moves()
 	quit()
 
 
@@ -199,7 +204,7 @@ func rules() -> void:
 	t = F.clock
 	mouse(MOUSE_BUTTON_LEFT, true); await secs(0.65); mouse(MOUSE_BUTTON_LEFT, false)
 	ok(n("guard_broken") == 1 and n("he_blocks") == 1 and F._hold_t < 0.0, "held: a punch (he blocks it), then the kick, which breaks his guard (lands after %.2f s) %s %s %s" % [when("guard_broken") - t, F.log, f.st, F.act])
-	ok(f.st == "hit" and f.open, "…and he is open")
+	ok(f.st in ["hit", "dazed"] and f.open, "…and he is open")
 	# …and his guard against fists: after two he answers
 	f = await ring()
 	F._begin(f, "guard", 9.0)
@@ -345,8 +350,12 @@ func rules() -> void:
 	# the prompt and E
 	g.hero.position = g.rescues.cur.pos + Vector3(0.8, 0.05, 0.5); await steps(4)
 	g._near()
+	ok("Take" in F.gang.prompt(), "beside the one she came for: \"%s\"" % F.gang.prompt())
+	F._on = false
+	F.gang.mood = "no"
 	g._act()
-	ok(g.rescues.cur.st == "calling" and "standing" in g.flash_text, "E on the one she came for has to wait: \"%s\"" % g.flash_text)
+	ok(g.rescues.cur.st == "calling" and "standing" in g.flash_text, "…speaking with him has to wait: \"%s\"" % g.flash_text)
+	F._on = true
 	# the town built anew in the middle of it (V, or her name comes in)
 	f = await ring()
 	g._start_native(); await steps(4)
@@ -556,7 +565,7 @@ func story() -> void:
 		if g.rescues.cur.kind == "threatened":
 			many += 1
 			flags[g.flash_text] = 1
-			if g._npc_file("rescue").get_file() == F.body + ".glb" or not F.file().get_file().begins_with("thug_"): same += 1
+			if g._npc_file("rescue").get_file() == F.body + ".glb" or not F.file("foe.0").get_file().begins_with("thug_"): same += 1
 			if g.rescues.cur.lot in ["home", "bar"]: same += 1000
 	ok(many > 150 and many < 250, "of 600 later ones %d are" % many)
 	ok(flags.size() == 1 and "not alone" in flags.keys()[0], "…with a hint: \"%s\"" % flags.keys()[0])
@@ -653,7 +662,7 @@ func story() -> void:
 		g.favours.ask_daigo("daigo")
 		if g.rescues.next_kind == "threatened":
 			two += 1
-			if not "Two men" in g.flash_text: two = -999
+			if not "not among friends" in g.flash_text: two = -999
 	g.rescues.next_lot = ""; g.rescues.next_kind = ""
 	ok(two > 6 and two < 36, "Officer Hara: %d of 60 times he has seen two men" % two)
 
@@ -760,8 +769,357 @@ func breaks() -> void:
 	ok(F.on() and F.foes.size() == 1 and f.st != "threat", "away for three seconds and back, three times: the same fight")
 	# the next call
 	F._finish(f); await secs(0.5)
+	F.gang.only = ["common"]
 	g.rescues.spawn("threatened", "grill", true); await steps(5)
 	ok(F.foes.size() == 1 and F.foes[0].st == "threat" and g.people.has("foe.0") and not F.on(), "another call: a new man, fresh")
+
+
+# ---- several of them, and what comes before and instead of a fight ----
+func moves() -> void:
+	# a flying kick, once she dares it
+	F.dares = 0
+	var f := await ring("sushi", 3.0)
+	await fly_at()
+	ok(n("fly") == 0, "a click in the air does nothing yet")
+	await secs(1.0)
+	F.dares = 1
+	f = await ring("sushi", 3.0)
+	var hp0: float = f.hp
+	await fly_at()
+	await secs(0.9)
+	ok(n("fly") == 1 and n("hit") == 1 and hp0 - f.hp > 1.9 and g.on_ground and absf(g.hero.position.y - F.floor_y) < 0.1 and F.act == "", "a flying kick: he loses %.1f, she is on her feet again (y %.2f, %s)" % [hp0 - f.hp, g.hero.position.y - F.floor_y, F.act])
+	f = await ring("sushi", 2.6)
+	F._begin(f, "guard", 9.0)
+	await fly_at()
+	await secs(0.5)
+	ok(n("guard_broken") == 1 and f.open, "…through his guard")
+	F.dares = 0
+	# never off a roof
+	F.dares = 4
+	var bad := 0
+	var flew := 0
+	for lot in ["sushi", "tea", "grill", "tailor", "records", "ramen", "mart"]:
+		for i in 6:
+			f = await ring(lot, 2.0)
+			for q in 60:
+				var a := Vector3(randf_range(F.area.position.x + 0.5, F.area.end.x - 0.5), F.floor_y, randf_range(F.area.position.y + 0.5, F.area.end.y - 0.5))
+				var b := Vector3(randf_range(F.area.position.x + 0.5, F.area.end.x - 0.5), F.floor_y, randf_range(F.area.position.y + 0.5, F.area.end.y - 0.5))
+				if F.clear(a, 0.5) and F.clear(b, 0.5) and F._flat(a - b) > 1.5 and F._flat(a - b) < 4.5:
+					f.p = a
+					g.hero.position = b + Vector3(0, 0.02, 0)
+					break
+			await fly_at(i % 2 == 1)
+			await secs(1.2)
+			if n("fly") == 0: continue
+			flew += 1
+			if absf(g.hero.position.y - F.floor_y) > 0.15 or not _on_roof(g.hero.position, g.rescues._box(lot)) or F.act == "Fight_Fly": bad += 1; print("   ", lot, g.hero.position, F.floor_y, F.act)
+	ok(bad == 0 and flew > 20, "%d of them on seven roofs, half of them off a wall: always back on the roof" % flew)
+	# a spin out of a parry, on all of them
+	kinds = ["common", "common", "fast"]
+	for d in [1, 2]:
+		F.dares = d
+		f = await ring()
+		F.foes[1].p = g.hero.position + Vector3(1.2, 0, 0.1); F.foes[2].p = g.hero.position + Vector3(-1.0, 0, 0.7)
+		for o in F.foes: F._begin(o, "circle")
+		F._blow(f, "Fight_Hook")
+		while f.t < f.warn - 0.1: await physics_frame
+		mouse(MOUSE_BUTTON_RIGHT, true)
+		while f.st == "blow" and not f.landed: await physics_frame
+		await secs(0.12); mouse(MOUSE_BUTTON_RIGHT, false)
+		await click(); await secs(0.4)
+		if d == 1: ok(n("parry") == 1 and n("hit") == 1 and n("several") == 0, "a parry and a click: a punch")
+		else: ok(n("parry") == 1 and n("several") == 1 and n("hit") == 3, "…once she dares: a kick that turns once round, on all three (%s)" % F.log)
+	kinds = ["common"]
+	# the sweep
+	F.dares = 3
+	f = await ring("sushi", 3.0)
+	key(KEY_SHIFT, true); key(KEY_W, true); await secs(0.35)
+	await tap(KEY_C); await secs(0.6)
+	key(KEY_SHIFT, false); key(KEY_W, false)
+	ok(n("sweep") == 1 and f.st == "trip" and F.on() and F.engaged(), "sliding into him takes his feet away (%s)" % f.st)
+	await click(); await secs(0.3)
+	ok(n("hit") == 0 and g.walk_to == null, "…who lies there is not struck, and the click does not walk")
+	await secs(2.8)
+	ok(f.st in ["circle", "close"], "…he gets up again (%s)" % f.st)
+	F.dares = 0
+	# the last blow
+	f = await ring()
+	f.hp = 0.5
+	await click(); await secs(0.35)
+	ok(F._slow > 0.0 and is_equal_approx(F._pace(), 0.3), "the blow that ends it goes slowly")
+	await secs(1.4)
+	ok(F._slow <= 0.0 and F._pace() == 1.0, "…for a moment")
+	# by the dummy she learns it
+	g.rescues._remove()
+	F.data.taught = true
+	F.data.moves = 0
+	F.dares = 1
+	F.still = false
+	g.hero.position = Vector3(83.0, 10.8, 65.0); await steps(10)
+	g.hero.position = F.dummy.position + Vector3(-1.3, 0.05, 0); g.heading = PI / 2.0; g.yaw = PI / 2.0
+	await steps(8)
+	ok("flying kick" in F.teaching(), "beside the dummy: \"%s\"" % F.teaching())
+	await fly_at(); await secs(2.6)
+	ok(int(F.data.moves) == 1 and F.teaching() == "" and g.on_ground and absf(g.hero.position.y - g.street.DECK_Y) < 0.1, "…done, and it is not said again (moves %d, y %.2f)" % [F.data.moves, g.hero.position.y])
+	F.dares = -1
+
+
+func fly_at(wall := false) -> void:
+	key(KEY_SHIFT, true); key(KEY_SPACE, true); await steps(8)
+	if wall: g.kick_air = true
+	await click()
+	key(KEY_SPACE, false); key(KEY_SHIFT, false)
+
+
+func lead_up() -> Dictionary: # (she stands on the roof, a few steps from them, and they have not begun)
+	g.story.waiting = false
+	g.work.queue.clear()
+	F.gang.only = kinds
+	g.rescues.spawn("threatened", "tea", true)
+	F.still = false
+	F.act = ""
+	F.breath = 4.0
+	F.luck = -1.0
+	F.log = {}
+	g.down_t = 0.0
+	g.go_speed = 0.0
+	var f := f0()
+	var c: Vector2 = F.area.get_center()
+	var to := Vector3(c.x - f.p.x, 0, c.y - f.p.z).normalized()
+	for d in [4.0, 4.5, 3.5, 5.0]:
+		g.hero.position = f.p + to * d + Vector3(0, 0.03, 0)
+		if F.clear(g.hero.position, 0.45): break
+	g.fall_top = g.hero.position.y
+	g.on_ground = true
+	g.vy = 0.0
+	await steps(5)
+	return f
+
+
+func gangs() -> void:
+	# how many come
+	var sizes := {}
+	F.gang.only = []
+	for won in [0, 1, 5]:
+		F.data.won = won
+		var c := {1: 0, 2: 0, 3: 0}
+		var heavy := 0
+		for i in 300:
+			var k: Array = F.gang.draw(60.0)
+			c[k.size()] += 1
+			heavy = maxi(heavy, k.count("heavy"))
+		sizes[won] = c
+		if heavy > 1: ok(false, "two giants")
+	ok(sizes[0][1] == 300 and sizes[1][3] == 0 and sizes[1][2] > 60 and sizes[5][3] > 40 and sizes[5][1] > 40, "how many come, after so many fights won: %s" % str(sizes))
+	F.data.level = -0.9
+	var c3 := 0
+	for i in 200: c3 += 1 if F.gang.draw(60.0).size() == 3 else 0
+	ok(c3 == 0, "…never three when it went badly for her lately")
+	F.data.level = 0.0
+	# on every roof there is room for three, and a way down
+	var bad: Array = []
+	kinds = ["heavy", "common", "fast"]
+	for lot in g.rescues.LOW + g.rescues.HIGH:
+		if not g.rescues.fight_ok(lot): continue
+		for i in 8:
+			await ring(lot, 1.2, true, true)
+			if F.foes.size() != 3: bad.append(lot + " %d" % F.foes.size())
+			for a in F.foes:
+				if not F.clear(a.p, 0.3) or not _on_roof(a.p, g.rescues._box(lot)): bad.append(lot + " " + str(a.p))
+				for b in F.foes:
+					if a.id != b.id and F._flat(a.p - b.p) < 0.8: bad.append(lot + " one in the other")
+			var h: Dictionary = F.gang.hatch()
+			if h.is_empty(): bad.append(lot + " no hatch")
+			else:
+				var front: Vector3 = h.pos + Vector3(sin(h.rot), 0, cos(h.rot)) * 1.2
+				if not F.clear(front) or not F._reaches(g.rescues.cur.pos, front): bad.append(lot + " hatch")
+	ok(bad.is_empty(), "three of them have room on every one, and there is a way to the hatch (%s)" % ", ".join(bad))
+	# they see her, and wait for what she does
+	kinds = ["common", "fast"]
+	var f := await lead_up()
+	ok(F.gang.mood == "face" and not F.on() and F.foes.all(func(o): return o.st == "face") and "Speak to them" in F.gang.prompt(), "she walks up to them: they look at her (\"%s\")" % F.gang.prompt())
+	await secs(8.0)
+	ok(F.on() and n("start") == 1, "…she does nothing: they come")
+	f = await lead_up()
+	await click(); await steps(3)
+	ok(F.on() and F.foes.all(func(o): return o.st != "face"), "…she strikes: it begins, for all of them")
+	f = await lead_up()
+	g.hero.position = Vector3(75, 0.0, 85); await secs(1.0)
+	ok(not F.on() and F.foes.all(func(o): return o.st == "threat") and F.gang.mood == "", "…she goes again: they turn back to him")
+	# she speaks to them: the story says whether they listen
+	for yes in [true, false]:
+		f = await lead_up()
+		F.gang.chance = 1.1 if not yes else 0.0
+		g._near(); await tap(KEY_E)
+		ok(F.gang.mood == "asked" and F.act == "talk" and not F.on(), "E: she speaks to them")
+		await secs(1.5)
+		ok(F.gang.mood == "asked", "…and has time to finish")
+		await secs(1.6)
+		if yes:
+			ok(F.ended == "talked" and F.up().is_empty() and n("start") == 0 and F.foes.all(func(o): return o.st == "leave"), "they let him go: \"%s\"" % g.flash_text)
+			sent()
+			g.story.waiting = false
+			g.hero.position = g.rescues.cur.pos + Vector3(0.7, 0.05, 0.4); await steps(3)
+			g._near(); g._act(); await steps(400)
+			var s := sent()
+			ok(s.size() == 1 and fits(s[0]) and "without a blow" in s[0].event and "let go of him" in s[0].about, "…one turn: %s | %s" % [s[0].event, s[0].about] if s.size() else "no turn")
+		else:
+			ok(F.on() and "will not hear" in g.flash_text and F.gang.prompt() == "", "they do not: \"%s\", and it begins" % g.flash_text)
+	F.gang.chance = -1.0
+	# one at a time, and nobody is told twice
+	F.data.level = 0.0
+	f = await ring("tea", 3.0, false)
+	var most := 0
+	var both := 0
+	F.breath = 4.0
+	var t0: float = F.clock
+	while F.clock - t0 < 25.0:
+		await physics_frame
+		F.breath = 4.0
+		var c: int = F.foes.filter(func(o): return o.st in ["close", "blow"]).size()
+		most = maxi(most, c)
+		if F.foes.all(func(o): return o.get("seen_blow", false) or o.st == "blow"): both = 1
+		for o in F.foes:
+			if o.st == "blow": o["seen_blow"] = true
+	ok(most == 1 and both == 1, "one strikes at a time, and each has his turn (%s)" % F.log)
+	F._finish(F.foes[0]); await secs(0.4)
+	ok(F.on() and F.ended == "" and F._slow <= 0.0, "one down: it goes on")
+	F._give_up(F.foes[1]); await secs(0.5)
+	ok(not F.on() and F.ended == "down" and n("won") == 1, "both: it is over")
+	for wait in [0.0, 30.0]: # (also when one of them is long gone)
+		sent()
+		g.story.waiting = false
+		for o in F.foes: o.t += wait
+		g.hero.position = g.rescues.cur.pos + Vector3(0.7, 0.05, 0.4); await secs(2.0 if wait > 0.0 else 0.1)
+		if wait == 0.0: continue
+		g._near(); g._act(); await steps(400)
+		var s := sent()
+		ok(s.size() == 1 and fits(s[0]) and "two men" in s[0].event and "one gave up and limped away" in s[0].about, "one turn: %s | %s" % [s[0].event, s[0].about] if s.size() else "no turn")
+	# the giant's charge
+	kinds = ["heavy"]
+	f = await ring("tea", 4.0)
+	var z0: Vector3 = f.p
+	F._blow(f, "Fight_Charge")
+	F.still = true
+	g.hero.position = f.p + Vector3(sin(f.face), 0, cos(f.face)) * 3.6 + Vector3(0, 0.02, 0)
+	var hurt := false
+	while f.st == "blow":
+		await physics_frame
+		hurt = hurt or n("hurt") > 0
+	ok(hurt and F._flat(f.p - z0) > 1.5, "he comes running, and she stands there: it hurts (%.1f m, breath %.1f)" % [F._flat(f.p - z0), F.breath])
+	f = await ring("tea", 4.0)
+	F._blow(f, "Fight_Charge")
+	while f.t < f.warn + 0.1: await physics_frame
+	key(KEY_A, true); await tap(KEY_SPACE); key(KEY_A, false); await secs(0.9)
+	ok(n("hurt") == 0 and (f.open or f.st in ["dazed", "edge"]), "…dodged he runs past, and is open (%s)" % f.st)
+	f = await ring()
+	await click(); await secs(0.25)
+	ok(n("hit") == 1 and f.st != "hit", "a punch does not stop him")
+	await secs(0.5); F._strike("Fight_Kick"); await secs(0.35)
+	ok(f.st in ["hit", "dazed"], "…a kick does (%s)" % f.st)
+	kinds = ["heavy", "common"]
+	f = await ring("tea", 4.0)
+	var o2: Dictionary = F.foes[1]
+	F._begin(o2, "circle")
+	o2.p = f.p + Vector3(0, 0, 1.6)
+	F._blow(f, "Fight_Charge")
+	while f.st == "blow" and n("bowled") == 0: await physics_frame
+	ok(n("bowled") == 1 and o2.st == "hit", "…into his friend, who is thrown aside")
+	# nobody falls while he charges about
+	var fell := 0
+	for lot in ["sushi", "tea", "grill", "tailor", "records", "ramen", "mart", "books"]:
+		for i in 8:
+			kinds = ["heavy"]
+			f = await ring(lot, 2.0)
+			f.face = randf() * TAU
+			F._blow(f, "Fight_Charge", 0.72)
+			g.hero.position = f.p + Vector3(sin(f.face), 0, cos(f.face)) * 2.0 + Vector3(0, 0.05, 0)
+			g.hero.position = F._clamp(g.hero.position, 0.5)
+			var free: bool = F.clear(g.hero.position, 0.45)
+			while f.st == "blow": await physics_frame
+			await secs(0.5)
+			if not _on_roof(f.p, g.rescues._box(lot)) or absf(g.hero.position.y - F.floor_y) > 0.2 and free: fell += 1; print("   ", lot, f.p, g.hero.position, F.floor_y)
+	ok(fell == 0, "64 charges on eight roofs: nobody goes over the edge")
+	# out through the hatch
+	kinds = ["common", "common"]
+	for lot in ["tea", "grill", "mart"]:
+		f = await ring(lot)
+		for o in F.foes: F._begin(o, "circle")
+		sent()
+		g.story.waiting = false
+		var h: Dictionary = F.gang.hatch()
+		g.hero.position = g.rescues.cur.pos + (Vector3(F.area.get_center().x, 0, F.area.get_center().y) - Vector3(g.rescues.cur.pos.x, 0, g.rescues.cur.pos.z)).normalized() * 0.9 + Vector3(0, 0.03, 0)
+		await steps(3)
+		var says: String = F.gang.prompt()
+		await tap(KEY_E); await steps(2)
+		var way: float = F._flat(g.rescues.cur.pos - h.pos)
+		g.hero.position = h.pos + Vector3(sin(h.rot), 0, cos(h.rot)) * 1.15 + Vector3(0, 0.03, 0)
+		F._apart()
+		await steps(3)
+		var says2: String = F.gang.prompt()
+		await tap(KEY_E); await secs(2.6)
+		var opened: bool = float(h.want) > 0.0
+		if F.ended != "fled": await tap(KEY_E); await secs(0.5)
+		if F.ended != "fled": await secs(2.0); await tap(KEY_E); await secs(0.5)
+		ok("Take" in says and "Open" in says2 and opened and F.ended == "fled" and not F.on() and F.foes.is_empty() and g.rescues.cur.st == "calling" and g.hero.position.y < 1.0 and F._flat(g.hero.position - g.rescues.cur.pos) < 2.0, "%s: \"%s\", %.1f m, \"%s\", and both are down in the street (%s %s)" % [lot, says, way, says2, F.ended, g.hero.position])
+		await steps(20)
+		ok(g.on_ground and sent().is_empty(), "…on her feet, and nothing is told yet")
+		g._near(); g._act(); await steps(400)
+		var s := sent()
+		ok(s.size() == 1 and fits(s[0]) and "through the hatch" in s[0].event, "…one turn: %s | %s" % [s[0].event, s[0].about] if s.size() else "no turn")
+	# they catch him on the way
+	f = await ring("tea", 3.0, false)
+	F.breath = 4.0
+	g.hero.position = g.rescues.cur.pos + Vector3(0.6, 0.03, 0.6) * (1.0 if F.clear(g.rescues.cur.pos + Vector3(0.6, 0.03, 0.6)) else -1.0)
+	await steps(2)
+	F.gang.act()
+	F.gang._grab = 0.0
+	var got := false
+	for i in 900:
+		await physics_frame
+		F.breath = 4.0
+		F._safe = 1.0
+		if F.gang.esc == "held": got = true; break
+	var holder: Array = F.foes.filter(func(o): return o.st == "hold")
+	ok(got and holder.size() == 1, "one of them goes after him and holds him")
+	if holder.size():
+		F._begin(holder[0], "hit", 0.8); await steps(3)
+		ok(F.gang.esc == "", "…struck, he lets go")
+	# who got away is met again another night
+	F.data.men = []
+	kinds = ["fast"]
+	f = await ring("sushi")
+	var man: String = f.body
+	F._give_up(f); await secs(0.3)
+	ok(F.data.men.size() == 1 and F.data.men[0].b == man and F.data.men[0].how == "gone", "who limped away is remembered")
+	F.gang.only = []
+	F.gang.chance = 0.0
+	g.rescues.spawn("threatened", "tea", true)
+	ok(F.gang.again.is_empty(), "…not the same night")
+	g.day.day += 3
+	g.rescues.spawn("threatened", "tea", true)
+	if F.gang.again.is_empty(): g.rescues.spawn("threatened", "tea", true) # (he looked like the one who called)
+	ok(not F.gang.again.is_empty() and F.foes[0].body == man and F.foes[0].type == "fast" and F.data.men.is_empty(), "…three nights later he stands there again:%s" % F.gang.again_line())
+	F.still = true
+	for o in F.up(): F._wake(o); F._finish(o)
+	await secs(0.5)
+	g.story.waiting = false
+	sent()
+	g.hero.position = g.rescues.cur.pos + Vector3(0.7, 0.05, 0.4); await steps(3)
+	g._near(); g._act(); await steps(400)
+	var s2 := sent()
+	ok(s2.size() == 1 and fits(s2[0]) and "3 nights ago" in s2[0].about, "…and the story hears of it: %s" % s2[0].about if s2.size() else "no turn")
+	# lost against several
+	kinds = ["heavy", "fast", "common"]
+	g.work.money = 10000
+	f = await ring("grill")
+	g.story.waiting = false
+	sent()
+	F._hurt(9.0); await secs(4.0)
+	var s3 := sent()
+	ok(s3.size() == 1 and fits(s3[0]) and "three men" in s3[0].event and "They took" in s3[0].about and g.work.money == 8000, "beaten by three: %s | %s" % [s3[0].event, s3[0].about] if s3.size() else "no turn")
+	kinds = ["common"]
+	g.down_t = 0.0
 
 
 # ---- whole fights in real time, by a player who sees the flash and answers after a moment ----
@@ -859,12 +1217,14 @@ func _bot(who: String, lot: String) -> Array:
 	var r := RandomNumberGenerator.new()
 	r.randomize()
 	if not g.rescues.fight_ok(lot): lot = "sushi"
+	kinds = Array(opt("kinds", "common").split(","))
+	F.dares = int(opt("dares", "0"))
 	var f := await ring(lot, 3.0, false)
 	F.ended = ""
 	var t0: float = F.clock
 	var next := 0.0      # the next press of the left button
 	var up_at := -1.0    # …and when it is let go
-	var seen := -1
+	var seen = -1
 	var plan := ""       # what he will do about this blow, and when
 	var plan_t := 0.0
 	var guard_until := -1.0
@@ -878,6 +1238,12 @@ func _bot(who: String, lot: String) -> Array:
 		await physics_frame
 		var t: float = F.clock - t0
 		if F.foes.is_empty() or F.ended != "" or F.act == "down": break
+		if kinds.size() > 1 or f.st == "trip": # (the one who strikes; else the nearest)
+			var up: Array = F.up()
+			var by := up.filter(func(q): return q.st == "blow" and not q.landed)
+			up.sort_custom(func(a, b): return F._flat(a.p - g.hero.position) + (3.0 if a.st in ["trip", "rise"] else 0.0) < F._flat(b.p - g.hero.position) + (3.0 if b.st in ["trip", "rise"] else 0.0))
+			if not by.is_empty(): f = by[0]
+			elif not up.is_empty(): f = up[0]
 		if trace and [f.st, f.n] != was:
 			was = [f.st, f.n]
 			print("   %5.2f %-7s hp %.1f gap %.2f arm %.2f press %.1f kicks %.1f row %d | breath %.2f %s d %.1f | %s" % [t, f.st, f.hp, f.gap, f.armour, F._press, F._kicks, f.row, F.breath, F.act, F._flat(f.p - g.hero.position), ", ".join(F.stamps.slice(shown).map(func(q): return q[0]))])
@@ -905,8 +1271,8 @@ func _bot(who: String, lot: String) -> Array:
 				if t > 0.3 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): mouse(MOUSE_BUTTON_RIGHT, true)
 			_:
 				var good := who == "good"
-				if f.st == "blow" and not f.landed and f.n != seen:
-					seen = f.n
+				if f.st == "blow" and not f.landed and str(f.id, f.n) != str(seen):
+					seen = str(f.id, f.n)
 					var red: bool = F.BLOWS[f.blow].red
 					var react := r.randf_range(0.20, 0.27) if good else r.randf_range(0.25, 0.35)
 					var wrong := r.randf() < (0.04 if good else 0.3)

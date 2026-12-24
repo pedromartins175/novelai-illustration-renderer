@@ -25,7 +25,7 @@ def close(J,out):
             i=b('Thumb',k); Q=g(up[i])[0]; q=F.mul(ax(np.cross(td,palm),THUMB[k][0]) if THUMB[k][0] else np.array([0,0,0,1],'<f4'),ax(np.cross(td,across),THUMB[k][1]))
             pose[i]=F.mul(F.mul(F.mul(F.back(Q),q),Q),np.array(N[i].get('rotation',[0,0,0,1]),'<f4'))
     for A in J['animations']:
-        if not A['name'].startswith('Fight_'): continue
+        if not A['name'].startswith('Fight_') or A['name']=='Fight_Talk': continue
         A['channels']=[c for c in A['channels'] if c['target']['node'] not in pose]
         end=max(J['accessors'][s['input']]['max'][0] for s in A['samplers'])
         def put(x,typ):

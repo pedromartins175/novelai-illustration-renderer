@@ -140,7 +140,7 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 	var key := str(cur.res)
 	_entry(key, str(cur.n), cur.look, str(g.folk[key].about) if g.folk.has(key) else str(cur.text), "resident")
 	if how == "met":
-		note(key, "one night she climbed up to him when he was %s%s" % [note_text, " and drove the other man off with her fists" if str(cur.get("kind", "")) == "threatened" else ""])
+		note(key, "one night she climbed up to him when he was %s%s" % [note_text, {"talked": " and talked them into letting him go", "got him away": " and got him away from them"}.get(str(cur.get("way", "")), " and drove them off with her fists" if int(cur.get("many", 1)) > 1 else " and drove the other man off with her fists") if str(cur.get("kind", "")) == "threatened" else ""])
 		g.traits.did("rescue", str(cur.n))
 		g.bonds.fact(key, "rescued", "you climbed up to him when he was %s" % note_text)
 	elif how == "lost":

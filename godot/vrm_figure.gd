@@ -283,17 +283,18 @@ func _fight_read(hips_name: String) -> void:
 		var a := _ap.get_animation(q.an)
 		q["len"] = a.length
 		q["pace"] = 1.0
-		if n in ["Fight_Walk", "Fight_Back", "Fight_Limp"]:
+		if n in ["Fight_Walk", "Fight_Back", "Fight_Limp", "Fight_Run"]:
 			q.pace = maxf(0.3, _made_for(a))
-		a.loop_mode = Animation.LOOP_LINEAR if n in ["Fight_Walk", "Fight_Back", "Fight_Limp", "Fight_Threat"] else Animation.LOOP_NONE
+		a.loop_mode = Animation.LOOP_LINEAR if n in ["Fight_Walk", "Fight_Back", "Fight_Limp", "Fight_Threat", "Fight_Run", "Fight_Charge", "Fight_Talk", "Fight_Pound"] else Animation.LOOP_NONE
 		for t in a.get_track_count():
 			if a.track_get_type(t) == Animation.TYPE_POSITION_3D and hips_name != "" and str(a.track_get_path(t)).ends_with(":" + hips_name):
 				var home := _sk.get_bone_rest(_bones["hips"]).origin
 				for k in a.track_get_key_count(t):
-					a.track_set_key_value(t, k, Vector3(home.x, (a.track_get_key_value(t, k) as Vector3).y, home.z))
+					var y := (a.track_get_key_value(t, k) as Vector3).y # (the game itself carries her through the air)
+					a.track_set_key_value(t, k, Vector3(home.x, minf(y, home.y) if n == "Fight_Fly" else y, home.z))
 		q["hit"] = 0.0
 		if FightPose.BLOWS.has(n):
-			var got := _lands(a, ["foot_l", "foot_r"] if n == "Fight_Kick" else ["hand_l", "hand_r"], n == "Fight_Upper")
+			var got := _lands(a, ["foot_l", "foot_r"] if n in FightPose.FEET else ["hand_l", "hand_r"], n == "Fight_Upper")
 			q["hit"] = got[0]
 			q["tip"] = got[1]
 
@@ -374,10 +375,17 @@ func blow_tip(blow: String) -> String:
 	return str(_fights[blow].tip) if _fights.has(blow) and _fights[blow].has("tip") else super.blow_tip(blow)
 
 
+func has_move(what: String) -> bool:
+	return _fights.has(what)
+
+
 func tip(what: String) -> Vector3:
 	if _sk == null or _tip_bone(what) < 0:
 		return super.tip(what)
 	return _sk.global_transform * _sk.get_bone_global_pose(_tip_bone(what)).origin
+
+
+const OTHER := {"Fight_Run": "Fight_Walk", "Fight_Round": "Fight_Kick", "Fight_Spin": "Fight_Kick", "Fight_Fly": "Fight_Kick", "Fight_Shove": "Fight_Straight", "Fight_Pound": "Fight_Alert"}
 
 
 ## Which animation of the file shows the move it is in, and where in it that is: [name, seconds] ([] none: by hand).
@@ -388,10 +396,16 @@ func _fight_at() -> Array:
 		return [n, 0.0] if _fights.has(n) else []
 	if n == "Fight_Dazed":
 		return ["Fight_Hit_Face", float(_fights["Fight_Hit_Face"].len) * (0.42 + 0.10 * sin(Time.get_ticks_msec() / 260.0))] if _fights.has("Fight_Hit_Face") else []
+	if n == "Fight_Stand": # (nobody he would have to fight: how he stands anyway)
+		return []
+	if not _fights.has(n): # (the next best of what there is)
+		n = str(OTHER.get(n, n))
 	if not _fights.has(n):
 		return []
 	var q: Dictionary = _fights[n]
 	var ln: float = q.len
+	if n == "Fight_Charge": # (he crouches for it, then he runs)
+		return [n, 0.0] if fgt_at < fgt_hit - 0.05 else [n, -1.0]
 	if FightPose.BLOWS.has(n):
 		# (not faster than twice its own pace: what was too long of the drawing back is left out)
 		var hit: float = q.hit
@@ -437,7 +451,7 @@ func _fight_clip(dt: float) -> bool:
 	_fan = fgt_n
 	_mix += dt / _mix_for
 	if at < 0.0:
-		_ap.speed_scale = 0.0 if dt <= 0.0 else (clampf(absf(fgt_pace) / float(_fights[q[0]].pace), 0.5, 2.6) if fgt != "Fight_Threat" else 1.0)
+		_ap.speed_scale = 0.0 if dt <= 0.0 else (clampf(absf(fgt_pace) / float(_fights[q[0]].pace), 0.5, 2.6) if q[0] in ["Fight_Walk", "Fight_Back", "Fight_Limp", "Fight_Run"] else (1.35 if q[0] == "Fight_Charge" else 1.0))
 		return true
 	if not _ap.is_playing():
 		_ap.play(an, 0.0)

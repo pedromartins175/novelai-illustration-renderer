@@ -291,7 +291,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.13.0';
+const SCRIPT_VERSION = '1.14.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -2461,6 +2461,7 @@ const BOND_DECIDE: Record<string, { ask: string; answer: string }> = {
   invite: { ask: 'She asks him to spend some time with her. Does he say yes?\nWeigh what his day is like: his work, how tired he is, his mood after what just happened, whether the thing she proposes is to his taste. Between friends a yes is the normal answer when nothing speaks against it, and a no has a real reason of his own; with someone he hardly knows, or after a hurt, he thinks twice.', answer: 'yes if he comes, no if not' },
   confess: { ask: 'It is about being together as a couple. Does he want that with her, now?\nWeigh how far his feelings have really come, what stands in his way, and what the story has shown of the two. A yes must have grown from the story; when in doubt he asks for time, and that is a no.', answer: 'yes if he wants to be together with her, no if not or not yet' },
   gift: { ask: 'She gives him this. How does he take it?\nWeigh what kind of man he is, what it says that she of all people gives it, and what he likes and dislikes. Most gifts are simply kind; only something that is really his gladdens him more than that, and only something that goes against him bothers him.', answer: 'yes if he accepts it, no if he hands it back' },
+  stand: { ask: 'He, or he and his companions, have a man cornered. She has come alone and asks him to let the man go. Does he?\nWeigh what such a man wants of the other, what he has to lose, whether her words give him a way to go without losing face, what people say of her, and what was between them before. Men like him seldom give up what they came for because someone asks; it happens when they are no longer sure of it, or know better than to try her.', answer: 'yes if he lets the man go and leaves, no if not' },
   makeup: { ask: 'After what stands between them, she comes to put it right. Does he let it be good again?\nWeigh how badly he was hurt, whether she has shown that she understands it, how long he holds on to things, and what they were to each other before. He owes her nothing, and he is no stone either.', answer: 'yes if he makes peace with her, no if not yet' },
 };
 const BOND_DECIDE_SYSTEM = 'You are the mind of one man in a story. You decide as he would, from his character, his day and what has happened, not to please anyone; he is free to refuse. You answer in the exact format asked, nothing else.';

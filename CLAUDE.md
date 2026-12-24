@@ -25,12 +25,13 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Quem escreve a cena só lê o Lorebook, não o turno: o que acabou de acontecer entre os dois ("Right now: …", `Dates.line`) entra na entrada ligada ANTES do turno (`Bonds.hold`, espera no máximo 5 s) e sai depois.
 - Encontros (0.38): tecla F ao lado de alguém. Se ELE aceita, quem diz é a história (`decide`); por ela só o jogador responde. Bilhete sem IA mostra só fatos, nunca palavras inventadas dele.
   Um encontro é uma conversa só (`kind: date`), julgada no fim. Lugar novo para dois: uma linha em `DO` (`dates.gd`) com o id do E do lugar.
-- Traços (0.39): só crescem, no máximo 3 por dia cada, passos em `WORDS`; nada depende deles. Vão ao Lorebook na entrada "<Nome> – known for" (pedido `known`, Living World 1.12+).
+- Traços (0.39): só crescem, no máximo 3 por dia cada, passos em `WORDS`; só a Coragem abre algo: golpes de luta (0.42). Vão ao Lorebook na entrada "<Nome> – known for" (pedido `known`, Living World 1.12+).
 - Favores (0.39): confiança 3+, no máximo um por dia por homem, descansam se ele está ocupado ou 3 dias depois de algo grave. Nunca necessários.
 - Quem pede socorro (0.40.2): sempre alguém da cidade (`Known.pick_caller`), nunca um desconhecido inventado, para não encher o livro de pessoas dela. Não é quem está perto dela, nem um dos 6 últimos, nem o Daigo (é ele quem avisa).
   Os desconhecidos de histórias antigas ficam como estão. Nos turnos de trabalho o jogo ainda inventa clientes.
 - Lutas (0.40; desenho em `tools/dev/fight.md`): só socos e chutes, sem sangue, ninguém cai do telhado por causa delas. Só com alguém ameaçado (`threatened`, ~1 em 3 chamados, nunca o primeiro)
-  ou com o boneco no telhado da casa dela. Branco = dá para aparar, vermelho = só esquivar (Espaço + direção, nunca Q). A história ouve **um** turno, no fim. Perder leva 20% do dinheiro (¥1.000–5.000).
+  ou com o boneco no telhado da casa dela. Desde a 0.42: grupos de até 3, gigante e rápido, conversar antes (E; a história diz se eles cedem), fugir com a pessoa pelo alçapão, golpes novos por passo da Coragem.
+  Branco = dá para aparar, vermelho = só esquivar (Espaço + direção, nunca Q). A história ouve **um** turno, no fim. Perder leva 20% do dinheiro (¥1.000–5.000).
 - Ligação com a história (0.39.1): o NovelAI só deixa um script continuar a história **3 vezes** até alguém usar um botão dele. Por isso o Living World só escreve a ação (`cont`) e
   a ponte aperta o **▶ Continue story** do Story Illustrator, uma vez por ação do jogador e nunca sozinha. Uma ação por vez (`turn` na ponte; o jogo ouve `busy` e `stalled`).
   Texto novo é achado pelo conteúdo (`story_text.gd`), nunca pelo tamanho: o NovelAI tira o começo de histórias longas da página.
@@ -58,7 +59,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 | O que dizem dela (charme, coragem, empatia; em palavras) | `traits.gd` |
 | Favores dos oito amigos próximos; o táxi do Hugo | `favours.gd` (o texto do K em `KNOWN`) |
 | Encontros, presentes, namoro: convite, bilhete, cenas a dois, o par que anda junto (id `date`) | `dates.gd`, desenho em `date_board.gd`, caminhos em `walker.gd` |
-| Lutas: regras, golpes dela, o adversário (lista `foes`, um dicionário por tipo em `TYPES`), o boneco de treino, derrota | `fight.gd` |
+| Lutas: quem vem, a conversa antes, a fuga pelo alçapão, quem volta, como se conta | `gang.gd` |
+| Lutas: regras, golpes dela, os adversários (lista `foes`, um dicionário por tipo em `TYPES`), o boneco de treino, derrota | `fight.gd` |
 | Clarões, borda escura, as frases do boneco; poses por código | `fight_view.gd`, `fight_pose.gd` |
 | Pedidos dos clientes no turno (os quatro trabalhos são dados em `JOBS`), marcas e cartões na tela | `orders.gd`, `order_board.gd` |
 | Menu (título e Esc; o jogo fica em pausa, a ponte não), jogos salvos | `menu.gd`, `saves.gd`; o título em `tools/signs/title.py` |
@@ -87,10 +89,10 @@ DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário 
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de uma hora
 ```
 - `node tools/tests/lwbond.js` e `bondbridge.js`: o lado do NovelAI das relações (sem Godot; ~3 min cada).
-- Suítes: `gturn` (33; o limite de 3 continuações, página que perde o começo, scripts de verdade) `gnative` (64) `gpk` (56) `gresc` (37) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (19) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gfight` (146; cinco partes jogadas dentro do jogo por `fight_play.gd`, com teclas e mouse de verdade, e a ponte) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade) `gpace` (12; o intervalo entre envios; sem navegador) `gsound` (19; pisos, salas, luta, a página de som; `OWNSND=<pasta>` com os do usuário) `gsave` (42; menu, salvar, carregar, jogo novo, duas histórias, reinício; sem navegador, menos de 2 min). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
+- Suítes: `gturn` (33; o limite de 3 continuações, página que perde o começo, scripts de verdade) `gnative` (64) `gpk` (56) `gresc` (37) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (19) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gfight` (GFN; sete partes jogadas dentro do jogo por `fight_play.gd`, com teclas e mouse de verdade, e a ponte) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade) `gpace` (12; o intervalo entre envios; sem navegador) `gsound` (19; pisos, salas, luta, a página de som; `OWNSND=<pasta>` com os do usuário) `gsave` (42; menu, salvar, carregar, jogo novo, duas histórias, reinício; sem navegador, menos de 2 min). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
-- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--menu=title|pause|save|load|new|sound`, `--fight=start|white|straight|red|edge|dazed|hit|kick|tired|win|lose|far[,telhado]` ou `train` / `teach,0…4`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
+- Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--menu=title|pause|save|load|new|sound`, `--fight=start|white|straight|red|edge|dazed|hit|kick|tired|win|lose|far[,telhado]` (os da 0.42 em `fight.md`) ou `train` / `teach,0…4`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
 
 ## Publicar
 1. Commit; `git fetch`; `git merge origin/main`, mantendo o que veio de outra sessão.
@@ -119,7 +121,9 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 
 **Conferir quando ele jogar (0.37–0.39):** se a IA julga as conversas de modo justo; quantas cenas de virada dão certo; o ritmo dos níveis e dos atributos; com que frequência ele convida; o violão do Noel (som sintético, sem gravação ainda).
 
-**Conferir quando ele jogar (0.40):** se o soco parece imediato; se os avisos (0,45–0,7 s) dão tempo; se uma luta de 10 a 20 s é curta ou longa demais, e difícil na medida (nos robôs de teste: só clicar perde, um jogador razoável ganha ~80%); se a câmera abre o bastante. Os grupos de inimigos (agora 0.42) só começam depois disso.
+**Conferir quando ele jogar (0.40):** se o soco parece imediato; se os avisos (0,45–0,7 s) dão tempo; se uma luta de 10 a 20 s é curta ou longa demais, e difícil na medida (nos robôs de teste: só clicar perde, um jogador razoável ganha ~80%); se a câmera abre o bastante. 
+
+**Conferir quando ele jogar (0.42):** se três ao mesmo tempo dá para ler na tela; se a investida do gigante é justa; se os 7 s antes da luta não cansam; com que frequência a IA deixa a conversa funcionar; se levar a pessoa ao alçapão compensa; a velocidade com que a Coragem abre os golpes (passos 2, 8, 20, 38; no máximo 3 por dia).
 
 **Conferir quando ele jogar (0.40.1):** se a primeira história aberta depois de atualizar recebe os dias e o dinheiro de antes; as fotos dos jogos salvos com os modelos dele.
 

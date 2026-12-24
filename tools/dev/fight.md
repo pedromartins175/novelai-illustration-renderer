@@ -1,6 +1,6 @@
 # Combate nos telhados – desenho (0.40, depois 0.42)
 
-Decidido com o usuário em 23/12/2026. **A 0.42 só começa depois que ele jogar a 0.40.**
+Decidido com o usuário em 23/12/2026. A 0.42 saiu em 24/12/2026 (a seção dela está no fim).
 Sem armas, sem sangue: socos e chutes, dela e deles. Ninguém cai do telhado. Nada de barras, números ou pontos na tela.
 
 ## 0.40 – o que entra
@@ -9,7 +9,7 @@ Sem armas, sem sangue: socos e chutes, dela e deles. Ninguém cai do telhado. Na
 3. **Resgate "threatened"**: cerca de 1 em cada 3 chamados (nunca o primeiro da história), com uma pista no aviso. **Um** adversário comum.
 4. **Perder custa dinheiro.**
 
-Fica para a 0.42: 2–3 adversários, tipos pesado e rápido, conversar antes, fuga pela porta do telhado, golpes da Coragem
+Ficou para a 0.42: 2–3 adversários, tipos pesado e rápido, conversar antes, fuga pela porta do telhado, golpes da Coragem
 (voadora, chute da parede, rasteira do deslize, contra-ataque girando, golpe final em câmera lenta), inimigos que voltam.
 O código da 0.40 já trata os adversários como **lista**, com um dicionário por tipo, para a 0.42 só acrescentar.
 
@@ -80,3 +80,19 @@ O momento do contato de cada golpe é medido na própria animação (mão ou pé
 ## Testes
 `--fight=start|train|edge|win|lose` para fotos e uma suíte `gfight` (e `fight_play.gd --part=bots --who=mash,kick,wild,guard,human,good --n=40 [--level=0] [--series] [--trace]`: quantas lutas cada tipo de jogador ganha) que joga por script: sequência, chute, guarda, aparar, esquiva, vermelho, beirada (ninguém cai em 200 empurrões, em todos os telhados usados),
 derrota com 0 / ¥800 / ¥4.000 / ¥60.000, fuga, turno único no fim, clique fora da luta igual a antes, Espaço igual a antes, percurso e encontro não abrem luta.
+
+## 0.42 – grupos, conversa, fuga, golpes da Coragem
+Regras em `fight.gd`; quem vem, a conversa, a fuga e o que se conta em `gang.gd`.
+- **Quantos** (`Gang.draw`): 1 comum até a primeira vitória; com 1–2 vitórias até 2; depois até 3, nunca dois gigantes. Um a menos se ela vem perdendo ou se o telhado é pequeno. Fôlego de cada um ×0,8 (dois) ou ×0,66 (três).
+- **Um golpe por vez**, com uma pausa curta entre a vez de um e a do outro (`_lull`). Derrubar um devolve um pouco do fôlego dela. Golpe de fora da imagem: seta na borda, branca ou vermelha.
+- **Rápido** (`fast`): sai dos socos, golpes mais curtos, chute alto vermelho. **Gigante** (`heavy`): soco não o interrompe (só chute, ou quando está aberto), empurrão com as duas mãos (branco, empurra longe) e **investida** (vermelha):
+  corre reto; esquivou, ele fica aberto, bate na parede, balança na borda ou derruba um dos seus. O modelo é o mesmo, 10% maior (o rápido, 6% menor).
+- **Antes** (`mood`): ela chega andando → eles olham para ela por até 7 s. E = falar com eles (`decide`, tipo `stand`, Living World 1.14; sem resposta em 22 s, ou sem o script novo, sorte + Coragem e Empatia).
+  Bater, chegar a 2,3 m ou não fazer nada = começa. Chegar correndo = começa na hora. Recusaram uma vez, não se pergunta de novo.
+- **Fuga** (`esc`): E ao lado da pessoa → ela corre junto; um deles tenta segurá-la (bater nele solta). E no alçapão (0,9 s, um golpe interrompe) → os dois na rua. Lugares em `HATCH`, achados por `tools/dev/hatches.gd` (rodar de novo se mudar algo nos telhados).
+- **Golpes** (`DARES`, passo da Coragem): 1 voadora, 2 chute girando depois de aparar (todos em volta), 3 rasteira (deslize), 4 chute saindo da parede (todos perto dele). O boneco ensina o que há de novo (`data.moves`).
+- **Último golpe** em câmera lenta (`_slow`, 0,8 s, só dentro da luta).
+- **Quem volta** (`data.men`, os 6 últimos): outra noite, 25% (vencidos) ou 45% (quem venceu ou ficou de pé). A história ouve onde e como se encontraram.
+- **Robôs de teste** (`fight_play.gd --part=bots --who=human --kinds=heavy,common`): só clicar perde sempre; jogador comum ganha ~70% do comum, 90% do rápido, 85% do gigante, 60–65% de dois, 50–60% de três; bom jogador ganha todas.
+- **Animações novas** (Meshy, 39 créditos): ela `Fight_Fly`, `Fight_Spin`, `Fight_Talk`; eles `Fight_Charge`, `Fight_Shove`, `Fight_Run`, `Fight_Round`, `Fight_Pound`, `Fight_Talk`. Acrescentadas com `fight_merge.py … --keep` (e `fists.py` para ela). Sem elas: a mais parecida (`OTHER` em `vrm_figure.gd`) ou pose por código.
+- **Fotos:** `--fight=face|talk|group|charge|shove|round|fly|flywall|spin|sweep|run|hatch,telhado[,segundos em que tudo para]`.
