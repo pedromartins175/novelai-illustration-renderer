@@ -21,6 +21,7 @@ func setup(game: Node) -> void:
 	old_files = not g.test_mode or OS.get_cmdline_user_args().has("--byname")
 	if g.test_mode and not OS.get_cmdline_user_args().has("--keep"):
 		dir = "user://saves_test"
+		DirAccess.make_dir_recursive_absolute(dir)
 		for f in DirAccess.get_files_at(dir):
 			DirAccess.remove_absolute(dir.path_join(f))
 	DirAccess.make_dir_recursive_absolute(dir)
