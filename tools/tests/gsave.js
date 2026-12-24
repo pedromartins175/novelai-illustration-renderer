@@ -22,6 +22,9 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   await start(); g.kill(); await g.gone; // (makes the folder)
   fs.writeFileSync(cfg('lantern_days.cfg'),'[days]\n\nSelka={"day": 9, "phase": "afternoon", "t": 10.0, "sky": "rain", "calls_left": 0, "calls_made": 0}\n');
   fs.writeFileSync(cfg('lantern_work.cfg'),'[work]\n\nSelka={"job": "mart", "money": 45600, "debt": 0, "misses": 0, "worked_day": 8, "shifts": 5}\n');
+  const bondsFile=fs.readdirSync(user()).find(f=>/bond/.test(f)&&!/new/.test(f))||'lantern_bonds.cfg';
+  fs.writeFileSync(cfg(bondsFile),'[s-old]\n\nbonds={}\npeople={}\n'); story='s-old'; await start('--byname'); on=true; await until(()=>B().sid==='s-old'&&M().settled==='s-old',15000); await W(900);
+  ok(now()==='9/afternoon/45600/mart/0','a story whose people were kept already takes up what was kept under her name ('+now()+')'); on=false; g.kill(); await g.gone; fs.writeFileSync(cfg(bondsFile),''); story='s-one'; last={};
   await start('--byname'); on=true; await until(()=>B().sid==='s-one'&&M().settled==='s-one',15000); await W(600);
   ok(now()==='9/afternoon/45600/mart/0','what was kept under her name goes to the first story that has her ('+now()+')');
   await act({goto:[72.0,31.5]}); await act({bond:{set:{mariko:{trust:2,why:'he told her about the coat'}}}},900);
