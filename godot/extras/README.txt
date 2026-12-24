@@ -16,7 +16,7 @@ What it is
 
 What you need
   - In Violentmonkey: NovelAI Illustration Renderer, NovelAI Living Map (1.8.1 or newer) and
-    "NovelAI Living Map - Godot bridge" (1.4.0 or newer).
+    "NovelAI Living Map - Godot bridge" (1.5.0 or newer).
   - Your story open in NovelAI (browser), with the Story Illustrator script's panel open.
   - This program running on the same computer.
 
@@ -66,6 +66,14 @@ FIGHTS ON THE ROOFS (0.40.0)
   - You may lose. Then you wake up on the roof, he is gone and so is some of your money, and the night goes on. You may
     also go away again.
   - The story hears of it afterwards, once: who the two were and what comes of it is for the story to say.
+
+THE STORY GOES ON, AND IS SHOWN (0.39.1)
+  - NovelAI lets a script write on three times only until one of that script's own buttons is used. After a few things done
+    in this window the story therefore stood still, and no picture was made. Now it goes on after everything you do.
+  - New text is found by its words, not by the length of the page: with a long story it no longer goes missing here.
+  - One thing at a time: what you do next waits until the last has been written. If NovelAI does not write on, the window
+    says so and has a button to let it go on. The narration keeps to one person ("you" or "she").
+  - For this: import Living World 1.13 anew in NovelAI, and let Violentmonkey update the Godot bridge to 1.5.0.
 
 WHAT YOU ARE KNOWN FOR, WHAT FRIENDS DO (0.39.0)
   - People on the street begin to say something of you: how you are in company, how much nerve you have, how you treat

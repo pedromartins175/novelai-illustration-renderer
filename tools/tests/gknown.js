@@ -5,7 +5,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const g=spawn(GODOT,['--headless','--path',ROOT+'/godot','--','--test'],{stdio:['ignore','pipe','pipe']}); let out=''; g.stdout.on('data',d=>out+=d); g.stderr.on('data',d=>out+=d);
   await new Promise(r=>setTimeout(r,2500));
   const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'] });
-  const P=await boot(browser,{w:1280,h:900,gm:{mapOne:true}});
+  const P=await boot(browser,{w:1280,h:900,gm:{mapOne:true}}); await require('./oneboot.js').plainMoves(P);
   const errs=[]; P.on('pageerror',e=>errs.push(e.message));
   let dbg=null, replies=[], bodies=[], seq=0;
   await P.exposeFunction('__nodePost',(data)=>new Promise((res,rej)=>{ if(dbg){ const o=JSON.parse(data); o.dbg=dbg; dbg=null; data=JSON.stringify(o); } bodies.push(data); if(bodies.length>600) bodies.shift();

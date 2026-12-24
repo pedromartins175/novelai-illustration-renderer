@@ -6,7 +6,7 @@ extends Node
 signal got(d: Dictionary)
 
 const PORT := 47811
-const VERSION := "0.39.0"
+const VERSION := "0.40.0"
 
 var _server := TCPServer.new()
 var _peers: Array = []
@@ -22,6 +22,7 @@ var where := ""                 # native: where you are (the street, a room…)
 var pic := ""                   # native: the scene's picture the window has (so the browser sends each one once)
 var names: Array = []           # native: words the page is asked about (are they in the story's text already?)
 var dbg_state := {}             # (tests only: where you stand)
+var end := ""                   # native: the last words of the story the window has (the page sends it again when they differ)
 var shown := -1                 # native: how much of the story the window has shown (its length)
 
 
@@ -108,6 +109,7 @@ func _answer(c: Dictionary) -> bool:
 		out["got"] = (parsed.answers as Array).filter(func(a): return typeof(a) == TYPE_DICTIONARY).map(func(a): return str(a.get("id", "")))
 	if mode == "native":
 		out["shown"] = shown
+		out["end"] = end
 		out["where"] = where
 		out["pic"] = pic
 		if not names.is_empty(): # (which of these words does the story's text have? the page answers with "taken")

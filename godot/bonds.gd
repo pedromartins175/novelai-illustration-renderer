@@ -906,7 +906,7 @@ func _link(dt: float) -> void:
 	if hello == "old":
 		if not hinted and _now() > float(g.flash_until) + 1.5 and not g.story.waiting:
 			hinted = true
-			g._flash("For the story to decide how people come to feel about you, import LIVING WORLD 1.12 anew in NovelAI and update the Godot bridge script. Until then only what you do counts.", 12.0)
+			g._flash("For the story to decide how people come to feel about you, import LIVING WORLD 1.13 anew in NovelAI and update the Godot bridge script. Until then only what you do counts.", 12.0)
 
 
 # ---- the Lorebook ----

@@ -29,6 +29,9 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 - Favores (0.39): confiança 3+, no máximo um por dia por homem, descansam se ele está ocupado ou 3 dias depois de algo grave. Nunca necessários.
 - Lutas (0.40; desenho em `tools/dev/fight.md`): só socos e chutes, sem sangue, ninguém cai do telhado por causa delas. Só com alguém ameaçado (`threatened`, ~1 em 3 chamados, nunca o primeiro)
   ou com o boneco no telhado da casa dela. Branco = dá para aparar, vermelho = só esquivar (Espaço + direção, nunca Q). A história ouve **um** turno, no fim. Perder leva 20% do dinheiro (¥1.000–5.000).
+- Ligação com a história (0.39.1): o NovelAI só deixa um script continuar a história **3 vezes** até alguém usar um botão dele. Por isso o Living World só escreve a ação (`cont`) e
+  a ponte aperta o **▶ Continue story** do Story Illustrator, uma vez por ação do jogador e nunca sozinha. Uma ação por vez (`turn` na ponte; o jogo ouve `busy` e `stalled`).
+  Texto novo é achado pelo conteúdo (`story_text.gd`), nunca pelo tamanho: o NovelAI tira o começo de histórias longas da página.
 - Percursos sem medalhas e sem contar nada à história.
 - Turno de trabalho: 5–6 clientes sorteados com pedidos (4 se começar tarde); vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
@@ -36,7 +39,7 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
 | Assunto | Arquivos |
 |---|---|
 | Movimento, câmera, HUD, argumentos de teste, aviso de versão | `main.gd` |
-| Ligação com o navegador (porta 47811) | `bridge.gd`, `nai-godot-bridge.user.js` na raiz |
+| Ligação com o navegador (porta 47811); o que há de novo no texto da história | `bridge.gd`, `nai-godot-bridge.user.js` na raiz; `story_text.gd` |
 | Corpos e animações | `figure.gd` (boneco simples), `vrm_figure.gd` (.vrm e .glb) |
 | Relógio, trabalho e dinheiro, memória das pessoas, NPCs andando | `day.gd`, `work.gd`, `known.gd`, `roam.gd` |
 | Relações: confiança e sentimento por pessoa, conversas julgadas pela IA, cenas de virada, segredos, Lorebook (protocolo em `tools/dev/bonds.md`) | `bonds.gd` |
@@ -71,7 +74,7 @@ DRIVER=vulkan tools/dev/shot.sh …       # foto com as cores do PC do usuário 
 tools/tests/run.sh [suite…]             # joga por script com um NovelAI simulado; tudo leva perto de 40 minutos
 ```
 - `node tools/tests/lwbond.js` e `bondbridge.js`: o lado do NovelAI das relações (sem Godot; ~3 min cada).
-- Suítes: `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gfight` (118; quatro partes jogadas dentro do jogo por `fight_play.gd`, com teclas e mouse de verdade, e a ponte) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
+- Suítes: `gturn` (33; o limite de 3 continuações, página que perde o começo, scripts de verdade) `gnative` (64) `gpk` (57) `gresc` (35) `gcourse` (34) `gday` (29) `gwork` (59) `gknown` (20) `groam` (15) `gbond` (71; fala com um script simulado e, no fim, pela ponte real) `gbondfull` (31; uma noite com os scripts de verdade do NovelAI, reinício do jogo e troca de história) `gdate` (59) `gdate2` (29) `gdatefull` (28; com os scripts de verdade) `gtrait` (51) `gfight` (118; quatro partes jogadas dentro do jogo por `fight_play.gd`, com teclas e mouse de verdade, e a ponte) `gride` (6; o táxi do Hugo com a tela escurecendo de verdade). Fora da lista padrão, com `ONLY=places`, `rough` ou `walk`: `gdateplay` (os 16 lugares, teclas apressadas, uma noite a pé em tempo real). Rode **uma por vez** (mesma porta).
 - Mexeu na rua ou nas salas: `$GODOT --headless --path godot -s $PWD/tools/props/audit.gd -- --native`, depois `python3 tools/props/audit.py`
   (e `audit_rooms.gd` / `audit_rooms.py`). Mostram o que se atravessa, bloqueia passagem ou máquina, e quem está dentro de móvel.
 - Os outros argumentos de teste (`--phase`, `--job=laundry,3` (três passos feitos sozinhos) com `--orders=fold,stain` e `--rush=4`, `--rescue`, `--course`, `--walkto`, `--traits=start|middle|full|step` (com `--list=@me`), `--slip`, `--fight=start|white|straight|red|edge|dazed|hit|kick|tired|win|lose|far[,telhado]` ou `train` / `teach,0…4`, `--bonds=demo` com `--list=hugo` ou `--date=menu|give|shop|note,1|ask|on,hugo,ramen.order,sit`…) estão em `_ready()` de `main.gd`.
@@ -97,6 +100,9 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 **Interiores ainda simples:** ramen, fliperama e o bar (só o neon é novo). Casa, mercado, clínica, posto policial, lavanderia, karaokê e casa de banho já foram refeitos.
 
 **Conferir quando ele jogar:** se o turno dura mesmo 3–4 minutos; se os braços carregando o cesto ficam bem com os modelos dele (`.vrm`/`.glb`).
+
+**Conferir quando ele jogar (0.39.1):** se o clique da ponte no ▶ Continue story conta mesmo como uso do script no NovelAI real; se a cota do Living World (2.048 tokens, só volta com uso de um botão dele ou geração manual) acaba no meio do jogo.
+**Ainda na ligação:** o jogo manda cada ação uma vez só (resposta perdida = o jogo avisa em 14 s, mas não repete); sem cota, os fatos não vão junto.
 
 **Conferir quando ele jogar (0.37–0.39):** se a IA julga as conversas de modo justo; quantas cenas de virada dão certo; o ritmo dos níveis e dos atributos; com que frequência ele convida; o violão do Noel (som sintético).
 

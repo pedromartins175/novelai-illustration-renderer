@@ -8,7 +8,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   const g=spawn(GODOT,['--headless','--path',ROOT+'/godot','--','--test','--keep'],{stdio:['ignore','pipe','pipe'],env:{...process.env,XDG_DATA_HOME:home}}); let out=''; g.stdout.on('data',d=>out+=d); g.stderr.on('data',d=>out+=d);
   await new Promise(r=>setTimeout(r,2500));
   const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'] });
-  const P=await boot(browser,{w:1280,h:900,gm:{mapOne:true}});
+  const P=await boot(browser,{w:1280,h:900,gm:{mapOne:true}}); await require('./oneboot.js').plainMoves(P);
   // the script that is not there: "asks" collects what the game asks (and turns, in order), "say" has the next answers by kind
   let ver='1.12.0', aiOn=true, real=false, root={}, gotReal=[]; const rootOf=()=>root[story]||story;
   let dbg=null, replies=[], dateBad=0, story='s-one', key=true, script=true, answers=[], asks=[], order=[], say={}, delay={}, mute=new Set(), acked=[];

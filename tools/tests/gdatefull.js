@@ -30,6 +30,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js'), {openStory,E
   const open=async(W,id)=>{ A=W; await P.evaluate((id)=>history.pushState({},'','?id='+id),id); W.onDoc(); W.onParts(); const c=await W.f.il.castLine(); await P.evaluate((c)=>{document.getElementById('cast').textContent=c;},c); };
   await P.exposeFunction('__cast',async(v)=>{ A.acct.il['il-castIn']=v; await A.f.il.applyCastEdit(); });
   await P.evaluate(()=>document.getElementById('castApply').addEventListener('click',()=>window.__cast(document.getElementById('castIn').value)));
+  await P.exposeFunction('__go',async()=>{ await A.f.il.continueStory(); }); await P.evaluate(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='▶ Continue story').addEventListener('click',()=>window.__go()));
   await new Promise(r=>setTimeout(r,500)); await open(S1,'story1');
   // ---- the way to the game window (only watched, and the test's own keys put in)
   await P.exposeFunction('__nodePost',(data)=>new Promise((res,rej)=>{ if(dbg){ const o=JSON.parse(data); o.dbg=dbg; dbg=null; data=JSON.stringify(o); }

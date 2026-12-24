@@ -55,4 +55,6 @@ const sentOf=(page)=>page.evaluate(()=>window.__sent.slice());
 const tiles=(pg)=>pg.evaluate(()=>[...document.querySelectorAll('.nai-il-map-tile')].map(t=>{const r=t.getBoundingClientRect();return {n:t.querySelector('.nm').textContent,x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width)}}));
 const build=async(pg)=>{ await pg.fill('.nai-il-map input[placeholder^="Describe the whole"]','a small town with a town hall, a plaza, a market, an inn and a blacksmith'); await pg.click('.nai-il-map button:has-text("Build town")'); await pg.waitForFunction(()=>document.querySelectorAll('.nai-il-map-tile').length>=10,null,{timeout:9000}); };
 const clickPlace=async(pg,name)=>{ const t=await tiles(pg); const x=t.find(q=>q.n===name); await pg.mouse.click(x.x+x.w/2,x.y+20); };
-module.exports={boot,ok,sentOf,tiles,build,clickPlace,chromium,need,ROOT,GODOT,CHROME,VERSION};
+// Living World is there but its AI has nothing to give: a move then goes in as it is, through ✍️ Your turn, and is written on
+const plainMoves=(page)=>page.evaluate(()=>document.getElementById('castApply').addEventListener('click',()=>{ let r; try{ r=JSON.parse(document.getElementById('castIn').value).fightline; }catch(e){ return; } if(!r) return; setTimeout(()=>{ const d=document.createElement('div'); d.textContent='[[illustration-map:'+r.id+':1/1]] '+JSON.stringify({err:'the AI gave no usable text'}); document.getElementById('panel').appendChild(d); },150); }));
+module.exports={plainMoves,boot,ok,sentOf,tiles,build,clickPlace,chromium,need,ROOT,GODOT,CHROME,VERSION};
