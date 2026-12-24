@@ -574,7 +574,7 @@ func beaten(man: String, took: int) -> void:
 	var purse: String = "The man took %s from her, out of what she had on her." % Work.yen(took) if took > 0 else "She had no money on her that he could have taken."
 	g.work.say("Come round up on %s." % cur.on, "come round up on %s, alone: she had gone up to help a man whom another had cornered there, fought that other man with her bare fists, and lost" % cur.on,
 		"Both men are gone. %s He was %s. The one she had come for was %s, %s by name, though she never learned it. How badly she is hurt, who the two were and what became of them is for the story to say.%s" % [purse, man, cur.text, cur.n, _sky()] if not cur.has("res") else
-		"Both men are gone. %s He was %s. The one she had come for was %s, whom she knows from the street. How badly she is hurt, who the other was and what became of the two is for the story to say.%s" % [purse, man, cur.n, _sky()])
+		"Both men are gone. %s He was %s. The one she had come for was %s, whom she knows from the street. How badly she is hurt, who the other was and what became of the two is for the story to say.%s" % [purse, man, cur.n, _sky()], "", true)
 	counts["lost"] = int(counts.get("lost", 0)) + 1
 	book.append({"n": cur.n, "look": cur.text, "kind": cur.kind, "lot": cur.lot, "note": note, "end": "lost"})
 	_save()

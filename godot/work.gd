@@ -237,8 +237,8 @@ func _end(whole: bool, why := "") -> void:
 
 
 ## A turn for the story, as soon as it is free to take one.
-func say(text: String, event: String, about: String, key := "") -> void: # ("key": whom of her people it is about)
-	queue.append([text, event, about, key])
+func say(text: String, event: String, about: String, key := "", keep := false) -> void: # ("key": whom of her people it is about · "keep": it waits for the link, too)
+	queue.append([text, event, about, key] + ([true] if keep else []))
 
 
 ## The morning is over (the clock says so).
@@ -375,7 +375,7 @@ func tick(dt: float) -> void:
 			g.bonds.about_key = q[3]
 		g._turn("do", q[0], q[1], q[2])
 	elif not queue.is_empty() and not Bridge.is_linked():
-		queue.clear() # (no story is listening: nothing to tell)
+		queue = queue.filter(func(q): return q.size() > 4) # (no story is listening: nothing to tell – but for what must be told when it is back)
 	if on_shift() and str(g.zone) != str(shift.place):
 		_end(false, ", walking out")
 	orders.tick(dt)

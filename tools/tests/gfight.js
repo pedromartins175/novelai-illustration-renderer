@@ -35,6 +35,10 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js');
   await act({goto:[r.x+(r.x<65?1.5:-1.5),r.z+(r.z<93?1.5:-1.5),r.y+0.1]},900); await act({fight:{lose:1}},4500); await quiet(); s=(await sent()).slice(n0);
   ok(D().work.money===8000&&R().st===''&&F().foes.length===0&&s.length===1&&/Come round/.test(s[0])&&/¥2,000/.test(turns[0].about),'lost: ¥2,000 of ¥10,000 are gone, so are the two men, one turn ('+String(s[0]).slice(0,120)+')');
   ok(D().day.lost===1&&F().data.lost===1&&F().data.level<0,'the night and the story remember it ('+JSON.stringify(F().data)+')');
+  // the link is gone at the very moment she loses: it is told when it is back
+  await W(4000); await act({goto:[75,103]},900); await act({rescue:{kind:'threatened',lot:'bakery'},fight:{still:true}},900); r=R(); turns=[]; await act({goto:[r.x+(r.x<65?1.5:-1.5),r.z+(r.z<93?1.5:-1.5),r.y+0.1]},900);
+  dbg={fight:{lose:1}}; await until(()=>dbg===null); await P.evaluate(()=>{ window.__pause=window.__godotXhr; window.__godotXhr=(o)=>setTimeout(()=>o.onerror(),50); }); await W(9000); const early=turns.length; await P.evaluate(()=>{ window.__godotXhr=window.__pause; });
+  ok(early===0&&await until(()=>turns.length===1&&/Come round/.test(turns[0].text),20000),'she loses while the page is away: told once it is back ('+turns.map(t=>t.text).join(' | ')+')'); await quiet();
   await act({goto:[75,103]},900); await act({rescue:{kind:'threatened',lot:'tea'}},900); await act({rescue:'key'},900); ok(F().foes.length===0&&R().st===''&&D().people===people-2,'R switches the calls off: both are gone ('+D().people+' people)');
   const bad=out.split('\n').filter(l=>/SCRIPT ERROR|ERROR:/.test(l)&&!/ALSA|audio|status < 0/.test(l)); ok(!bad.length,'no errors in the game'+(bad.length?': '+bad.slice(0,3).join(' | '):''));
   g.kill(); await browser.close();

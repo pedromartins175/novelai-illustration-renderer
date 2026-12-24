@@ -168,6 +168,8 @@ func _open(to: String) -> void:
 	if other: # (what the window knew of the other story's text says nothing about this one)
 		g.story.shown = -1
 		g.story.waiting = false
+		if g.work:
+			g.work.queue.clear()
 
 
 ## What the Lorebook may not have yet.
