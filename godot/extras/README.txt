@@ -444,12 +444,12 @@ An animation named like "sprint" is used from 6.5 m/s on (Shift), whatever pace 
 runs away from the spot is measured by how far it gets.
 Animations with other names (Ledge_Grab, Vault, Slide …) are simply carried along: nothing in the game uses them yet.
 
-SOUND (0.13.2)
-You hear the street (by day and by night, rain when it rains, wind on the roof) and the rooms, your steps, jumps
-and landings. Keys: - and = quieter / louder, 0 sound off / on.
-YOUR OWN SOUNDS: make a folder "sounds" next to LivingMap3D.exe or inside your models folder and put .wav, .ogg or
-.mp3 files there whose names begin like the built-in ones. All your files of a name replace all built-in ones of it:
-  step…  jump…  land…  land_hard…  dash…                       steps, leaving the ground, landing, the dash
-  amb_city_day  amb_city_night  amb_rain  amb_room  amb_wind   what is around you (played in a loop)
-YOUR CHARACTER'S VOICE: there is none built in. Files in that folder named voice_jump…, voice_land…, voice_hard… or
-voice_dash… are played when she jumps, lands softly, lands hard or dashes (for example sounds/voice_jump1.wav).
+YOUR OWN SOUNDS
+Keys: - and = quieter / louder, 0 sound off / on; the rest is in the menu (Esc, "Sound").
+Make a folder "sounds" next to LivingMap3D.exe or inside your models folder and put .wav, .ogg or .mp3 files there,
+named like the built-in ones, with a number if there are several. All your files of a name replace all built-in ones
+of it. The names are in SOUND (0.41.0): step_asphalt1, step_pave, step_roof, step_kawara, step_metal, step_wood,
+step_tile, step_soft, step_earth, splash, jump, land, land_hard, dash, hit_punch, hit_kick, hit_ko, warn_white,
+warn_red, amb_city_day, amb_city_night, amb_rain, amb_wind, room_people, src_fridge ... (all: godot/sound_map.gd).
+Files called step1, step2 ... from before 0.41 are not used any more: a step belongs to a floor now.
+HER VOICE of your own: voice_jump, voice_land, voice_hard, voice_dash, voice_attack, voice_hurt.

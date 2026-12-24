@@ -1,6 +1,6 @@
-# Combate nos telhados – desenho (0.40, depois 0.41)
+# Combate nos telhados – desenho (0.40, depois 0.42)
 
-Decidido com o usuário em 23/12/2026. **A 0.41 só começa depois que ele jogar a 0.40.**
+Decidido com o usuário em 23/12/2026. **A 0.42 só começa depois que ele jogar a 0.40.**
 Sem armas, sem sangue: socos e chutes, dela e deles. Ninguém cai do telhado. Nada de barras, números ou pontos na tela.
 
 ## 0.40 – o que entra
@@ -9,9 +9,9 @@ Sem armas, sem sangue: socos e chutes, dela e deles. Ninguém cai do telhado. Na
 3. **Resgate "threatened"**: cerca de 1 em cada 3 chamados (nunca o primeiro da história), com uma pista no aviso. **Um** adversário comum.
 4. **Perder custa dinheiro.**
 
-Fica para a 0.41: 2–3 adversários, tipos pesado e rápido, conversar antes, fuga pela porta do telhado, golpes da Coragem
+Fica para a 0.42: 2–3 adversários, tipos pesado e rápido, conversar antes, fuga pela porta do telhado, golpes da Coragem
 (voadora, chute da parede, rasteira do deslize, contra-ataque girando, golpe final em câmera lenta), inimigos que voltam.
-O código da 0.40 já trata os adversários como **lista**, com um dicionário por tipo, para a 0.41 só acrescentar.
+O código da 0.40 já trata os adversários como **lista**, com um dicionário por tipo, para a 0.42 só acrescentar.
 
 ## Controles (só valem com um adversário de pé a até ~7 m, no mesmo telhado, ou junto do boneco)
 | Ação | Tecla |
