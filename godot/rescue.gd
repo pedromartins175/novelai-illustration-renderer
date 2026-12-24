@@ -94,8 +94,9 @@ func _who() -> String:
 
 ## The record of this protagonist's story (kept from one day to the next, under her name).
 func load_book() -> void:
-	book = []
-	if g.test_mode:
+	var own: Variant = g.saves.part("rescues")
+	book = (own as Array).duplicate(true) if typeof(own) == TYPE_ARRAY else []
+	if typeof(own) == TYPE_ARRAY or g.test_mode:
 		return
 	var cfg := ConfigFile.new()
 	if cfg.load(_file()) == OK:
@@ -105,12 +106,14 @@ func load_book() -> void:
 
 
 func _save() -> void:
+	var kept: bool = g.saves.keep("rescues", book.duplicate(true))
 	if g.test_mode:
 		return
 	var cfg := ConfigFile.new()
 	cfg.load(_file())
 	cfg.set_value("set", "on", on)
-	cfg.set_value("book", _who(), book)
+	if not kept:
+		cfg.set_value("book", _who(), book)
 	cfg.save(_file())
 
 

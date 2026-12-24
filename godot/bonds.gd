@@ -35,6 +35,7 @@ var hello := ""                # "" not asked · "asked" · "ok" the script know
 var can_known := false         # (Living World 1.12: it keeps an entry about her, too)
 var ai := true                 # (the script may be there with its AI switched off)
 var story_id := ""             # the story that is open in NovelAI (its bonds may have begun in another: roots)
+var brand_new := false         # the story that is open had nothing kept here yet when it was opened
 var _page_new := false         # the bridge is one that carries questions
 var hinted := false
 var old_people := {}           # (tests: the old book, by heroine)
@@ -130,8 +131,10 @@ func body(d: Dictionary) -> void:
 		_hero = who
 		_claim()
 		g.known.changed()
+		g.saves.settle()
 	elif who == "-" and _real(sid) and not store.has_section_key("moved", who) and _now() - _first_body > 20.0:
 		_claim(true)
+		g.saves.settle(true)
 	if anew:
 		if _linked():
 			_say_hello()
@@ -140,10 +143,14 @@ func body(d: Dictionary) -> void:
 			_hello_at = -1000.0
 
 
-func _open(to: String) -> void:
-	var other := _real(sid) and _real(to)
-	if sid != "":
+func _open(to: String, put := true) -> void: # ("put": what was open is kept first)
+	var other := to != sid and _real(sid) and _real(to)
+	if sid != "" and put:
+		if g.saves.settled == sid:
+			g.saves.put_all()
 		_put()
+	if put:
+		brand_new = _real(to) and not store.has_section(to)
 	Bridge.events = Bridge.events.filter(func(e): return str(e.get("t", "")) != "ask") # (asked about the other story and not fetched yet: this one's script must not get it)
 	_refused = false
 	cur = {}
@@ -170,6 +177,8 @@ func _open(to: String) -> void:
 		g.story.waiting = false
 		if g.work:
 			g.work.queue.clear()
+	if put:
+		g.saves.settle()
 
 
 ## What the Lorebook may not have yet.
@@ -225,6 +234,7 @@ func _rooted(d: Dictionary) -> void:
 		_changed(k)
 	_put()
 	g.known.changed()
+	g.saves.moved(was, to) # (its days are that one's, too)
 
 
 static func _dict(v: Variant) -> Dictionary:

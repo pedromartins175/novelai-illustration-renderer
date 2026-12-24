@@ -160,6 +160,8 @@ var bonds: Bonds                # how far they trust her and what they feel, and
 var street: Street
 var rooms: Interiors
 var mood_now := {"time": "night", "sky": "rain"}
+var saves: Saves
+var menu: GameMenu
 var came_from := {}
 # the people as VRM models (made in VRoid Studio), read from a folder on this computer while the game runs
 var use_vrm := false               # the people of the street use the models of the folder
@@ -176,6 +178,7 @@ const NPC_MODEL := {"goro": "cook", "benji": "cook", "kazu": "cook", "daigo": "p
 const NPC_ANY := ["casual", "floral", "notie", "khaki", "suit"] # (strangers: customers, the men on the roofs)
 var flash_text := ""
 var flash_until := 0.0
+var start_view := [0.0, 0.3, 9.0]
 var story := {"shown": -1, "tail": "", "waiting": false, "ready": false, "since": 0.0} # (tail: the end of the story as the window knows it)
 var story_panel: PanelContainer
 var pic_tex: ImageTexture        # 🖼 the picture NovelAI drew for the scene (it comes from the browser)
@@ -234,6 +237,12 @@ func _ready() -> void:
 		sound.volume = float(sound_cfg.volume)
 		sound.muted = bool(sound_cfg.muted) or args.has("quiet")
 		sound.setup([models_dir.path_join("sounds") if models_dir != "" else "", OS.get_executable_path().get_base_dir().path_join("sounds"), str(args.get("sounds", ""))])
+		saves = Saves.new()
+		add_child(saves)
+		saves.setup(self)
+		menu = GameMenu.new()
+		add_child(menu)
+		menu.setup(self)
 		rescues = Rescues.new()
 		add_child(rescues)
 		rescues.setup(self, hud.root)
@@ -374,6 +383,12 @@ func _ready() -> void:
 			if args.has("look"):
 				var ll: PackedStringArray = str(args.look).split(",")
 				yaw = float(ll[0]); pitch = float(ll[1]); dist = float(ll[2])
+	if native:
+		start_view = [yaw, pitch, dist]
+		if args.has("menu"): # (for pictures: --menu=title|pause|save|load|new)
+			get_tree().create_timer(1.2).timeout.connect(func(): menu.demo(str(args.menu)))
+		elif not test_mode and not args.has("shot") and args.keys().all(func(a): return a in ["models", "vrm", "nohero", "quiet", "native", "pack", "sounds"]):
+			menu.open_title()
 	if args.has("shot"):
 		shot_path = str(args.shot)
 		await get_tree().create_timer(float(args.get("wait", "2.5"))).timeout
@@ -689,7 +704,7 @@ func _setup_hud() -> void:
 		_help(false)
 
 
-const KEYS := "W A S D run  ·  Space jump  ·  E talk / go in  ·  F more with someone  ·  T write  ·  K people  ·  H all keys"
+const KEYS := "W A S D run  ·  Space jump  ·  E talk / go in  ·  F more with someone  ·  T write  ·  K people  ·  H all keys  ·  Esc menu"
 const ALL_KEYS := "In a fight:  left click  punch, hold it  kick  ·  right button  guard  ·  Space + W A S D  dodge  ·  Shift + Space  jump\nW A S D  run  ·  Shift  sprint  ·  Alt  walk  ·  Space  jump / over / up  ·  Q  dash  ·  C  sneak / slide\nDrag  look  ·  Wheel  zoom  ·  E  talk / go in  ·  F  more with someone  ·  T  write  ·  Tab  story  ·  K  people\nG  let time pass (sitting)  ·  N  weather  ·  R  calls for help  ·  P  picture  ·  -  =  0  sound\nM  models folder  ·  V  models  ·  F11  full screen  ·  H  fewer keys"
 
 
@@ -1036,6 +1051,43 @@ func _leave() -> void:
 	_zone_changed()
 
 
+## She stands there, still, and nothing of what she was doing goes on (a saved game).
+func _stand_at(z: String, pos: Vector3, how: Dictionary) -> void:
+	if not zones.has(z):
+		z = "street"
+		pos = City.START
+	zone = z
+	came_from = (how.get("from", {}) as Dictionary).duplicate()
+	hero.position = pos
+	heading = float(how.get("heading", PI))
+	yaw = float(how.get("yaw", start_view[0]))
+	pitch = float(how.get("pitch", start_view[1]))
+	dist = float(how.get("dist", start_view[2]))
+	seated = {}
+	walk_to = null
+	pk = ""
+	vy = 0.0
+	go_speed = 0.0
+	slide_t = -1.0
+	heavy_t = 0.0
+	down_t = 0.0
+	sneaking = false
+	fall_top = pos.y
+	on_ground = true
+	if hero_fig:
+		hero_fig.rotation.y = heading
+	_zone_changed()
+
+
+## A new day has begun: the game is saved by itself (its picture a moment later, when it is light again).
+func _morning_save() -> void:
+	var file := saves.auto()
+	if file != "" and not test_mode:
+		get_tree().create_timer(3.0).timeout.connect(func():
+			if not menu.on:
+				saves.add_pic(file, await menu._picture()))
+
+
 func _zone_changed() -> void:
 	rooms.show_only(zone)
 	mood_key = ""
@@ -1116,7 +1168,11 @@ func _roofs_file() -> String:
 ## Which roofs this protagonist has been up on already (kept from one day to the next, under her name).
 func _roofs_load() -> void:
 	roofs_seen = {}
-	if test_mode:
+	var own: Variant = saves.part("roofs")
+	if typeof(own) == TYPE_ARRAY:
+		for id in own:
+			roofs_seen[str(id)] = true
+	if typeof(own) == TYPE_ARRAY or test_mode:
 		return
 	var cfg := ConfigFile.new()
 	if cfg.load(_roofs_file()) == OK:
@@ -1126,7 +1182,11 @@ func _roofs_load() -> void:
 
 func _roof_seen(id: String) -> void:
 	roofs_seen[id] = true
-	if not test_mode:
+	_roofs_save()
+
+
+func _roofs_save() -> void:
+	if not saves.keep("roofs", roofs_seen.keys()) and not test_mode:
 		var cfg := ConfigFile.new()
 		cfg.load(_roofs_file())
 		cfg.set_value("seen", hero_name if hero_name != "" else "-", roofs_seen.keys())
@@ -1848,7 +1908,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"log": story_log.get_parsed_text().right(1600), "more": story_more.visible, "roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "fight": fight.state() if fight else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"log": story_log.get_parsed_text().right(1600), "more": story_more.visible, "menu": menu.state(), "roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "fight": fight.state() if fight else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1880,6 +1940,8 @@ func _on_got(d: Dictionary) -> void:
 				_turn("say", str(d.dbg.say))
 			if d.dbg.has("turn"): # ([text, event, about])
 				_turn("do", str(d.dbg.turn[0]), str(d.dbg.turn[1]), str(d.dbg.turn[2]))
+			if d.dbg.has("menu"): # (open · title · shut · press,<button> · card,<n>)
+				menu.dbg(str(d.dbg.menu))
 			if d.dbg.has("go_on"):
 				_go_on()
 			if d.dbg.has("typed"): # (…written in the line under the story)
@@ -2151,6 +2213,10 @@ func _physics_process(dt: float) -> void:
 		return
 	if bonds and native:
 		bonds.tick(dt)
+	if menu and menu.on: # (nobody plays yet: the clock stands still, and so does she)
+		if hero_fig:
+			hero_fig.tick(dt, false, false)
+		return
 	if rescues and native:
 		rescues.tick(dt)
 	if fight and native:
@@ -2699,6 +2765,8 @@ func _process_native(now: float) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if menu and menu.on and not (e is InputEventKey and e.physical_keycode == KEY_F11):
+		return
 	if known and known.is_open() and known.view.key(e):
 		return
 	if dates and dates.board.key(e):
@@ -2809,11 +2877,14 @@ func _unhandled_input(e: InputEvent) -> void:
 					story_panel.visible = not story_panel.visible
 			KEY_ESCAPE:
 				if native:
+					var wrote := story_input.has_focus()
 					story_input.release_focus()
 					if known and known.is_open():
 						known.toggle()
 					elif pic_mode == 2:
 						_pic_cycle(1)
+					elif not wrote:
+						menu.open()
 				else:
 					Bridge.push({"t": "close"})
 			KEY_N:

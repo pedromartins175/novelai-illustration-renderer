@@ -33,7 +33,8 @@ How to use it
   5. T (or a click in the line at the bottom of the panel) lets you write anything:
      Enter or "Do" sends it as an action, "Say" as something you say.
 
-  N changes the hour and the weather. F11 is full screen. Esc leaves the text line.
+  N changes the hour and the weather. F11 is full screen. Esc leaves the text line, and
+  otherwise opens the menu.
 
 Your own people (VRM models)
   The people of the street are small plain figures until you give the game models for them.
@@ -53,6 +54,18 @@ If the picture is black, broken or slow
 
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
+
+MENU, SAVED GAMES, NEW GAME (0.40.1)
+  The window opens with a title: Continue, Load game, New game, Quit. While playing, Esc opens the menu and
+  the game stands still; Esc again goes back.
+  A saved game holds the days, the money, the job, the people and what they feel, the roofs, and where she
+  stands. You can keep as many as you like. Besides, the game saves by itself every morning (the last three
+  are kept) and before a game is loaded or begun anew (the last three, too).
+  Not in the middle of a fight, a jump, a run or an evening out for two.
+  THE TEXT IN NOVELAI IS NOT PART OF IT. Loading a game does not take the story back: undo it there, or make
+  a copy of the story when you save. What the Lorebook says of her and the people is put right by itself.
+  Each story in NovelAI now has its own days and money, also when the heroine has the same name. A new story
+  begins on day 1 by itself; the saved games of a story are loaded with that story open.
 
 FIGHTS ON THE ROOFS (0.40.0)
   - Now and then the man who calls at night is not alone up there: another one threatens him. Then you have to deal with

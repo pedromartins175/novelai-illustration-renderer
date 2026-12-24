@@ -6,7 +6,7 @@ extends Node
 signal got(d: Dictionary)
 
 const PORT := 47811
-const VERSION := "0.40.0"
+const VERSION := "0.40.1"
 
 var _server := TCPServer.new()
 var _peers: Array = []
@@ -27,6 +27,7 @@ var shown := -1                 # native: how much of the story the window has s
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS # (the page must not think the window has gone while the menu is open)
 	for a in OS.get_cmdline_user_args(): # (only a picture is taken: the door stays free for a game or a test that runs beside it)
 		if a.begins_with("--shot"):
 			listening = true # (no word about the port in the picture)

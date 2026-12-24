@@ -54,24 +54,32 @@ func _who() -> String:
 
 
 func load_state() -> void:
+	var s: Variant = g.saves.part("work")
+	if typeof(s) != TYPE_DICTIONARY and g.saves.old_files:
+		var cfg := ConfigFile.new()
+		if cfg.load(_file()) == OK:
+			s = cfg.get_value("work", _who(), {})
+	take(s if typeof(s) == TYPE_DICTIONARY else {})
+
+
+func kept() -> Dictionary:
+	return {"job": job, "money": money, "debt": debt, "misses": misses, "worked_day": worked_day, "shifts": shifts}
+
+
+func take(s: Dictionary) -> void:
 	job = ""
 	money = START
 	debt = 0
 	misses = 0
 	worked_day = 0
 	shifts = 0
-	if g.test_mode:
-		return
-	var cfg := ConfigFile.new()
-	if cfg.load(_file()) == OK:
-		var s: Variant = cfg.get_value("work", _who(), {})
-		if typeof(s) == TYPE_DICTIONARY and s.has("money"):
-			job = str(s.get("job", "")) if JOBS.has(str(s.get("job", ""))) else ""
-			money = int(s.money)
-			debt = int(s.get("debt", 0))
-			misses = int(s.get("misses", 0))
-			worked_day = int(s.get("worked_day", 0))
-			shifts = int(s.get("shifts", 0))
+	if s.has("money"):
+		job = str(s.get("job", "")) if JOBS.has(str(s.get("job", ""))) else ""
+		money = int(s.money)
+		debt = int(s.get("debt", 0))
+		misses = int(s.get("misses", 0))
+		worked_day = int(s.get("worked_day", 0))
+		shifts = int(s.get("shifts", 0))
 
 
 ## Her name came (or another story was opened) with a shift on: it goes on only if it is a working morning of hers there.
@@ -82,11 +90,11 @@ func other_day() -> void:
 
 
 func _save() -> void:
-	if g.test_mode:
+	if g.saves.keep("work", kept()) or g.test_mode:
 		return
 	var cfg := ConfigFile.new()
 	cfg.load(_file())
-	cfg.set_value("work", _who(), {"job": job, "money": money, "debt": debt, "misses": misses, "worked_day": worked_day, "shifts": shifts})
+	cfg.set_value("work", _who(), kept())
 	cfg.save(_file())
 
 

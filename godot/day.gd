@@ -52,6 +52,19 @@ func _who() -> String:
 
 ## Where this protagonist's days stand (kept from one session to the next, under her name).
 func load_state() -> void:
+	var s: Variant = g.saves.part("days")
+	if typeof(s) != TYPE_DICTIONARY and g.saves.old_files:
+		var cfg := ConfigFile.new()
+		if cfg.load(_file()) == OK:
+			s = cfg.get_value("days", _who(), {})
+	take(s if typeof(s) == TYPE_DICTIONARY else {})
+
+
+func kept() -> Dictionary:
+	return {"day": day, "phase": phase, "t": t, "sky": sky, "calls_left": calls_left, "calls_made": calls_made}
+
+
+func take(s: Dictionary) -> void:
 	day = 1
 	phase = "morning"
 	t = 0.0
@@ -60,26 +73,21 @@ func load_state() -> void:
 	calls_made = 0
 	night = {"met": 0, "missed": 0}
 	quiet_said = false
-	if g.test_mode:
-		return
-	var cfg := ConfigFile.new()
-	if cfg.load(_file()) == OK:
-		var s: Variant = cfg.get_value("days", _who(), {})
-		if typeof(s) == TYPE_DICTIONARY and s.has("day"):
-			day = maxi(1, int(s.day))
-			phase = str(s.get("phase", "morning")) if LONG.has(str(s.get("phase", "morning"))) else "morning"
-			t = float(s.get("t", 0.0))
-			sky = str(s.get("sky", "clear"))
-			calls_left = int(s.get("calls_left", 0))
-			calls_made = int(s.get("calls_made", 0))
+	if s.has("day"):
+		day = maxi(1, int(s.day))
+		phase = str(s.get("phase", "morning")) if LONG.has(str(s.get("phase", "morning"))) else "morning"
+		t = float(s.get("t", 0.0))
+		sky = str(s.get("sky", "clear"))
+		calls_left = int(s.get("calls_left", 0))
+		calls_made = int(s.get("calls_made", 0))
 
 
 func _save() -> void:
-	if g.test_mode:
+	if g.saves.keep("days", kept()) or g.test_mode:
 		return
-	var cfg := ConfigFile.new()
+	var cfg := ConfigFile.new() # (no story is known: under her name)
 	cfg.load(_file())
-	cfg.set_value("days", _who(), {"day": day, "phase": phase, "t": t, "sky": sky, "calls_left": calls_left, "calls_made": calls_made})
+	cfg.set_value("days", _who(), kept())
 	cfg.save(_file())
 
 
@@ -238,6 +246,7 @@ func _morning() -> void:
 	if g.work:
 		g.work.new_day()
 	g._flash("Day %d, %s.%s" % [day, weekday(), " Your day off." if day_off() else ""], 5.0)
+	g._morning_save()
 
 
 ## Those she came to tonight, also where she lost the fight for him.
