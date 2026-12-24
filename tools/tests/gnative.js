@@ -59,7 +59,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const n0=sent.length; dbg={goto:[6.0,8.4],act:1}; await P.waitForTimeout(1500); sent=await P.evaluate(()=>window.__sent.slice());
   ok(where()==='street'&&sent.length===n0,'E at the door inside: back on the street, without a turn');
   dbg={goto:[82.2,108.9],act:1}; await P.waitForTimeout(5000); sent=await P.evaluate(()=>window.__sent.slice());
-  ok(where()==='roof'&&/Climb the stairs to the roof/.test(sent[sent.length-1]),'E at the roof door of Kaze Mansion: you are on the roof');
+  ok(where()==='roof'&&sent.length===n0,'E at the roof door of Kaze Mansion: you are on the roof, without a turn');
   dbg={goto:[82.0,105.5],act:1}; await P.waitForTimeout(1500); ok(where()==='street','…and E at its hut brings you down again');
   dbg={goto:[51.0,101.1],act:1}; await P.waitForTimeout(5000); sent=await P.evaluate(()=>window.__sent.slice());
   ok(/ring the bell and pray/.test(sent[sent.length-1]),'E in front of the shrine: '+sent[sent.length-1]);

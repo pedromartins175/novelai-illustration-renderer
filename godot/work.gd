@@ -158,7 +158,7 @@ func desk(place: String) -> void:
 	if label == "" or label.begins_with("E · ("):
 		return
 	if job != place:
-		if g.story.waiting and Bridge.is_linked():
+		if g.busy():
 			g._flash("The story is still being written – a moment, then E again.", 3.0)
 			return
 		var old := job
@@ -377,7 +377,7 @@ func _start_show() -> void:
 ## Every step of the game.
 func tick(dt: float) -> void:
 	_start_show()
-	if not queue.is_empty() and Bridge.is_linked() and g.story.ready and not g.story.waiting and not (g.fight and g.fight.on()):
+	if not queue.is_empty() and Bridge.is_linked() and g.story.ready and not g.busy() and not (g.fight and g.fight.on()):
 		var q: Array = queue.pop_front()
 		if q[3] != "":
 			g.bonds.about_key = q[3]

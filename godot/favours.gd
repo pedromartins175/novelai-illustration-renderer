@@ -269,7 +269,7 @@ func label(sp: Dictionary) -> String:
 func act(sp: Dictionary) -> bool:
 	if label(sp) == "":
 		return false
-	if g.story.waiting and Bridge.is_linked():
+	if g.busy():
 		g._flash("The story is still being written – a moment, then E again.", 3.0)
 	elif str(sp.id) == "clinic.exam":
 		see()

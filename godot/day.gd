@@ -223,7 +223,7 @@ func bed() -> void:
 	if phase != "night":
 		_blink(func(): _begin("afternoon" if phase == "morning" else "night"))
 		return
-	if g.story.waiting and Bridge.is_linked():
+	if g.busy():
 		g._flash("The story is still being written – a moment, then E again.", 3.0)
 		return
 	var left := ""
@@ -292,7 +292,7 @@ func tick(dt: float) -> void:
 		if not quiet_said and calls_left <= 0 and calls_made > 0 and not busy:
 			quiet_said = true
 			g._flash("The street has gone quiet. Home now, and to bed.", 7.0)
-		if t >= float(LONG.night) and not busy and not (g.story.waiting and Bridge.is_linked()):
+		if t >= float(LONG.night) and not busy and not (g.busy()):
 			# (no bed tonight: the morning comes all the same, and the story hears of it)
 			var next_day := day + 1
 			g._turn("do", "Stay up until morning.", "stay out all night without sleeping, until it gets light",

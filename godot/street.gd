@@ -887,8 +887,7 @@ func _marks() -> void:
 	_k.box(Vector3(82.2, 2.4, 108.08), Vector3(0.9, 0.3, 0.05), Color("f4f1e8"), 0.0, true)
 	Kit.words(self, "ROOF", Vector3(82.2, 2.4, 108.12), 0.18, Color("26282e"))
 	town._light(self, Vector3(82.2, 2.3, 108.8), Color("eaf4ff"), 1.0, 5.0)
-	spots.append({"id": "st.roofdoor", "zone": "street", "pos": Vector3(82.2, 0, 108.9), "label": "E · Climb to the roof of Kaze Mansion", "kind": "enter", "to": "roof", "r": 1.3,
-		"text": "Climb the stairs to the roof of Kaze Mansion.", "event": "climb the service stairs to the flat roof of the Kaze Mansion apartment block", "about": "A flat roof seven floors up: a water tank, laundry lines, a railing, and the whole of Lantern Street below."})
+	spots.append({"id": "st.roofdoor", "zone": "street", "pos": Vector3(82.2, 0, 108.9), "label": "E · Climb to the roof of Kaze Mansion", "kind": "enter", "to": "roof", "r": 1.3})
 
 
 # ---- the roof of Kaze Mansion ----

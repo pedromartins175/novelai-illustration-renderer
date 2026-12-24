@@ -55,6 +55,13 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+LESS IN THE STORY (0.40.2)
+  Climbing onto a roof and falling off something are no longer told to the story. What happens up there with
+  someone (getting to him, a fight) still is.
+  One thing at a time: while the story is being written, and for 5 seconds after, E, F, T and "Let the story go
+  on" send nothing. A line you have typed stays where it is. Right after you have served a customer, one E too
+  many does not start a talk with him either. What the game itself has to tell (the end of a shift) waits its turn.
+
 WHO CALLS FOR HELP (0.40.2)
   It is always someone of the town now, not a stranger the game makes up: a man of a shop, a neighbour, the
   musician of the park. He is not at his usual place while he calls, nobody calls twice within a few nights,
@@ -364,9 +371,8 @@ THE WHOLE TOWN CAN BE CLIMBED (0.16.0)
     Lower neighbours you simply drop onto. Only the alleys (by Tanuki Books, by Nami Sushi) break the rows.
   - Roofs that slope (your house, Blue Hour Bar, the bathhouse …) can be stood and walked on.
   - Steps that are close above each other are taken in one go: jump, and she pulls herself up without hanging first.
-The first time you stand on a roof it is told to the story (which roof, how high, what is below; what she sees
-there is for the story to say) – once per roof and protagonist, remembered between sessions, and only while the
-story is connected. What you write from up there is sent as written "up on the roof of …".
+(Standing on a roof for the first time was told to the story once; since 0.40.2 it is not.)
+What you write from up there is sent as written "up on the roof of …".
 
 CLIMBING BY THE ANIMATION'S OWN RISE (0.15.3)
 Pulling up over an edge now follows the model's own climbing animation: the game lifts the figure the way the
@@ -385,7 +391,7 @@ blended in), nor did the crouch of sneaking on the spot.
 Falling now counts from how high you come down:
   - up to 3 m: nothing;
   - 3 to 7 m: a heavy landing – she stops for a moment. C in the air: she rolls out of it and keeps going;
-  - more than 7 m: a bad fall – she lies there a moment and gets up slowly, and it is told to the story (what it
+  - more than 7 m: a bad fall – she lies there a moment and gets up slowly, and until 0.40.1 it was told to the story (what it
     means is for the story to say). C in the air: only a heavy landing, and nothing is told.
 A model file with animations named Tumble (the roll) and Skydive (lying face down) is shown with them.
 

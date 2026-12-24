@@ -468,7 +468,7 @@ func act() -> bool:
 	if cur.kind == "threatened" and not g.fight.up().is_empty():
 		g._flash("Not while that man is still standing.", 2.5)
 		return true
-	if g.story.waiting and Bridge.is_linked(): # (one thing at a time: the story is still writing the last one)
+	if g.busy(): # (one thing at a time: the story is still writing the last one)
 		g._flash("The story is still being written – a moment, then E again.", 3.0)
 		return true
 	var h := int(round(float(cur.high)))
@@ -672,7 +672,7 @@ func tick(dt: float) -> void:
 			cur.thing.shown = true
 			g._flash("%s points up at the roof of %s: %s is up there." % [cur.n, cur.place, cur.thing.his], 6.0)
 		var busy: bool = away < 15.0 or g.fight.on() or (cur.has("thing") and cur.thing.got)
-		if cur.left <= 0.0 and not busy and linked and not g.story.waiting:
+		if cur.left <= 0.0 and not busy and linked and not g.busy():
 			_missed()
 	elif away > 30.0 and Time.get_ticks_msec() / 1000.0 - float(cur.met_at) > 20.0:
 		_remove()

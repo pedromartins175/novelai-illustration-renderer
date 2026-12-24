@@ -102,7 +102,7 @@ func _linked() -> bool:
 
 
 func _free() -> bool:
-	if g.story.waiting and Bridge.is_linked():
+	if g.busy():
 		g._flash("The story is still being written – a moment.", 3.0)
 		return false
 	if not pend.is_empty():
@@ -524,7 +524,7 @@ func _with_word(kind: String, facts: String) -> String:
 
 
 func _settle(yes: bool, why: String, taste: int) -> void:
-	if g.story.waiting and Bridge.is_linked(): # (she has done something else meanwhile: that is told first)
+	if g.busy(): # (she has done something else meanwhile: that is told first)
 		pend["said"] = [yes, why, taste]
 		pend.id = 0
 		pend.until = INF
@@ -1320,7 +1320,7 @@ func tick(dt: float) -> void:
 	var off := _off()
 	match st:
 		"on":
-			if not (g.story.waiting and Bridge.is_linked()) and not board.is_open():
+			if not g.busy() and not board.is_open():
 				if off > 14.0 or (_high() and off > 6.0):
 					_left += dt
 					if not g.rescues.cur.is_empty():
@@ -1335,7 +1335,7 @@ func tick(dt: float) -> void:
 					_left = 0.0
 					_called = false
 		"answer":
-			if not g.story.waiting and (_t > 240.0 or off > 25.0):
+			if not g.busy() and (_t > 240.0 or off > 25.0):
 				_extra(key)["no"] = _day()
 				g.known.note(key, "he told her how he feels, and she gave no answer")
 				_go_off()

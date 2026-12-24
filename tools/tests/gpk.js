@@ -78,8 +78,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   dbg={goto:[65.1,30.0,16.0]}; await P.waitForTimeout(2500); d=D();
   ok(d.ground&&d.y>9.5&&d.y<10.7,'the sloping roof of Blue Hour Bar can be stood on ('+d.y+')');
   { const all=await P.evaluate(()=>window.__sent.slice()); const roofs=all.filter(x=>/roof of/.test(String(x)));
-    ok(roofs.length>=1&&/Climb up onto the roof of/.test(String(roofs[0])),'the first time on a roof is told to the story ('+roofs.length+' so far: '+String(roofs[0]).slice(0,70)+')');
-    const names=roofs.map(x=>(String(x).match(/roof of ([^.\"]+)/)||[])[1]); ok(new Set(names).size===names.length,'…each roof once only ('+names.join(', ')+')'); }
+    ok(all.length===0,'all this climbing, and the story has heard nothing of it ('+all.length+' turns)'); }
   // sliding under things, and along an edge
   dbg={jump:false,goto:[86.5,48.8],face:E}; await P.waitForTimeout(700);
   dbg={to:[94.5,48.8]}; await P.waitForTimeout(1900); d=D();
@@ -129,7 +128,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   ok(d.landed==='roll'&&d.x<77.7,'…or, with C in the air, rolls out of it and keeps going ('+JSON.stringify({h:d.heavy,x:d.x,z:d.z})+')');
   dbg={rollkey:false,goto:[78.2,74.5,9.0],face:W}; await P.waitForTimeout(1900); d=D(); let sent1=await P.evaluate(()=>window.__sent.slice());
   ok(d.down>0&&d.ground,'from 9 m: a bad fall – she is down ('+d.down+')');
-  ok(sent1.length===sent0+1&&/Fall hard\./.test(sent1[sent1.length-1]),'…and it is told to the story once ('+(sent1.length-sent0)+': '+String(sent1[sent1.length-1]).slice(0,60)+')');
+  ok(sent1.length===sent0,'…and the story hears nothing of it ('+(sent1.length-sent0)+': '+String(sent1[sent1.length-1]).slice(0,60)+')');
   await P.waitForTimeout(3000); dbg={to:[78.2,72.0]}; await P.waitForTimeout(1500); d=D(); ok(d.down===0&&d.z<74.0,'then she gets up and can go on (z '+d.z+')');
   dbg={goto:[78.2,74.5,9.0],face:W,rollkey:true}; await P.waitForTimeout(1700); d=D(); dbg={rollkey:false}; const sent2=(await P.evaluate(()=>window.__sent.slice())).length;
   ok(d.landed==='heavy'&&d.down===0&&sent2===sent1.length,'from 9 m with C in time: only a heavy landing, nothing for the story ('+JSON.stringify({dn:d.down,h:d.heavy})+')');

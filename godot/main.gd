@@ -141,6 +141,10 @@ var last_land := ""            # what the last landing was like ("", "heavy", "r
 # the roofs: which one you stand on, and which you have been up on before (told to the story the first time only)
 var roof_now := ""
 var roofs_seen := {}
+const GAP := 5.0                 # so many seconds after the story has finished writing the next thing may be sent
+var gap := GAP
+var free_at := -100.0            # when it was last busy with something of ours
+var order_at := -100.0           # when she last did something for a customer
 var roof_check := 0.0
 const FALL_HEAVY := 3.0
 const FALL_BAD := 7.0
@@ -207,6 +211,8 @@ func _ready() -> void:
 		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	force_night = args.has("night")
 	test_mode = args.has("test")
+	if test_mode:
+		gap = 0.0 # (a test that is about it sets it: {gap: 5})
 	native = not args.has("map-town") and not args.has("world")
 	Bridge.mode = "native" if native else "map"
 	if native:
@@ -725,6 +731,8 @@ func _send_typed(kind: String) -> void:
 	if bonds and native and bonds.holding(): # (a second or so: her line stays where it is)
 		_flash("A moment – the last thing you did goes to the story first. Then Enter again.", 3.0)
 		return
+	if too_soon("then Enter again"): # (her line stays)
+		return
 	story_input.text = ""
 	story_input.release_focus()
 	if native and near_kind == "npc" and folk.has(near_id) and Bridge.is_linked(): # (said to the one who stands there)
@@ -1106,6 +1114,28 @@ func _story_open() -> void:
 
 ## Hands a turn to the story in NovelAI: what you do (in plain words) and, for the AI that writes it into the story,
 ## what is going on and who or what it is about.
+## The story is not free for the next thing: it is still writing, or has only just finished.
+func busy() -> bool:
+	return Bridge.is_linked() and (story.waiting or _now_s() - free_at < gap)
+
+
+static func _now_s() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+## She has done something for a customer a moment ago.
+func served_now() -> bool:
+	return gap > 0.0 and work != null and work.on_shift() and _now_s() - order_at < gap
+
+
+## The same for what the player does: says so, and it is not sent (one press too many must not become a scene).
+func too_soon(again := "then E again") -> bool:
+	if gap <= 0.0 or not busy():
+		return false
+	_flash("The story is still being written – a moment, %s." % again if story.waiting else "A moment – %d s, %s." % [maxi(1, int(ceil(gap - (_now_s() - free_at)))), again], 2.0)
+	return true
+
+
 func _turn(kind: String, text: String, event := "", about := "") -> void:
 	_story_open()
 	_story_add("[color=#9fc5ff]▶ " + text.replace("[", "[lb]") + "[/color]")
@@ -1128,6 +1158,7 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 	story["began"] = false
 	story["stalled"] = false
 	story["sent_len"] = text.length()
+	free_at = _now_s()
 	story.since = Time.get_ticks_msec() / 1000.0
 
 
@@ -1193,7 +1224,7 @@ func _roofs_save() -> void:
 		cfg.save(_roofs_file())
 
 
-## Up on a roof for the first time: that is something for the story (once, and only while it is listening).
+## Up on a roof for the first time: people come to say she is bold (traits.gd). The story hears nothing of climbing, nor of falls: it was too much of it.
 func _roof_moment(dt: float) -> void:
 	roof_check -= dt
 	if roof_check > 0.0:
@@ -1209,11 +1240,6 @@ func _roof_moment(dt: float) -> void:
 		return
 	_roof_seen(roof_now)
 	traits.did("roof", str(City.lot(roof_now).get("n", "a house")))
-	var lot := City.lot(roof_now)
-	var sky := " It is %s, %s." % [str(mood_now.time), str(mood_now.sky)]
-	_turn("do", "Climb up onto the roof of %s." % str(lot.get("n", "the house")),
-		"get up onto the roof of %s for the first time, about %d metres above %s" % [str(lot.get("n", "a house")), int(round(hero.position.y)), City.STREET],
-		"She climbed up here herself, from outside, where nobody is meant to be. Below: %s. What she sees from up here, what is on this roof and whether anyone notices her is for the story to say.%s" % [str(lot.get("about", "one of the houses of the street")), sky])
 
 
 ## How tall you are just now: standing, crouching (sneaking) or sliding. (What you fit under.)
@@ -1539,10 +1565,13 @@ func _act() -> void:
 	var sky := (" " + _weather_line()) if outdoors else ""
 	if near_kind == "npc" and near_id == Rescues.ID and rescues and rescues.act():
 		return
+	if near_kind == "npc" and near_id == Dates.ID and too_soon():
+		return
 	if near_kind == "npc" and near_id == Dates.ID and dates and dates.act():
 		return
 	if near_kind in ["npc", "spot"] and not near_act.is_empty() and not near_act.has("no"):
 		work.orders.act(near_act)
+		order_at = _now_s()
 		near_act = {}
 		return
 	if near_kind == "npc" and work and work.orders.refused(near_id) != "":
@@ -1552,6 +1581,10 @@ func _act() -> void:
 		var p: Dictionary = folk[near_id]
 		if not Bridge.is_linked():
 			_turn("do", "Talk to %s." % p.n)
+			return
+		if served_now(): # (that E was one too many: neither he nor a colleague is spoken to)
+			return
+		if too_soon():
 			return
 		if bonds.wait_first(near_id): # (the last talk is still being written: it is not over yet)
 			_flash("The story is still being written – a moment, then E again.", 3.0)
@@ -1571,6 +1604,8 @@ func _act() -> void:
 		var sp := near_spot
 		match str(sp.kind):
 			"exit":
+				if served_now(): # (that E was meant for a customer)
+					return
 				if work and work.stay(): # (a shift is on: only the second E goes out)
 					return
 				_leave()
@@ -1586,11 +1621,13 @@ func _act() -> void:
 				work.desk(str(sp.place))
 			"enter":
 				_enter(str(sp.to))
-				if sp.has("text"):
+				if sp.has("text") and not (gap > 0.0 and busy()): # (in she goes in any case; the next thing she does in there says where she is)
 					_turn("do", sp.text, sp.event, str(sp.about) + (dates.along() if dates else "") + sky)
 			_:
 				if str(sp.id) == "home.bed" and day:
 					day.bed()
+					return
+				if too_soon():
 					return
 				if favours and favours.act(sp):
 					return
@@ -1720,6 +1757,8 @@ func _on_turn(d: Dictionary, settled: bool) -> void:
 
 ## ▶ under the story, when NovelAI did not write on: asked once more.
 func _go_on() -> void:
+	if not story.get("stalled", false) and too_soon("then again"):
+		return
 	Bridge.push({"t": "continue"})
 	story["stalled"] = false
 	story.waiting = true
@@ -1908,7 +1947,7 @@ func _on_got(d: Dictionary) -> void:
 		if d.dbg.has("sneak"):
 			sneaking = bool(d.dbg.sneak)
 	if test_mode and hero:
-		Bridge.dbg_state = {"log": story_log.get_parsed_text().right(1600), "more": story_more.visible, "menu": menu.state(), "roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "fight": fight.state() if fight else {}, "mood": mood_now, "wait": story.waiting, "people": people.size()}
+		Bridge.dbg_state = {"log": story_log.get_parsed_text().right(1600), "more": story_more.visible, "menu": menu.state(), "roam": roam.state() if roam else {}, "x": snappedf(hero.position.x, 0.01), "z": snappedf(hero.position.z, 0.01), "y": snappedf(hero.position.y, 0.01), "sp": snappedf(Vector2(hero.velocity.x, hero.velocity.z).length(), 0.01), "dir": snappedf(atan2(hero.velocity.x, hero.velocity.z), 0.01), "face": snappedf(hero_fig.rotation.y, 0.01) if hero_fig else 0.0, "snd": sound.counts.duplicate() if sound else {}, "amb": sound.amb_now.duplicate() if sound else {}, "turn": snappedf(seen_turn, 0.01), "slow": snappedf(seen_slow, 0.01), "ground": on_ground, "sneak": sneaking, "sat": str(seated.get("what", "")), "near": near_kind, "prompt": (hud.prompt as Label).text if (hud.prompt as Label).visible else "", "flash": flash_text, "pk": pk, "slide": snappedf(slide_t, 0.01), "tall": body_h, "roof": roof_now, "landed": last_land, "down": snappedf(down_t, 0.01), "heavy": snappedf(heavy_t, 0.01), "roll": snappedf(roll_t, 0.01), "crouch": snappedf(hero_fig.crouch_now(), 0.01) if hero_fig else 0.0, "resc": rescues.state() if rescues else {}, "crs": courses.state() if courses else {}, "day": day.state() if day else {}, "work": work.state() if work else {}, "known": known.state() if known else {}, "bonds": bonds.state() if bonds else {}, "dates": dates.state() if dates else {}, "traits": traits.state() if traits else {}, "favs": favours.state() if favours else {}, "fight": fight.state() if fight else {}, "mood": mood_now, "wait": story.waiting, "busy": busy(), "line": story_input.text, "people": people.size()}
 	seen_turn = 0.0
 	seen_slow = 99.0
 	if native:
@@ -1940,6 +1979,8 @@ func _on_got(d: Dictionary) -> void:
 				_turn("say", str(d.dbg.say))
 			if d.dbg.has("turn"): # ([text, event, about])
 				_turn("do", str(d.dbg.turn[0]), str(d.dbg.turn[1]), str(d.dbg.turn[2]))
+			if d.dbg.has("gap"):
+				gap = float(d.dbg.gap)
 			if d.dbg.has("menu"): # (open · title · shut · press,<button> · card,<n>)
 				menu.dbg(str(d.dbg.menu))
 			if d.dbg.has("go_on"):
@@ -2479,9 +2520,6 @@ func _physics_process(dt: float) -> void:
 					down_t = 1.3 + DOWN_RISE
 					go_speed = 0.0
 					if favours: favours.fell()
-					if not (courses and courses.running()): # (a run against the clock is no matter for the story)
-						_turn("do", "Fall hard.", "fall from about %d metres up (%s) and hit the ground hard" % [int(round(drop)), _where_now()],
-							"She came down from a height nobody should jump from, with nothing to break the fall. How badly she is hurt, who saw it and what happens next is for the story to say.")
 				elif drop > FALL_BAD:
 					last_land = "heavy"
 					heavy_t = 0.5
@@ -2758,6 +2796,8 @@ func _process_native(now: float) -> void:
 		story.waiting = false
 		_story_add("[color=#ff9a8a]Nothing came back from NovelAI – look at the story page in the browser.[/color]")
 	story_wait.visible = story.waiting
+	if story.waiting:
+		free_at = _now_s()
 	story_more.visible = story.get("stalled", false) and linked
 	town.visible = true
 	people_root.visible = true
