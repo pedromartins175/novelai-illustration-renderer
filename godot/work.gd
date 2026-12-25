@@ -358,7 +358,7 @@ func _start_show() -> void:
 		ring.get_child(0).scale = Vector3(s, 1, s)
 		ring.get_child(1).scale = Vector3(s, 0.35, s)
 		tag.text = str(at[i].text)
-		tag.visible = indoors or ring.global_position.distance_to(g.hero.global_position) < 26.0 # (the words of those that are near)
+		tag.visible = indoors or ring.global_position.distance_to(g.hero.global_position) < 15.0 # (the words of those that are near)
 		tag.font_size = 32 if indoors else 50
 		tag.position.y = (1.5 if indoors else 3.1) + 0.06 * sin(t * 3.0)
 
