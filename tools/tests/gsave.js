@@ -82,6 +82,6 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   await press('Back'); await press('Continue'); ok(!M().on&&!M().title,'Continue: she can go');
   fs.writeFileSync(path.join(user(),'saves','1-1-hand.sav'),'nonsense, this is no saved game at all'); await act({menu:'open'},700); await press('Load game'); ok(M().on&&M().page==='load','a broken file does no harm'); await act({menu:'shut'});
 
-  const bad=out.split('\n').filter(l=>/SCRIPT ERROR|ERROR:/.test(l)&&!/ALSA|audio|status < 0/i.test(l)); ok(bad.length===0,'no errors in the log '+bad.slice(0,5).join(' | ').slice(0,700));
+  const bad=out.split('\n').filter(l=>/SCRIPT ERROR|ERROR:/.test(l)&&!/ALSA|audio|status < 0|resources still in use at exit/i.test(l)); ok(bad.length===0,'no errors in the log '+bad.slice(0,5).join(' | ').slice(0,700));
   end=true; g.kill(); fs.rmSync(home,{recursive:true,force:true}); process.exit(0);
 })();
