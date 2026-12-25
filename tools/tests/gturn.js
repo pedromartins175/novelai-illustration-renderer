@@ -46,6 +46,15 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME}=require('./oneboot.js'), {openStory,E
   await W(1500); A.doc[A.doc.length-1]='Only silence answered her. SHORT'; await A.onDoc(); ok(await until(()=>log().includes('SHORT'),9000),'a retry in NovelAI with a shorter answer is shown');
   KEEP=1200; A.doc.push('Written in NovelAI itself. OUTSIDE'); await A.onDoc(); ok(await until(()=>log().includes('OUTSIDE'),9000),'the page keeps far less at once: what is new is shown all the same');
   const L=log(); await P.evaluate(()=>{ document.querySelector('.ProseMirror').innerHTML=''; }); await W(3500); await A.onDoc(); await W(4000); ok(log()===L,'the page is empty for a moment: nothing is shown twice');
+
+  console.log('— the game lies over the browser: the tab is hidden, its clocks stand still');
+  KEEP=2600; await A.onDoc(); await W(3500); let posts=0; await P.exposeFunction('__count',()=>{ posts++; }); await P.evaluate(()=>{ const f=window.__godotXhr; window.__godotXhr=(o)=>{ window.__count(); f(o); }; window.__sleepy=true; document.dispatchEvent(new Event('visibilitychange')); });
+  const hints=[]; for(let i=0;i<50;i++){ await W(100); hints.push(D().hint||''); } ok(posts>=20&&posts<=60&&hints.every(h=>!/onnect|answer/.test(h)),'it goes on talking to the game, at its usual pace ('+posts+' times in 5 s), and the game says nothing of the connection',[...new Set(hints)].join('|'));
+  const m0=n; await move('asleep'); ok(await until(()=>log().includes('END'+(m0+1))&&D().wait===false,40000),'a move made meanwhile is told, written on and shown');
+  await P.evaluate(()=>{ window.__sleepy=false; }); posts=0; await W(4000); ok(posts>=10&&posts<=45,'the tab in front again: the usual pace ('+posts+')');
+  await P.evaluate(()=>{ window.__keep=window.__godotXhr; window.__godotXhr=(o)=>setTimeout(()=>o.onerror(),50); }); await W(3500); const shot=()=>new Promise((res)=>{ const b=JSON.stringify({v:1,peek:1}); const r=http.request({host:'127.0.0.1',port:47811,path:'/peek',method:'POST',headers:{'X-NAI-Bridge':'1','Content-Length':b.length}},(x)=>{let t='';x.on('data',c=>t+=c);x.on('end',()=>res(JSON.parse(t)));}); r.on('error',()=>res({})); r.end(b); });
+  let p=await shot(); ok(p.linked===true&&!/answer/.test(p.hint),'the page falls silent for a few seconds (NovelAI is busy): nothing is said of it'); await W(11000); p=await shot(); ok(p.linked===false&&/does not answer/.test(p.hint)&&p.box[1]<48&&p.box[0]<=900,'a page that is really gone: one short line ('+p.hint+' '+p.box+')');
+  await P.evaluate(()=>{ window.__godotXhr=window.__keep; }); await until(()=>false,5000); p=await shot(); ok(p.linked===true&&!/answer/.test(p.hint),'…and it connects again by itself');
   ok(!/SCRIPT ERROR/.test(out),'no script error'+((/SCRIPT ERROR[^\n]*\n[^\n]*/.exec(out)||[''])[0]));
   await browser.close(); g.kill(); process.exit();
 })();

@@ -55,6 +55,17 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+GOING IN (0.42.1)
+  - Going into a place, home too, is no longer told to the story: it used to make up what you had come for. The
+    story hears of it with the first thing you do in there - ask for work, talk to someone, order something, or a
+    line of your own (T).
+
+CONNECTED ALL THE TIME (0.42.1)
+  - "Not connected" no longer comes up while your story is open. With this window in front of the browser, the
+    browser slowed the page down until it seemed gone. The Godot bridge script (1.6) keeps it awake; it updates
+    itself in Violentmonkey (or: Violentmonkey > Check for updates), then reload the NovelAI page once.
+  - What is said at the top of the picture is as small as its words, and no longer lies under the day and the purse.
+
 MORE THAN ONE (0.42.0)
   - After the first fights you have won, two or three of them may stand up there. One strikes at a time, the others
     walk round you. An arrow at the edge of the picture shows a blow from where you cannot see it.

@@ -51,7 +51,7 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const where=()=>last().where;
   ok(where()==='street','the window says where you are: '+where());
   dbg={goto:[78.8,33.1],act:1}; await P.waitForTimeout(5000); sent=await P.evaluate(()=>window.__sent.slice());
-  ok(where()==='mart'&&/Go into Mimasu Mart\./.test(sent[sent.length-1]),'E at the door of Mimasu Mart: you are inside, and the story is told ('+where()+')');
+  ok(where()==='mart'&&!sent.some(x=>/Go into Mimasu Mart/.test(x)),'E at the door of Mimasu Mart: you are inside, and the story hears nothing of it ('+where()+')');
   dbg={goto:[3.4,4.3],act:1}; await P.waitForTimeout(5000); sent=await P.evaluate(()=>window.__sent.slice());
   ok(/Look along the shelves\./.test(sent[sent.length-1]),'E at the shelves inside: '+sent[sent.length-1]);
   dbg={goto:[10.9,6.6],act:1}; await P.waitForTimeout(5000); sent=await P.evaluate(()=>window.__sent.slice());

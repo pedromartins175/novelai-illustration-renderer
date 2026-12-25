@@ -40,6 +40,7 @@ async function boot(browser, opts) {
     const store = {}; window.GM_getValue = (k, d) => (k in store ? store[k] : d); window.GM_setValue = (k, v) => { store[k] = v; };
     window.GM_registerMenuCommand = () => {}; window.GM_deleteValue = (k) => {}; GM_setValue('token', 'x'); GM_setValue('vnText', true); GM_setValue('vnParagraphs', 2); for (const k of Object.keys(window.__gm || {})) store[k] = window.__gm[k];
     window.GM_xmlhttpRequest = async (o) => { const b = await window.__fakeApi(); const bin = Uint8Array.from(atob(b), c => c.charCodeAt(0)); setTimeout(() => o.onload({ status: 200, response: bin.buffer }), window.__apiDelay || 100); };
+    { const real = window.setInterval.bind(window); window.setInterval = (f, ms, ...r) => real(() => { if (!window.__sleepy) f(...r); }, ms); Object.defineProperty(document, 'hidden', { configurable: true, get: () => !!window.__sleepy }); } // (__sleepy: the tab lies behind another window – its clocks stand still)
     new Function(script)();
   }, { script });
   await page.waitForTimeout(1500);

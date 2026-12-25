@@ -6,7 +6,7 @@ extends Node
 signal got(d: Dictionary)
 
 const PORT := 47811
-const VERSION := "0.42.0"
+const VERSION := "0.42.1"
 
 var _server := TCPServer.new()
 var _peers: Array = []
@@ -15,6 +15,11 @@ var need_world := true          # ask the map for the whole town again
 var pos := Vector2(50, 85)      # where you stand, in % of the map
 var report_pos := false         # only while a town is shown
 var last_at := -100.0
+var hidden := false             # its tab is behind something (this window, most often): the browser then lets it speak up to once a minute only
+var ever := false               # it has been here since the game was opened
+const QUIET := 12.0             # seconds without a word before the page counts as gone…
+const QUIET_HIDDEN := 75.0      # …and when its tab is behind something
+const HOLD := 125               # ms an answer may wait for something to say, when the page asks for that ("hold")
 var listening := false
 var requests := 0
 var mode := "map"             # "native": the game's own town (the story comes from NovelAI); "map": the town of the browser's map
@@ -39,7 +44,7 @@ func _ready() -> void:
 
 
 func is_linked() -> bool:
-	return Time.get_ticks_msec() / 1000.0 - last_at < 2.5
+	return ever and Time.get_ticks_msec() / 1000.0 - last_at < (QUIET_HIDDEN if hidden else QUIET)
 
 
 func push(e: Dictionary) -> void:
@@ -70,7 +75,13 @@ func _process(_dt: float) -> void:
 			if Time.get_ticks_msec() - int(c.done) > 120:
 				p.disconnect_from_host()
 				_peers.erase(c)
+		elif c.has("held"): # (a page whose tab is hidden has no clock of its own: the answer that waits here is its clock)
+			if Time.get_ticks_msec() - int(c.held) >= HOLD or not events.is_empty():
+				_reply(c.p, c.req, true)
+				c["done"] = Time.get_ticks_msec()
 		elif _answer(c):
+			if c.has("held"):
+				continue
 			c["done"] = Time.get_ticks_msec() # (answered: the line is closed a moment later, once the answer is on its way)
 
 
@@ -95,6 +106,9 @@ func _answer(c: Dictionary) -> bool:
 		return true
 	if buf.size() < cut + 4 + length:
 		return false
+	if not dbg_state.is_empty() and first.size() > 1 and first[1] == "/peek": # (tests only: a look that does not count as the page's)
+		_send(c.p, 200, JSON.stringify({"linked": is_linked(), "hint": dbg_state.get("hint", ""), "box": dbg_state.get("box", [])}))
+		return true
 	if first.size() < 2 or first[0] != "POST" or first[1] != "/sync" or headers.get("x-nai-bridge", "") != "1":
 		_send(c.p, 403, "{}")
 		return true
@@ -104,8 +118,21 @@ func _answer(c: Dictionary) -> bool:
 		return true
 	requests += 1
 	last_at = Time.get_ticks_msec() / 1000.0
+	ever = true
+	hidden = bool(parsed.get("hidden", true)) # (a script from before 1.6 does not say: it may be)
 	got.emit(parsed)
+	if parsed.get("hold", false):
+		c["held"] = Time.get_ticks_msec()
+		c["req"] = parsed
+		return true
+	_reply(c.p, parsed, false)
+	return true
+
+
+func _reply(p: StreamPeerTCP, parsed: Dictionary, held: bool) -> void:
 	var out := {"ver": VERSION, "mode": mode, "events": events.duplicate()}
+	if held:
+		out["held"] = true
 	if typeof(parsed.get("answers")) == TYPE_ARRAY and not (parsed.answers as Array).is_empty(): # (what the script answered is here: it need not be sent again)
 		out["got"] = (parsed.answers as Array).filter(func(a): return typeof(a) == TYPE_DICTIONARY).map(func(a): return str(a.get("id", "")))
 	if mode == "native":
@@ -122,8 +149,7 @@ func _answer(c: Dictionary) -> bool:
 		out["need"] = "world"
 	if report_pos:
 		out["pos"] = {"x": snappedf(pos.x, 0.01), "y": snappedf(pos.y, 0.01)}
-	_send(c.p, 200, JSON.stringify(out))
-	return true
+	_send(p, 200, JSON.stringify(out))
 
 
 func _send(p: StreamPeerTCP, code: int, body: String) -> void:

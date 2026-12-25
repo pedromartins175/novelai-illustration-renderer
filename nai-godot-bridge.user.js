@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map – Godot bridge
 // @namespace    https://novelai.net/
-// @version      1.5.0
+// @version      1.6.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-godot-bridge.user.js
@@ -39,6 +39,11 @@
   const BR = { url: 'http://127.0.0.1:47811/sync', every: 125, retry: 2500, timeout: 4000 };
   const cfg = { on: S.GM_getValue('godotOn', true) !== false };
   const st = { connected: false, busy: false, seq: 0, sig: '', needWorld: true, applied: null, lastOk: 0, lastTry: 0, fails: 0, sent: 0, ver: '', mode: '' };
+  // A tab that lies behind another window (the game's, most often) is "hidden", and the browser slows its clocks down to one beat
+  // a second, after five minutes to one a minute. An answer from the game is not a clock: while the tab is hidden the game holds
+  // each one back for an eighth of a second (hold → held), and the next round begins when it comes in.
+  const asleep = () => { try { return !!W.document.hidden; } catch (e) { return false; } };
+  const send = async (body) => { body.hidden = asleep(); if (body.hidden) body.hold = true; const r = await post(body); st.held = !!r.held; return r; };
   const xhr = (typeof GM_xmlhttpRequest !== 'undefined' && GM_xmlhttpRequest) || W.GM_xmlhttpRequest; // eslint-disable-line no-undef
   const post = (body) => new Promise((res, rej) => { try { (W.__godotXhr || xhr)({ method: 'POST', url: BR.url, data: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-NAI-Bridge': '1' }, timeout: BR.timeout,
     onload: (r) => { if (r.status !== 200) { rej(new Error('status ' + r.status)); return; } try { res(JSON.parse(r.responseText)); } catch (e) { rej(e); } }, onerror: () => rej(new Error('no answer')), ontimeout: () => rej(new Error('timeout')) }); } catch (e) { rej(e); } });
@@ -183,13 +188,13 @@
     if (now - pic.checked > 700) { pic.checked = now; picLook(); }
     body.pic = Object.assign({ id: pic.id }, picJobs());
     if (pic.jpg && nat.picHas !== pic.id && now - pic.sentAt > 3000) { body.image = { id: pic.id, jpg: pic.jpg, w: pic.w, h: pic.h }; pic.sentAt = now; }
-    const r = await post(body); askTake(r, text);
+    const r = await send(body); askTake(r, text);
     if (typeof r.pic === 'string') nat.picHas = r.pic; st.sent++; st.lastOk = Date.now(); st.mode = r.mode || 'map';
     if (typeof r.shown === 'number') nat.shown = r.shown; nat.end = typeof r.end === 'string' ? r.end : null;
     if (Array.isArray(r.names) && r.names.length) { const hay = text.toLowerCase(); nat.taken = r.names.slice(0, 400).map(n => String(n)).filter(n => /^[A-Za-z]{2,24}$/.test(n) && new RegExp('\\b' + n.toLowerCase() + '\\b').test(hay)); }
     turnTake(r);
   };
-  const tick = async () => {
+  const round = async () => {
     if (!cfg.on || st.busy) return;
     const now = Date.now(); if (!st.connected && now - st.lastTry < BR.retry) return;
     st.busy = true; st.lastTry = now;
@@ -208,7 +213,7 @@
         const p = v3.pos; if (!st.applied || Math.abs(p.x - st.applied.x) + Math.abs(p.y - st.applied.y) > 0.02) body.pos = { x: p.x, y: p.y, tp: !st.applied || Math.hypot(p.x - st.applied.x, (p.y - st.applied.y) / 1.2) > 7 };
       }
       const at0 = v3 ? { x: v3.pos.x, y: v3.pos.y } : null;
-      const r = await post(body); st.sent++; st.mode = r.mode || 'map';
+      const r = await send(body); st.sent++; st.mode = r.mode || 'map';
       if (st.mode === 'native') { if (!st.connected) { askReset(); askTake(r, String((S.storyText && S.storyText()) || '')); turnTake(r); } if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected. It has its own street: what you do there becomes a turn of this story.'); } st.lastOk = Date.now(); st.needWorld = true; st.applied = null; st.busy = false; return; }
       if (!st.connected) { st.connected = true; st.fails = 0; st.ver = r.ver || ''; S.map3dHold = true; chip(); if (S.mapUi && S.mapUi.say) S.mapUi.say('🎮 The game window is connected: the town is shown there. Walk there or here – E, the people and the doors work in both.'); }
       st.lastOk = Date.now();
@@ -227,6 +232,12 @@
     }
     st.busy = false;
   };
+  const tick = async () => {
+    if (st.loop) return; st.loop = true;
+    try { let bad = 0;
+      do { st.held = false; const f = st.fails; await round(); if (st.connected && st.fails > f) { if (++bad > 3) break; } else { bad = 0; if (!st.held) break; } } while (cfg.on && st.connected && asleep());
+    } finally { st.loop = false; }
+  };
   // a small light on the map: is the game window there?
   let chipEl = null;
   const chip = () => {
@@ -241,8 +252,9 @@
     chipEl.style.borderColor = st.connected ? '#3dff9e' : 'rgba(255,255,255,.3)';
   };
   setInterval(tick, BR.every);
+  try { W.document.addEventListener('visibilitychange', () => { tick(); }); } catch (e) { /* its clock comes round by itself */ }
   setInterval(chip, 1500);
   S.godot = { state: () => Object.assign({ on: cfg.on }, st), url: BR.url };
-  S.parts.godot = '1.5.0';
+  S.parts.godot = '1.6.0';
   }
 })();

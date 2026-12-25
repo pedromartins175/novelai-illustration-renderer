@@ -195,6 +195,7 @@ var pic_state := ""
 
 var story_log: RichTextLabel
 var story_input: LineEdit
+var told_in := {"zone": "street", "sid": ""} # where she was when the story last heard of her
 var story_wait: Label
 var story_more: Button
 var last: Dictionary = {}
@@ -384,6 +385,10 @@ func _ready() -> void:
 				d["mood"] = {"time": mm[0], "sky": mm[1] if mm.size() > 1 else "clear"}
 			_on_got(d)
 			Bridge.last_at = 1e12
+			Bridge.ever = true
+			if args.has("gone"): # (…or no page: --gone=never, --gone=1 "it was here")
+				Bridge.last_at = -100.0
+				Bridge.ever = str(args.gone) != "never"
 			if args.has("pos"):
 				var pp: PackedStringArray = str(args.pos).split(",")
 				hero.position = Vector3(float(pp[0]) * K, 0, float(pp[1]) * KZ)
@@ -739,6 +744,10 @@ func _send_typed(kind: String) -> void:
 	if native and near_kind == "npc" and folk.has(near_id) and Bridge.is_linked(): # (said to the one who stands there)
 		if not bonds.begin(near_id, true) and not bonds.cur.is_empty():
 			known.talked(near_id)
+	if native and kind == "do" and came() != "" and zones.get(zone, {}).get("kind", "out") == "in": # (a line of her own goes as it is: the place with it, once)
+		var here := str(zones[zone].get("name", ""))
+		if here != "" and not here.to_lower() in t.to_lower():
+			t = "%s (in %s)" % [t.trim_suffix("."), here]
 	_turn(kind, t)
 
 
@@ -944,6 +953,22 @@ func _npc_file(id: String) -> String:
 	return npc_files[pool[absi(hash(str(f.get("n", id)))) % pool.size()]]
 
 
+## The line at the top of the picture: as wide as its words (in two lines or more if they are many), under the day and the purse when they are in its way.
+func _say_at_top(l: Label, text: String, wide: float) -> void:
+	var room := minf(900.0, wide - 24.0)
+	if l.text != text or absf(float(l.get_meta("room", 0.0)) - room) > 0.5:
+		l.text = text
+		l.set_meta("room", room)
+		var pad: Vector2 = l.get_theme_stylebox("normal").get_minimum_size()
+		var w: float = l.get_theme_font("font").get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, l.get_theme_font_size("font_size")).x + pad.x + 6.0
+		l.custom_minimum_size.x = clampf(w, 60.0, maxf(60.0, room))
+		l.size = Vector2(l.custom_minimum_size.x, 0)
+	l.reset_size()
+	l.position.x = maxf(8.0, wide / 2.0 - l.size.x / 2.0)
+	var d: Label = day.label if day else null
+	l.position.y = (d.position.y + d.size.y + 8.0) if d and d.visible and l.position.x < d.position.x + d.size.x + 8.0 else 16.0
+
+
 func _flash(text: String, secs := 4.0) -> void:
 	flash_text = text
 	flash_until = Time.get_ticks_msec() / 1000.0 + secs
@@ -1145,6 +1170,8 @@ func _turn(kind: String, text: String, event := "", about := "") -> void:
 	if not Bridge.is_linked():
 		_story_add("[color=#ff9a8a]Not connected to NovelAI: open your story there (with the \"NovelAI Living Map – Godot bridge\" script in Violentmonkey) and try again.[/color]")
 		return
+	if event != "" or kind == "do":
+		told_in = {"zone": zone, "sid": bonds.sid if bonds else ""}
 	if bonds:
 		bonds.before_turn()
 	var e := {"t": "turn", "kind": kind, "text": text}
@@ -1173,6 +1200,15 @@ func _weather_line() -> String:
 		return ""
 	var sky: String = {"rain": "It is raining.", "storm": "A storm is over the town.", "snow": "It is snowing.", "fog": "Fog hangs in the street."}.get(parts[1], "")
 	return ("It is night. " if parts[0] == "night" else ("It is evening. " if parts[0] == "dusk" else ("It is early morning. " if parts[0] == "dawn" else "It is daytime. "))) + sky
+
+
+## What the story does not know yet: that she has gone in somewhere, or out again ("" nothing).
+func came() -> String:
+	if zone == str(told_in.zone) or bonds and str(told_in.sid) != "" and str(told_in.sid) != bonds.sid and zones.get(zone, {}).get("kind", "out") != "in":
+		return ""
+	if zones.get(zone, {}).get("kind", "out") == "in":
+		return "She has just come into %s, and this is what for." % str(zones[zone].get("name", "the house"))
+	return "She has left %s." % str(zones[told_in.zone].name) if zones.get(told_in.zone, {}).get("kind", "out") == "in" else ""
 
 
 func _where_now() -> String:
@@ -1570,6 +1606,8 @@ func _act() -> void:
 		return
 	var outdoors: bool = zones.get(zone, {}).get("kind", "out") != "in"
 	var sky := (" " + _weather_line()) if outdoors else ""
+	if came() != "":
+		sky += " " + came()
 	if near_kind == "npc" and near_id == Rescues.ID and rescues and rescues.act():
 		return
 	if near_kind == "npc" and near_id == Dates.ID and too_soon():
@@ -1628,9 +1666,7 @@ func _act() -> void:
 			"job":
 				work.desk(str(sp.place))
 			"enter":
-				_enter(str(sp.to))
-				if sp.has("text") and not (gap > 0.0 and busy()): # (in she goes in any case; the next thing she does in there says where she is)
-					_turn("do", sp.text, sp.event, str(sp.about) + (dates.along() if dates else "") + sky)
+				_enter(str(sp.to)) # (nothing for the story: it would make up what she has come for. The first thing she does in there says where she is: came())
 			_:
 				if str(sp.id) == "home.bed" and day:
 					day.bed()
@@ -2802,17 +2838,22 @@ func _process_native(now: float) -> void:
 	pr.position.x = (get_viewport().get_visible_rect().size.x - (560.0 if story_panel.visible else 0.0)) / 2.0 - pr.size.x / 2.0
 	var hl := hud.hint as Label
 	var linked := Bridge.is_linked()
+	var said := ""
 	hl.visible = not linked or not story.ready or now < flash_until
 	if now < flash_until:
-		hl.text = flash_text
+		said = flash_text
 	elif not Bridge.listening:
-		hl.text = "This window is already open somewhere else (or another program uses its door, port 47811)."
+		said = "This window is already open somewhere else (or another program uses its door, port 47811)."
 	elif not linked:
-		hl.text = "Not connected to NovelAI yet – open your story there. (The \"NovelAI Living Map – Godot bridge\" script in Violentmonkey connects by itself.)"
+		said = "NovelAI's page does not answer – is its tab still open? It connects again by itself." if Bridge.ever else "Not connected yet – open your story in NovelAI."
 	elif not story.ready:
-		hl.text = "Connected, but the story's ✍️ Your turn box is not there: open a story with the Story Illustrator script and keep its panel open."
+		said = "Connected, but the story's ✍️ Your turn box is not there: open a story with the Story Illustrator script and keep its panel open."
 	var vw: float = get_viewport().get_visible_rect().size.x
-	hl.position.x = maxf(8.0, ((vw - 574.0) if story_panel.visible else vw) / 2.0 - hl.size.x / 2.0)
+	if hl.visible:
+		_say_at_top(hl, said, (vw - 574.0) if story_panel.visible else vw)
+	if test_mode:
+		Bridge.dbg_state["hint"] = hl.text if hl.visible else ""
+		Bridge.dbg_state["box"] = [hl.size.x, hl.size.y, hl.position.y]
 	(hud.status as Label).visible = false
 	if story.waiting and now - float(story.since) > 150.0 and not (linked and story.get("busy", false)):
 		story.waiting = false

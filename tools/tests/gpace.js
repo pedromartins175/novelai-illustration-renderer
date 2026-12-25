@@ -30,6 +30,13 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   await act({typed:'ask him about the lanterns'},500); ok(turns.length===2&&D().line==='ask him about the lanterns'&&/then Enter again/.test(D().flash),'typed too soon: not sent, the line stays'); await until(()=>!D().busy,12000); await act({typed:'ask him about the lanterns'},500); ok(turns.length===3&&D().line==='','later it goes');
   console.log('— a thing to do, and what costs nothing');
   await act({zone:'mart',goto:[9.0,3.0]},700); ok(turns.length===3&&D().busy,'going in while the story writes: that is always possible'); await act({zone:'street'},300);
+  console.log('— going in');
+  { await until(()=>!D().busy,12000); let n=turns.length; await act({zone:'street',goto:[78.8,33.1]},700); await act({act:1},1800); ok(String(last.where)==='mart'&&turns.length===n&&!D().busy,'through the door: nothing for the story ('+last.where+')');
+    await act({goto:[3.4,4.3]},500); await act({act:1},700); let t=turns[turns.length-1]||{}; ok(turns.length===n+1&&/just come into Mimasu Mart/.test(t.about)&&/inside Mimasu Mart/.test(t.event),'the first thing in there says where she is: '+t.event+' | '+t.about);
+    await until(()=>!D().busy,12000); await act({act:1},700); t=turns[turns.length-1]; ok(turns.length===n+2&&!/just come into/.test(t.about),'…once');
+    await until(()=>!D().busy,12000); await act({zone:'street',goto:bar},700); await act({act:1},700); t=turns[turns.length-1]; ok(turns.length===n+3&&/She has left Mimasu Mart/.test(t.about),'out again and someone spoken to: it hears that she has left');
+    await until(()=>!D().busy,12000); await act({zone:'bar'},700); await act({typed:'ask for a job'},700); t=turns[turns.length-1]; ok(turns.length===n+4&&t.text==='ask for a job (in Blue Hour Bar)','a line of her own takes the place along: '+t.text);
+    await until(()=>!D().busy,12000); await act({typed:'show him my hands'},700); t=turns[turns.length-1]; ok(t.text==='show him my hands','…the next one goes as it is'); await until(()=>!D().busy,12000); await act({zone:'street'},300); }
   console.log('— the roofs');
   await until(()=>!D().busy,12000); let n=mark(); await act({goto:[65.1,22,10.9]},2500); ok(D().roof==='ramen'&&turns.length===n,'on a roof for the first time: nothing for the story'); await act({goto:[75,60,9.5]},4500); ok(D().landed==='bad'&&turns.length===n,'a bad fall: nothing for the story');
   console.log('— at work');
