@@ -44,6 +44,8 @@ convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; q
   CC0 → `godot/sfx/*.ogg` (publicado); Sonniss GDC 2026 → só `D:\modelos_vroid\sounds` (a licença proíbe repassar), com o mesmo nome, no lugar do livre. As fontes estão em `D:\modelos_vroid\sounds_originais`.
   Ninguém ouviu os sons aqui: o ouvido é o do usuário. Ele marca em Esc → Sound; **ler `D:\modelos_vroid\sounds\marcas.txt`** antes de mexer. `REC=<pasta> tools/tests/run.sh gsound` grava o que sai, para medir.
   Som novo: nome em `GROUPS` + arquivo; trilha de fundo não (ele lê enquanto joga); a voz dela é escolha dele (0 = muda).
+- Texto (Living World 1.15, 25/12/2026): ele achou descritivo demais ("escrito como um livro") e escolheu o **equilibrado**: diálogo na frente, um pouco de narração. A tela já mostra a rua, a chuva e os rostos; o texto dá o resto.
+  A linha que abre cada cena (`fightLine`) é curta, sem clima, luz, cheiro nem voz; a outra pessoa pode falar primeiro (nunca a protagonista, nunca numa cena de virada). Quem continua imita essa linha. O estilo da continuação vai no Author's Note, colado por ele: `tools/dev/style.md`.
 - Percursos sem medalhas e sem contar nada à história.
 - Turno de trabalho: 5–6 clientes sorteados com pedidos (4 se começar tarde); vira **um** turno da história, no fim, com fatos. Cliente não tem fala pronta: o cartão só diz o que ele quer.
 
@@ -128,6 +130,8 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 **Conferir quando ele jogar (0.40.1):** se a primeira história aberta depois de atualizar recebe os dias e o dinheiro de antes; as fotos dos jogos salvos com os modelos dele.
 
 **Conferir quando ele jogar (0.41):** `marcas.txt`; qual voz ele escolheu; se os passos em telha e carpete convencem (montados com outros materiais); fliperama, karaokê e neon são sintetizados; não há música no bar nem na lavanderia (ele pode pôr `music_bar.mp3`).
+
+**Conferir quando ele jogar (texto 1.15):** se a linha amarela ficou direta com o GLM real (aqui só dá para testar o pedido); se o Author's Note basta ou se convém o script pô-lo sozinho.
 
 **Pequenas sobras:** o Lorebook Builder pode propor mudanças nas entradas da categoria "Bonds" (devia pular); fechar o jogo no meio de um encontro deixa "Right now" na entrada até abrir de novo; K abre na primeira pessoa, não na página dela; aviso do táxi diz "near Blue Hour Bar" mesmo se ficou na última casa.
 

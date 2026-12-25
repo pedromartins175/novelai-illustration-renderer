@@ -291,7 +291,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.14.0';
+const SCRIPT_VERSION = '1.15.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -1044,6 +1044,13 @@ async function narration(hero: string): Promise<string> {
   return was;
 }
 
+// The sentences that are complete, at most so many; a spoken line that was cut off in the middle goes.
+function wholeSentences(text: string, most: number): string[] | null {
+  const all = (text.match(/[^.!?…]+[.!?…]+["”']?/g) || []).map((s) => s.trim()).slice(0, most);
+  while (all.length && (all.join(' ').match(/["“”]/g) || []).length % 2) all.pop();
+  return all.length ? all : null;
+}
+
 async function fightLine(raw: any) {
   const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
   if (!id) return;
@@ -1086,10 +1093,12 @@ async function fightLine(raw: any) {
           (hero ? 'The protagonist is ' + hero + '.\n' : '') +
           (event ? 'What happens next:\n' : act ? 'What happened:\n' : 'What happened in the fight:\n') + facts + costPart + '\n\n' +
           (costs.length ? 'First write one line: Setback: <its number> | <2 to 4 words naming it, e.g. Bruised ribs, Lost purse, Locked out>\nThen, on the next line, the passage.\n' : '') +
-          'Write 1 or 2 sentences (at most ' + (costs.length ? 55 : turning ? 60 : 45) + ' words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
-          '- Use the same narration as the story so far: ' + (person === 'you' ? 'the protagonist is always "you", never "she" or "he" or a name' : person === 'third' ? 'the protagonist is always ' + (hero ? hero + ' or ' : '') + '"she" (or "he"), never "you"' : 'the same person ("you" or "she/he")') + ', the same tense, the same tone.\n' +
-          (event ? '- Tie it to what was just happening: how the protagonist breaks off or finishes what they were doing, why they go or do it now, a small detail of the way, the first impression on getting there.\n' +
-            '- Keep to the characters of the story. No new named characters, no spoken lines in quotation marks, and stop at the moment it is done (on arriving) – do not tell what happens next.\n'
+          'Write 1 or 2 ' + (event ? 'short ' : '') + 'sentences (at most ' + (costs.length ? 55 : turning ? 50 : event ? 30 : 45) + ' words) that tell this ' + (event ? '' : 'outcome ') + 'as the next lines of the story.\n' +
+          '- Keep the person and tense of the story so far: ' + (person === 'you' ? 'the protagonist is always "you", never "she" or "he" or a name' : person === 'third' ? 'the protagonist is always ' + (hero ? hero + ' or ' : '') + '"she" (or "he"), never "you"' : 'the same person ("you" or "she/he")') + ', the same tense' + (event ? '' : ', the same tone') + '.\n' +
+          // (the player sees the street, the rain and the faces in the game window: the text gives what a picture cannot – and whoever writes on takes its tone from this line)
+          (event ? '- Plain and direct, even if the story above is not: open with what the protagonist does. The reader SEES the scene in a picture: no light, weather, smells, sounds or mood of the place, no comparisons, nothing about anybody\'s voice or looks. Day and weather above are only for you to know. Not like this: "The drenched streetlights blurred into halos as you turned onto the street."\n' +
+            '- If there is room for a second sentence, give it to the other person: what he does on seeing the protagonist, something that says how things stand between them' + (turning ? '' : ', or a first short line he says, in quotation marks') + '. Nobody there: why the protagonist does it now, out of what was just happening.\n' +
+            '- Never put words in the mouth of the protagonist. No new named characters, and stop at the moment it is done – do not tell what happens next.\n'
           : act ? '- Be concrete: what the protagonist did and what came of it. If it succeeded, the thing is achieved – e.g. the guard is persuaded, steps aside, and she walks into the prison. If it failed, show how it was refused or went wrong.\n' +
             '- Keep to the place and the characters of the story. No new characters, no spoken lines in quotation marks, and stop right at the result.\n'
           : '- Be concrete and physical: who struck whom, and who went down or gave way – e.g. the opponent\'s blow lands and the protagonist falls to the ground.\n' +
@@ -1098,7 +1107,7 @@ async function fightLine(raw: any) {
             (/ready to let out/.test(String(raw.about)) ? '; take that thing from what he is ready to let out, without explaining it or saying what it means' : '') + '.\n' : '') +
           (event ? '- The protagonist must really do exactly what is given above.' : '- The outcome must be exactly the one given above.') },
       ] as any,
-      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: costs.length || turning ? 150 : 110 } as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.8, max_tokens: costs.length || turning ? 150 : event ? 90 : 110 } as any,
       undefined,
       'background'
     );
@@ -1109,9 +1118,10 @@ async function fightLine(raw: any) {
       if (m) { pick = Math.min(costs.length, Math.max(1, parseInt(m[1], 10))); name = String(m[2] || '').replace(/[^\p{L}' -]/gu, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 4).join(' '); }
       raw0 = raw0.replace(/setback\s*[:#-]?\s*\d[^\n]*/gi, ' ');
     }
-    let line = raw0.replace(/\[\[[^\]]*\]\]/g, ' ').replace(/^\s*(passage|here[^:\n]*)\s*:\s*/i, '').replace(/[*_#>]/g, '').replace(/\s+/g, ' ').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
-    const sentences = line.match(/[^.!?…]+[.!?…]+["”']?/g);
-    if (sentences) line = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim(); // whole sentences only, two at most
+    let line = raw0.replace(/\[\[[^\]]*\]\]/g, ' ').replace(/^\s*(passage|here[^:\n]*)\s*:\s*/i, '').replace(/[*_#>]/g, '').replace(/\s+/g, ' ').trim();
+    if ((line.match(/["“”]/g) || []).length < 3 && /^["“]/.test(line) && /["”]$/.test(line)) line = line.slice(1, -1).trim(); // (the whole passage in quotation marks – but a line somebody says keeps his)
+    const sentences = event ? wholeSentences(line, turning ? 3 : 4) : line.match(/[^.!?…]+[.!?…]+["”']?/g);
+    if (sentences) line = sentences.slice(0, event ? 4 : 2).join(' ').replace(/\s+/g, ' ').trim(); // whole sentences only, two at most
     else line = '';
     if (line.length < 15 || line.length > 420) { await showMapAnswer(id, { err: 'the AI gave no usable text' }); return; }
     if (Number(raw.until) > 0 && Date.now() > Number(raw.until)) { await showMapAnswer(id, { err: 'too late' }); return; } // (whoever asked has sent it another way by now)

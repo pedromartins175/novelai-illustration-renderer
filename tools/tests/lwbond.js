@@ -54,7 +54,7 @@ if(require.main===module) (async()=>{
   await wait(400); const before=JSON.stringify(ENTRIES());
 
   console.log('— hello, mark, no scene');
-  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.14.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
+  let a=await W.ask('hello',{}); ok(a&&a.ok&&a.v==='1.15.0','hello: '+JSON.stringify(a)+' in '+W.took+' ms');
   a=await W.ask('mark',{}); ok(a&&a.ok,'mark');
   a=await W.ask('judge',{...MARCUS,bond:'strangers',kind:'talk',facts:''}); ok(a&&a.ok&&a.trust===0&&a.heart===0&&a.why===''&&a.little===true,'judged before any new text: nothing, after '+W.took+' ms',a);
   ok(W.lwAsked().length===0,'…and without the AI');
@@ -138,6 +138,15 @@ if(require.main===module) (async()=>{
   a=await judge('Trust: 1\nHeart: 0\nWhy: they talked\nTurned: perhaps','turn-trust'); ok(a.trust===1&&!('turned' in a),'turned, unreadable twice: left out, so that the game leaves it open',a);
   W.acct.il['il-castIn']=JSON.stringify({fightline:{id:'t77',event:'walk up to Marcus',about:'This talk is a turning point between them: he is close. There is something he is ready to let out, in his own way: a brass key.'}}); W.answer=()=>'She crossed the bar to him, and he laid his hand over something on the wood before she could see it.'; await W.f.il.applyCastEdit(); await wait(400);
   p=W.lwAsked().pop().t; ok(/something is on his mind/.test(p)&&/brass key/.test(p)&&/laid his hand/.test(W.doc[W.doc.length-1]),'the turn of a turning point leaves a trace of it in the story\'s own text');
+
+  console.log('— the line that opens a scene');
+  { const say=async(id,text,about='It is raining.')=>{ W.answer=()=>text; const n=W.doc.length; W.acct.il['il-castIn']=JSON.stringify({fightline:{id,event:'walk up to Tomas Abe and start talking with them',about}}); await W.f.il.applyCastEdit(); await wait(400); return W.doc.slice(n); };
+    let l=await say('t81','You walked up to Tomas Abe. He looked up from his can. "Rinko-san. Sit."'); ok(l.length===1&&l[0]==='You walked up to Tomas Abe. He looked up from his can. "Rinko-san. Sit."','what he says keeps its quotation marks',l);
+    p=W.lwAsked().pop().t; ok(/no light, weather, smells/.test(p)&&/at most 30 words/.test(p)&&/Never put words in the mouth of the protagonist/.test(p)&&!/small detail of the way|first impression|the same tone/.test(p),'asked for something plain');
+    l=await say('t82','"You walked up to Tomas Abe. He made room on the bench."'); ok(l[0]==='You walked up to Tomas Abe. He made room on the bench.','a passage all in quotation marks loses them',l);
+    l=await say('t83','You walked up to Tomas Abe. He looked up. "Rinko-san. I thought you had'); ok(l[0]==='You walked up to Tomas Abe. He looked up.','a line cut off in the middle goes',l);
+    l=await say('t84','You walked up to Dr. Mizuno. He put his pen away.'); ok(l[0]==='You walked up to Dr. Mizuno. He put his pen away.','Dr. is no end of a sentence',l);
+    l=await say('t85','You walked up to Tomas Abe. He put a key away.','This talk is a turning point between them: he is close.'); p=W.lwAsked().pop().t; ok(!/first short line he says/.test(p)&&/something is on his mind/.test(p)&&/at most 50 words/.test(p),'at a turning point he does not speak yet'); }
 
   console.log('— decide');
   const decide=(text,f)=>{ W.answer=typeof text==='function'?text:()=>text; return W.ask('decide',f); };
