@@ -307,6 +307,10 @@ func _ready() -> void:
 			get_tree().create_timer(0.5).timeout.connect(func():
 				work._begin(jb[0])
 				work.orders.auto = int(jb[1]) if jb.size() > 1 else 0)
+		if args.has("shot") and not args.has("gone"): # (a picture as it looks with NovelAI there)
+			Bridge.ever = true
+			Bridge.last_at = 1e12
+			story.ready = true
 		if args.has("learn"): # (--learn=bar[,half]: the card after a shift there)
 			get_tree().create_timer(0.5).timeout.connect(func():
 				var le: PackedStringArray = str(args.learn).split(",")

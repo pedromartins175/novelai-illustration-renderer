@@ -131,6 +131,7 @@ func _go() -> void:
 	await steps(12)
 	F = g.fight
 	B.last_at = 1e12
+	B.ever = true
 	g._on_got({"native": true, "ready": true, "heroName": "Selka", "story": {"len": 10, "tail": "It was night.", "settled": true}})
 	g.day.phase = "night"
 	g.day.frozen = true
