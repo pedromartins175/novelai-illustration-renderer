@@ -17,6 +17,8 @@ var report_pos := false         # only while a town is shown
 var last_at := -100.0
 var hidden := false             # its tab is behind something (this window, most often): the browser then lets it speak up to once a minute only
 var ever := false               # it has been here since the game was opened
+var fresh := false              # the page was opened anew after a while without a word (bonds.gd says hello again)
+var _seq := 0
 const QUIET := 12.0             # seconds without a word before the page counts as gone…
 const QUIET_HIDDEN := 75.0      # …and when its tab is behind something
 const HOLD := 125               # ms an answer may wait for something to say, when the page asks for that ("hold")
@@ -117,7 +119,12 @@ func _answer(c: Dictionary) -> bool:
 		_send(c.p, 400, "{}")
 		return true
 	requests += 1
-	last_at = Time.get_ticks_msec() / 1000.0
+	var now := Time.get_ticks_msec() / 1000.0
+	var seq := int(parsed.get("seq", 0))
+	if ever and seq < _seq and now - last_at > 20.0:
+		fresh = true
+	_seq = seq
+	last_at = now
 	ever = true
 	hidden = bool(parsed.get("hidden", true)) # (a script from before 1.6 does not say: it may be)
 	got.emit(parsed)

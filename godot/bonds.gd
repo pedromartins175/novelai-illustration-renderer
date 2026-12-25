@@ -899,6 +899,10 @@ func _say_hello() -> void:
 
 func _link(dt: float) -> void:
 	var on := _linked()
+	if on and _was_linked and Bridge.fresh: # (opened anew in between, and this one never thought it gone)
+		_was_linked = false
+		_lost_at = -1.0
+	Bridge.fresh = false
 	if on and not _was_linked:
 		if _lost_at < 0.0 or _now() - _lost_at > 20.0: # (a new connection, not a hiccup)
 			cur = {}
@@ -909,7 +913,7 @@ func _link(dt: float) -> void:
 			_all_due() # (what was on its way when the page went is asked anew)
 			_say_hello()
 	elif not on and _was_linked:
-		_lost_at = _now()
+		_lost_at = Bridge.last_at if not Bridge.is_linked() else _now() # (since its last word)
 	_was_linked = on
 	if not on:
 		return
