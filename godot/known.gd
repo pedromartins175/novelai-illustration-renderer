@@ -156,9 +156,8 @@ func rescued(cur: Dictionary, how: String, note_text: String) -> void:
 func served(c: Dictionary, place: String) -> void:
 	var key: String = str(c.get("key", "n:" + str(c.n)))
 	_entry(key, str(c.n), c.look, str(c.text), "customer")
-	note(key, "she served him at %s, where she works" % place)
+	note(key, "she served him at %s, where she worked that day" % place)
 	g.bonds.fact(key, "served")
-	g.traits.did("order", str(c.n))
 	_prune()
 
 
@@ -166,7 +165,7 @@ func served(c: Dictionary, place: String) -> void:
 func unserved(c: Dictionary, place: String) -> void:
 	var key: String = str(c.get("key", "n:" + str(c.n)))
 	if book.has(key):
-		note(key, "he waited too long at %s, where she works, and left without what he came for" % place)
+		note(key, "he waited too long at %s, where she worked that day, and left without what he came for" % place)
 		g.bonds.fact(key, "waited")
 
 

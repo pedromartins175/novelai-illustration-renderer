@@ -16,13 +16,16 @@ const DOES := {
 	"karaoke": ["charm", 1.0, "you sang at Niji Karaoke"], "bar": ["charm", 1.0, "an evening at Blue Hour Bar"], "date": ["charm", 1.5, "an outing with %s"], "outing": ["charm", 0.5, "out and about with %s"],
 	"heart": ["charm", 1.0, "a talk that %s will not forget soon"],
 	"rescue": ["courage", 1.5, "you climbed up to %s"], "roof": ["courage", 0.5, "you stood on the roof of %s for the first time"], "wall": ["courage", 0.5, "you ran along a wall"], "course": ["courage", 1.0, "you ran %s to the end"],
-	"order": ["empathy", 0.25, "you looked after %s at work"], "shift": ["empathy", 1.0, "nobody left your shift without what he came for"], "trust": ["empathy", 1.0, "a good talk with %s"],
+	"trust": ["empathy", 1.0, "a good talk with %s"],
 	"turn": ["empathy", 1.5, "%s let you come nearer"], "gift": ["empathy", 0.5, "you knew what %s would like"], "made_up": ["empathy", 1.0, "you made it up to %s"]}
 const ORDER := ["charm", "courage", "empathy"]
 
 var g: Node
 var data := {}
 var _again := 0
+var _card: PanelContainer
+var card_says := ""            # (tests: what the last card said)
+const HUE := {"charm": Color("d8486a"), "courage": Color("3a6cc4"), "empathy": Color("2f8573")}
 
 
 static func _fresh() -> Dictionary:
@@ -73,23 +76,95 @@ func word(t: String) -> String:
 ## She did something that counts ("who": whom or what it was about).
 func did(what: String, who := "") -> void:
 	var q: Array = DOES[what]
-	var t: String = q[0]
+	_grow(q[0], float(q[1]), (str(q[2]) % who) if "%s" in str(q[2]) else str(q[2]))
+
+
+## A shift is over: what the place taught her (work.gd, "gives"), shown on a card.
+func worked(which: Array, much: float, place: String) -> void:
+	var got: Array = []
+	for t in which:
+		var was := step(t)
+		if much > 0.0 and _grow(t, much / which.size() * (1.0 if which.size() == 1 else 1.2), "you worked a morning at %s" % place):
+			got.append([t, step(t) > was])
+	if not got.is_empty():
+		_show(got, much >= Work.LEARN)
+
+
+## True: it grew (so much a day counts and no more).
+func _grow(t: String, much: float, note: String) -> bool:
 	if int(data.day) != int(g.day.day):
 		data.day = int(g.day.day)
 		data.got = {}
 	var room := A_DAY - float(data.got.get(t, 0.0))
 	if room <= 0.0:
-		return
+		return false
 	var was := step(t)
-	var v := minf(room, float(q[1]))
+	var v := minf(room, much)
 	data.got[t] = float(data.got.get(t, 0.0)) + v
 	data.p[t] = float(data.p[t]) + v
-	data.last[t] = {"t": (str(q[2]) % who) if "%s" in str(q[2]) else str(q[2]), "d": int(g.day.day)}
+	data.last[t] = {"t": note, "d": int(g.day.day)}
 	g.bonds.touch()
 	if step(t) > was:
 		g._flash("People on the street begin to know you as %s." % word(t), 6.0)
 		if g.sound:
 			g.sound._play("finish", 0.22, 1.12, 0.0)
+	return true
+
+
+## The card after a shift: each thing it taught her with its picture – in words, no numbers. It goes by itself.
+func _show(got: Array, whole: bool) -> void:
+	if is_instance_valid(_card):
+		_card.queue_free()
+	_card = PanelContainer.new()
+	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var box := BondView._flat(Color("fbf1dc"), 14, 14)
+	box.border_color = Color("3a2a30")
+	box.set_border_width_all(3)
+	box.shadow_color = Color(0, 0, 0, 0.35)
+	box.shadow_size = 10
+	box.content_margin_left = 24
+	box.content_margin_right = 24
+	_card.add_theme_stylebox_override("panel", box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 26)
+	_card.add_child(row)
+	for q in got:
+		var t: String = q[0]
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 14)
+		row.add_child(h)
+		var p := TextureRect.new()
+		p.texture = BondView.emblem(t, step(t))
+		p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		p.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		p.custom_minimum_size = Vector2(76, 76)
+		p.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		h.add_child(p)
+		var v := VBoxContainer.new()
+		v.alignment = BoxContainer.ALIGNMENT_CENTER
+		h.add_child(v)
+		for l in [[t.capitalize(), 24, HUE[t]], [("now: " + word(t)) if q[1] else ("a little more" if got.size() > 1 or not whole else "a good deal more"), 16, Color("5a4a48")]]:
+			var w := Label.new()
+			w.text = l[0]
+			w.add_theme_font_size_override("font_size", l[1])
+			w.add_theme_color_override("font_color", l[2])
+			v.add_child(w)
+	card_says = " / ".join(got.map(func(q): return "%s%s" % [q[0], " +" if q[1] else ""]))
+	g.hud.root.add_child(_card)
+	_card.reset_size()
+	var card := _card
+	card.modulate.a = 0.0
+	var tw := card.create_tween()
+	tw.tween_property(card, "modulate:a", 1.0, 0.25)
+	tw.tween_interval(6.0)
+	tw.tween_property(card, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(card.queue_free)
+
+
+func _process(_dt: float) -> void:
+	if is_instance_valid(_card):
+		var vs: Vector2 = g.get_viewport().get_visible_rect().size
+		_card.position = Vector2(maxf(8.0, ((vs.x - 574.0) if g.story_panel.visible else vs.x) / 2.0 - _card.size.x / 2.0), 112.0)
 
 
 ## For the story, one short clause where it fits ("" nobody says anything of the kind yet).
@@ -151,7 +226,10 @@ func sim(days: Array) -> void:
 	for i in days.size():
 		g.day.day = i + 1
 		for w in days[i]:
-			did(str(w), "someone")
+			if str(w).begins_with("work:"):
+				worked(Work.JOBS[str(w).substr(5)].gives, Work.LEARN, "a place")
+			else:
+				did(str(w), "someone")
 		_sim.append(ORDER.map(step))
 	g.day.day = keep
 
@@ -160,4 +238,4 @@ var _sim: Array = []
 
 ## (for tests)
 func state() -> Dictionary:
-	return {"p": data.p, "s": ORDER.map(step), "w": ORDER.map(word), "last": data.last, "lore": data.lore, "sim": _sim}
+	return {"p": data.p, "s": ORDER.map(step), "w": ORDER.map(word), "last": data.last, "lore": data.lore, "card": card_says, "sim": _sim}

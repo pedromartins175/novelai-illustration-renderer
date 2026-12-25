@@ -407,7 +407,7 @@ func _about(c: Dictionary) -> void:
 			how += "; " + str(s.told)
 		if c.low:
 			how += "; he has been waiting for a long time"
-	g.folk[c.id]["about"] = "%s, a customer at %s, where she works, this morning. He %s" % [c.text, _name(), how]
+	g.folk[c.id]["about"] = "%s, a customer at %s, where she works this morning. He %s" % [c.text, _name(), how]
 
 
 func _gone(c: Dictionary) -> void:

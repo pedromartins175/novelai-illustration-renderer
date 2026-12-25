@@ -42,11 +42,9 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
     if(W().on) console.log('   not over:',Math.round((Date.now()-t0)/1000),'s',JSON.stringify(S())); seen.max=seenMax.n; return seen; };
   await P.evaluate(()=>{document.getElementById('cast').textContent='[[illustration-cast]] '+JSON.stringify({loc:'street',hero:'Selka',sv:'3.70.0',c:[{i:0,n:'Selka',l:'cat girl',o:'cloak',a:''}]});}); await P.waitForTimeout(2500);
   dbg={goto:[75,90]}; await P.waitForTimeout(1500); w=W();
-  ok(w.job===''&&w.money===12000&&/¥12,000$/.test(Y().label),'no job yet, ¥12,000 in the purse ('+Y().label+')');
-  // getting the job
-  dbg={zone:'laundry',goto:DESK.laundry}; await P.waitForTimeout(900); ok(D().near==='spot'&&/Ask for work/.test(D().prompt),'at the counter of the laundry, E is for asking ('+D().prompt+')');
-  s0=(await sent()).length; dbg={act:1}; await quiet(); all=(await sent()).slice(s0); w=W();
-  ok(all.length===1&&/^ask at Awa Coin Laundry whether/.test(all[0])&&w.job==='laundry','E: one turn, and the job is yours ('+String(all[0]).slice(0,60)+')');
+  ok(w.job===''&&w.money===12000&&/¥12,000$/.test(Y().label),'¥12,000 in the purse ('+Y().label+')');
+  // any of the four, this very morning
+  for(const [z,g] of [['mart','a little of everything'],['ramen','courage'],['bar','charm'],['laundry','empathy']]){ dbg={zone:z,goto:DESK[z]}; await P.waitForTimeout(900); ok(D().near==='spot'&&D().prompt==='E · Work here this morning  ('+g+')',NAME[z]+': its counter says what a morning there teaches ('+D().prompt+')'); }
   const ONLY=process.env.ONLY; if(!ONLY){
   // the laundry, by hand: two orders at once
   s0=(await sent()).length; await start('laundry',{orders:['fold','stain','wet','dry']}); dbg={work:{rush:1}};
@@ -82,14 +80,15 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   p=await doit(can().find(x=>x.do==='give')); ok(man('customer.0').served&&man('customer.0').st==='out','he does, and goes ('+p+')');
   { const t0=Date.now(); while(W().on&&Date.now()-t0<100000){ const c=can(); if(!c.length){ await P.waitForTimeout(150); continue; } a=c[0]; p=await doit(a); } if(W().on) console.log('   not over:',JSON.stringify(a),p,JSON.stringify(S())); } await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
   ok(!w.on&&w.last.served===w.last.total&&w.last.pay===7500+w.last.tips&&w.money===12000+w.last.pay&&w.worked&&w.shifts===1,'all served: ¥7,500 and the tips ('+w.last.served+' of '+w.last.total+', '+w.purse+')');
-  ok(all.length===1&&/^work her morning shift as the attendant/.test(all[0]),'…told to the story in one turn');
+  ok(all.length===1&&/^work a morning shift as the attendant/.test(all[0]),'…told to the story in one turn');
+  { const t=D().traits; ok(t.p.empathy===2&&t.p.charm===0&&t.p.courage===0&&t.s[2]===1&&t.card==='empathy +'&&/you worked a morning at Awa Coin Laundry/.test(t.last.empathy.t)&&/Shift over: \+¥/.test(D().flash),'the laundry teaches empathy, and a card says so ('+JSON.stringify(t.p)+' '+t.card+' '+D().flash+')'); ok(/no fixed job/.test(h.about)&&/first shift here/.test(h.about),'the story hears that it is her first shift there'); }
   ok(h.event.length<260&&h.event===w.last.event&&h.about.length<=900&&h.about.includes('for the story to say')&&/is the .* of day 1/.test(h.about),'…within its limits ('+h.event.length+' and '+h.about.length+'): '+h.event+' | '+h.about);
   ok(Y().phase==='afternoon','…and the morning is over: afternoon ('+Y().label+')');
   await P.waitForTimeout(6000); ok(D().known.hidden.length===0,'nobody of the street is left away from his place');
-  dbg={goto:DESK.laundry}; await P.waitForTimeout(900); ok(D().near!=='spot'||!/shift/.test(D().prompt),'in the afternoon the counter has nothing for you ('+D().prompt+')');
-  // not turning up
-  let m0=W().money; dbg={zone:'street',goto:[75,90]}; await P.waitForTimeout(700); dbg={day:{phase:'morning',day:2}}; await P.waitForTimeout(700); s0=(await sent()).length; dbg={day:{t:358.5}}; await P.waitForTimeout(3000); await quiet(); all=(await sent()).slice(s0); w=W();
-  ok(Y().phase==='afternoon'&&w.misses===1&&w.money===m0&&all.length===1&&/^not turn up for her morning shift at Awa/.test(all[0]),'a morning without going: no pay, and the story hears of it ('+String(all[0]).slice(0,60)+')');
+  dbg={goto:DESK.laundry}; await P.waitForTimeout(900); ok(D().near!=='spot'||!/Work/.test(D().prompt),'in the afternoon the counter has nothing for you ('+D().prompt+')');
+  // a morning off
+  let m0=W().money; dbg={zone:'street',goto:[75,90]}; await P.waitForTimeout(700); dbg={day:{phase:'morning',day:2}}; await P.waitForTimeout(700); s0=(await sent()).length; dbg={day:{t:358.5}}; await P.waitForTimeout(4500); all=(await sent()).slice(s0); w=W();
+  ok(Y().phase==='afternoon'&&w.money===m0&&all.length===0,'a morning without work: no pay, and nobody makes a story of it');
   // one served, one out of patience, then walking out with a basket in her arms
   dbg={day:{phase:'morning',day:3}}; await P.waitForTimeout(700); await start('laundry',{orders:['wet','fold','fold','fold']}); s0=(await sent()).length;
   { const t0=Date.now(); while(!man('customer.0').served&&Date.now()-t0<60000){ const c=can().filter(x=>x.who==='customer.0'); if(!c.length){ await P.waitForTimeout(120); continue; } await doit(c[0]); } }
@@ -101,19 +100,21 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   ok(/Go back out \(ends your shift\)/.test(p)&&stays&&!W().on,'the way out: the first E says what it means, the second goes ('+p+')');
   await quiet(); all=(await sent()).slice(s0); w=W(); h=await handed();
   ok(!w.on&&w.last.pay===Math.round(60/tot)*100+w.last.tips&&w.money===m0+w.last.pay&&all.length===1&&Y().phase==='afternoon','walking out: paid for the one of '+tot+' ('+w.last.pay+'), told, and the morning is over');
+  ok(w.last.learned===0&&D().traits.p.empathy===2,'…and nothing learned from it');
   ok(/left without it/.test(h.about)&&/still waiting when she walked out/.test(h.about)&&h.event.length<260&&h.about.length<=900,'…the story hears who left and who was still waiting: '+h.event+' | '+h.about);
   ok(D().known.hidden.length===0&&D().people>10,'…and those of the street are back');
   }
   // the other three places: asked, and a whole shift each (ONLY=ramen,bar: just those)
   let dn=4;
-  for(const pl of ONLY?ONLY.split(','):['mart','ramen','bar']){ dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{phase:'morning',day:dn++}}; await P.waitForTimeout(700); dbg={zone:pl,goto:DESK[pl]}; await P.waitForTimeout(900); s0=(await sent()).length; dbg={act:1}; await quiet(); const got=W().job, m1=W().money, askt=(await sent()).slice(s0);
+  for(const pl of ONLY?ONLY.split(','):['mart','ramen','bar']){ dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{phase:'morning',day:dn++}}; await P.waitForTimeout(700); dbg={zone:pl,goto:DESK[pl]}; await P.waitForTimeout(900); const m1=W().money, p0=D().traits.p;
     s0=(await sent()).length; const sn=await shift(pl); await quiet(); w=W(); all=(await sent()).slice(s0); h=await handed();
     const miss=sn.filter(x=>!x[2].endsWith(x[1])); if(miss.length) console.log('   E offered something else there:',JSON.stringify(miss.slice(0,6)));
-    ok(got===pl&&/^ask at /.test(String(askt[0]))&&!w.on&&sn.shut.length===0&&w.last.served===w.last.total&&w.money===m1+7500+w.last.tips,NAME[pl]+': taken on, all '+w.last.total+' served, at most '+sn.max+' there at once, paid '+w.last.pay+' '+sn.shut);
+    { const q=D().traits.p, gain={mart:['charm','courage','empathy'],ramen:['courage'],bar:['charm']}[pl]; ok(['charm','courage','empathy'].every(t=>gain.includes(t)?q[t]>p0[t]:q[t]===p0[t])&&w.been[pl]===1&&w.job===pl,NAME[pl]+': another place every day, each teaches its own ('+JSON.stringify(q)+', '+D().traits.card+')'); }
+    ok(!w.on&&sn.shut.length===0&&w.last.served===w.last.total&&w.money===m1+7500+w.last.tips,NAME[pl]+': all '+w.last.total+' served, at most '+sn.max+' there at once, paid '+w.last.pay+' '+sn.shut);
     ok(miss.length<=sn.length*0.15,'…'+sn.length+' steps, E offering just that: '+[...new Set(sn.map(x=>x[2]))].slice(0,12).join(' / ')+' ('+miss.length+' times another)');
     ok(all.length===1&&h.event.length<260&&h.about.length<=900&&/for the story to say/.test(h.about),'…one turn ('+h.event.length+'/'+h.about.length+'): '+h.event+' | '+h.about); }
   // the clock running out on a shift
-  dbg={zone:'street'}; await P.waitForTimeout(500); dbg={work:{job:'bar'},day:{phase:'morning',day:15}}; await P.waitForTimeout(700); await start('bar'); await until(()=>can().length>0); s0=(await sent()).length; dbg={day:{t:599}}; await P.waitForTimeout(2500); await quiet(); all=(await sent()).slice(s0); h=await handed();
+  dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{phase:'morning',day:15}}; await P.waitForTimeout(700); await start('bar'); await until(()=>can().length>0); s0=(await sent()).length; dbg={day:{t:599}}; await P.waitForTimeout(2500); await quiet(); all=(await sent()).slice(s0); h=await handed();
   ok(!W().on&&Y().phase==='afternoon'&&all.length===1&&/when the morning was over/.test(h.about),'the morning over in the middle of it: the shift ends, told ('+h.event+')');
   await P.waitForTimeout(6000); ok(D().known.hidden.length===0,'…and whoever was there has gone');
   if(ONLY){ console.log(out.split('\n').filter(l=>/SCRIPT ERROR/.test(l)).slice(0,4)); g.kill(); await browser.close(); return; }
@@ -121,9 +122,9 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   dbg={zone:'street'}; await P.waitForTimeout(500); dbg={work:{money:20000},day:{phase:'night',day:6}}; await P.waitForTimeout(700); dbg={zone:'home',goto:[1.6,1.6]}; await P.waitForTimeout(900); dbg={act:1}; await quiet(); w=W();
   ok(Y().day===7&&Y().wd==='Sunday'&&w.money===2000&&w.debt===0,'Sunday morning: the rent of ¥18,000 is paid ('+w.purse+')');
   dbg={zone:'street'}; await P.waitForTimeout(500); dbg={zone:'bar',goto:DESK.bar}; await P.waitForTimeout(900); dbg={act:1}; await P.waitForTimeout(900);
-  ok(!W().on,'…and no shift on your day off');
-  s0=(await sent()).length; const ms0=W().misses; dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{t:358.5}}; await P.waitForTimeout(3000); await P.waitForTimeout(1500);
-  ok(W().misses===ms0&&Y().phase==='afternoon'&&(await sent()).length===s0,'a Sunday morning without work is no missed shift');
+  ok(!W().on&&W().circles.length===0&&/Sunday/.test(D().prompt),'…and no shift on your day off ('+D().prompt+')');
+  s0=(await sent()).length; dbg={zone:'street'}; await P.waitForTimeout(500); dbg={day:{t:358.5}}; await P.waitForTimeout(3000); await P.waitForTimeout(1500);
+  ok(Y().phase==='afternoon'&&(await sent()).length===s0,'a Sunday morning goes by, untold');
   dbg={work:{money:5000},day:{phase:'night',day:13}}; await P.waitForTimeout(700); dbg={zone:'home',goto:[1.6,1.6]}; await P.waitForTimeout(900); s0=(await sent()).length; dbg={act:1}; await quiet(); await quiet(); all=(await sent()).slice(s0); w=W();
   ok(Y().day===14&&w.money===0&&w.debt===13000&&all.some(x=>/^not have enough money for this week/.test(x)),'a Sunday without the rent: ¥13,000 owed, and the story hears of it ('+w.purse+'; '+all.length+' turns)');
   // things cost money

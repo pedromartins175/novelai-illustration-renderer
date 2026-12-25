@@ -300,16 +300,17 @@ func _ready() -> void:
 			get_tree().create_timer(0.6).timeout.connect(func():
 				known.toggle()
 				if known.book.has(str(args.list)) or str(args.list) == "@me": known.view.pick(str(args.list)))
-		if args.has("hired"): # (--hired=mart: that job, the shift not begun)
-			work.job = str(args.hired)
 		if args.has("job"): # (for trying it out: --job=mart[,n] – that job, the shift on, the first n steps done by themselves; --orders=fold,stain the kinds of order, --rush=4 machines and arrivals so much faster)
 			var jb: PackedStringArray = str(args.job).split(",")
 			work.orders.rush = float(args.get("rush", "1"))
 			work.orders.want = Array(str(args.get("orders", "")).split(",", false))
 			get_tree().create_timer(0.5).timeout.connect(func():
-				work.job = jb[0]
-				work._begin()
+				work._begin(jb[0])
 				work.orders.auto = int(jb[1]) if jb.size() > 1 else 0)
+		if args.has("learn"): # (--learn=bar[,half]: the card after a shift there)
+			get_tree().create_timer(0.5).timeout.connect(func():
+				var le: PackedStringArray = str(args.learn).split(",")
+				traits.worked(Work.JOBS[le[0]].gives, Work.LEARN if le.size() < 2 else Work.LEARN_PART, work.place_name(le[0])))
 		if args.has("phase"): # (for trying it out: --phase=night[,seconds into it])
 			var ph: PackedStringArray = str(args.phase).split(",")
 			day.phase = ph[0] if DayCycle.LONG.has(ph[0]) else "morning"

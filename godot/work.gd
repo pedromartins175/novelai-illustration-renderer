@@ -1,16 +1,19 @@
 class_name Work
 extends Node
-## A job, and money. One of four places of the street takes you on (E at its counter); in the morning you work a
-## short shift there: the morning's customers, each with an order of his own (orders.gd). The shift is told to the
-## story in one turn. Not turning up is told too. The shift pays; the rent goes off every Sunday; a bowl of ramen, a
-## drink, the bath and the like cost a little. No job, no shift: then the morning is your own.
+## Work, and money. Four places of the street have a short shift every morning but Sunday's, and she takes whichever
+## she likes that day (E at its counter): the morning's customers, each with an order of his own (orders.gd). The shift
+## is told to the story in one turn; staying away is nobody's business. It pays, and to finish it teaches her something:
+## each place its own ("gives": traits.gd). The rent goes off every Sunday; a bowl of ramen, a drink, the bath and the
+## like cost a little.
 
 const JOBS := {
-	"mart": {"as": "at the till and the shelves of Mimasu Mart, the convenience store", "desk": Vector2(8.5, 7.3)},
-	"ramen": {"as": "in the small dining room of Kumo Ramen, taking orders and carrying bowls for Goro Kumo, the cook", "desk": Vector2(6.9, 3.2)},
-	"laundry": {"as": "as the attendant of Awa Coin Laundry", "desk": Vector2(10.6, 2.3)},
-	"bar": {"as": "in the dining room of Blue Hour Bar, which serves lunch before it becomes a bar at night", "desk": Vector2(9.7, 3.7)},
+	"mart": {"as": "at the till and the shelves of Mimasu Mart, the convenience store", "desk": Vector2(8.5, 7.3), "gives": ["charm", "courage", "empathy"], "word": "a little of everything"},
+	"ramen": {"as": "in the small dining room of Kumo Ramen, taking orders and carrying bowls for Goro Kumo, the cook", "desk": Vector2(6.9, 3.2), "gives": ["courage"], "word": "courage"},
+	"laundry": {"as": "as the attendant of Awa Coin Laundry", "desk": Vector2(10.6, 2.3), "gives": ["empathy"], "word": "empathy"},
+	"bar": {"as": "in the dining room of Blue Hour Bar, which serves lunch before it becomes a bar at night", "desk": Vector2(9.7, 3.7), "gives": ["charm"], "word": "charm"},
 }
+const LEARN := 2.0             # what a shift with everybody served adds to that…
+const LEARN_PART := 1.0        # …and one with half of them at least
 const PAY := 6000
 const BONUS := 1500
 const RENT := 18000
@@ -22,10 +25,10 @@ const CID := "customer."       # (the customers of a shift: customer.0, customer
 const ROOM := 740              # characters for the facts of the customers (the turn takes 900, with the pay and the clock's line)
 
 var g: Node
-var job := ""
+var job := ""                  # where she worked last ("" nowhere yet)
+var been := {}                 # place → how many shifts there
 var money := START
 var debt := 0
-var misses := 0                # mornings not worked, this week
 var worked_day := 0            # the last day a shift was worked
 var shifts := 0
 var shift := {}                # the shift that is on: {place}
@@ -33,8 +36,7 @@ var orders: Orders             # its customers
 var last := {}                 # (tests: how the last shift ended)
 var queue: Array = []          # turns for the story that wait for it to be free: [text, event, about]
 var _out_until := 0.0
-var _start: Node3D             # the circle where work begins (or where you ask for some)
-var _start_tag: Label3D
+var _circles: Array = []       # the circles where a shift can be begun: [node, its words]
 
 
 func setup(game: Node) -> void:
@@ -63,28 +65,32 @@ func load_state() -> void:
 
 
 func kept() -> Dictionary:
-	return {"job": job, "money": money, "debt": debt, "misses": misses, "worked_day": worked_day, "shifts": shifts}
+	return {"job": job, "money": money, "debt": debt, "been": been.duplicate(), "worked_day": worked_day, "shifts": shifts}
 
 
 func take(s: Dictionary) -> void:
 	job = ""
 	money = START
 	debt = 0
-	misses = 0
+	been = {}
 	worked_day = 0
 	shifts = 0
 	if s.has("money"):
 		job = str(s.get("job", "")) if JOBS.has(str(s.get("job", ""))) else ""
 		money = int(s.money)
 		debt = int(s.get("debt", 0))
-		misses = int(s.get("misses", 0))
 		worked_day = int(s.get("worked_day", 0))
 		shifts = int(s.get("shifts", 0))
+		if typeof(s.get("been")) == TYPE_DICTIONARY:
+			for id in s.been:
+				been[str(id)] = int(s.been[id])
+		elif job != "" and shifts > 0: # (from before 0.43, when one job was hers for good)
+			been[job] = shifts
 
 
 ## Her name came (or another story was opened) with a shift on: it goes on only if it is a working morning of hers there.
 func other_day() -> void:
-	if on_shift() and (g.day.phase != "morning" or g.day.day_off() or job != str(shift.place) or worked_today()):
+	if on_shift() and (g.day.phase != "morning" or g.day.day_off() or worked_today()):
 		orders.drop_all()
 		shift = {}
 
@@ -139,44 +145,24 @@ func spots() -> void:
 
 ## What the counter offers just now ("" nothing).
 func desk_label(place: String) -> String:
-	if on_shift():
-		return ""
-	if job != place:
-		return "E · Ask for work here" if job == "" else "E · Ask for work here (and leave %s)" % place_name(job)
-	if g.day.phase != "morning":
+	if on_shift() or g.day.phase != "morning" or worked_today():
 		return ""
 	if g.day.day_off():
-		return "E · (Sunday: your day off)"
-	if worked_today():
-		return ""
-	return "E · Start your shift"
+		return "E · (Sunday: nobody works this morning)"
+	return "E · Work here this morning  (%s)" % str(JOBS[place].word)
 
 
 ## E at the counter.
 func desk(place: String) -> void:
 	var label := desk_label(place)
-	if label == "" or label.begins_with("E · ("):
-		return
-	if job != place:
-		if g.busy():
-			g._flash("The story is still being written – a moment, then E again.", 3.0)
-			return
-		var old := job
-		job = place
-		_save()
-		var first: String = "this very morning" if g.day.phase == "morning" and not g.day.day_off() else "tomorrow morning"
-		g._turn("do", "Ask for work at %s." % place_name(place),
-			"ask at %s whether they have work for her, and be taken on: the morning shift, %s, starting %s" % [place_name(place), str(JOBS[place]["as"]), first],
-			"%sThe pay is %s a morning. Who takes her on, what they make of her and how the talk goes is for the story to say." % [("Until now she worked at %s; she leaves that job for this one. " % place_name(old)) if old != "" else "", yen(PAY)])
-		g._flash("You work at %s now: the morning shift (E here in the morning)." % place_name(place), 6.0)
-		return
-	_begin()
+	if label != "" and not label.begins_with("E · ("):
+		_begin(place)
 
 
-func _begin() -> void:
-	shift = {"place": job}
-	orders.begin(job)
-	g._flash("Your shift at %s. Talk to whoever comes in: he tells you what he needs." % place_name(job), 6.0)
+func _begin(place: String) -> void:
+	shift = {"place": place}
+	orders.begin(place)
+	g._flash("Your shift at %s. Talk to whoever comes in: he tells you what he needs." % place_name(place), 6.0)
 
 
 ## What E would do for the shift just now ({} nothing): the game asks before it looks at anything else.
@@ -214,9 +200,11 @@ func _end(whole: bool, why := "") -> void:
 	var all_done: bool = n == total
 	var pay: int = (PAY + BONUS) if all_done else int(round(PAY * n / float(total) / 100.0)) * 100
 	pay += orders.tips
-	if all_done:
-		g.traits.did("shift")
 	var place := str(shift.place)
+	var much := LEARN if all_done else (LEARN_PART if n * 2 >= total and not why.contains("walk") else 0.0)
+	var hers := _hers(place)
+	job = place
+	been[place] = int(been.get(place, 0)) + 1
 	money += pay
 	worked_day = int(g.day.day)
 	shifts += 1
@@ -230,18 +218,26 @@ func _end(whole: bool, why := "") -> void:
 	var how := "" if whole else "She left before the work was done%s. " % why
 	var pays := "%s She is paid %s%s and has %s now. What was said and whether anything out of the ordinary happened is for the story to say." % ["." if came > 0 else "",
 		yen(pay), (" (tips %s)" % yen(orders.tips)) if orders.tips > 0 else "", purse()]
-	var event := "work her morning shift %s: %s%s" % [str(JOBS[place]["as"]), "she " if n > 0 or came == 0 or lost == 0 else "", did]
-	var about: String = (how + orders.facts(ROOM - how.length() - pays.length(), left_him) + pays).strip_edges()
-	say("Work the morning shift at %s." % place_name(place), event, about)
-	last = {"served": n, "total": total, "lost": lost, "pay": pay, "tips": orders.tips, "event": event, "about": about}
+	var event := "work a morning shift %s: %s%s" % [str(JOBS[place]["as"]), "she " if n > 0 or came == 0 or lost == 0 else "", did]
+	var about: String = (hers + how + orders.facts(ROOM - hers.length() - how.length() - pays.length(), left_him) + pays).strip_edges()
+	say("Work a morning shift at %s." % place_name(place), event, about)
+	last = {"served": n, "total": total, "lost": lost, "pay": pay, "tips": orders.tips, "event": event, "about": about, "place": place, "learned": much}
 	orders.finish()
 	shift = {}
 	_save()
 	if g.sound:
 		g.sound._play("finish", 0.3)
-	g._flash("Shift over: %s. You have %s." % [("+" + yen(pay)), purse()], 6.0)
 	if g.day.phase == "morning":
 		g.day._begin("afternoon")
+	g.traits.worked(JOBS[place].gives, much, place_name(place))
+	g._flash("Shift over: %s. You have %s." % [("+" + yen(pay)), purse()], 6.0)
+
+
+## Who she is there, for the story: nobody's for good. (What she knows of the place is what she has done there.)
+func _hers(place: String) -> String:
+	if int(been.get(place, 0)) == 0:
+		return "She has no fixed job: each morning she may work at another place of the street. This was her first shift here. "
+	return "" if job == place else "She has worked here before; her last shift was at %s. " % place_name(job)
 
 
 ## A turn for the story, as soon as it is free to take one.
@@ -253,23 +249,10 @@ func say(text: String, event: String, about: String, key := "", keep := false) -
 func morning_over() -> void:
 	if on_shift():
 		_end(false, ", because the morning was over")
-		return
-	if job == "" or worked_today() or g.day.day_off():
-		return
-	misses += 1
-	g.favours.bad("she did not get to her work this morning")
-	_save()
-	var risk := " It is the third morning this week she has not come: her job there is in danger now. Whether she loses it is for the story to say." if misses >= 3 else ""
-	say("Not go to work at %s." % place_name(job),
-		"not turn up for her morning shift at %s" % place_name(job),
-		"She works there %s, and this morning she did not come; no pay for today. It is the %s time this week.%s What they think of it there, and what she did instead, is for the story to say." % [str(JOBS[job]["as"]), ["first", "second", "third", "fourth", "fifth", "sixth"][mini(misses, 6) - 1], risk])
-	g._flash("You did not go to work today: no pay.", 5.0)
 
 
-## A new morning: a new week on Monday, the rent on Sunday.
+## A new morning: the rent on Sunday.
 func new_day() -> void:
-	if (int(g.day.day) - 1) % 7 == 0:
-		misses = 0
 	if g.day.day_off():
 		if money >= RENT:
 			money -= RENT
@@ -301,24 +284,22 @@ func price_note(spot_id: String) -> String:
 	return (" She pays %s for it." % yen(int(PRICES[spot_id]))) if PRICES.has(spot_id) else ""
 
 
-## Where the circle is just now and what it says: at the counter where your shift starts, at the door of that place
-## while you are still in the street; without a job, at the counters that would take you on. Empty: nowhere.
-func start_at() -> Dictionary:
+## Where a shift can be begun just now, and what stands over it: at the counter where she is, at the doors of all four
+## places while she is still in the street. Empty: nowhere.
+func starts() -> Array:
 	var z := str(g.zone)
-	if on_shift() or g.day == null:
-		return {}
-	if job == "":
-		if JOBS.has(z):
-			return {"pos": _desk_pos(z), "text": "Ask for work"}
-		return {}
-	if g.day.phase != "morning" or g.day.day_off() or worked_today():
-		return {}
-	if z == job:
-		return {"pos": _desk_pos(z), "text": "Start work"}
-	if z == "street" and g.town.doors.has(job):
-		var p: Vector3 = g.town.doors[job]
-		return {"pos": Vector3(p.x, Street.height(p.x, p.z), p.z), "text": "Your work"}
-	return {}
+	if on_shift() or g.day == null or g.day.phase != "morning" or g.day.day_off() or worked_today():
+		return []
+	if JOBS.has(z):
+		return [{"pos": _desk_pos(z), "text": "Work here", "place": z}]
+	if z != "street":
+		return []
+	var out: Array = []
+	for id in JOBS:
+		if g.town.doors.has(id):
+			var p: Vector3 = g.town.doors[id]
+			out.append({"pos": Vector3(p.x, Street.height(p.x, p.z), p.z), "text": "Work · " + str(JOBS[id].word), "place": id})
+	return out
 
 
 func _desk_pos(place: String) -> Vector3:
@@ -326,52 +307,60 @@ func _desk_pos(place: String) -> Vector3:
 	return (g.rooms.rooms[place] as Node3D).position + Vector3(d.x, 0, d.y)
 
 
+func _circle() -> Array:
+	var ring := Node3D.new()
+	for k in 2: # (a filled circle, and its rim)
+		var mi := MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		if k == 0:
+			var cy := CylinderMesh.new()
+			cy.top_radius = 0.80
+			cy.bottom_radius = 0.80
+			cy.height = 0.01
+			mi.mesh = cy
+			m.albedo_color = Color(1.0, 0.81, 0.29, 0.32)
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		else:
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.76
+			tm.outer_radius = 0.90
+			mi.mesh = tm
+			mi.scale.y = 0.35
+			m.albedo_color = Color("ffcf4a")
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position.y = 0.035
+		ring.add_child(mi)
+	var tag: Label3D = g._name_label("", Color("ffcf4a"), 2.6, 50)
+	tag.no_depth_test = true # (seen over curtains, shelves and people)
+	tag.render_priority = 2
+	ring.add_child(tag)
+	g.people_root.add_child(ring)
+	return [ring, tag]
+
+
 func _start_show() -> void:
-	var at := start_at()
-	if at.is_empty():
-		if _start:
-			_start.visible = false
-		return
-	if _start == null or not is_instance_valid(_start):
-		_start = Node3D.new()
-		for k in 2: # (a filled circle, and its rim)
-			var mi := MeshInstance3D.new()
-			var m := StandardMaterial3D.new()
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			if k == 0:
-				var cy := CylinderMesh.new()
-				cy.top_radius = 0.80
-				cy.bottom_radius = 0.80
-				cy.height = 0.01
-				mi.mesh = cy
-				m.albedo_color = Color(1.0, 0.81, 0.29, 0.32)
-				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			else:
-				var tm := TorusMesh.new()
-				tm.inner_radius = 0.76
-				tm.outer_radius = 0.90
-				mi.mesh = tm
-				mi.scale.y = 0.35
-				m.albedo_color = Color("ffcf4a")
-			mi.material_override = m
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.position.y = 0.035
-			_start.add_child(mi)
-		_start_tag = g._name_label("", Color("ffcf4a"), 2.6, 50)
-		_start_tag.no_depth_test = true # (seen over curtains, shelves and people)
-		_start_tag.render_priority = 2
-		_start.add_child(_start_tag)
-		g.people_root.add_child(_start)
-	_start.visible = true
-	_start.position = at.pos
-	_start_tag.text = str(at.text)
+	var at := starts()
+	_circles = _circles.filter(func(c): return is_instance_valid(c[0]))
+	while _circles.size() < at.size():
+		_circles.append(_circle())
 	var t := Time.get_ticks_msec() / 1000.0
 	var s := 1.0 + 0.06 * sin(t * 3.0)
-	_start.get_child(0).scale = Vector3(s, 1, s)
-	_start.get_child(1).scale = Vector3(s, 0.35, s)
 	var indoors: bool = str(g.zone) != "street" # (small and low there: signs hang on the walls behind it)
-	_start_tag.font_size = 32 if indoors else 50
-	_start_tag.position.y = (1.5 if indoors else 2.6) + 0.06 * sin(t * 3.0)
+	for i in _circles.size():
+		var ring: Node3D = _circles[i][0]
+		var tag: Label3D = _circles[i][1]
+		ring.visible = i < at.size()
+		if not ring.visible:
+			continue
+		ring.position = at[i].pos
+		ring.get_child(0).scale = Vector3(s, 1, s)
+		ring.get_child(1).scale = Vector3(s, 0.35, s)
+		tag.text = str(at[i].text)
+		tag.visible = indoors or ring.global_position.distance_to(g.hero.global_position) < 26.0 # (the words of those that are near)
+		tag.font_size = 32 if indoors else 50
+		tag.position.y = (1.5 if indoors else 3.1) + 0.06 * sin(t * 3.0)
 
 
 ## Every step of the game.
@@ -393,12 +382,8 @@ func tick(dt: float) -> void:
 
 ## (for tests)
 func state() -> Dictionary:
-	var out := {"job": job, "money": money, "debt": debt, "misses": misses, "worked": worked_today(), "shifts": shifts, "queue": queue.size(), "purse": purse(), "on": on_shift(), "circle": ""}
-	var c := start_at()
-	if not c.is_empty():
-		out["circle"] = str(c.text)
-		out["cx"] = snappedf((c.pos as Vector3).x, 0.01)
-		out["cz"] = snappedf((c.pos as Vector3).z, 0.01)
+	var out := {"job": job, "been": been, "money": money, "debt": debt, "worked": worked_today(), "shifts": shifts, "queue": queue.size(), "purse": purse(), "on": on_shift(),
+		"circles": starts().map(func(c): return [c.place, c.text, snappedf(c.pos.x, 0.01), snappedf(c.pos.z, 0.01)])}
 	if on_shift():
 		out["shift"] = orders.state()
 	out["last"] = last

@@ -55,9 +55,19 @@ If the picture is black, broken or slow
 Privacy
   The program listens on this computer only (127.0.0.1, port 47811) and sends nothing anywhere.
 
+WORK WHERE YOU LIKE (0.43.0)
+  - No fixed job any more. Every morning but Sunday, four places have a shift: choose one that day (E at its counter).
+    A yellow circle lies at each of the four doors; the words over it say what a morning there teaches you:
+      Blue Hour Bar - charm          Kumo Ramen - courage
+      Awa Coin Laundry - empathy     Mimasu Mart - a little of everything
+  - When the shift is over a card shows what has grown: most when everybody was served, less with half of them, and
+    nothing if you walk out. Courage opens moves in a fight; K, your own page, shows all three.
+  - One shift a day. A morning without work costs nothing but the pay, and the story is not told of it.
+  - A game from before keeps its days, its money and all you were known for.
+
 GOING IN (0.42.1)
   - Going into a place, home too, is no longer told to the story: it used to make up what you had come for. The
-    story hears of it with the first thing you do in there - ask for work, talk to someone, order something, or a
+    story hears of it with the first thing you do in there - talk to someone, order something, or a
     line of your own (T).
 
 CONNECTED ALL THE TIME (0.42.1)
@@ -213,9 +223,8 @@ WORK IS MADE OF ORDERS, NEW ROOMS (0.36.0)
     reception of Tsuru-no-Yu; Blue Hour Bar has a neon sign.
 
 A CIRCLE FOR WORK, PEOPLE WHO WALK ABOUT (0.35.0)
-  - A yellow circle on the ground shows where your shift starts: in the morning before the door of the place you
-    work at, and inside at its counter (E there). Without a job it lies where you can ask for one (Mimasu Mart,
-    Kumo Ramen, Awa Coin Laundry, Blue Hour Bar). When the shift is done it is gone until the next working day.
+  - A yellow circle on the ground shows where a shift starts: in the morning before the doors of the four places that
+    have work, and inside at the counter (E there). When the shift is done they are gone until the next working day.
   - The people of the town no longer stand still: every few seconds one takes a walk to somewhere near his place,
     up to 3 m in the street and 1.7 m in a room. They go round things, stay off the road and stop when you come near.
 
@@ -309,15 +318,11 @@ PEOPLE YOU KNOW (0.24.0)
     This needs the Living World script 1.10.1 in NovelAI (import it anew) and Living Map 1.8.2 (updates itself).
 
 WORK AND MONEY (0.23.0)
-  - Four places take you on: Mimasu Mart, Kumo Ramen, Awa Coin Laundry and Blue Hour Bar (which serves lunch).
-    Go in and press E at the counter ("Ask for work here"): one turn tells the story, and the job is yours.
-    Asking at another place leaves the old job for the new one.
-  - In the morning, E at that counter starts your shift: the orders of five or six customers (see 0.36.0 above).
+  - Four places have work in the morning: Mimasu Mart, Kumo Ramen, Awa Coin Laundry and Blue Hour Bar (which serves
+    lunch). E at the counter starts the shift: the orders of five or six customers (see 0.36.0 above).
     When the last one is gone the shift is over, the morning with it, and the whole of it goes to the story as one turn.
   - Pay: 7,500 yen for a whole shift (6,000 and 1,500 for doing everything); otherwise you get
     a share of 6,000 for each customer served; quick service brings a small tip. A shift that is on when the morning's time is up is given four more minutes.
-  - A morning without going (not on Sunday, your day off): no pay, and the story hears of it; the third time in a
-    week it is told that the job is in danger. Whether you lose it is the story's to say.
   - Money is in the corner, after the weather. You start with 12,000 yen. The rent, 18,000, goes off every Sunday
     morning; what is missing is owed, and the story hears of it.
   - Things cost a little now, written after what E does: ramen 900, a drink at the bar 700, karaoke 1,200, the

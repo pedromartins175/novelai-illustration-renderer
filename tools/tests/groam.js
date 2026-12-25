@@ -28,14 +28,14 @@ const {boot,ok,chromium,ROOT,GODOT,CHROME,VERSION}=require('./oneboot.js');
   const NAME={mart:'Mimasu Mart',ramen:'Kumo Ramen',laundry:'Awa Coin Laundry',bar:'Blue Hour Bar'};
   const go=async z=>{ dbg={zone:z}; await P.waitForTimeout(900); };
   // the circle
-  await go('street'); dbg={day:{phase:'morning',t:5,sky:'clear'},work:{job:'mart'}}; await P.waitForTimeout(900);
-  ok(W().circle==='Your work','morning, a job at the mart, in the street: a circle at its door ('+W().circle+' '+W().cx+','+W().cz+')');
-  await go('mart'); ok(W().circle==='Start work','inside: a circle where the shift starts ('+W().circle+')');
+  await go('street'); dbg={day:{phase:'morning',t:5,sky:'clear'},work:{worked_day:0}}; await P.waitForTimeout(900);
+  ok(W().circles.length===4&&W().circles.map(c=>c[0]).sort().join()==='bar,laundry,mart,ramen'&&W().circles.some(c=>c[1]==='Work · courage'),'morning, in the street: a circle at the door of each of the four places ('+JSON.stringify(W().circles)+')');
+  await go('mart'); ok(W().circles.length===1&&W().circles[0][1]==='Work here','inside: a circle where the shift starts ('+JSON.stringify(W().circles)+')');
   dbg={goto:DESK.mart}; await P.waitForTimeout(700); ok(JSON.stringify(D()).includes('work.desk.mart')||D().near==='spot','standing in it, E is the shift ('+JSON.stringify(D().near)+')');
-  dbg={act:true}; await P.waitForTimeout(900); ok(W().on===true&&W().circle==='','E there starts the shift, and the circle is gone');
-  await go('street'); await P.waitForTimeout(700); ok(W().circle==='','the shift done with: no circle any more today');
-  dbg={day:{phase:'afternoon',t:5}}; await P.waitForTimeout(700); ok(W().circle==='','in the afternoon: none');
-  dbg={work:{job:''}}; await P.waitForTimeout(500); await go('ramen'); ok(W().circle==='Ask for work','without a job: where you can ask for one ('+W().circle+')');
+  dbg={act:true}; await P.waitForTimeout(900); ok(W().on===true&&W().circles.length===0,'E there starts the shift, and the circle is gone');
+  await go('street'); await P.waitForTimeout(700); ok(W().circles.length===0,'the shift done with: no circle any more today');
+  dbg={day:{phase:'afternoon',t:5}}; await P.waitForTimeout(700); ok(W().circles.length===0,'in the afternoon: none');
+  await go('arcade'); dbg={day:{phase:'morning',day:3,t:5}}; await P.waitForTimeout(700); ok(W().circles.length===0,'nor in a room where there is no such work');
   // the strolling
   const zs=['street','mart','bar','laundry','ramen','arcade','karaoke','sento','clinic','koban'];
   await go('street'); dbg={goto:[75,104]}; await P.waitForTimeout(400); dbg={roam:true}; await P.waitForTimeout(300);

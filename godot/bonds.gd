@@ -1117,7 +1117,7 @@ func dbg(d: Dictionary) -> void:
 			if g.known.book.has("n:" + n):
 				n += " %d" % i
 			g.known._entry("n:" + n, n, me.look, me.text, "customer")
-			g.known.note("n:" + n, "she served him at Mimasu Mart, where she works")
+			g.known.note("n:" + n, "she served him at Mimasu Mart, where she worked that day")
 			of("n:" + n).trust = i % 3
 	if d.has("backs"): # (men the game made up for the roofs before 0.40.2, as an old story has them)
 		for i in int(d.backs):
@@ -1152,7 +1152,7 @@ func demo() -> void:
 			g.known.book[k].notes.append({"d": q[0], "t": q[1]})
 	put.call("hugo", {"trust": 2, "heart": 1, "pt": 7.0, "secret": true, "shown": 2, "likes": ["old enka on the car radio", "honest answers", "black coffee"], "dislikes": ["being hurried"], "why": "she stayed until he had finished the story of his cab", "why_d": 11,
 		"told": ["He keeps a child's drawing folded behind the sun visor of his taxi and never says whose it is.", "He drove an ambulance for nine years, and stopped after one winter night he will not name yet."]},
-		[[4, "she sat down beside him at the bar and asked about the drawing"], [7, "they became friends (he laughed for the first time)"], [9, "she served him at Mimasu Mart, where she works"], [11, "she stayed until he had finished the story of his cab"]], 6)
+		[[4, "she sat down beside him at the bar and asked about the drawing"], [7, "they became friends (he laughed for the first time)"], [9, "she served him at Mimasu Mart, where she worked that day"], [11, "she stayed until he had finished the story of his cab"]], 6)
 	put.call("mariko", {"trust": 3, "heart": 2, "pt": 2.0, "secret": true, "shown": 3, "likes": ["jazz after closing time", "a joke at his expense"], "why": "she closed up the bar with him and they danced between the chairs", "why_d": 10,
 		"told": ["The blue in Blue Hour is the hour his brother left the city.", "He still pays the rent of a room nobody lives in.", "He wrote every song on the old jukebox tape himself."]}, [[8, "she helped him carry the lanterns in out of the rain"], [10, "she closed up the bar with him and they danced between the chairs"]], 9)
 	put.call("goro", {"trust": 2, "pt": 1.0, "secret": true, "shown": 1, "likes": ["people who finish the broth"], "why": "she worked through the whole lunch rush without a word", "why_d": 6, "told": ["The recipe is not his: a man who owed him money left it instead."]}, [[6, "she worked through the whole lunch rush without a word"]])

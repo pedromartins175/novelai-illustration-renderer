@@ -40,7 +40,7 @@ const {ok,ROOT,GODOT}=require('./oneboot.js');
   console.log('— the roofs');
   await until(()=>!D().busy,12000); let n=mark(); await act({goto:[65.1,22,10.9]},2500); ok(D().roof==='ramen'&&turns.length===n,'on a roof for the first time: nothing for the story'); await act({goto:[75,60,9.5]},4500); ok(D().landed==='bad'&&turns.length===n,'a bad fall: nothing for the story');
   console.log('— at work');
-  await act({work:{job:'mart'},day:{phase:'morning',day:2}},700); await act({zone:'mart',goto:[9.0,7.6]},900); await act({act:1},900); await until(()=>!D().busy&&K().on,14000); n=mark(); await act({work:{rush:6}});
+  await act({day:{phase:'morning',day:2}},700); await act({zone:'mart',goto:[9.0,7.6]},900); await act({act:1},900); await until(()=>!D().busy&&K().on,14000); n=mark(); await act({work:{rush:6}});
   let did=0, spam=0; { const t1=Date.now(); while(K().on&&Date.now()-t1<80000){ const c=((K().shift||{}).acts||[]).filter(x=>!x.no); if(!c.length){ await W(120); continue; } dbg={goto:[c[0].x,c[0].z]}; await W(330); for(let i=0;i<4;i++){ dbg={act:1}; await W(130); spam++; } did++; } }
   const talks=turns.slice(n).filter(t=>/Talk to/.test(t.text)); await until(()=>turns.slice(n).some(t=>!/Talk to/.test(t.text)),15000); ok(did>=8&&talks.length===0&&turns.slice(n).length===1,'a whole shift with E pressed four times each time ('+spam+'): the one turn at its end, no talk by accident ('+turns.slice(n).map(t=>t.text).join(' | ')+')');
   console.log('— what the game tells by itself waits');
