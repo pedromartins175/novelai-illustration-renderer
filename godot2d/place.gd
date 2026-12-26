@@ -73,6 +73,22 @@ func thing(q: Array, pic: Texture2D, glow: Texture2D) -> Node2D:
 	return n
 
 
+## The thing of that kind that stands at x.
+func standing(kind: String, x: float) -> Node2D:
+	for n in stage.get_children():
+		if n.has_meta("what") and n.get_meta("what")[0] == kind and absf(float(n.get_meta("what")[1]) - x) < 1.0:
+			return n
+	return null
+
+
+## Another of its pictures (they are all of one size).
+func turn_to(n: Node2D, to: String) -> void:
+	var a: Array = city.d.atlas[to]
+	for s in n.get_children():
+		if s is Sprite2D:
+			(s as Sprite2D).region_rect = Rect2(a[0], a[1], a[2], a[3])
+
+
 ## The hatch in a roof: open or shut.
 func swap_trap(x: float, open: bool) -> void:
 	swap("trap" if open else "trap_open", x, "trap_open" if open else "trap")

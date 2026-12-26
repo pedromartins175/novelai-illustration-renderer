@@ -160,7 +160,7 @@ func _make_menu() -> void:
 		else:
 			_anew.text = "Sure? Days, money and people met start over")
 	_button("Quit", func(): get_tree().quit())
-	var how := _label("Yellow ladders lead up.  Walking, you stop at an edge; running or jumping takes you over.\nAwnings, crates and drink machines are a way up too.  A dummy to practise on: the roof of your house.  A fall never hurts.\nWork: the yellow ring in the bar, the ramen shop, the laundry or the mart, in the morning (not on Sundays).\nIn a fight: E speaks to them first; left click punches, right click kicks, Space dodges. White flash: punch at the last moment. Red ring: dodge.\nNovelAI: open your story in the browser with the same scripts as for the 3D game – and close the 3D game first.", false)
+	var how := _label("Yellow ladders lead up.  Walking, you stop at an edge; running or jumping takes you over.\nAwnings, crates and drink machines are a way up too.  A dummy to practise on: the roof of your house. The portal by the bar: a test fight with three men.  A fall never hurts.\nWork: the yellow ring in the bar, the ramen shop, the laundry or the mart, in the morning (not on Sundays).\nIn a fight: E speaks to them first; left click punches, right click kicks, Space dodges. White flash: punch at the last moment. Red ring: dodge.\nNovelAI: open your story in the browser with the same scripts as for the 3D game – and close the 3D game first.", false)
 	_box.add_child(how)
 
 

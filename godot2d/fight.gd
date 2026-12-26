@@ -89,6 +89,8 @@ var slow := 0.0                 # the last blow, slowly
 var face_for := 1.0             # so long they look at her before they come (unless she comes too near)
 var asked := false              # she has spoken to them, and they have not answered yet
 var ward: Foe                   # the one she takes along (only his place and his legs)
+var _held_at := Vector2.ZERO    # where he last got on, and for how long he has not
+var _held_t := 0.0
 var esc := ""                   # "with" he runs with her · "held" one of them has him
 var goal := Vector2.INF         # …or to the open hatch
 var ward_v := 74.0
@@ -617,8 +619,21 @@ func _follow(dt: float) -> void:
 	if d.length() > (8.0 if goal != Vector2.INF else 20.0) and absf(hero.z - ward.z) < 40.0:
 		ward.view = ("right" if d.x > 0.0 else "left") if absf(d.x) > absf(d.y) else ("down" if d.y > 0.0 else "up")
 		d = _toward(Vector2(ward.x, ward.y), to)
-		if not _walk(ward, d.normalized() * minf(ward_v, d.length() * 6.0), dt) and rng.randf() < 0.05:
+		if flat(ward.x - _held_at.x, ward.y - _held_at.y).length() > 6.0:
+			_held_at = Vector2(ward.x, ward.y)
+			_held_t = 0.0
+		_held_t += dt
+		if _held_t > 0.7: # (caught on a corner: he squeezes past it)
+			var w := d.normalized() * ward_v * dt
+			ward.steps += w.length()
+			ward.x = clampf(ward.x + w.x, house.x0 + 7.0, house.x1 - 7.0)
+			ward.y = clampf(ward.y + w.y * FLAT, city.back + 6.0, city.front - 5.0)
+			if _held_t > 1.0:
+				_held_t = 0.0
+		elif not _walk(ward, d.normalized() * minf(ward_v, d.length() * 6.0), dt) and rng.randf() < 0.05:
 			ward.side = -ward.side
+	else:
+		_held_t = 0.0
 	if _grab <= 0.0 and goal == Vector2.INF and not foes.any(func(f): return f.st in ["fetch", "hold"]):
 		var free := foes.filter(func(f): return f.up() and f.st == "come")
 		if free.size() > 1 or free.size() == 1 and standing() == 1 and to_her(free[0]).length() > 40.0:

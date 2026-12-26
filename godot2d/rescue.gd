@@ -569,7 +569,7 @@ func _missed() -> void:
 
 
 func tick(dt: float) -> void:
-	if wait >= 0.0 and g.night_on:
+	if wait >= 0.0 and g.night_on and not g.trial.busy():
 		wait -= dt
 		if wait < 0.0 and not spawn():
 			wait = 5.0

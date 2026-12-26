@@ -351,7 +351,9 @@ func hatches(main: Node) -> void:
 				o.st = "stand"
 			ok(r.hand().begins_with("take"), "he can be taken along (%s)" % r.hand())
 			r.hand_act()
+			r.tick(DT) # (he gets up: he is no wall any more)
 			var grid := AStarGrid2D.new() # (she knows the way)
+			grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES # (no cutting corners)
 			grid.region = Rect2i(0, 0, int((f.house.x1 - f.house.x0) / 4.0), int(city.d.deep / 4.0))
 			grid.update()
 			for x in grid.region.size.x:

@@ -42,8 +42,7 @@ func click(b: MouseButton) -> void:
 
 
 ## Fights with the mouse and Space until it is over: the white ones knocked aside, the red ones dodged.
-func brawl(secs: float) -> bool:
-	var f: Fight = g.fight
+func brawl(secs: float, f: Fight = g.fight) -> bool:
 	var t := 0.0
 	var next := 0.0
 	var parried := {}
@@ -108,6 +107,10 @@ func play(main: Node, folder: String) -> void:
 	if g.args.has("ways") and not g.args.has("talk"):
 		g.night_on = true
 		await ways(h)
+		g.get_tree().quit()
+		return
+	if g.args.has("trial"):
+		await trial(h)
 		g.get_tree().quit()
 		return
 	if g.args.has("rooms"): # (in at every door and out again; the bed; the map)
@@ -405,3 +408,51 @@ func ways(h: Hero) -> void:
 	say(not g.work.on and g.work.last.get("served", 0) == 2 and g.work.money > 16000, "two men served with the keys: %s, now %s" % [g.work.last.get("event", "?"), Work.yen(g.work.money)])
 	await hold([], 2.0)
 	say(not g.morning and g.work.desk().is_empty(), "it is afternoon, and no second shift")
+
+
+## The portal: up to the roof, three men; won, the bell, lost, back in the street; and nothing of it anywhere.
+func trial(h: Hero) -> void:
+	var t: Trial = g.trial
+	var kept := JSON.stringify(g.saves.data())
+	var q: Array = g.street.city.d.portal.down
+	await hold([KEY_S], 0.12)
+	await hold([KEY_D], 3.0, func(): return g.at_hand() == "trial")
+	say(g.at_hand() == "trial", "she walks to the portal: " + t.hand())
+	await hold([], 0.8)
+	await hold([KEY_E], 0.1)
+	await hold([], 1.0)
+	say(h.z == t.house.h and t.f.foes.size() == 3 and t.busy(), "E: on the roof, with three men")
+	await hold([KEY_E], 0.1)
+	await hold([KEY_N], 0.1)
+	say(not g.night_on, "no night in the middle of it")
+	var won := false
+	for i in 4: # (the player here is no master)
+		won = await brawl(70.0, t.f)
+		print("      ", t.f.done, ", ", t.f.taken, " blows taken")
+		if won:
+			break
+		await hold([], 4.0, func(): return h.z == 0.0)
+		await hold([], 0.8)
+		say(h.z == 0.0 and t.f.foes.is_empty() and h.act == "" and g.at_hand() == "trial", "lost: back at the portal in the street")
+		await hold([KEY_E], 0.1)
+		await hold([], 1.0)
+	say(won, "she beats them")
+	await hold([], 1.5)
+	g.work.place = ""
+	var b: Array = g.street.city.d.portal.bell
+	g.fight.house = t.house
+	say(await go_to(h, Vector2(b[0], b[1] + 3), 12.0) and t.hand().begins_with("ring"), "to the bell")
+	await hold([], 0.6)
+	await hold([KEY_E], 0.1)
+	await hold([], 0.5)
+	say(t.f.foes.size() == 3 and t.f.standing() == 3, "three more")
+	await hold([], 30.0, func(): return t.f.act == "down")
+	await hold([], 4.0, func(): return h.z == 0.0)
+	await hold([], 0.8)
+	say(h.z == 0.0 and t.f.foes.is_empty() and absf(h.x - q[0]) < 3.0, "she does nothing, and loses: the street again")
+	await hold([KEY_E], 0.1)
+	await hold([], 1.0)
+	h.put(t.house.x1 + 14.0, h.y, h.z) # (off the roof)
+	await hold([], 9.0, func(): return t.f.foes.is_empty())
+	say(t.f.foes.is_empty() and h.z < 60.0, "she jumps off: they are gone after a while")
+	say(JSON.stringify(g.saves.data()) == kept and g.queue.is_empty() and g.story.sent.is_empty(), "nothing lost, nothing learned, nothing told")

@@ -17,6 +17,7 @@ var fight: Fight
 var fight_view: FightView
 var dummy: Fight                # the one on the roof of her house
 var dummy_view: FightView
+var trial: Trial                # the test area behind the portal
 var work: Work                  # work and money
 var traits := Traits.new()      # what people say of her
 var saves := Saves.new()
@@ -123,6 +124,9 @@ func _ready() -> void:
 	post.y = street.city.d.dummy[1]
 	var home: Dictionary = street.city.house_at(post.x)
 	dummy.begin(home, [post])
+	trial = Trial.new()
+	trial.g = self
+	add_child(trial)
 	street.city.add([post.x - 5.0, post.x + 5.0, post.y - 4.0, post.y + 1.0, home.h, home.h + 400.0, "roof"])
 	for who in Man.WHO:
 		men[who] = Man.new(who)
@@ -134,7 +138,7 @@ func _ready() -> void:
 	hero.stepped.connect(func(f: String, hard: float): sound.play("step_" + f, -15.0 + 7.0 * hard))
 	hero.did.connect(_did)
 	story.fresh.connect(func(t: String):
-		if fight.on or fight.act == "down": # (nothing comes between her and a fight)
+		if fight.on or fight.act == "down" or trial.busy(): # (nothing comes between her and a fight)
 			_later.append([t, partner])
 		else:
 			ui.box.read(t, partner))
@@ -297,7 +301,7 @@ func _give_later() -> void:
 func _in_fight() -> Fight:
 	if here != street:
 		return null
-	return fight if fight.active() else dummy if dummy.active() else null
+	return fight if fight.active() else trial.f if trial.f.active() else dummy if dummy.active() else null
 
 
 func _hour() -> void:
@@ -337,6 +341,7 @@ func _story_opened() -> void:
 func _settle_in() -> void:
 	_going = false
 	fight_over()
+	trial.clear()
 	rescue._no_thing()
 	rescue.shut()
 	rescue.cur = {}
@@ -369,7 +374,7 @@ func _quiet(dt: float) -> void:
 		if not story.linked():
 			if story.ever:
 				queue.clear() # (nobody listens any more)
-		elif story.not_yet() == "" and not ui.typing() and not fight.on and not fight.asked and not (work.on and here.id == work.place):
+		elif story.not_yet() == "" and not ui.typing() and not fight.on and not fight.asked and not trial.busy() and not (work.on and here.id == work.place):
 			var q: Array = queue.pop_front()
 			_leave_talk()
 			ui.box.wait_for("")
@@ -480,7 +485,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 ## The afternoon goes on until she lets the night begin; the night, until she goes to sleep.
 func turn_day() -> void:
-	if fight.on or fight.act == "down" or fight.asked:
+	if fight.on or fight.act == "down" or fight.asked or trial.busy():
 		ui.tell("Not in the middle of this.", 2.0)
 		return
 	if work.on:
@@ -527,8 +532,10 @@ func at_hand() -> String:
 		return "desk"
 	if rescue.hand() != "":
 		return "hand"
-	if fight.on:
+	if fight.on or trial.busy():
 		return ""
+	if trial.hand() != "":
+		return "trial"
 	if rescue.thing_near():
 		return "thing"
 	for id in men:
@@ -551,6 +558,7 @@ func _label_at(id: String) -> String:
 	match id:
 		"": return ""
 		"hand": return "E  " + rescue.hand()
+		"trial": return "E  " + trial.hand()
 		"desk": return "E  work here this morning  (%s)" % Work.PLACES[here.id].word
 		"work":
 			var a := work.near()
@@ -569,6 +577,8 @@ func _use() -> void:
 	if fight.on or fight.act == "down" or fight.faces():
 		rescue.hand_act()
 		return
+	if trial.busy():
+		return
 	if ui.box.next():
 		return
 	if ui.box.visible and not story.waiting: # (read to the end: one E too many only closes it, and does not become a scene)
@@ -583,6 +593,8 @@ func _use() -> void:
 			pass
 		"hand":
 			rescue.hand_act()
+		"trial":
+			trial.act()
 		"desk":
 			_leave_talk()
 			work.begin(here.id)
@@ -797,12 +809,12 @@ func _process(dt: float) -> void:
 	if not ui.typing() and not _going:
 		dir = _dir()
 		var f := _in_fight()
-		var pace := 0.3 if fight.slow > 0.0 else 1.0
+		var pace := 0.3 if fight.slow > 0.0 or trial.f.slow > 0.0 else 1.0
 		if dir != Vector2.ZERO:
 			ui.seen("walk")
 		_left += dt * pace
 		hero.on_guard = f != null
-		hero.weary = f == fight and fight.breath < 1.6
+		hero.weary = f != null and f != dummy and f.breath < 1.6
 		while _left >= STEP:
 			_left -= STEP
 			if f == null or f.stop <= 0.0:
@@ -810,10 +822,12 @@ func _process(dt: float) -> void:
 				_jump = false
 			if here == street:
 				fight.step(STEP, dir)
+				trial.f.step(STEP, dir)
 				dummy.step(STEP, dir)
-				hero.act = fight.pose() if fight.act != "" else dummy.pose()
+				hero.act = fight.pose() if fight.act != "" else trial.f.pose() if trial.f.act != "" else dummy.pose()
 		fight_view.live(dt * pace)
 		dummy_view.live(dt)
+		trial.live(dt, pace)
 		_after_fight(dt)
 	_jump = false
 	night = move_toward(night, 1.0 if night_on else 0.0, dt / 1.6)
@@ -845,9 +859,10 @@ func _dir() -> Vector2:
 
 
 func _after_fight(dt: float) -> void:
-	if fight.on and ui.box.visible: # (what is in it can be read again: Tab)
+	if (fight.on or trial.f.on) and ui.box.visible: # (what is in it can be read again: Tab)
 		ui.box.close()
-	ui.hurt(1.0 - fight.breath / Fight.BREATH if fight.on or fight.act == "down" else 0.0, dt)
+	var worst: Fight = trial.f if trial.f.on or trial.f.act == "down" else fight
+	ui.hurt(1.0 - worst.breath / Fight.BREATH if worst.on or worst.act == "down" else 0.0, dt)
 	if _down_t > 0.0:
 		_down_t -= dt
 		if _down_t <= 0.0:
@@ -858,7 +873,7 @@ func _after_fight(dt: float) -> void:
 			_give_later()
 	if fight.done == "won" and rescue.cur.get("st", "") != "calling" and absf(hero.x - (fight.house.x0 + fight.house.x1) / 2.0) > 420.0: # (they have come to, and gone, when she is well away)
 		fight_over()
-	ui.teach(FightView.LESSONS[mini(dummy.lesson, 4)] if _in_fight() == dummy and dummy.lesson >= 0 else "")
+	ui.teach(FightView.LESSONS[mini(dummy.lesson, 4)] if _in_fight() == dummy and dummy.lesson >= 0 else trial.line())
 
 
 func _key(a: Key, b: Key) -> float:
@@ -885,7 +900,8 @@ func _hints() -> void:
 			ui.tell_once("ladder", "Walk up against a yellow ladder to climb it.")
 	if hero.state == "ground" and hero.z > 44.0:
 		var h := here.city.house_at(hero.x)
-		ui.tell_once("roof", "Hold Shift, run at the gap and press Space.  Keep going forward to catch the edge.")
+		if not trial.busy():
+			ui.tell_once("roof", "Hold Shift, run at the gap and press Space.  Keep going forward to catch the edge.")
 		if not h.is_empty():
 			ui.place(h.n)
 	elif here != street:
@@ -911,7 +927,7 @@ func _follow(dt: float) -> void:
 	cam.x = clampf(cam.x, half.x, city.w - half.x) if city.w > half.x * 2.0 else city.w / 2.0
 	cam.y = clampf(cam.y, half.y, city.h - half.y) if city.h > half.y * 2.0 else city.h / 2.0
 	camera.zoom = Vector2(zoom, zoom)
-	var sh := maxf(fight_view.shake, dummy_view.shake) if fight_view else 0.0
+	var sh := maxf(maxf(fight_view.shake, dummy_view.shake), trial.view.shake) if trial else 0.0
 	camera.position = ((cam + Vector2(randf_range(-sh, sh), randf_range(-sh, sh)) * 0.6) * zoom).round() / zoom
 
 
@@ -930,7 +946,7 @@ func _draw_all() -> void:
 
 
 func start_again() -> void:
-	if fight.on or fight.act == "down" or work.on:
+	if fight.on or fight.act == "down" or work.on or trial.busy():
 		return
 	if here != street:
 		_go(street)

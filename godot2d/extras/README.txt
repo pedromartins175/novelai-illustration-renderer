@@ -68,12 +68,21 @@ A fight
     money (1,000 to 5,000 yen). The next day he is back.
   - There is a dummy on the roof of your house to practise on: it teaches the four things. Nothing of that goes to the story.
 
+The test area
+  - The ring of light on the pavement, just right of the bar. E: you are on the roof of the station, with three men, one of each kind.
+  - Up there the bell calls three more and the portal leads back. If you lose, you are back in the street.
+  - It costs nothing, teaches nothing, and the story never hears of it. It is shut while somebody calls for help.
+
 On the roofs
   - Walk up against a yellow ladder to climb it. Down again: walk off the roof's front edge at the ladder.
   - Awnings, crates, drink machines and the taxi can be climbed too: jump at them and keep going.
   - Hold Shift, run at a gap, press Space, and keep going forward: she catches the edge and pulls herself up.
   - Walking, she stops at an edge. Running or jumping takes her over it. A fall never hurts.
   - A roof two floors higher cannot be jumped to: look for its ladder.
+
+0.5.1
+  - A portal on the pavement, a few steps to the right of Blue Hour Bar: a test fight with three men on the roof of the station.
+  - The man you lead to the hatch no longer gets caught on a corner of the roof now and then.
 
 0.5.0
   - Work in four places, money, prices, and what people come to say of you.
