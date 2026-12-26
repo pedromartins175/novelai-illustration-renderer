@@ -19,5 +19,9 @@ On the roofs
   - Walking, she stops at an edge. Running or jumping takes her over it. A fall never hurts.
   - A roof two floors higher cannot be jumped to: look for its ladder.
 
+0.1.1
+  - Catching the edge of a roof could throw her across to its other end: now she always comes up where she caught it.
+  - She catches an edge seen from the side, and steps to and off a ladder without a jerk.
+
 0.1.0
   - The whole street, day and night, with every roof of it. No story yet: Marcus and Hugo stand there, but do not talk.

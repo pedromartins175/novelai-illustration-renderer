@@ -23,7 +23,7 @@ func hold(keys: Array, secs: float, until := Callable()) -> bool:
 		t += 1.0 / 30.0
 		i += 1
 		done = until.is_valid() and until.call()
-		if i % 3 != 0:
+		if i % (1 if g.args.has("jump") else 3) != 0:
 			continue
 		await RenderingServer.frame_post_draw
 		g.get_viewport().get_texture().get_image().save_jpg("%s/f%04d.jpg" % [dir, i], 0.9)
@@ -40,6 +40,12 @@ func play(main: Node, folder: String) -> void:
 	g = main
 	dir = folder
 	var h: Hero = g.hero
+	if g.args.has("jump"): # only a run and a jump to the right from where --at puts her: --jump=x where she leaves the ground
+		await hold([KEY_D, KEY_SHIFT], 3.0, func(): return h.x >= float(g.args.jump))
+		await hold([KEY_D, KEY_SHIFT, KEY_SPACE], 0.4)
+		await hold([KEY_D, KEY_SHIFT], 0.8)
+		g.get_tree().quit()
+		return
 	await hold([], 1.0)
 	await hold([KEY_N], 0.1)
 	await hold([], 1.8)

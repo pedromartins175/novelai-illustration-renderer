@@ -5,6 +5,8 @@ const DT := 1.0 / 120.0
 var city: City
 var bad := 0
 var n := 0
+var far := 0.0
+var far_at := ""
 
 
 func ok(good: bool, what: String) -> void:
@@ -17,7 +19,12 @@ func ok(good: bool, what: String) -> void:
 func go(h: Hero, secs: float, dir: Vector2, run := false, jump := false, until := Callable()) -> bool:
 	var t := 0.0
 	while t < secs:
+		var was := Vector2(h.x, h.y)
 		h.step(DT, dir, run, jump and t == 0.0, jump)
+		var by := was.distance_to(Vector2(h.x, h.y)) # (never carried off faster than she can run: 1.2 pixels a step)
+		if by > far:
+			far = by
+			far_at = "%.1f pixels in one step at x %d y %d z %d (%s)" % [by, h.x, h.y, h.z, h.state]
 		t += DT
 		if until.is_valid() and until.call():
 			return true
@@ -53,6 +60,20 @@ func play(main: Node, c: City) -> void:
 			var gap: float = absf(q[1].x0 - q[0].x1) if q[1].x0 > q[0].x0 else absf(q[0].x0 - q[1].x1)
 			print("  %-18s > %-18s gap %3d  up %4d  %2d/%d" % [q[0].n, q[1].n, gap, up, hits, tries])
 			ok(hits >= 8 or up > 56.0, "%s > %s" % [q[0].n, q[1].n])
+	print("jumps of every height, close by the edge")
+	for i in hs.size() - 1:
+		for q in [[hs[i], hs[i + 1]], [hs[i + 1], hs[i]]]:
+			for early in range(0, 40, 3):
+				for held in [0.05, 0.12, 0.2, 0.4]:
+					var s := signf(q[1].x0 - q[0].x0)
+					var edge: float = q[0].x1 if s > 0.0 else q[0].x0
+					var h := Hero.new(city, Vector2.ZERO)
+					h.put(edge - s * 60.0, city.front - 24.0, q[0].h)
+					go(h, 1.0, Vector2(s, 0), true, false, func(): return s * (h.x - (edge - s * early)) >= 0.0)
+					go(h, held, Vector2(s, 0), true, true)
+					go(h, 1.2, Vector2(s, 0), true)
+	ok(far < 4.0, "carried off: " + far_at)
+	print("  fastest: ", far_at)
 	print("ladders")
 	for l in city.d.ladders:
 		var h := Hero.new(city, Vector2(l[0], city.front + 20.0))
@@ -102,5 +123,6 @@ func play(main: Node, c: City) -> void:
 			go(h, 0.9, d, true, true)
 			free = free or a.distance_to(Vector2(h.x, h.y)) > 8.0
 		ok(free and is_finite(h.z), "stuck at %d,%d,%d" % [h.x, h.y, h.z])
+	ok(far < 4.0, "carried off: " + far_at)
 	print("bot: %d of %d well" % [n - bad, n])
 	main.get_tree().quit(1 if bad else 0)

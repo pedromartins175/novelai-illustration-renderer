@@ -303,6 +303,7 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
         if pose == "rise": step, s2, k, k2 = 4, -4, 4, 1
         if pose == "fall": step, s2, k, k2 = 3, -3, 1, 3
         if pose == "land": step, s2 = 3, -3
+        if pose == "haul": step, s2, k, k2, lean = ((-2, -5, 1, 4, 1), (5, -5, 6, 1, 3))[frame % 2]     # (from the side: both hands on the edge, then a knee over it)
         leg_side(p, cx + 1, top - 1, cx + s2, g - k2, w - (0 if big else 1), True)
         sw = (3, 1, -2, -3, -1, 2)[f] if walking else 0
         if run: sw = (6, 3, -3, -6, -3, 3)[f]
@@ -315,7 +316,13 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
         bx += lean // 2; ax += lean // 2
         if walking or run or air: swing(sw + 1, True)
         leg_side(p, cx, top - 1, cx + step, g - k, w - (0 if big else 1), False)
-        p.map(body, bx, by); swing(-sw, False)
+        if pose == "haul":
+            for far in (True, False):
+                for j, r in enumerate(arm):                      # (forward, and up: less so once she is over it)
+                    x = ax + 1 + j + far; y = by + 3 - j * (6 if frame % 2 == 0 else -2) // 8
+                    for i, c in enumerate(r): p.put(x, y + i, {"q": "r", "R": "r", "W": "w", "S": "s"}.get(c, c) if far else c)
+                if far: p.map(body, bx, by)
+        else: p.map(body, bx, by); swing(-sw, False)
         if not big:
             for j, q in enumerate(rows(LOCKS[v])): p.map([q], hx - 1 - (j * (1 + (f % 3 == 1)) // 5 if walking else j * (3 + (f % 3 == 1)) // 4 if run else j // 2 if air else 0) + lean, hy + len(head) + j - (j // 2 + 1 if run else 2 if pose == "fall" else 0))
         p.map(head, hx + (1 if big else -1) + lean, hy)
@@ -351,7 +358,7 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
         for x in range(W):
             if not src[x, y][3] and any(0 <= x+a < W and 0 <= y+b < H and src[x+a, y+b][3] for a, b in ((1,0),(-1,0),(0,1),(0,-1))): out[x, y] = ln
     return im
-MOVES = {"her": [("idle", 2), ("walk", 6), ("run", 6), ("rise", 1), ("fall", 1), ("land", 1), ("climb", 2), ("hang", 1)], "marcus": [("idle", 2), ("walk", 6)], "hugo": [("idle", 2), ("walk", 6)]}
+MOVES = {"her": [("idle", 2), ("walk", 6), ("run", 6), ("rise", 1), ("fall", 1), ("land", 1), ("climb", 2), ("hang", 1), ("haul", 2)], "marcus": [("idle", 2), ("walk", 6)], "hugo": [("idle", 2), ("walk", 6)]}
 def frame(who, view, move, i):
     if move == "idle": return sprite(who, view, 0, False, "breath" if i else "")
     if move == "walk": return sprite(who, view, i, True)

@@ -57,10 +57,10 @@ func put(px: float, py: float, pz := -1.0) -> void:
 
 
 ## What stands in the way at this place: something higher than a step and lower than her head.
-func _wall(px: float, py: float, pz: float) -> Variant:
+func _wall(px: float, py: float, pz: float, low := LOW) -> Variant:
 	var best: Variant = null
 	for b in city.near(px):
-		if b[City.Z1] > pz + LOW and b[City.Z0] < pz + TALL and City.over(b, px, py, RX, RY) and (best == null or b[City.Z1] > best[City.Z1]):
+		if b[City.Z1] > pz + low and b[City.Z0] < pz + TALL and City.over(b, px, py, RX, RY) and (best == null or b[City.Z1] > best[City.Z1]):
 			best = b
 	return best
 
@@ -93,6 +93,7 @@ func _turn(dir: Vector2) -> void:
 
 func _do_move(dt: float, dir: Vector2, run: bool) -> void:
 	var on := state == "ground"
+	var low_step := LOW if on else 0.5 # (in the air nothing is stepped on: a roof a little too high is a wall, or she would be inside it)
 	_turn(dir)
 	var want := dir * (RUN if run else WALK) * (0.45 if _squat > 0.0 else 1.0)
 	want.y *= DEPTH
@@ -118,12 +119,14 @@ func _do_move(dt: float, dir: Vector2, run: bool) -> void:
 			v[axis] = 0.0
 		nx = cx
 		ny = cy
-		var b: Variant = _wall(nx, ny, z)
+		var b: Variant = _wall(nx, ny, z, low_step)
 		if b != null:
 			var push := dir.x * signf(nx - x) if axis == 0 else dir.y * signf(ny - y)
-			if not on and push > 0.3 and _pull_up(b, axis):
+			if not on and vz > 0.0 and b[City.Z1] - z <= minf(LOW, vz * vz / (2.0 * GRAVITY)):
+				continue # (she is still rising and will clear it: her speed is kept)
+			if not on and push > 0.3 and _pull_up(b, axis, signf(push * dir[axis])):
 				return
-			if _wall(x, y, z) == null: # (never held fast by something she is already in)
+			if _wall(x, y, z, low_step) == null: # (never held fast by something she is already in)
 				v[axis] = 0.0
 				continue
 		if on and not run: # walking, she stops at an edge; running or jumping takes her over it
@@ -199,18 +202,24 @@ func _up_and_down(dt: float) -> void:
 
 
 ## An edge within reach, straight ahead: she takes hold of it and pulls herself up.
-func _pull_up(b: Array, axis: int) -> bool:
+func _pull_up(b: Array, axis: int, way: float) -> bool:
 	var up: float = b[City.Z1] - z
 	if up > REACH or vz > 150.0:
 		return false
-	var to := Vector2(x, y)
+	var to := Vector2(x, y) # (the nearest place on top, on the side she comes from – never the other end of it)
 	if axis == 0:
-		to.x = b[City.X0] + 4.0 if x < b[City.X0] else b[City.X1] - 4.0
+		var m := minf(4.0, (b[City.X1] - b[City.X0]) / 2.0)
+		to.x = clampf(x, b[City.X0] + m, b[City.X1] - m)
 	else:
-		to.y = b[City.Y0] + 3.0 if y < b[City.Y0] else b[City.Y1] - 3.0
+		var m := minf(3.0, (b[City.Y1] - b[City.Y0]) / 2.0)
+		to.y = clampf(y, b[City.Y0] + m, b[City.Y1] - m)
 	if _wall(to.x, to.y, b[City.Z1]) != null:
 		return false
-	_pull = {"from": Vector3(x, y, z), "to": Vector3(to.x, to.y, b[City.Z1]), "t": 0.0, "long": 0.16 + 0.2 * clampf(up / REACH, 0.0, 1.0), "axis": axis, "v": v}
+	_pull = {"from": Vector3(x, y, z), "to": Vector3(to.x, to.y, b[City.Z1]), "t": 0.0, "long": 0.09 + 0.25 * clampf(up / REACH, 0.0, 1.0), "axis": axis, "v": v, "keep": lerpf(1.0, 0.55, clampf(up / REACH, 0.0, 1.0))}
+	if axis == 0:
+		face = "right" if way > 0.0 else "left"
+	else:
+		face = "down" if way > 0.0 else "up"
 	state = "pull"
 	v = Vector2.ZERO
 	vz = 0.0
@@ -230,7 +239,7 @@ func _do_pull(dt: float) -> void:
 	if k >= 1.0:
 		z = b.z
 		state = "ground"
-		v = (_pull.v as Vector2) * 0.55
+		v = (_pull.v as Vector2) * _pull.keep
 		_top = z
 		did.emit("climb")
 
@@ -246,8 +255,6 @@ func _take_ladder(dir: Vector2) -> bool:
 		if go_up or go_down:
 			_ladder = l
 			state = "ladder"
-			x = l[0]
-			y = city.front + 1.0
 			z = clampf(z, 1.0, l[1] - 1.0)
 			v = Vector2.ZERO
 			vz = 0.0
@@ -268,6 +275,8 @@ func _do_ladder(dt: float, dir: Vector2, run: bool) -> void:
 		_turn(dir)
 		did.emit("jump")
 		return
+	x = move_toward(x, _ladder[0], 110.0 * dt) # (she steps to it: no jump of the picture)
+	y = move_toward(y, city.front + 1.0, 70.0 * dt)
 	var was := z
 	z -= dir.y * (104.0 if run else 66.0) * dt
 	_walked += absf(z - was)
@@ -277,12 +286,10 @@ func _do_ladder(dt: float, dir: Vector2, run: bool) -> void:
 		stepped.emit("metal", 0.6)
 	if z >= _ladder[1]:
 		z = _ladder[1]
-		y = city.front - RY - 3.0
-		state = "ground"
-		_top = z
+		_pull = {"from": Vector3(x, y, z), "to": Vector3(_ladder[0], city.front - RY - 3.0, z), "t": 0.0, "long": 0.16, "axis": 1, "v": Vector2.ZERO, "keep": 0.0}
+		state = "pull"
 	elif z <= 0.0:
 		z = 0.0
-		y = city.front + RY + 2.0
 		state = "ground"
 		face = "down"
 
@@ -293,8 +300,8 @@ func _show(dir: Vector2, run: bool) -> void:
 			pose = "climb"
 			return
 		"pull":
-			pose = "hang" if _pull.t < _pull.long * 0.55 or _pull.axis == 1 else "land"
-			frame = 0
+			pose = "haul" if _pull.axis == 0 else "hang" if face == "up" else "land"
+			frame = 0 if _pull.t < _pull.long * 0.5 else 1
 			return
 		"air":
 			pose = "rise" if vz > 20.0 else "fall"

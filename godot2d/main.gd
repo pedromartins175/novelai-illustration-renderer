@@ -2,7 +2,7 @@ extends Node2D
 ## Lantern Street 2D: puts up the street that art/city.py drew, lets her walk in it, follows her with the picture, day and night,
 ## the few words on the screen, the menu. Arguments after "--": --shot=FILE [--at=x,y,z] [--night] [--wait=s] [--menu] · --bot (test/bot.gd) · --play=FOLDER (test/play.gd)
 
-const VERSION := "0.1.0"
+const VERSION := "0.1.1"
 const STEP := 1.0 / 120.0
 const VIEWS := {"down": 0, "up": 1, "right": 2, "left": 3}
 
