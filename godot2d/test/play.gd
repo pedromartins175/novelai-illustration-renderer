@@ -23,7 +23,7 @@ func hold(keys: Array, secs: float, until := Callable()) -> bool:
 		t += 1.0 / 30.0
 		i += 1
 		done = until.is_valid() and until.call()
-		if i % (1 if g.args.has("jump") else 3) != 0:
+		if i % (1 if g.args.has("jump") or g.args.has("film") else 3) != 0:
 			continue
 		await RenderingServer.frame_post_draw
 		g.get_viewport().get_texture().get_image().save_jpg("%s/f%04d.jpg" % [dir, i], 0.9)
