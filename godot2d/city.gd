@@ -9,17 +9,22 @@ var w := 0.0
 var h := 0.0
 var front := 0.0                # the line of the house fronts
 var back := 0.0                 # …and of their backs
+var bounds := Rect2()           # where one can walk at all
+var indoors := false
 var boxes: Array = []
 var _cells := {}                # which boxes are in each stretch of 64 pixels
 const CELL := 64.0
 
 
-func _init() -> void:
-	d = JSON.parse_string(FileAccess.get_file_as_string("res://data/city.json"))
+func _init(which := "city") -> void:
+	d = JSON.parse_string(FileAccess.get_file_as_string("res://data/%s.json" % which))
 	w = d.w
 	h = d.h
 	front = d.front
 	back = d.front - d.deep
+	var q: Array = d.bounds
+	bounds = Rect2(q[0], q[2], q[1] - q[0], q[3] - q[2])
+	indoors = d.get("indoors", false)
 	for b in d.boxes:
 		add(b)
 
@@ -64,4 +69,21 @@ func floor_name(x: float, y: float, z: float) -> String:
 	var b: Variant = under(x, y, z + 1.0)
 	if b != null:
 		return b[FLOOR]
+	if indoors:
+		return "wood"
 	return "asphalt" if y < front or (y > front + 38.0 and y < front + 106.0) else "pave"
+
+
+func remove(b: Array) -> void:
+	boxes.erase(b)
+	for c in _cells.values():
+		c.erase(b)
+
+
+## What stands in the way at this place: something higher than `low` above the feet and lower than the head.
+func wall(px: float, py: float, pz: float, low: float, tall := 28.0, rx := 5.0, ry := 3.0) -> Variant:
+	var best: Variant = null
+	for b in near(px):
+		if b[Z1] > pz + low and b[Z0] < pz + tall and over(b, px, py, rx, ry) and (best == null or b[Z1] > best[Z1]):
+			best = b
+	return best

@@ -9,17 +9,18 @@ var volume := 0.8
 
 
 func _ready() -> void:
-	for f in ["step_asphalt", "step_pave", "step_roof", "step_metal", "step_wood", "step_kawara", "jump", "land", "land_hard", "grab", "climb"]:
+	for f in ["step_asphalt", "step_pave", "step_roof", "step_metal", "step_wood", "step_kawara", "jump", "land", "land_hard", "grab", "climb", "door", "paper"]:
 		_files[f] = []
 		for i in range(1, 9):
 			var p := "res://sfx/%s%d.ogg" % [f, i]
 			if ResourceLoader.exists(p):
 				_files[f].append(load(p))
+	_files["call"] = [load("res://sfx/call.wav")]
 	for i in 10:
 		var a := AudioStreamPlayer.new()
 		add_child(a)
 		_free.append(a)
-	for b in ["amb_city_day", "amb_city_night", "amb_wind"]:
+	for b in ["amb_city_day", "amb_city_night", "amb_wind", "room_quiet"]:
 		var a := AudioStreamPlayer.new()
 		var s: AudioStreamOggVorbis = load("res://sfx/%s.ogg" % b)
 		s.loop = true
@@ -53,7 +54,8 @@ func play(n: String, db := -10.0) -> void:
 	a.play()
 
 
-func mood(night: float, high: float, dt: float) -> void:
-	for q in [["amb_city_day", (1.0 - night) * (1.0 - high * 0.4), -16.0], ["amb_city_night", night * (1.0 - high * 0.4), -16.0], ["amb_wind", high, -20.0]]:
+func mood(night: float, high: float, dt: float, inside := false) -> void:
+	var out := 0.12 if inside else 1.0
+	for q in [["amb_city_day", out * (1.0 - night) * (1.0 - high * 0.4), -16.0], ["amb_city_night", out * night * (1.0 - high * 0.4), -16.0], ["amb_wind", high, -20.0], ["room_quiet", 1.0 if inside else 0.0, -18.0]]:
 		var to: float = linear_to_db(maxf(0.0001, q[1])) + q[2]
 		_beds[q[0]].volume_db = lerpf(maxf(_beds[q[0]].volume_db, -60.0), maxf(to, -60.0), 1.0 - exp(-dt * 3.0))

@@ -1,27 +1,36 @@
 extends Node2D
-## Lantern Street 2D: puts up the street that art/city.py drew, lets her walk in it, follows her with the picture, day and night,
-## the few words on the screen, the menu. Arguments after "--": --shot=FILE [--at=x,y,z] [--night] [--wait=s] [--menu] · --bot (test/bot.gd) · --play=FOLDER (test/play.gd)
+## Lantern Street 2D: the places (place.gd), her in them, the picture that follows her, day and night, what E does, and the talk with the
+## story (story.gd). Arguments after "--": --shot=FILE [--at=x,y,z] [--in=bar] [--night] [--call=kind,house] [--text=WHO|words] [--wait=s] [--menu]
+## · --bot (test/bot.gd) · --play=FOLDER (test/play.gd) · --test (test/turn.js plays: "dbg" in what the page sends)
 
-const VERSION := "0.1.1"
 const STEP := 1.0 / 120.0
-const VIEWS := {"down": 0, "up": 1, "right": 2, "left": 3}
 
-var city := City.new()
+var street: Place
+var bar: Place
+var here: Place
 var hero: Hero
-var mats := {}                  # one material for each kind of thing (what sinks into the dark below, what shines)
+var men := {}
+var story: Story
+var rescue: Rescue
 var night := 0.0
-var want_night := false
+var night_on := false
+var day := 1
 var below := 0.0
 var cam := Vector2.ZERO
 var zoom := 4.0
+var partner := ""               # whom she is talking with
+var talked := {}                # with whom she has talked in this story
+var told_in := "street"         # where the story last heard her to be
 var _left := 0.0
 var _jump := false
-var stage: Node2D               # what is drawn in the order of where it stands
+var _sure := 0.0                # N once more, while someone calls: go to bed all the same
+var _going := false
+var _shut := -9.0               # when the box was closed: an E pressed twice in a hurry is not the next talk
+var _last_talk := 0.0
 var her: Node2D
 var her_pic: Sprite2D
 var shadow: Sprite2D
 var camera: Camera2D
-var folk: Array = []
 var sound: Sound
 var ui: Ui
 var args := {}
@@ -34,47 +43,27 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var p := a.trim_prefix("--").split("=", true, 1)
 		args[p[0]] = p[1] if p.size() > 1 else ""
-	if args.has("bot"):
-		(load("res://test/bot.gd") as GDScript).new().play(self, city)
-		return
-	RenderingServer.set_default_clear_color(Color("12142a"))
+	RenderingServer.set_default_clear_color(Color("0b0c1c"))
 	get_window().min_size = Vector2i(960, 540)
-	for k in {"world": 2.0, "street": 1.0, "roof": 0.0}:
-		for g in [false, true]:
-			var m := ShaderMaterial.new()
-			m.shader = preload("res://lit.gdshader")
-			m.set_shader_parameter("light_map", preload("res://data/light.png"))
-			m.set_shader_parameter("roofs", preload("res://data/roofs.png"))
-			m.set_shader_parameter("size", Vector2(city.w, city.h))
-			m.set_shader_parameter("sinks", {"world": 2.0, "street": 1.0, "roof": 0.0}[k])
-			m.set_shader_parameter("glows", 1.0 if g else 0.0)
-			mats[k + ("*" if g else "")] = m
-	var hers: ShaderMaterial = mats.roof.duplicate() # (she is a little brighter than the night round her)
-	hers.set_shader_parameter("air", Color(0.80, 0.80, 0.93))
-	mats["her"] = hers
-	var men: ShaderMaterial = mats.street.duplicate()
-	men.set_shader_parameter("air", Color(0.52, 0.55, 0.76))
-	mats["men"] = men
-	for q in [[preload("res://data/world.png"), "world"], [preload("res://data/world_glow.png"), "world*"]]:
-		var s := Sprite2D.new()
-		s.texture = q[0]
-		s.centered = false
-		s.material = mats[q[1]]
-		add_child(s)
-	stage = Node2D.new()
-	stage.y_sort_enabled = true
-	add_child(stage)
-	for q in city.d.props:
-		_thing(q)
-	for f in city.d.folk:
-		_man(f)
-	hero = Hero.new(city, Vector2(city.d.start[0], city.d.start[1]))
+	street = Place.new("street")
+	bar = Place.new("bar")
+	if args.has("bot"):
+		rescue = Rescue.new()
+		rescue.g = self
+		(load("res://test/bot.gd") as GDScript).new().play(self, street.city)
+		return
+	add_child(street)
+	here = street
+	story = Story.new()
+	story.clock = func() -> String: return "It is the %s of day %d; the sky is clear." % ["night" if night_on else "afternoon", day]
+	add_child(story)
+	hero = Hero.new(street.city, Vector2(street.city.d.start[0], street.city.d.start[1]))
 	her = Node2D.new()
-	stage.add_child(her)
-	shadow = _shadow()
+	street.stage.add_child(her)
+	shadow = Place.shade()
 	her.add_child(shadow)
-	her_pic = _person_pic("her")
-	her_pic.material = mats.her
+	her_pic = Place.person("her")
+	her_pic.material = street.mats.her
 	her.add_child(her_pic)
 	camera = Camera2D.new()
 	add_child(camera)
@@ -83,83 +72,74 @@ func _ready() -> void:
 	ui = Ui.new()
 	ui.g = self
 	add_child(ui)
+	rescue = Rescue.new()
+	rescue.g = self
+	add_child(rescue)
+	for who in Man.WHO:
+		men[who] = Man.new(who)
+	var q: Array = bar.city.d.marcus
+	men.marcus.put(bar, q[0], q[1], 0.0, "down", "idle", "who stands behind the counter of his bar")
+	men.marcus.reach = 58.0 # (over the counter)
+	_hugo_home()
 	hero.stepped.connect(func(f: String, hard: float): sound.play("step_" + f, -15.0 + 7.0 * hard))
 	hero.did.connect(_did)
+	story.fresh.connect(func(t: String): ui.box.read(t, partner))
+	story.trouble.connect(func(t: String): ui.box.note(t))
+	story.picture.connect(func(): ui.tell("NovelAI has drawn the scene (Tab).", 3.0))
+	story.other_story.connect(func():
+		talked.clear()
+		partner = ""
+		rescue.nights.clear()
+		ui.box.close())
+	_hour()
+	_try_out()
+
+
+## (pictures and tests)
+func _try_out() -> void:
+	if args.has("in"):
+		_go(bar)
+	if args.has("night"):
+		night_on = true
+		night = 1.0
+		men.hugo.away()
+	if args.has("call"):
+		var c: PackedStringArray = args.call.split(",")
+		rescue.spawn(c[0], c[1] if c.size() > 1 else "")
+		if args.has("beside"):
+			hero.put(rescue.cur.x + 20.0, rescue.cur.y, rescue.cur.z)
 	if args.has("at"):
 		var p: PackedStringArray = args.at.split(",")
 		hero.put(float(p[0]), float(p[1]), float(p[2]) if p.size() > 2 else 0.0)
-	if args.has("night"):
-		want_night = true
-		night = 1.0
+	if args.has("face"):
+		hero.face = args.face
 	if args.has("menu"):
 		ui.open_menu()
 	shot = args.get("shot", "")
 	if shot != "":
 		ui.quiet()
+	if args.has("text"):
+		partner = args.text.get_slice("|", 0)
+		ui.box.read(args.text.get_slice("|", 1).replace("\\n", "\n"), partner)
 	if args.has("play"):
 		_robot = (load("res://test/play.gd") as GDScript).new()
 		_robot.play(self, args.play)
+	if args.has("test"):
+		_robot = (load("res://test/told.gd") as GDScript).new()
+		_robot.start(self)
 	below = 1.0 if hero.z > 44.0 else 0.0
 	_follow(100.0)
 	_draw_all()
+	_hour()
 
 
-func _thing(q: Array) -> void:
-	var a: Array = city.d.atlas[q[0]]
-	var n := Node2D.new()
-	n.position = Vector2(q[1], q[2])
-	var kind := "roof" if q[3] > 44 else "street"
-	for g in ["", "*"]:
-		var s := Sprite2D.new()
-		s.texture = preload("res://data/props.png") if g == "" else preload("res://data/props_glow.png")
-		s.region_enabled = true
-		s.region_rect = Rect2(a[0], a[1], a[2], a[3])
-		s.centered = false
-		s.position = Vector2(0, -q[3] - a[3])
-		s.material = mats[kind + g]
-		n.add_child(s)
-	stage.add_child(n)
+func _hour() -> void:
+	ui.hour("Day %d  ·  %s" % [day, "night" if night_on else "afternoon"])
 
 
-func _person_pic(who: String) -> Sprite2D:
-	var p: Dictionary = city.d.people
-	var s := Sprite2D.new()
-	s.texture = preload("res://data/people.png")
-	s.region_enabled = true
-	s.centered = false
-	s.offset = Vector2(-14, -35)
-	s.set_meta("who", p.who[who])
-	return s
-
-
-func _pose(s: Sprite2D, view: String, move: String, i: int) -> void:
-	var p: Dictionary = city.d.people
-	var who: Dictionary = s.get_meta("who")
-	var m: Array = who.moves[move]
-	s.region_rect = Rect2((m[0] + i % int(m[1])) * p.w, (who.row + VIEWS[view]) * p.h, p.w, p.h)
-
-
-func _shadow() -> Sprite2D:
-	var im := Image.create(18, 6, false, Image.FORMAT_RGBA8)
-	for j in 6:
-		for i in 18:
-			if pow((i - 8.5) / 9.0, 2.0) + pow((j - 2.5) / 3.0, 2.0) < 1.0:
-				im.set_pixel(i, j, Color(0.04, 0.03, 0.10, 0.42))
-	var s := Sprite2D.new()
-	s.texture = ImageTexture.create_from_image(im)
-	return s
-
-
-func _man(f: Array) -> void:
-	var n := Node2D.new()
-	n.position = Vector2(f[1], f[2])
-	n.add_child(_shadow())
-	var s := _person_pic(f[0])
-	s.material = mats.men
-	n.add_child(s)
-	stage.add_child(n)
-	folk.append({"id": f[0], "n": n, "pic": s, "x": float(f[1]), "y": float(f[2]), "view": f[3], "own": f[3], "t": randf() * 3.0})
-	city.add([f[1] - 6.0, f[1] + 6.0, f[2] - 3.0, f[2] + 2.0, 0.0, 400.0, "pave"]) # (nobody is climbed on)
+func _hugo_home() -> void:
+	var q: Array = street.city.d.taxi
+	men.hugo.put(street, q[0], q[1], 0.0, "down", "idle", "who waits by his parked taxi on Lantern Street")
 
 
 func _did(what: String) -> void:
@@ -196,7 +176,12 @@ func _dust(n: int) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not e is InputEventKey or not e.pressed or e.echo or hero == null:
+	if hero == null or _going:
+		return
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and not ui.typing():
+		ui.box.next()
+		return
+	if not e is InputEventKey or not e.pressed or e.echo or ui.typing():
 		return
 	match e.physical_keycode:
 		KEY_SPACE:
@@ -205,15 +190,36 @@ func _unhandled_input(e: InputEvent) -> void:
 			turn_day()
 		KEY_E:
 			_use()
+		KEY_T:
+			ui.box.start_typing(partner if partner != "" else at_hand() if Man.WHO.has(at_hand()) else "")
+		KEY_ENTER, KEY_KP_ENTER:
+			ui.box.next()
 		KEY_F11:
 			full_screen()
 		KEY_ESCAPE:
 			ui.open_menu()
 
 
+## The afternoon goes on until she lets the night begin; the night, until she goes to sleep.
 func turn_day() -> void:
-	want_night = not want_night
-	ui.seen("night")
+	if night_on and rescue.calling() and _sure <= 0.0:
+		_sure = 5.0
+		ui.tell("Someone is still calling for help. N once more: go to sleep all the same.", 5.0)
+		return
+	_sure = 0.0
+	if night_on:
+		rescue.dawn()
+		night_on = false
+		day += 1
+		_hugo_home()
+		ui.tell("Day %d." % day, 3.0)
+	else:
+		night_on = true
+		men.hugo.away()
+		rescue.dusk()
+		ui.tell("Night falls.", 3.0)
+	_leave_talk()
+	_hour()
 
 
 func full_screen() -> void:
@@ -221,33 +227,146 @@ func full_screen() -> void:
 	w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 
 
-## What E would do where she stands ("" nothing). The bar and the talk come with the next version.
+## What E would do where she stands ("" nothing).
 func at_hand() -> String:
-	if hero.z > 2.0:
-		return ""
-	for f in folk:
-		if Vector2(f.x - hero.x, f.y - hero.y).length() < 30.0:
-			return f.id
-	if absf(hero.x - city.d.door[0]) < 18.0 and hero.y < city.front + 14.0:
+	if rescue.thing_near():
+		return "thing"
+	for id in men:
+		if men[id].near(hero):
+			return id
+	if here == street and hero.z < 2.0 and absf(hero.x - street.city.d.door[0]) < 18.0 and hero.y < street.city.front + 14.0:
 		return "bar"
 	return ""
 
 
+func _label_at(id: String) -> String:
+	match id:
+		"": return ""
+		"thing": return "E  pick up the %s" % rescue.cur.thing.n
+		"bar": return "E  go in"
+	if id == "hugo" and rescue.calling() and not (rescue.cur.kind == "lost" and rescue.cur.thing.told and not rescue.cur.thing.got):
+		return "E  give him the %s" % rescue.cur.thing.n if rescue.cur.kind == "lost" and rescue.cur.thing.got else "E  go to him"
+	return "E  talk to %s" % Man.WHO[id].short
+
+
 func _use() -> void:
-	match at_hand():
+	if ui.box.next():
+		return
+	if ui.box.visible and not story.waiting: # (read to the end: one E too many only closes it, and does not become a scene)
+		ui.box.close()
+		_shut = Story.now()
+		return
+	if Story.now() - _shut < 0.5:
+		return
+	var id := at_hand()
+	match id:
+		"":
+			pass
+		"thing":
+			rescue.take()
 		"bar":
-			ui.tell("Blue Hour Bar opens in the next version.")
-		"marcus", "hugo":
-			ui.tell("Talking to people comes with the next version.")
+			sound.play("door", -10.0)
+			_into(bar)
+		_:
+			_talk(id)
+
+
+## Up to a man, or on with the talk: a fact for the story, which writes what is said.
+func _talk(id: String) -> void:
+	var no := story.not_yet()
+	if no != "":
+		ui.tell(no + "  Then E again.", 2.5)
+		return
+	if id == "hugo" and rescue.calling():
+		partner = id
+		if rescue.act():
+			if story.waiting:
+				ui.box.wait_for(id)
+			_last_talk = Story.now()
+			told_in = here.id
+			return
+	var m: Man = men[id]
+	var on := partner == id
+	partner = id
+	var first := "" if talked.has(id) else " The two have not talked before; how they take to each other is for the story to say."
+	if story.turn("do", "Talk to %s." % m.n, ("go on talking with %s, %s" if on else "walk up to %s, %s, and start talking with him") % [m.n, m.where], ("%s is %s.%s %s%s" % [m.n, Man.WHO[id].is, first, story.facts.get(id, ""), _came()]).strip_edges()):
+		talked[id] = true
+		told_in = here.id
+		_last_talk = Story.now()
+		ui.box.wait_for(id)
+
+
+## What she has written herself. False: not now (her line stays).
+func say(kind: String, t: String) -> bool:
+	var no := story.not_yet()
+	if no != "":
+		ui.tell(no + "  Then Enter again.", 2.5)
+		return false
+	var near := at_hand()
+	if partner == "" and Man.WHO.has(near):
+		partner = near
+		talked[near] = true
+	if kind == "do" and here.id != told_in and here == bar and not "blue hour" in t.to_lower(): # (a line of her own goes as it is: the place with it, once)
+		t = "%s (in Blue Hour Bar)" % t.trim_suffix(".")
+	if not story.turn(kind, t):
+		return false
+	told_in = here.id
+	_last_talk = Story.now()
+	ui.box.wait_for(partner)
+	return true
+
+
+## What the story does not know yet: that she has gone in, or out again. (Going in is never sent by itself: it would make up what she came for.)
+func _came() -> String:
+	if here.id == told_in:
+		return ""
+	return " She has just come into Blue Hour Bar, and this is what for." if here == bar else " She has left Blue Hour Bar."
+
+
+func _leave_talk() -> void:
+	if partner != "":
+		story.know(partner, story.facts.get(partner, ""))
+	partner = ""
+
+
+func _into(p: Place) -> void:
+	_going = true
+	ui.dark(func():
+		_go(p)
+		_going = false)
+
+
+func _go(p: Place) -> void:
+	_leave_talk()
+	if not story.waiting:
+		ui.box.close()
+	remove_child(here)
+	here.stage.remove_child(her)
+	var out := here == bar and p == street
+	here = p
+	add_child(p)
+	move_child(p, 0)
+	p.stage.add_child(her)
+	her_pic.material = p.mats.her
+	hero.city = p.city
+	if out:
+		hero.put(street.city.d.door[0], street.city.front + 9.0)
+		hero.face = "down"
+	else:
+		hero.put(p.city.d.start[0], p.city.d.start[1])
+		hero.face = "up"
+	_follow(100.0)
+	_draw_all()
 
 
 func _process(dt: float) -> void:
-	if hero == null:
+	if hero == null or ui == null:
 		return
 	_t += dt
 	dt = minf(dt, 0.1)
 	var dir := Vector2.ZERO
-	if not ui.open:
+	_sure = maxf(0.0, _sure - dt)
+	if not ui.typing() and not _going:
 		dir.x = _key(KEY_D, KEY_RIGHT) - _key(KEY_A, KEY_LEFT)
 		dir.y = _key(KEY_S, KEY_DOWN) - _key(KEY_W, KEY_UP)
 		if dir != Vector2.ZERO:
@@ -258,13 +377,19 @@ func _process(dt: float) -> void:
 			hero.step(STEP, dir, Input.is_physical_key_pressed(KEY_SHIFT), _jump, Input.is_physical_key_pressed(KEY_SPACE))
 			_jump = false
 	_jump = false
-	night = move_toward(night, 1.0 if want_night else 0.0, dt / 1.6)
+	night = move_toward(night, 1.0 if night_on else 0.0, dt / 1.6)
 	below = move_toward(below, 1.0 if hero.z > 44.0 and hero.state != "ladder" else 0.0, dt / 0.45)
-	_people(dt)
+	for id in men:
+		men[id].live(dt, hero)
+	rescue.tick(dt)
+	_talk_over()
 	_follow(dt)
 	_draw_all()
-	sound.mood(night, clampf(hero.z / 110.0, 0.0, 1.0), dt)
+	sound.mood(night, clampf(hero.z / 110.0, 0.0, 1.0), dt, here == bar)
 	_hints()
+	if here == bar and not _going and dir.y > 0.0 and hero.y > bar.city.bounds.end.y - 1.0 and absf(hero.x - bar.city.d.way_out[0]) < 16.0:
+		sound.play("door", -10.0)
+		_into(street)
 	if shot != "" and _t > float(args.get("wait", "0.6")):
 		var f := shot
 		shot = ""
@@ -278,13 +403,26 @@ func _key(a: Key, b: Key) -> float:
 	return 1.0 if Input.is_physical_key_pressed(a) or Input.is_physical_key_pressed(b) else 0.0
 
 
+## The talk is over when she has walked away from him, or nothing was said for a while.
+func _talk_over() -> void:
+	if partner == "" or story.waiting:
+		return
+	var far: float = men[partner].far(hero)
+	if far > 100.0 and (ui.box.done() or far > 220.0) or far > 60.0 and Story.now() - _last_talk > 90.0 and ui.box.done():
+		_leave_talk()
+		if not ui.box.typing:
+			ui.box.close()
+
+
 func _hints() -> void:
-	ui.prompt("E" if at_hand() != "" and not ui.open else "", Vector2(hero.x, hero.y - 42.0))
-	for l in city.d.ladders:
-		if hero.state == "ground" and hero.z < 2.0 and absf(hero.x - l[0]) < 26.0 and hero.y < city.front + 24.0:
+	var id := at_hand()
+	ui.prompt(_label_at(id) if not ui.typing() and not ui.box.visible and not story.waiting else "", Vector2(hero.x, hero.y - hero.z - 42.0))
+	ui.mark(rescue.mark() if here == street else null)
+	for l in here.city.d.ladders:
+		if hero.state == "ground" and hero.z < 2.0 and absf(hero.x - l[0]) < 26.0 and hero.y < here.city.front + 24.0:
 			ui.tell_once("ladder", "Walk up against a yellow ladder to climb it.")
 	if hero.state == "ground" and hero.z > 44.0:
-		var h := city.house_at(hero.x)
+		var h := here.city.house_at(hero.x)
 		ui.tell_once("roof", "Hold Shift, run at the gap and press Space.  Keep going forward to catch the edge.")
 		if not h.is_empty():
 			ui.place(h.n)
@@ -292,28 +430,17 @@ func _hints() -> void:
 		ui.place("")
 
 
-func _people(dt: float) -> void:
-	for f in folk:
-		f.t += dt
-		var to := Vector2(hero.x - f.x, hero.y - f.y)
-		var near := to.length() < 46.0 and hero.z < 20.0
-		if near:
-			f.view = ("right" if to.x > 0.0 else "left") if absf(to.x) > absf(to.y) * 0.9 else ("down" if to.y > 0.0 else "up")
-		else:
-			f.view = f.own
-		_pose(f.pic, f.view, "idle", 1 if fmod(f.t, 2.1) > 1.3 else 0)
-
-
 func _follow(dt: float) -> void:
 	var win := Vector2(get_viewport().get_visible_rect().size)
 	zoom = maxf(1.0, roundf(win.y / 270.0))
 	var half := win / zoom / 2.0
 	var ahead := Vector2(hero.v.x * 0.32, hero.v.y * 0.12)
-	var to := Vector2(hero.x, hero.y - hero.z - 26.0) + ahead
+	var to := Vector2(hero.x, hero.y - hero.z - (4.0 if ui.box.visible and here == street else 26.0)) + ahead # (the box hides the lower part)
 	cam.x = lerpf(cam.x, to.x, 1.0 - exp(-dt * 5.0))
 	cam.y = lerpf(cam.y, to.y, 1.0 - exp(-dt * (4.0 if hero.state != "air" else 2.6)))
 	if absf(cam.y - to.y) > half.y * 0.62: # (a long fall: she never leaves the picture)
 		cam.y = to.y + signf(cam.y - to.y) * half.y * 0.62
+	var city := here.city
 	cam.x = clampf(cam.x, half.x, city.w - half.x) if city.w > half.x * 2.0 else city.w / 2.0
 	cam.y = clampf(cam.y, half.y, city.h - half.y) if city.h > half.y * 2.0 else city.h / 2.0
 	camera.zoom = Vector2(zoom, zoom)
@@ -321,13 +448,12 @@ func _follow(dt: float) -> void:
 
 
 func _draw_all() -> void:
-	for k in mats:
-		mats[k].set_shader_parameter("night", night)
-		mats[k].set_shader_parameter("below", below)
+	var city := here.city
+	here.light(night, below)
 	her.position = Vector2(roundf(hero.x * zoom) / zoom, hero.order())
 	var up := roundf((hero.y - hero.z - her.position.y) * zoom) / zoom
 	her_pic.position = Vector2(0, up)
-	_pose(her_pic, hero.face, hero.pose, hero.frame)
+	Place.pose(her_pic, hero.face, hero.pose, hero.frame)
 	var b: Variant = city.under(hero.x, hero.y, hero.z + Hero.LOW)
 	var ground: float = b[City.Z1] if b != null else 0.0
 	shadow.position = Vector2(0, roundf(hero.y - ground - her.position.y) + 0.0)
@@ -336,6 +462,8 @@ func _draw_all() -> void:
 
 
 func start_again() -> void:
-	hero.put(city.d.start[0], city.d.start[1])
+	if here != street:
+		_go(street)
+	hero.put(street.city.d.start[0], street.city.d.start[1])
 	hero.face = "down"
 	_follow(100.0)

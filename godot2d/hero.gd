@@ -58,16 +58,12 @@ func put(px: float, py: float, pz := -1.0) -> void:
 
 ## What stands in the way at this place: something higher than a step and lower than her head.
 func _wall(px: float, py: float, pz: float, low := LOW) -> Variant:
-	var best: Variant = null
-	for b in city.near(px):
-		if b[City.Z1] > pz + low and b[City.Z0] < pz + TALL and City.over(b, px, py, RX, RY) and (best == null or b[City.Z1] > best[City.Z1]):
-			best = b
-	return best
+	return city.wall(px, py, pz, low, TALL, RX, RY)
 
 
 func step(dt: float, dir: Vector2, run: bool, jump: bool, held: bool) -> void:
 	_t += dt
-	_wish_jump = 0.13 if jump else maxf(0.0, _wish_jump - dt)
+	_wish_jump = 0.13 if jump and not city.indoors else maxf(0.0, _wish_jump - dt)
 	_squat = maxf(0.0, _squat - dt)
 	_edge = maxf(0.0, _edge - dt)
 	_held = held
@@ -112,9 +108,8 @@ func _do_move(dt: float, dir: Vector2, run: bool) -> void:
 		var ny := y + (v.y * dt if axis == 1 else 0.0)
 		if nx == x and ny == y:
 			continue
-		var low := city.back + RY + 1.0
-		var cx := clampf(nx, 8.0, city.w - 8.0) # (kept as plain numbers: a Vector2 rounds them)
-		var cy := clampf(ny, low, city.front + 131.0)
+		var cx := clampf(nx, city.bounds.position.x, city.bounds.end.x) # (kept as plain numbers: a Vector2 rounds them)
+		var cy := clampf(ny, city.bounds.position.y, city.bounds.end.y)
 		if cx != nx or cy != ny:
 			v[axis] = 0.0
 		nx = cx
@@ -149,7 +144,7 @@ func _out_of_it(dt: float) -> void:
 	if b == null:
 		return
 	var outs := [Vector2(b[City.X0] - RX - x, 0), Vector2(b[City.X1] + RX - x, 0), Vector2(0, b[City.Y1] + RY - y)]
-	if b[City.Y0] - RY > city.back + RY + 1.0:
+	if b[City.Y0] - RY > city.bounds.position.y:
 		outs.append(Vector2(0, b[City.Y0] - RY - y))
 	outs.sort_custom(func(p, q): return p.length() < q.length())
 	var o: Vector2 = outs[0]

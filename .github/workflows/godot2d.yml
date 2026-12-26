@@ -48,6 +48,6 @@ jobs:
             LanternStreet2D-Windows-*.zip
           fail_on_unmatched_files: true
           body: |
-            Lantern Street seen from above: a test beside the 3D game. Unzip and start **LanternStreet2D.exe**.
+            Lantern Street seen from above: a test beside the 3D game. Unzip and start **LanternStreet2D.exe** (close the 3D game first: both talk to NovelAI by the same door). How to play: README.txt.
 
             Windows may show "Windows protected your PC" because the program is not signed: choose *More info → Run anyway*.

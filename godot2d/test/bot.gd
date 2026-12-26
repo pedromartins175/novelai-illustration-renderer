@@ -124,5 +124,26 @@ func play(main: Node, c: City) -> void:
 			free = free or a.distance_to(Vector2(h.x, h.y)) > 8.0
 		ok(free and is_finite(h.z), "stuck at %d,%d,%d" % [h.x, h.y, h.z])
 	ok(far < 4.0, "carried off: " + far_at)
+	print("rescues")
+	var r: Rescue = main.rescue
+	for lot in Rescue.LOW + Rescue.HIGH:
+		for edge in [false, true]:
+			for i in 6:
+				var at: Variant = r.spot(lot, edge)
+				if at == null:
+					ok(false, "no place for him on " + lot)
+					break
+				var h := Hero.new(city, Vector2.ZERO)
+				h.put(at.x, at.y, at.z)
+				ok(absf(h.z - at.z) < 0.1, "he stands on the roof of " + lot)
+	print("the bar")
+	var c2: City = main.bar.city
+	var w := Hero.new(c2, Vector2(c2.d.start[0], c2.d.start[1]))
+	ok(go(w, 4.0, Vector2(0, -1), false, false, func(): return w.y < 175.0), "from its door to the counter")
+	ok(Vector2(w.x - c2.d.marcus[0], w.y - c2.d.marcus[1]).length() < 90.0, "Marcus is there")
+	go(w, 1.5, Vector2(-1, 0))
+	ok(Vector2(w.x - c2.d.marcus[0], w.y - c2.d.marcus[1]).length() < 90.0, "…along it")
+	go(w, 0.5, Vector2(0, 1), false, true)
+	ok(w.z == 0.0, "no jumping about in there")
 	print("bot: %d of %d well" % [n - bad, n])
 	main.get_tree().quit(1 if bad else 0)

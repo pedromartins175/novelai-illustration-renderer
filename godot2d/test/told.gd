@@ -1,0 +1,45 @@
+extends RefCounted
+## --test: test/turn.js plays the game over the bridge ("dbg" in what the page sends) and looks at how it stands (Bridge.dbg_state).
+var g: Node
+
+
+func start(main: Node) -> void:
+	g = main
+	g.story.gap = 0.0
+	Bridge.got.connect(_on)
+	g.get_tree().process_frame.connect(_state)
+
+
+func _on(d: Dictionary) -> void:
+	if typeof(d.get("dbg")) != TYPE_DICTIONARY:
+		return
+	var q: Dictionary = d.dbg
+	if q.has("gap"): g.story.gap = float(q.gap)
+	if q.has("go"): g._go(g.bar if q.go == "bar" else g.street)
+	if q.has("at"): g.hero.put(q.at[0], q.at[1], q.at[2] if q.at.size() > 2 else 0.0)
+	if q.has("to"): # (beside a man)
+		var m: Man = g.men[q.to]
+		if m.place != g.here:
+			g._go(m.place)
+		g.hero.put(m.x + (0.0 if q.to == "marcus" else 20.0), m.y + (52.0 if q.to == "marcus" else 0.0), m.z)
+	if q.has("e"): g._use()
+	if q.has("n"): g.turn_day()
+	if q.has("call"): g.rescue.spawn(q.call, q.get("lot", ""))
+	if q.has("left"): g.rescue.cur.left = float(q.left)
+	if q.has("thing"): g.hero.put(g.rescue.cur.thing.x + 8.0, g.rescue.cur.thing.y, g.rescue.cur.thing.z)
+	if q.has("say"): g.say("say", q.say)
+	if q.has("do"): g.say("do", q.do)
+	if q.has("shot"): _shot(q.shot)
+	if q.has("book"): g.ui.book()
+
+
+func _shot(f: String) -> void:
+	await RenderingServer.frame_post_draw
+	g.get_viewport().get_texture().get_image().save_png(f)
+
+
+func _state() -> void:
+	var b: Box = g.ui.box
+	Bridge.dbg_state = {"mode": b.mode, "page": b.page, "pages": b.pages.size(), "name": b._name.text, "done": b.done(), "waiting": g.story.waiting, "stalled": g.story.stalled, "hello": g.story.hello, "hero": g.story.hero_name,
+		"partner": g.partner, "hand": g.at_hand(), "here": g.here.id, "log": g.story.log.map(func(q): return q[0] + ": " + q[1]), "tell": g.ui._line.text if g.ui._line_t > 0.0 else "", "call": g.rescue.cur.get("st", ""), "hugo": g.men.hugo.place.id if g.men.hugo.place else "", "seat": g.men.hugo.move,
+		"day": g.day, "night": g.night_on, "pic": g.story.pic_tex != null, "hint": "", "box": []}

@@ -303,6 +303,9 @@ def t_bus():
     t = thing(20, 58); t.r(9, 14, 3, 40, "1c1826"); t.r(10, 14, 1, 40, "8a90a0"); t.r(4, 53, 13, 5, "1c1826"); t.r(5, 54, 11, 3, "6c738a"); t.d.ellipse((1, 0, 19, 17), fill=C("1c1826") + (255,)); t.d.ellipse((2, 1, 18, 16), fill=C("e8b838") + (255,)); t.r(6, 5, 9, 6, "2a4a7a"); t.r(7, 6, 7, 2, "cfe6ff"); t.r(3, 22, 15, 18, "1c1826"); t.r(4, 23, 13, 16, "f0ead8"); [t.r(6, 25 + i * 3, 9, 1, "7a8290") for i in range(4)]; return t, [[4, 17, 4, 0, 50, "metal"]]
 def t_post():
     t = thing(15, 31); t.r(1, 0, 13, 7, "1c1826"); t.r(2, 1, 11, 5, "e8604a"); t.box(0, 5, 15, 26, "c8382c", "f0705a", "8e2420"); t.r(3, 10, 9, 2, "1c1826"); t.r(4, 15, 7, 7, "f4efe2"); t.r(5, 17, 5, 1, "c8382c"); return t, [[0, 15, 6, 0, 25, "metal"]]
+def t_bag():
+    t = thing(13, 13); t.r(1, 2, 11, 11, "1c1826"); t.r(2, 3, 9, 9, "c8663a"); t.r(2, 3, 9, 1, "f09a5c"); t.r(9, 4, 2, 8, "93421f"); t.r(3, 7, 6, 4, "a8522c"); t.r(3, 7, 6, 1, "e8d8b0"); t.r(4, 0, 5, 1, "1c1826"); t.r(4, 1, 1, 2, "1c1826"); t.r(8, 1, 1, 2, "1c1826"); return t, []
+def t_keys(): t = thing(11, 9); t.d.ellipse((0, 0, 6, 6), outline=C("f2c14a") + (255,)); t.r(6, 3, 5, 2, "f2c14a"); t.r(8, 5, 1, 2, "d09a2a"); t.r(10, 5, 1, 2, "d09a2a"); t.r(2, 6, 3, 3, "c8483a"); return t, []
 def t_cone(): t = thing(11, 16); t.r(0, 13, 11, 3, "c8502a"); [t.r(5 - q, 12 - (4 - q) * 3, 1 + q * 2, 3, "f07038" if q != 2 else "fff4e4") for q in range(5)]; return t, []
 # on the roofs
 def t_ac(): t = thing(20, 20); t.r(0, 0, 17, 9, "1c1826"); t.r(1, 1, 15, 7, "e4e6e2"); [t.r(3, 2 + i * 2, 11, 1, "a8acb0") for i in range(3)]; t.ac(0, 8); return t, [[0, 17, 8, 0, 11, "metal"]]
@@ -333,7 +336,7 @@ def t_cat(): t = thing(12, 8); t.cat(0, 0); return t, []
 def t_plank(w): t = thing(w, 12); t.r(0, 0, w, 12, "1c1826"); t.r(0, 1, w, 7, "a8703f"); t.r(0, 1, w, 1, "d09858"); t.r(0, 4, w, 1, "845430"); t.r(0, 8, w, 3, "6a4228"); return t, [[0, w, 9, -3, 0, "wood"]]
 RED, GOLD = ("c85a4a", "e88068", "8f3a34"), ("d8a040", "f0c468", "a87428")
 MAKE = {"crate": lambda: t_crate(GOLD), "crate2": lambda: t_crate(RED), "box": t_box, "vending": t_vending, "vending2": lambda: t_vending("c8402f"), "plant": t_plant, "plant2": lambda: t_plant("4a7a94"), "sign": t_sign, "bike": t_bike, "bike2": lambda: t_bike("d8503c"), "bike3": lambda: t_bike("e0b040"), "lamp": t_lamp,
-        "taxi": t_taxi, "bench": t_bench, "bin": t_bin, "bin2": lambda: t_bin("6a8a4a"), "bus": t_bus, "post": t_post, "cone": t_cone, "ac": t_ac, "tank": t_tank, "hatch": t_hatch, "vent": t_vent, "solar": t_solar, "glass": t_glass, "wash": t_wash, "garden": t_garden,
+        "taxi": t_taxi, "bench": t_bench, "bin": t_bin, "bin2": lambda: t_bin("6a8a4a"), "bus": t_bus, "post": t_post, "cone": t_cone, "bag": t_bag, "keys": t_keys, "ac": t_ac, "tank": t_tank, "hatch": t_hatch, "vent": t_vent, "solar": t_solar, "glass": t_glass, "wash": t_wash, "garden": t_garden,
         "dish": t_dish, "chimney": t_chimney, "bill": t_bill, "torii": t_torii, "stone": t_stone, "cat": t_cat, "plank": lambda: t_plank(28)}
 
 # ---- the row, from the station to the shrine: id, width, height, the gap after it
@@ -353,10 +356,28 @@ ROOF = {"station": [("ac", 20, -40), ("ac", 44, -40), ("tank", 130, -34)], "koba
  "tailor": [("wash", 28, -34)], "home": [], "cafe": [("garden", 24, -44), ("garden", 66, -44), ("bench", 48, -14)], "karaoke": [("tank", 24, -36), ("ac", 80, -46), ("ac", 102, -46), ("vent", 124, -24)], "bakery": [("vent", 24, -44), ("glass", 60, -30)], "pharmacy": [("solar", 22, -40), ("solar", 60, -40), ("ac", 40, -10)],
  "tea": [], "grill": [("vent", 30, -40), ("vent", 46, -40), ("vent", 62, -40), ("crate2", 88, -20)], "camera": [("hatch", 60, -38), ("dish", 100, -34)], "flats_w": [("tank", 26, -40), ("solar", 74, -40), ("solar", 74, -12), ("ac", 124, -40)], "flats_e": [("hatch", 30, -40), ("tank", 90, -40), ("ac", 140, -44), ("ac", 140, -20)]}
 FRONT = {"station": [("bench", 14, 17), ("vending2", 150, 10), ("bin", 134, 9)], "koban": [("cone", 6, 9), ("bike3", 54, 12)], "clinic": [("plant", 20, 8), ("plant2", 112, 8)], "sento": [("plant", 4, 8), ("crate", 128, 9)], "records": [("sign", 60, 14), ("bike", 24, 12)],
- "ramen": [("plant", 4, 7), ("plant", 18, 7), ("sign", 119, 13)], "bar": [("crate", 102, 9), ("crate2", 119, 9), ("sign", 88, 20), ("plant", 8, 8)], "books": [("bike", 12, 14), ("vending", 116, 9), ("plant", 74, 7)], "mart": [("bin", 24, 8), ("bin2", 39, 8), ("bike2", 130, 13)], "sushi": [("crate", 6, 9), ("sign", 50, 12)],
+ "ramen": [("plant", 4, 7), ("plant", 18, 7), ("sign", 119, 13)], "bar": [("crate", 102, 9), ("crate2", 119, 9), ("sign", 30, 13), ("plant", 8, 8)], "books": [("bike", 12, 14), ("vending", 116, 9), ("plant", 74, 7)], "mart": [("bin", 24, 8), ("bin2", 39, 8), ("bike2", 130, 13)], "sushi": [("crate", 6, 9), ("sign", 50, 12)],
  "laundry": [("bench", 24, 17), ("vending", 116, 10)], "arcade": [("sign", 28, 13), ("vending2", 84, 9)], "tailor": [("box", 24, 11), ("box", 44, 10)], "home": [("plant", 8, 8), ("plant2", 96, 8), ("bike2", 6, 22)], "cafe": [("sign", 60, 13), ("plant", 6, 8), ("plant", 92, 8)], "karaoke": [("sign", 92, 13), ("vending", 22, 9)],
  "bakery": [("crate", 6, 9), ("crate2", 10, 18), ("post", 98, 9)], "pharmacy": [("bench", 40, 17)], "tea": [("plant", 6, 8), ("plant2", 48, 8), ("sign", 112, 12)], "grill": [("crate2", 4, 9), ("crate", 20, 9), ("sign", 58, 13)], "camera": [("vending", 22, 9), ("bike2", 56, 13)], "flats_w": [("bike", 20, 12), ("bike3", 116, 13)], "flats_e": [("bench", 24, 17), ("bin", 150, 9), ("bin2", 164, 9)]}
 FLOOR = {"sento": "kawara", "home": "kawara", "tea": "kawara"}
+
+def light_map(lights, W, H):
+    L = np.zeros((H, W, 3), np.float32); bay = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16; dit = np.tile(bay, (H // 4 + 1, W // 4 + 1))[:H, :W]
+    for x, y, r, c, k, flat in lights:
+        x0, x1, y0, y1 = max(0, int(x - r)), min(W, int(x + r) + 1), max(0, int(y - r * flat)), min(H, int(y + r * flat) + 1)
+        if x1 <= x0 or y1 <= y0: continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]; f = np.clip(1 - np.sqrt((xx - x) ** 2 + ((yy - y) / flat) ** 2) / r, 0, 1) ** 1.3 * k
+        L[y0:y1, x0:x1] += (np.floor(f * 9 + dit[y0:y1, x0:x1] * .8) / 9)[..., None] * np.array(c) / 255
+    L = L / (1 + .28 * L); return Image.fromarray((np.clip(L / 2, 0, 1) * 255).astype(np.uint8))
+def pack(pics, to):
+    """all the things in one picture (and what shines of them in another); gives where each is"""
+    aw = 512; x = y = row = 0; atlas = {}
+    for n, (t, _) in sorted(pics.items(), key=lambda q: -q[1][0].h):
+        if x + t.w + 1 > aw: x = 0; y += row + 1; row = 0
+        atlas[n] = [x, y, t.w, t.h]; x += t.w + 1; row = max(row, t.h)
+    P = Image.new("RGBA", (aw, y + row + 1), (0,)*4); Q = P.copy()
+    for n, (x, y, w, h) in atlas.items(): P.paste(pics[n][0].im, (x, y)); Q.paste(pics[n][0].glow, (x, y))
+    P.save(to + ".png"); Q.save(to + "_glow.png"); return atlas
 
 def build():
     rnd = random.Random(21); left = 40; x = left; at = {}
@@ -416,24 +437,14 @@ def build():
     for i, a, n in (("koban", 2, "box"), ("ramen", 4, "bin"), ("laundry", 8, "crate"), ("bakery", 5, "bin2"), ("camera", 6, "box"), ("flats_w", 14, "crate2")): x, w, _, _ = at[i]; put(n, x + w + a, B - 44)
     # the pictures
     os.makedirs(OUT, exist_ok=True); s.im.save(f"{OUT}/world.png"); s.glow.save(f"{OUT}/world_glow.png")
-    L = np.zeros((H, W, 3), np.float32); bay = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16; dit = np.tile(bay, (H // 4 + 1, W // 4 + 1))[:H, :W]
-    for x, y, r, c, k, flat in s.lights:
-        x0, x1, y0, y1 = max(0, int(x - r)), min(W, int(x + r) + 1), max(0, int(y - r * flat)), min(H, int(y + r * flat) + 1)
-        if x1 <= x0 or y1 <= y0: continue
-        yy, xx = np.mgrid[y0:y1, x0:x1]; f = np.clip(1 - np.sqrt((xx - x) ** 2 + ((yy - y) / flat) ** 2) / r, 0, 1) ** 1.3 * k
-        L[y0:y1, x0:x1] += (np.floor(f * 9 + dit[y0:y1, x0:x1] * .8) / 9)[..., None] * np.array(c) / 255
-    L = L / (1 + .28 * L); Image.fromarray((np.clip(L / 2, 0, 1) * 255).astype(np.uint8)).save(f"{OUT}/light.png")
+    light_map(s.lights, W, H).save(f"{OUT}/light.png")
     m = Image.new("L", (W, H), 0)                                      # (what is a roof: the rest grows dark when she is up there)
     for i, (x, w, h, gap) in at.items(): o = 3 if i in FLOOR else 0; m.paste(255, (x - o, B - DEEP - h, x + w + o, B - h))
     m.save(f"{OUT}/roofs.png")
-    aw = 512; x = y = row = 0; atlas = {}
-    for n, (t, _) in sorted(pics.items(), key=lambda q: -q[1][0].h):
-        if x + t.w + 1 > aw: x = 0; y += row + 1; row = 0
-        atlas[n] = [x, y, t.w, t.h]; x += t.w + 1; row = max(row, t.h)
-    P = Image.new("RGBA", (aw, y + row + 1), (0,)*4); Q = P.copy()
-    for n, (x, y, w, h) in atlas.items(): P.paste(pics[n][0].im, (x, y)); Q.paste(pics[n][0].glow, (x, y))
-    P.save(f"{OUT}/props.png"); Q.save(f"{OUT}/props_glow.png")
+    atlas = pack(pics, f"{OUT}/props")
     json.dump({"w": W, "h": H, "front": B, "deep": DEEP, "boxes": boxes, "props": props, "atlas": atlas, "ladders": ladders, "houses": houses, "row_end": end, "people": people.sheet(f"{OUT}/people.png"),
-               "folk": [["marcus", at["bar"][0] + 40, B + 20, "right"], ["hugo", at["books"][0] + 104, B + 40, "down"]], "door": [at["bar"][0] + 77, B], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
+               "folk": [], "taxi": [at["books"][0] + 104, B + 40], "bounds": [8, W - 8, B - DEEP + 4, B + 131], "door": [at["bar"][0] + 77, B], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
     print(W, H, len(boxes), "boxes", len(props), "things", len(s.lights), "lights"); return s
-if __name__ == "__main__": build()
+if __name__ == "__main__":
+    import bar, faces
+    build(); bar.build(); json.dump(faces.sheet(f"{OUT}/faces.png"), open(f"{OUT}/faces.json", "w"))

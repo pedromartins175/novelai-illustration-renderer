@@ -290,7 +290,7 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
     leg = 8 if big else 10                                  # (rows of leg below the body)
     bob = (0, 1, 0, 0, 1, 0)[frame] if walking else 0       # (up on the passing step)
     by = g - leg - len(body) + 1 - bob; hy = by - len(head) + (2 if big else 1)
-    run = pose == "run"; air = pose in ("rise", "fall"); f = frame % 6; low = {"land": 4}.get(pose, 0); by += low
+    run = pose == "run"; air = pose in ("rise", "fall"); f = frame % 6; low = {"land": 4, "crouch": 5, "hurt": 6, "sit": 2}.get(pose, 0); by += low
     if run: by += (1, -1, 0, 1, -1, 0)[f]
     hy = by - len(head) + (2 if big else 1) + (1 if pose == "breath" else 0); top = by + len(body)
     w = 5 if big else 4
@@ -333,12 +333,14 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
         if pose == "fall": l, r = 3, 1
         if pose in ("climb", "hang"): l, r = ((0, 5), (5, 0))[frame % 2] if pose == "climb" else (1, 0)
         lx = W // 2 - w - (0 if big else 0); rx = W // 2
+        if pose == "hurt": lx -= 2; rx += 2          # (on the ground, the legs out in front of him)
+        if pose == "crouch": lx -= 1; rx += 1
         leg_front(p, lx, top, g - l, w, v == "up"); leg_front(p, rx, top, g - r, w, v == "up")
         for y in range(top + 1, g + 1): 
             if p.px[W // 2 - 1, y][3] and y < g - 1 : p.px[W // 2 - 1, y] = p.pal["p"]
         a = (-1, 0, 0, 1, 0, 0)[f] if walking else (-2, -1, 1, 2, 1, -1)[f] if run else 0
         i = 0 if big else 1
-        up = {"climb": ((-9, -5), (-5, -9))[frame % 2], "hang": (-9, -9), "fall": (-6, -6)}.get(pose)
+        up = {"climb": ((-9, -5), (-5, -9))[frame % 2], "hang": (-9, -9), "fall": (-6, -6), "call": ((-9, -6), (-7, -9))[frame % 2]}.get(pose)
         if up:                                                    # (the arms are up: the hand first)
             for x, dy in ((bx - 2 + i, up[0]), (bx + bw - 1, up[1])): p.map(arm[::-1], x, by + 2 + dy)
         else:
@@ -358,11 +360,14 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
         for x in range(W):
             if not src[x, y][3] and any(0 <= x+a < W and 0 <= y+b < H and src[x+a, y+b][3] for a, b in ((1,0),(-1,0),(0,1),(0,-1))): out[x, y] = ln
     return im
-MOVES = {"her": [("idle", 2), ("walk", 6), ("run", 6), ("rise", 1), ("fall", 1), ("land", 1), ("climb", 2), ("hang", 1), ("haul", 2)], "marcus": [("idle", 2), ("walk", 6)], "hugo": [("idle", 2), ("walk", 6)]}
+MOVES = {"her": [("idle", 2), ("walk", 6), ("run", 6), ("rise", 1), ("fall", 1), ("land", 1), ("climb", 2), ("hang", 1), ("haul", 2)], "marcus": [("idle", 2), ("walk", 6)], "hugo": [("idle", 2), ("walk", 6), ("sit", 1), ("call", 2), ("crouch", 2), ("hurt", 2)]}
 def frame(who, view, move, i):
     if move == "idle": return sprite(who, view, 0, False, "breath" if i else "")
     if move == "walk": return sprite(who, view, i, True)
-    return sprite(who, "up" if move in ("climb", "hang") else view, i, False, move)
+    if move in ("crouch", "hurt"): view = "down"
+    im = sprite(who, "up" if move in ("climb", "hang") else view, i, False, move)
+    if move in ("crouch", "hurt") and i: im = im.transform(im.size, Image.AFFINE, (1, 0, 0, 0, 1, 0)); top = im.crop((0, 0, W, 22)); im.paste((0,)*4, (0, 0, W, 22)); im.paste(top, (0, 1), top)      # (he breathes; the head goes down a little)
+    return im
 def sheet(path):
     """all of it in one picture: a line for each one's view, the moves one after the other; gives where each begins"""
     n = max(sum(k for _, k in m) for m in MOVES.values()); im = Image.new("RGBA", (n * W, len(MOVES) * 4 * H), (0,)*4); out = {"w": W, "h": H, "views": VIEWS, "who": {}}
