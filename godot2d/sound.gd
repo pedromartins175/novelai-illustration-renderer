@@ -1,0 +1,59 @@
+class_name Sound extends Node
+## The sounds: free recordings (CC0), the same as the 3D game's. No music.
+
+var _files := {}                # name -> its takes
+var _last := {}
+var _free: Array = []
+var _beds := {}
+var volume := 0.8
+
+
+func _ready() -> void:
+	for f in ["step_asphalt", "step_pave", "step_roof", "step_metal", "step_wood", "step_kawara", "jump", "land", "land_hard", "grab", "climb"]:
+		_files[f] = []
+		for i in range(1, 9):
+			var p := "res://sfx/%s%d.ogg" % [f, i]
+			if ResourceLoader.exists(p):
+				_files[f].append(load(p))
+	for i in 10:
+		var a := AudioStreamPlayer.new()
+		add_child(a)
+		_free.append(a)
+	for b in ["amb_city_day", "amb_city_night", "amb_wind"]:
+		var a := AudioStreamPlayer.new()
+		var s: AudioStreamOggVorbis = load("res://sfx/%s.ogg" % b)
+		s.loop = true
+		a.stream = s
+		a.volume_db = -80.0
+		add_child(a)
+		a.play()
+		_beds[b] = a
+	set_volume(volume)
+
+
+func set_volume(v: float) -> void:
+	volume = v
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.0001, v)))
+	AudioServer.set_bus_mute(0, v < 0.01)
+
+
+func play(n: String, db := -10.0) -> void:
+	var takes: Array = _files.get(n, [])
+	if takes.is_empty():
+		return
+	var i := randi() % takes.size()
+	if i == _last.get(n, -1): # (never the same take twice running)
+		i = (i + 1) % takes.size()
+	_last[n] = i
+	var a: AudioStreamPlayer = _free.pop_front()
+	_free.append(a)
+	a.stream = takes[i]
+	a.volume_db = db + randf_range(-1.5, 1.0)
+	a.pitch_scale = randf_range(0.95, 1.05)
+	a.play()
+
+
+func mood(night: float, high: float, dt: float) -> void:
+	for q in [["amb_city_day", (1.0 - night) * (1.0 - high * 0.4), -16.0], ["amb_city_night", night * (1.0 - high * 0.4), -16.0], ["amb_wind", high, -20.0]]:
+		var to: float = linear_to_db(maxf(0.0001, q[1])) + q[2]
+		_beds[q[0]].volume_db = lerpf(maxf(_beds[q[0]].volume_db, -60.0), maxf(to, -60.0), 1.0 - exp(-dt * 3.0))

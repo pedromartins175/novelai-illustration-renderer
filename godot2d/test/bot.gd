@@ -1,0 +1,106 @@
+extends RefCounted
+## Plays the street without a picture: every gap from both sides, every ladder up and down, the ways up without one, falls, corners.
+##   godot --headless --path godot2d -- --bot
+const DT := 1.0 / 120.0
+var city: City
+var bad := 0
+var n := 0
+
+
+func ok(good: bool, what: String) -> void:
+	n += 1
+	if not good:
+		bad += 1
+		print("  NOT OK  ", what)
+
+
+func go(h: Hero, secs: float, dir: Vector2, run := false, jump := false, until := Callable()) -> bool:
+	var t := 0.0
+	while t < secs:
+		h.step(DT, dir, run, jump and t == 0.0, jump)
+		t += DT
+		if until.is_valid() and until.call():
+			return true
+	return not until.is_valid()
+
+
+## Over the gap from one house to the next, at a run, jumping px before the edge.
+func leap(a: Dictionary, b: Dictionary, y: float, early: float, run := true) -> bool:
+	var s := signf(b.x0 - a.x0)
+	var edge: float = a.x1 if s > 0.0 else a.x0
+	var h := Hero.new(city, Vector2(edge - s * 45.0, y))
+	h.put(edge - s * 45.0, y, a.h)
+	if absf(h.z - a.h) > 0.1 or h._wall(h.x, h.y, h.z) != null:
+		return false
+	go(h, 2.0, Vector2(s, 0), run, false, func(): return s * (h.x - (edge - s * early)) >= 0.0)
+	go(h, 1.6, Vector2(s, 0), run, true, func(): return h.state == "ground" and h.vz == 0.0 and city.house_at(h.x) == b and h.z >= b.h - 0.1)
+	return city.house_at(h.x) == b and h.z >= b.h - 0.1
+
+
+func play(main: Node, c: City) -> void:
+	city = c
+	var hs: Array = city.d.houses
+	print("gaps")
+	for i in hs.size() - 1:
+		for q in [[hs[i], hs[i + 1]], [hs[i + 1], hs[i]]]:
+			var hits := 0
+			var tries := 0
+			for y in [city.front - 58.0, city.front - 45.0, city.front - 32.0, city.front - 18.0, city.front - 6.0]:
+				for early in [2.0, 6.0, 10.0, 16.0]:
+					tries += 1
+					hits += 1 if leap(q[0], q[1], y, early) else 0
+			var up: float = q[1].h - q[0].h
+			var gap: float = absf(q[1].x0 - q[0].x1) if q[1].x0 > q[0].x0 else absf(q[0].x0 - q[1].x1)
+			print("  %-18s > %-18s gap %3d  up %4d  %2d/%d" % [q[0].n, q[1].n, gap, up, hits, tries])
+			ok(hits >= 8 or up > 56.0, "%s > %s" % [q[0].n, q[1].n])
+	print("ladders")
+	for l in city.d.ladders:
+		var h := Hero.new(city, Vector2(l[0], city.front + 20.0))
+		ok(go(h, 6.0, Vector2(0, -1), false, false, func(): return h.state == "ground" and absf(h.z - l[1]) < 0.1), "up the ladder at %d" % l[0])
+		go(h, 0.4, Vector2(0, -1))
+		ok(go(h, 6.0, Vector2(0, 1), false, false, func(): return h.state == "ground" and h.z == 0.0), "down the ladder at %d" % l[0])
+	print("the edge")
+	var bar: Dictionary = hs.filter(func(q): return q.id == "bar")[0]
+	var e := Hero.new(city, Vector2.ZERO)
+	e.put(bar.x0 + 60.0, city.front - 10.0, bar.h)
+	go(e, 1.5, Vector2(0, 1))
+	ok(e.z == bar.h, "walking, she stops at the edge")
+	go(e, 0.6, Vector2(0, -1))
+	go(e, 2.0, Vector2(0, 1), true)
+	ok(e.z < 1.0 and e.y > city.front, "running, she goes over it (z %.1f)" % e.z)
+	print("ways up without a ladder")
+	for q in hs:
+		var up := false
+		for px in range(int(q.x0) + 8, int(q.x1) - 8, 6): # stand on the ground or on a thing, jump up at the wall; again from the awning
+			for st in [city.front + 30.0, city.front + 16.0, city.front + 12.0]:
+				var h := Hero.new(city, Vector2(px, st))
+				if h._wall(h.x, h.y, 0.0) != null:
+					continue
+				for i in 5:
+					go(h, 0.75, Vector2(0, -1), false, true)
+					go(h, 0.2, Vector2.ZERO)
+				if h.z >= q.h - 0.1:
+					up = true
+		print("  %-18s %s" % [q.n, "yes" if up else "-"])
+	print("never held fast")
+	seed(4)
+	for i in 160:
+		var h := Hero.new(city, Vector2(randf_range(20, city.w - 20), randf_range(city.front + 6, city.front + 120)))
+		if h._wall(h.x, h.y, 0.0) != null:
+			continue
+		var dir := Vector2.ZERO
+		for k in 60:
+			dir = Vector2(randi_range(-1, 1), randi_range(-1, 1))
+			go(h, randf_range(0.1, 0.7), dir, randf() < 0.6, randf() < 0.5)
+			if h._wall(h.x, h.y, h.z) != null and h.state != "pull" and h.state != "ladder":
+				go(h, 0.2, Vector2.ZERO)
+				ok(h._wall(h.x, h.y, h.z) == null, "inside something at %d,%d,%d" % [h.x, h.y, h.z])
+		go(h, 2.0, Vector2.ZERO)
+		var free := false
+		for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			var a := Vector2(h.x, h.y)
+			go(h, 0.9, d, true, true)
+			free = free or a.distance_to(Vector2(h.x, h.y)) > 8.0
+		ok(free and is_finite(h.z), "stuck at %d,%d,%d" % [h.x, h.y, h.z])
+	print("bot: %d of %d well" % [n - bad, n])
+	main.get_tree().quit(1 if bad else 0)

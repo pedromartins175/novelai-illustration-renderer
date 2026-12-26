@@ -1,0 +1,53 @@
+name: Build Lantern Street 2D (Godot)
+
+# Builds the street seen from above (godot2d/) for Windows and publishes it under Releases, apart from the 3D game.
+# Its tags begin with "street2d-v": the 3D game looks for its own news under "godot-v".
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['godot2d/**', '.github/workflows/godot2d.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    env:
+      GODOT: 4.5.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Godot and its Windows template
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && mv "Godot_v${GODOT}-stable_linux.x86_64" godot-bin
+          curl -sSL -o tpl.tpz "https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_export_templates.tpz"
+          T="$HOME/.local/share/godot/export_templates/${GODOT}.stable"
+          mkdir -p "$T"
+          unzip -qj tpl.tpz templates/version.txt templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe -d "$T"
+      - id: v
+        run: echo "version=$(grep -oP 'config/version="\K[^"]+' godot2d/project.godot)" >> "$GITHUB_OUTPUT"
+      - name: Play it once without a picture (every gap, every ladder)
+        run: |
+          ./godot-bin --headless --path godot2d --import || true
+          ./godot-bin --headless --path godot2d -- --bot
+      - name: Export
+        run: |
+          mkdir -p godot2d/build
+          ./godot-bin --headless --path godot2d --export-release "Windows Desktop" build/LanternStreet2D.exe
+          test -s godot2d/build/LanternStreet2D.exe
+          cp godot2d/extras/README.txt godot2d/build/
+          cd godot2d/build && zip -9 "../../LanternStreet2D-Windows-${{ steps.v.outputs.version }}.zip" *
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: street2d-v${{ steps.v.outputs.version }}
+          name: Lantern Street 2D (test, seen from above) ${{ steps.v.outputs.version }}
+          make_latest: false
+          files: |
+            LanternStreet2D-Windows-*.zip
+          fail_on_unmatched_files: true
+          body: |
+            Lantern Street seen from above: a test beside the 3D game. Unzip and start **LanternStreet2D.exe**.
+
+            Windows may show "Windows protected your PC" because the program is not signed: choose *More info → Run anyway*.

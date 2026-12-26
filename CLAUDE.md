@@ -6,6 +6,8 @@ Atualize este arquivo quando algo aqui mudar: decisões novas, pendências resol
 **O que é:** janela de jogo em Godot 4.5.1 (`godot/`) ligada ao NovelAI. Uma rua com casas e salas; de dia a protagonista trabalha e
 convive, à noite resgata gente nos telhados com parkour. O jogo dá os fatos; quem escreve a história é a IA.
 
+**Lantern Street 2D (`godot2d/`):** teste à parte, a mesma rua vista de cima. Não mexe no jogo 3D; o que vale para ele está no fim deste arquivo.
+
 ## Como trabalhar com o usuário
 - Responder em português. A interface do jogo é em inglês.
 - Se ele pergunta ou avisa que vai pedir algo, responder primeiro e só executar quando ele pedir.
@@ -150,3 +152,16 @@ voz nos pulos; ajustar a duração das fases e os valores em ienes depois que el
 - O mercado tem muito mais objetos desde a 0.34: se ficar lento, simplificar `goods_noodles` e `goods_drinks`.
 - Percursos nunca foram corridos inteiros em tempo real, só por trechos.
 - Benji não anda: não há espaço atrás da barraca. No ramen só o shoyu (¥900) é cobrado.
+
+## Lantern Street 2D (`godot2d/`, desde 25/12/2026)
+Teste pedido por ele: a mesma ideia vista de cima. **O 3D não é alterado por causa dele.** Vale a pena continuar se andar e pular for gostoso por si só e a conversa com a IA funcionar nessa câmera.
+- **Decidido:** pixel art original, toda desenhada por script (sem Meshy, sem pacotes, nada da Nintendo nem de personagem existente); blocos de 16 px, gente de cerca de 24×32, vista de 270 px de altura ampliada por número inteiro; rua na horizontal, lojas de frente; câmera que segue; telhados como segundo andar, com pulo entre vãos; queda sem dano e fora da história.
+  Luta em tempo real simples (soco, chute, esquiva; aviso branco e vermelho); sem dungeons, mas com segredos e atalhos abertos pela confiança das pessoas. Texto numa caixa embaixo, com retrato, letra nítida; Tab abre a história. História do NovelAI separada da do 3D; mesmo protocolo e mesma porta (não abrir os dois juntos).
+  Todos os homens são de meia-idade: no 2D o Jun é contador e o Leo é músico que cuida da recepção (no 3D ficam como estão).
+- **Protagonista:** mulher de uns 30 anos, cabelo ruivo longo, jaqueta turquesa, calça azul-acinzentada. Desenho original; o nome vem da história.
+- **Teclas:** WASD, Shift, Espaço, E, T escreve, Tab história; N dia/noite. Na luta: clique esquerdo soca, direito chuta, Espaço esquiva.
+- **Entregas:** 1 amostra (aprovada), 2 rua jogável (0.1.0), 3 bar aberto, conversas com Marcus e Hugo e um resgate do Hugo à noite, sem luta. Ele joga cada uma antes da próxima. Depois: luta, trabalho, dinheiro, encontros, relações, jogos salvos.
+- **Arquivos:** `art/` desenha tudo (`python3 art/city.py` refaz `data/`; `pencil.py` é o lápis, `people.py` a gente e suas poses). `hero.gd` é só o movimento, sem imagem nem teclas; `city.gd` o que é sólido; `main.gd` a cena, câmera e luz (`lit.gdshader`); `ui.gd` textos e menu; `sound.gd` os sons CC0.
+  Uma coisa está em (x, y) no chão e na altura z; aparece em (x, y − z). Casa nova: uma linha em `ROW` de `city.py`.
+- **Testar:** `$GODOT --headless --path godot2d -- --bot` (todos os vãos, escadas e cantos; também roda antes de publicar); `test/shot.sh OUT.png --at=x,y,z --night`; `--play=PASTA` joga com teclas de verdade e guarda quadros.
+- **Publicar:** versão em `godot2d/project.godot` e `VERSION` de `main.gd`; o push na `main` gera a release `street2d-v<versão>` com `LanternStreet2D-Windows-<versão>.zip`.
