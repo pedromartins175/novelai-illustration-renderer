@@ -8,8 +8,8 @@ The story (NovelAI)
   - Close the 3D game first: both use the same door (port 47811), so only one of them can be open.
   - Open your story in the browser with the same scripts as for the 3D game: Story Illustrator and Living World in NovelAI, and in
     Violentmonkey the NovelAI Illustration Renderer, the Living Map and the Godot bridge. Nothing has to be updated.
-  - Use a story of its own for this test. The game adds two entries to its Lorebook, "Marcus Vance - bond" and "Hugo Tanabe - bond":
-    who they are, and what happened at night.
+  - Use a story of its own for this test. The game adds entries to its Lorebook, "Marcus Vance - bond", "Hugo Tanabe - bond", and one
+    for each of the others once you have been where he is: who they are, and what happened at night.
   - At the top right it says when the two have found each other. Without NovelAI you can walk about, but nobody has anything to say.
 
   W A S D (or the arrows)   walk, in eight directions
@@ -24,6 +24,13 @@ The story (NovelAI)
 
 A day
   - Afternoon: Marcus is behind the counter of Blue Hour Bar (walk down through the door to leave), Hugo waits by his taxi.
+  - Ten doors are open: your house, Blue Hour Bar, Mimasu Mart, Kumo Ramen, Awa Coin Laundry, Hinode Clinic, the police box,
+    the Tsuru-no-Yu bathhouse, Niji Karaoke and Pixel Den. Stand before the door and press E; walk down through it to leave.
+  - Inside, E talks to the man there, or does what the line over your head says: order a bowl, do the laundry, sing, try the crane...
+    What you do goes to the story once, as a fact. Going in does not, and looking at the map or the magazines does not.
+  - The mart has another clerk at night, and somebody waits in the laundry then. Your neighbour is in the street by day.
+  - Your bed: E sleeps until the next day (by day it asks once). N still works everywhere.
+  - Nothing costs anything yet: money and work come later.
   - Night: after a while somebody whistles for help from the roofs. Follow the yellow mark, get up there and press E. What the matter
     is changes, but he is never alone up there: one man the first time, then two, then up to three. If nobody comes for five minutes he is gone, and the story hears of that too.
 
@@ -46,6 +53,10 @@ On the roofs
   - Hold Shift, run at a gap, press Space, and keep going forward: she catches the edge and pulls herself up.
   - Walking, she stops at an edge. Running or jumping takes her over it. A fall never hurts.
   - A roof two floors higher cannot be jumped to: look for its ladder.
+
+0.4.0
+  - Nine more places to go into, each with its own room, and ten more men to meet, with faces.
+  - Things to do in them; the bed at home; day and night through the windows.
 
 0.3.0
   - Fights, in every rescue: one to three men of three kinds, punches, kicks, dodges, blows knocked aside. No weapons, no blood.

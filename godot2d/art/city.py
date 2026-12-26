@@ -122,8 +122,9 @@ class City(Scene):
     # ---- ground floors: x, w is the room there is between the ladder and the corner; 24 high under the awning
     def glass(s, x, y, w, h, c, top, frame="3a2a24"): s.r(x - 1, y - 1, w + 2, h + 2, frame); s.r(x, y, w, h, c, True); s.r(x, y, w, 2, top, True)
     def front(s, x, w, base="3a2a24", foot="5a4034"): s.r(x, -24, w, 24, base); s.r(x, -5, w, 5, foot); s.r(x, -5, w, 1, "7a5a48")
-    def door(s, x, c="8a5a3a", light="ffdc92", w=24): s.r(x - 1, -24, w + 2, 24, "2a1c1a"); s.r(x, -23, w, 23, c); s.r(x + 3, -21, w - 6, 13, light, True); s.r(x + w - 5, -6, 2, 2, "e0b040"); s.r(x + w // 2, -21, 1, 13, c); s.light(x + w // 2, 0, 38, light, .55, .5)
-    def slide(s, x, light="eaf6ff", w=34, frame="8a94a4"): s.r(x - 1, -24, w + 2, 24, frame); s.r(x, -23, w, 23, light, True); s.r(x, -8, w, 8, "c8d6de", True); s.r(x + w // 2 - 1, -23, 2, 23, frame); s.r(x + 3, -14, 1, 6, frame); s.light(x + w // 2, 0, 46, light, .7, .5)
+    def at_door(s, x): s.doors = getattr(s, "doors", []) + [s.ox + x]            # (where one goes in)
+    def door(s, x, c="8a5a3a", light="ffdc92", w=24): s.at_door(x + w // 2); s.r(x - 1, -24, w + 2, 24, "2a1c1a"); s.r(x, -23, w, 23, c); s.r(x + 3, -21, w - 6, 13, light, True); s.r(x + w - 5, -6, 2, 2, "e0b040"); s.r(x + w // 2, -21, 1, 13, c); s.light(x + w // 2, 0, 38, light, .55, .5)
+    def slide(s, x, light="eaf6ff", w=34, frame="8a94a4"): s.at_door(x + w // 2); s.r(x - 1, -24, w + 2, 24, frame); s.r(x, -23, w, 23, light, True); s.r(x, -8, w, 8, "c8d6de", True); s.r(x + w // 2 - 1, -23, 2, 23, frame); s.r(x + 3, -14, 1, 6, frame); s.light(x + w // 2, 0, 46, light, .7, .5)
     def shutter(s, x, w):
         s.r(x, -24, w, 24, "2a2630")
         for y in range(-23, -1, 3): s.r(x + 2, y, w - 4, 2, "8d929c"); s.r(x + 2, y + 2, w - 4, 1, "666b78")
@@ -162,7 +163,7 @@ class City(Scene):
         s.r(x + 5, -27, q, 20, "2c1a16"); s.r(x + 7, -25, q - 4, 16, light, True); s.r(x + 7, -25, q - 4, 4, "ffd286", True); s.r(x + 7, -12, q - 4, 3, "7a4426", True)
         for i in range(x + 10, x + q + 2, 6): s.r(i, -25, 1, 16, "3c2418")
         s.r(d - 1, -26, 38, 26, "2c1a16"); s.r(d + 1, -24, 34, 24, "e89a4a", True); s.r(d + 1, -10, 34, 10, "b8703a", True); s.r(d + 17, -24, 2, 24, "4a2c1e"); s.noren(d, 4, *curtain, mark)
-        s.light(d + 18, 0, 56, "ffa65a", 1.0, .55); s.light(x + q // 2, 0, 42, "ffa65a", .55, .5)
+        s.at_door(d + 18); s.light(d + 18, 0, 56, "ffa65a", 1.0, .55); s.light(x + q // 2, 0, 42, "ffa65a", .55, .5)
         if lantern: s.lantern(d - 11, -30, c=lantern); s.lantern(d + 38, -30, c=lantern)
     def g_cafe(s, x, w):
         s.front(x, w, "4a3a2a", "6a5038"); s.glass(x + 5, -22, w - 42, 17, "ffd890", "fff0c0")
@@ -200,7 +201,7 @@ class City(Scene):
         s.house(w, h, ("efe4cc", "fff6e2", "cdbd9e"), ("4a5670", "66728c", "384258"), "", None, None, lambda x, q: None, rnd, "10", False, "post"); s.tiles(w, h, "4a5670", "6a7894", "363f56")
         for y, c in ((-46, "5a6684"), (-43, "4a5670"), (-40, "363f56")): s.r(-2, y, w + 4, 3, c)
         s.r(0, -37, w, 37, "d8c8a8"); s.r(0, -37, w, 2, "a89878"); s.window(12, -29, 30, 15, True); s.window(w - 40, -29, 26, 15, False)
-        d = w // 2 - 12; s.r(d - 3, -32, 32, 32, "5a3a28"); s.r(d, -28, 26, 28, "a8443c"); s.r(d + 3, -25, 8, 10, "ffdc92", True); s.r(d + 15, -25, 8, 10, "ffdc92", True); s.r(d + 12, -28, 1, 28, "7a2c2a"); s.r(d + 21, -11, 2, 2, "f2d070"); s.light(d + 13, 0, 56, "ffd890", .9, .5)
+        d = w // 2 - 12; s.r(d - 3, -32, 32, 32, "5a3a28"); s.r(d, -28, 26, 28, "a8443c"); s.r(d + 3, -25, 8, 10, "ffdc92", True); s.r(d + 15, -25, 8, 10, "ffdc92", True); s.r(d + 12, -28, 1, 28, "7a2c2a"); s.r(d + 21, -11, 2, 2, "f2d070"); s.at_door(d + 13); s.light(d + 13, 0, 56, "ffd890", .9, .5)
         s.r(d + 32, -22, 9, 6, "f0ead8"); s.r(d + 34, -20, 5, 1, "4a4352"); s.lantern(d - 14, -30, c="ffcf7a")
     def station(s, w, h):
         s.house(w, h, ("b9a48c", "d8c4aa", "8e7a66"), ("6a6e78", "8a8e9a", "545862"), "HOSHIKAWA STATION", ("2a4a7a", "4a72b0", "1c3254", "ffffff", None), None, s.g_station, s.rnd, "101", False, "tile")
@@ -363,9 +364,9 @@ ROOF = {"station": [("ac", 20, -40), ("ac", 44, -40), ("tank", 130, -34)], "koba
  "mart": [("bill", 44, -48), ("ac", 40, -12), ("ac", 62, -12)], "sushi": [("vent", 30, -40), ("vent", 48, -40), ("crate", 80, -40)], "laundry": [("ac", 18, -46), ("ac", 40, -46), ("ac", 62, -46), ("hatch", 100, -36)], "arcade": [("dish", 30, -44), ("glass", 70, -24), ("tank", 104, -40)],
  "tailor": [("wash", 28, -34)], "home": [], "cafe": [("garden", 24, -44), ("garden", 66, -44), ("bench", 48, -14)], "karaoke": [("tank", 24, -36), ("ac", 80, -46), ("ac", 102, -46), ("vent", 124, -24)], "bakery": [("vent", 24, -44), ("glass", 60, -30)], "pharmacy": [("solar", 22, -40), ("solar", 60, -40), ("ac", 40, -10)],
  "tea": [], "grill": [("vent", 30, -40), ("vent", 46, -40), ("vent", 62, -40), ("crate2", 88, -20)], "camera": [("hatch", 60, -38), ("dish", 100, -34)], "flats_w": [("tank", 26, -40), ("solar", 74, -40), ("solar", 74, -12), ("ac", 124, -40)], "flats_e": [("hatch", 30, -40), ("tank", 90, -40), ("ac", 140, -44), ("ac", 140, -20)]}
-FRONT = {"station": [("bench", 14, 17), ("vending2", 150, 10), ("bin", 134, 9)], "koban": [("cone", 6, 9), ("bike3", 54, 12)], "clinic": [("plant", 20, 8), ("plant2", 112, 8)], "sento": [("plant", 4, 8), ("crate", 128, 9)], "records": [("sign", 60, 14), ("bike", 24, 12)],
+FRONT = {"station": [("bench", 14, 17), ("vending2", 150, 10), ("bin", 134, 9)], "koban": [("cone", 76, 9), ("bike3", 2, 12)], "clinic": [("plant", 20, 8), ("plant2", 112, 8)], "sento": [("plant", 4, 8), ("crate", 128, 9)], "records": [("sign", 60, 14), ("bike", 24, 12)],
  "ramen": [("plant", 4, 7), ("plant", 18, 7), ("sign", 119, 13)], "bar": [("crate", 102, 9), ("crate2", 119, 9), ("sign", 30, 13), ("plant", 8, 8)], "books": [("bike", 12, 14), ("vending", 116, 9), ("plant", 74, 7)], "mart": [("bin", 24, 8), ("bin2", 39, 8), ("bike2", 130, 13)], "sushi": [("crate", 6, 9), ("sign", 50, 12)],
- "laundry": [("bench", 24, 17), ("vending", 116, 10)], "arcade": [("sign", 28, 13), ("vending2", 84, 9)], "tailor": [("box", 24, 11), ("box", 44, 10)], "home": [("plant", 8, 8), ("plant2", 96, 8), ("bike2", 6, 22)], "cafe": [("sign", 60, 13), ("plant", 6, 8), ("plant", 92, 8)], "karaoke": [("sign", 92, 13), ("vending", 22, 9)],
+ "laundry": [("bench", 24, 17), ("vending", 72, 10)], "arcade": [("sign", 28, 13), ("vending2", 84, 9)], "tailor": [("box", 24, 11), ("box", 44, 10)], "home": [("plant", 8, 8), ("plant2", 96, 8), ("bike2", 6, 22)], "cafe": [("sign", 60, 13), ("plant", 6, 8), ("plant", 92, 8)], "karaoke": [("sign", 92, 13), ("vending", 22, 9)],
  "bakery": [("crate", 6, 9), ("crate2", 10, 18), ("post", 98, 9)], "pharmacy": [("bench", 40, 17)], "tea": [("plant", 6, 8), ("plant2", 48, 8), ("sign", 112, 12)], "grill": [("crate2", 4, 9), ("crate", 20, 9), ("sign", 58, 13)], "camera": [("vending", 22, 9), ("bike2", 56, 13)], "flats_w": [("bike", 20, 12), ("bike3", 116, 13)], "flats_e": [("bench", 24, 17), ("bin", 150, 9), ("bin2", 164, 9)]}
 FLOOR = {"sento": "kawara", "home": "kawara", "tea": "kawara"}
 
@@ -451,8 +452,8 @@ def build():
     m.save(f"{OUT}/roofs.png")
     atlas = pack(pics, f"{OUT}/props")
     json.dump({"w": W, "h": H, "front": B, "deep": DEEP, "boxes": boxes, "props": props, "atlas": atlas, "ladders": ladders, "houses": houses, "row_end": end, "people": people.sheet(f"{OUT}/people.png"),
-               "folk": [], "taxi": [at["books"][0] + 104, B + 40], "bounds": [8, W - 8, B - DEEP + 4, B + 131], "dummy": [at["home"][0] + 92, B - 24, 80], "door": [at["bar"][0] + 77, B], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
+               "folk": [], "taxi": [at["books"][0] + 104, B + 40], "bounds": [8, W - 8, B - DEEP + 4, B + 131], "dummy": [at["home"][0] + 92, B - 24, 80], "door": [at["bar"][0] + 77, B], "doors": {**{i: next(q for q in s.doors if x < q < x + w) for i, (x, w, h, gap) in at.items() if i in ("home", "mart", "laundry", "clinic", "koban", "sento", "karaoke", "arcade")}, "bar": at["bar"][0] + 77, "ramen": at["bar"][0] - 95}, "jun": [at["home"][0] + at["home"][1] - 12, B + 31], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
     print(W, H, len(boxes), "boxes", len(props), "things", len(s.lights), "lights"); return s
 if __name__ == "__main__":
-    import bar, faces
-    build(); bar.build(); json.dump(faces.sheet(f"{OUT}/faces.png"), open(f"{OUT}/faces.json", "w"))
+    import bar, faces, folk, rooms
+    build(); bar.build(); rooms.build(); json.dump(faces.sheet(f"{OUT}/faces.png"), open(f"{OUT}/faces.json", "w"))

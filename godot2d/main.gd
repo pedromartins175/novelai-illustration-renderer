@@ -7,6 +7,7 @@ const STEP := 1.0 / 120.0
 
 var street: Place
 var bar: Place
+var places := {}                # id → what one can go into (rooms.gd), and the street
 var here: Place
 var hero: Hero
 var men := {}
@@ -17,6 +18,7 @@ var fight_view: FightView
 var dummy: Fight                # the one on the roof of her house
 var dummy_view: FightView
 var purse := 0                  # (work and money are still to come: then this is what she loses)
+var _looked := {}               # what she has looked at, how often
 var _later: Array = []          # what the story wrote while she fought
 var _down_t := 0.0
 var _over_t := 0.0
@@ -55,7 +57,10 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("0b0c1c"))
 	get_window().min_size = Vector2i(960, 540)
 	street = Place.new("street")
-	bar = Place.new("bar")
+	for id in Rooms.ALL:
+		places[id] = Place.new(id)
+	bar = places.bar
+	places["street"] = street
 	if args.has("spar"):
 		get_tree().quit(1 if (load("res://test/spar.gd") as GDScript).new().play(self, street.city, int(args.spar) if args.spar != "" else 40) > 0 else 0)
 		return
@@ -103,6 +108,7 @@ func _ready() -> void:
 	men.marcus.put(bar, q[0], q[1], 0.0, "down", "idle", "who stands behind the counter of his bar")
 	men.marcus.reach = 58.0 # (over the counter)
 	_hugo_home()
+	_people()
 	hero.stepped.connect(func(f: String, hard: float): sound.play("step_" + f, -15.0 + 7.0 * hard))
 	hero.did.connect(_did)
 	story.fresh.connect(func(t: String):
@@ -128,11 +134,12 @@ func _ready() -> void:
 ## (pictures and tests)
 func _try_out() -> void:
 	if args.has("in"):
-		_go(bar)
+		_go(places[args.in if args.in != "" else "bar"])
 	if args.has("night"):
 		night_on = true
 		night = 1.0
 		men.hugo.away()
+		_people()
 	if args.has("call"):
 		var c: PackedStringArray = args.call.split(",")
 		rescue.spawn(c[0], c[1] if c.size() > 1 else "")
@@ -257,6 +264,19 @@ func _hugo_home() -> void:
 	men.hugo.put(street, q[0], q[1], 0.0, "down", "idle", "who waits by his parked taxi on Lantern Street")
 
 
+## Everyone where he is at this hour (Hugo has his own ways: rescue.gd).
+func _people() -> void:
+	for q in Rooms.MEN:
+		var m: Man = men[q[0]]
+		if q[2] != "" and (q[2] == "night") != night_on:
+			m.away()
+		elif m.place == null:
+			var p: Place = places[q[1]]
+			var at: Array = [street.city.d.jun[0], street.city.d.jun[1], "down", 30.0, "idle", -1.0] if q[1] == "street" else p.city.d.men[q[0]]
+			m.put(p, at[0], at[1], 0.0, at[2], at[4], q[3], at[5])
+			m.reach = at[3]
+
+
 func _did(what: String) -> void:
 	match what:
 		"jump":
@@ -341,12 +361,16 @@ func turn_day() -> void:
 		night_on = false
 		day += 1
 		_hugo_home()
+		_people()
+		_meet()
 		ui.tell("Day %d." % day, 3.0)
 	else:
 		night_on = true
 		men.hugo.away()
 		fight_over()
 		rescue.dusk()
+		_people()
+		_meet()
 		ui.tell("Night falls.", 3.0)
 	_leave_talk()
 	_hour()
@@ -364,8 +388,16 @@ func at_hand() -> String:
 	for id in men:
 		if men[id].near(hero):
 			return id
-	if here == street and hero.z < 2.0 and absf(hero.x - street.city.d.door[0]) < 18.0 and hero.y < street.city.front + 14.0:
-		return "bar"
+	if here == street:
+		if hero.z < 2.0 and hero.y < street.city.front + 14.0:
+			for id in street.city.d.doors:
+				if absf(hero.x - street.city.d.doors[id]) < 18.0:
+					return id
+	else:
+		for s in here.city.d.get("spots", {}):
+			var q: Array = here.city.d.spots[s]
+			if Vector2(hero.x - q[0], hero.y - q[1]).length() < q[2]:
+				return here.id + "." + s
 	return ""
 
 
@@ -373,7 +405,10 @@ func _label_at(id: String) -> String:
 	match id:
 		"": return ""
 		"thing": return "E  pick up the %s" % rescue.cur.thing.n
-		"bar": return "E  go in"
+	if Rooms.DO.has(id):
+		return "E  " + Rooms.DO[id].e
+	if Rooms.ALL.has(id):
+		return "E  go home" if id == "home" else "E  go into " + Rooms.label(id)
 	if id == "hugo" and rescue.calling() and not (rescue.cur.kind == "lost" and rescue.cur.thing.told and not rescue.cur.thing.got):
 		return "E  give him the %s" % rescue.cur.thing.n if rescue.cur.kind == "lost" and rescue.cur.thing.got else "E  go to him"
 	return "E  talk to %s" % Man.WHO[id].short
@@ -396,11 +431,95 @@ func _use() -> void:
 			pass
 		"thing":
 			rescue.take()
-		"bar":
-			sound.play("door", -10.0)
-			_into(bar)
 		_:
-			_talk(id)
+			if Rooms.ALL.has(id):
+				sound.play(Rooms.ALL[id].door, -10.0)
+				_into(places[id])
+			elif Rooms.DO.has(id):
+				_do_at(id)
+			else:
+				_talk(id)
+
+
+## What is done at a spot of a room (rooms.gd).
+func _do_at(id: String) -> void:
+	var q: Dictionary = Rooms.DO[id]
+	var kind: String = q.get("k", "")
+	if kind == "sleep":
+		_to_bed()
+		return
+	if kind == "look":
+		for s in q.get("s", []):
+			sound.play(s, -14.0)
+		var n: int = _looked.get(id, 0)
+		_looked[id] = n + 1
+		ui.tell(q.say[n % q.say.size()], 6.0)
+		return
+	var no := story.not_yet()
+	if no != "":
+		ui.tell(no + "  Then E again.", 2.5)
+		return
+	var about: String = q.about
+	var who := ""
+	for w in q.get("with", "").split("|", false):
+		if men[w].place == here:
+			who = w
+	if who != "":
+		var m: Man = men[who]
+		about += " Also there: %s, %s, %s.%s %s" % [m.n, Man.WHO[who].is, m.where, "" if talked.has(who) else " The two have not talked before.", story.facts.get(who, "")]
+	if not story.turn("do", q.t, q.event, (about.strip_edges() + _came(true)).strip_edges()):
+		return
+	_leave_talk()
+	partner = who
+	if who != "":
+		talked[who] = true
+	told_in = here.id
+	_last_talk = Story.now()
+	for i in q.get("s", []).size():
+		get_tree().create_timer(0.45 * i).timeout.connect(sound.play.bind(q.s[i], -10.0))
+	if kind == "bath": # (nothing of it is shown)
+		_going = true
+		ui.box.close()
+		ui.dark(func():
+			_going = false
+			hero.face = "down"
+			if not ui.box.visible:
+				ui.box.wait_for(partner), 2.4)
+	else:
+		ui.box.wait_for(partner)
+
+
+## To bed: the night is over, or the rest of the day and the night with it.
+func _to_bed() -> void:
+	if night_on:
+		if rescue.calling() and _sure <= 0.0:
+			turn_day() # (it says that somebody is still calling)
+			return
+	elif _sure <= 0.0:
+		_sure = 5.0
+		ui.tell("It is still afternoon. E once more: sleep through to the next day.", 5.0)
+		return
+	_going = true
+	ui.dark(func():
+		if night_on:
+			_sure = maxf(_sure, 1.0)
+			turn_day()
+		else:
+			_sure = 0.0
+			day += 1
+			_leave_talk()
+			_hour()
+			ui.tell("Day %d." % day, 3.0)
+		_going = false, 0.8)
+
+
+## Those who are where she is: from now on the Lorebook knows them.
+func _meet() -> void:
+	if here == street:
+		return
+	for id in men:
+		if men[id].place == here:
+			story.meet(id)
 
 
 ## Up to a man, or on with the talk: a fact for the story, which writes what is said.
@@ -438,8 +557,8 @@ func say(kind: String, t: String) -> bool:
 	if partner == "" and Man.WHO.has(near):
 		partner = near
 		talked[near] = true
-	if kind == "do" and here.id != told_in and here == bar and not "blue hour" in t.to_lower(): # (a line of her own goes as it is: the place with it, once)
-		t = "%s (in Blue Hour Bar)" % t.trim_suffix(".")
+	if kind == "do" and here.id != told_in and here != street and not Rooms.label(here.id).to_lower() in t.to_lower(): # (a line of her own goes as it is: the place with it, once)
+		t = "%s (%s)" % [t.trim_suffix("."), "at home" if here.id == "home" else "in " + Rooms.ALL[here.id].n]
 	if not story.turn(kind, t):
 		return false
 	told_in = here.id
@@ -449,10 +568,11 @@ func say(kind: String, t: String) -> bool:
 
 
 ## What the story does not know yet: that she has gone in, or out again. (Going in is never sent by itself: it would make up what she came for.)
-func _came() -> String:
+func _came(done := false) -> String:
 	if here.id == told_in:
 		return ""
-	return " She has just come into Blue Hour Bar, and this is what for." if here == bar else " She has left Blue Hour Bar."
+	var left: String = " She has left %s." % Rooms.ALL[told_in].n if Rooms.ALL.has(told_in) else ""
+	return left if here == street else " She has just come into %s%s" % [Rooms.ALL[here.id].n, "." if done else ", and this is what for."]
 
 
 func _leave_talk() -> void:
@@ -474,7 +594,8 @@ func _go(p: Place) -> void:
 		ui.box.close()
 	remove_child(here)
 	here.stage.remove_child(her)
-	var out := here == bar and p == street
+	var from := here.id
+	var out := here != street and p == street
 	here = p
 	add_child(p)
 	move_child(p, 0)
@@ -482,11 +603,12 @@ func _go(p: Place) -> void:
 	her_pic.material = p.mats.her
 	hero.city = p.city
 	if out:
-		hero.put(street.city.d.door[0], street.city.front + 9.0)
+		hero.put(street.city.d.doors[from], street.city.front + 9.0)
 		hero.face = "down"
 	else:
 		hero.put(p.city.d.start[0], p.city.d.start[1])
 		hero.face = "up"
+	_meet()
 	_follow(100.0)
 	_draw_all()
 
@@ -528,10 +650,10 @@ func _process(dt: float) -> void:
 	_talk_over()
 	_follow(dt)
 	_draw_all()
-	sound.mood(night, clampf(hero.z / 110.0, 0.0, 1.0), dt, here == bar)
+	sound.mood(night, clampf(hero.z / 110.0, 0.0, 1.0), dt, "" if here == street else Rooms.ALL[here.id].bed)
 	_hints()
-	if here == bar and not _going and dir.y > 0.0 and hero.y > bar.city.bounds.end.y - 1.0 and absf(hero.x - bar.city.d.way_out[0]) < 16.0:
-		sound.play("door", -10.0)
+	if here != street and not _going and dir.y > 0.0 and hero.y > here.city.bounds.end.y - 1.0 and absf(hero.x - here.city.d.way_out[0]) < 16.0:
+		sound.play(Rooms.ALL[here.id].door, -10.0)
 		_into(street)
 	if shot != "" and _t > float(args.get("wait", "0.6")):
 		var f := shot
@@ -590,6 +712,9 @@ func _hints() -> void:
 		ui.tell_once("roof", "Hold Shift, run at the gap and press Space.  Keep going forward to catch the edge.")
 		if not h.is_empty():
 			ui.place(h.n)
+	elif here != street:
+		ui.place("in " + here.id)
+		ui.tell_once("way out", "Walk down through the door to leave.")
 	elif hero.z < 5.0:
 		ui.place("")
 

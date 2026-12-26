@@ -6,6 +6,7 @@ const VIEWS := {"down": 0, "up": 1, "right": 2, "left": 3}
 var id := ""
 var city: City
 var mats := {}
+var _day: Sprite2D
 var stage := Node2D.new()       # what is drawn in the order of where it stands
 static var people: Dictionary = {}     # (what art/people.py says of the sheet of people)
 
@@ -18,6 +19,12 @@ func _init(which: String) -> void:
 	var pre := "res://data/" + ("" if which == "street" else which + "_")
 	var pic := "res://data/world" if which == "street" else "res://data/" + which
 	var air := Color(0.40, 0.44, 0.68) if which == "street" else Color(0.56, 0.49, 0.60)
+	var men := Color(0.58, 0.60, 0.79)
+	var her := Color(0.80, 0.80, 0.93)
+	if city.d.has("air"): # (a room says itself how bright it is)
+		air = Color(city.d.air[0], city.d.air[1], city.d.air[2])
+		men = air.lerp(Color.WHITE, 0.2)
+		her = air.lerp(Color.WHITE, 0.4)
 	for k in {"world": 2.0, "street": 1.0, "roof": 0.0, "her": 0.0, "men": 1.0, "up": 0.0}:
 		for g in [false, true]:
 			var m := ShaderMaterial.new()
@@ -28,7 +35,7 @@ func _init(which: String) -> void:
 			m.set_shader_parameter("sinks", {"world": 2.0, "street": 1.0, "men": 1.0}.get(k, 0.0))
 			m.set_shader_parameter("glows", 1.0 if g else 0.0)
 			# (people are a little brighter than the night round them; "up": a man on a roof)
-			m.set_shader_parameter("air", {"her": Color(0.80, 0.80, 0.93), "men": Color(0.58, 0.60, 0.79), "up": Color(0.74, 0.74, 0.88)}.get(k, air))
+			m.set_shader_parameter("air", {"her": her, "men": men, "up": Color(0.74, 0.74, 0.88)}.get(k, air))
 			mats[k + ("*" if g else "")] = m
 	for q in [[pic + ".png", "world"], [pic + "_glow.png", "world*"]]:
 		var s := Sprite2D.new()
@@ -36,6 +43,11 @@ func _init(which: String) -> void:
 		s.centered = false
 		s.material = mats[q[1]]
 		add_child(s)
+	if ResourceLoader.exists(pre + "day.png"): # (what is seen through the windows by day)
+		_day = Sprite2D.new()
+		_day.texture = load(pre + "day.png")
+		_day.centered = false
+		add_child(_day)
 	stage.y_sort_enabled = true
 	add_child(stage)
 	for q in city.d.props:
@@ -61,6 +73,8 @@ func thing(q: Array, pic: Texture2D, glow: Texture2D) -> Node2D:
 
 
 func light(night: float, below: float) -> void:
+	if _day:
+		_day.modulate.a = 1.0 - night
 	for k in mats:
 		mats[k].set_shader_parameter("night", 1.0 if city.indoors else night)
 		mats[k].set_shader_parameter("below", below)

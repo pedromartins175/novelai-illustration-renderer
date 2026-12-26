@@ -219,5 +219,76 @@ func play(main: Node, c: City) -> void:
 	ok(Vector2(w.x - c2.d.marcus[0], w.y - c2.d.marcus[1]).length() < 90.0, "…along it")
 	go(w, 0.5, Vector2(0, 1), false, true)
 	ok(w.z == 0.0, "no jumping about in there")
+	print("the rooms")
+	for id in main.places:
+		if id == "street":
+			var hq := Hero.new(city, Vector2.ZERO)
+			for dr in city.d.doors:
+				hq.put(city.d.doors[dr], city.front + 26.0)
+				go(hq, 0.6, Vector2(0, -1))
+				main.hero.put(hq.x, hq.y, hq.z)
+				main.here = main.street
+				ok(main.at_hand() == dr, "the door of %s cannot be reached (%d, %d)" % [dr, hq.x, hq.y])
+			continue
+		rooms(main, id)
+	for night in [false, true]:
+		main.night_on = night
+		main._people()
+		var who: Array = []
+		for m in Rooms.MEN:
+			if main.men[m[0]].place != null:
+				who.append(m[0])
+				ok(main.men[m[0]].place.id == m[1], m[0] + " is somewhere else")
+		print("  ", "night: " if night else "day: ", " ".join(PackedStringArray(who)))
+		for id in Rooms.DO:
+			var q: Dictionary = Rooms.DO[id]
+			ok(main.places[id.get_slice(".", 0)].city.d.spots.has(id.get_slice(".", 1)), "no such spot: " + id)
+			if q.get("k", "") in ["look", "sleep"]:
+				continue
+			main.talked.clear()
+			main.here = main.places[id.get_slice(".", 0)]
+			main.told_in = "sento"
+			main._do_at(id)
+			var t: Array = main.story.sent
+			ok(t[0].length() <= 260 and t[1].length() <= 830, "too long: %s %d %d" % [id, t[0].length(), t[1].length()])
+			if id in ["ramen.order", "sento.bath", "mart.fridge", "laundry.wash", "home.desk"]:
+				print("    ", t[0], " | ", t[1])
+	main.here = main.street
 	print("bot: %d of %d well" % [n - bad, n])
 	main.get_tree().quit(1 if bad else 0)
+
+
+## Every spot, every man and the way out of a room can be walked to from its door.
+func rooms(main: Node, id: String) -> void:
+	var p: Place = main.places[id]
+	var c := p.city
+	var free := func(v: Vector2i) -> bool: return c.bounds.has_point(Vector2(v)) and c.wall(v.x, v.y, 0.0, 0.5, 28.0, 5.0, 3.0) == null
+	for night in [false, true]:
+		main.night_on = night
+		main._people()
+		var start := Vector2i(int(c.d.start[0]), int(c.d.start[1]))
+		ok(free.call(start), "she comes in inside something: " + id)
+		var seen := {start: true}
+		var todo: Array = [start]
+		while not todo.is_empty():
+			var v: Vector2i = todo.pop_back()
+			for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+				if not seen.has(v + d) and free.call(v + d):
+					seen[v + d] = true
+					todo.append(v + d)
+		main.here = p
+		var got := {}
+		for v in seen:
+			main.hero.city = c
+			main.hero.put(v.x, v.y)
+			got[main.at_hand()] = got.get(main.at_hand(), 0) + 1
+		for s in c.d.get("spots", {}):
+			ok(got.get(id + "." + s, 0) > 12, "%s.%s can hardly be reached (%d places)" % [id, s, got.get(id + "." + s, 0)])
+		for m in main.men:
+			if main.men[m].place == p:
+				ok(got.get(m, 0) > 12, "%s in %s can hardly be reached (%d places)" % [m, id, got.get(m, 0)])
+		ok(seen.size() > 400, "hardly any room to walk in " + id)
+		if not night:
+			print("  ", id, " ", seen.size(), " ", got)
+	main.hero.city = city
+	main.here = main.street

@@ -102,11 +102,110 @@ def man(who, blink=False, talk=False):
     else: f.r(28, t + 5, 8, 1, "7a3a34"); f.r(29, t + 6, 6, 1, "b87064")
     return f.im
 
+# ---- the others: a head like Marcus's and Hugo's, and what makes each of them himself
+MEN = {   # back; skin, shadow, dark, light; hair, light, grey; eyes; brows; clothes: kind and colours
+ "daichi": dict(back=("1e4a3a", "3f8a68"), skin=("efc29a", "cc9670", "a46c50", "fbdcb8"), hair=("262330", "433e50", "5a566a"), eye="3a2a22", top="part", chin="stubble", glass="3a3440", wear="clerk", c=("2f9a5c", "5cc486", "1f6e40")),
+ "riku": dict(back=("182c44", "2f5a6a"), skin=("e8b48c", "c48a64", "986448", "f6ceaa"), hair=("4a4752", "6e6a76", "9a98a2"), eye="4a5a4a", top="mess", chin="mous", bags=True, wear="clerk", c=("2f9a5c", "5cc486", "1f6e40")),
+ "goro": dict(back=("5a2418", "a8522c"), skin=("dca074", "b67a54", "8a563c", "f0ba8e"), hair=("7c7a82", "9c9aa2", "c4c2c8"), eye="2e2018", top="band", chin="wide", lines=True, wear="cook", c=("ece6da", "ffffff", "bdb5aa")),
+ "tomas": dict(back=("2a4454", "5a8494"), skin=("d8a478", "b27e58", "865840", "eec09a"), hair=("c4c2c8", "ececec", "f4f4f4"), eye="3f6a8a", top="sides", chin="full", lines=True, wear="open", c=("8a7a68", "ae9c86", "665a4c"), tee="5a7a9a"),
+ "seiji": dict(back=("1e4c48", "6aa89a"), skin=("f0c4a0", "cc9874", "a46e54", "fcdcbe"), hair=("8a8890", "b4b2ba", "c4c2c8"), eye="3a4a5a", top="slick", chin="", glass="38404e", lines=True, wear="coat", c=("eef2f4", "ffffff", "b4c0c8"), tee="a8c8dc", tie="2f8a7a"),
+ "daigo": dict(back=("20283c", "6a3a3a"), skin=("d8a070", "b27a50", "865438", "eebc90"), hair=("262330", "433e50", "6a6676"), eye="2a1c16", top="cap", chin="wide", wear="police", c=("2e4274", "4a649c", "1e2c50"), tie="141a2c"),
+ "fumio": dict(back=("22335e", "8a6a4a"), skin=("ecc09a", "c8926c", "9c6a4e", "fad8b6"), hair=("d0cfd2", "ececec", "f4f4f4"), eye="3a3028", top="sides", chin="mous", lines=True, wear="happi", c=("35549a", "5a7cc4", "23396c")),
+ "leo": dict(back=("3a1c4a", "a8447a"), skin=("c8906a", "a26c4c", "7a4c36", "e0aa82"), hair=("5a3a28", "7e5438", "9a7458"), eye="4a6a3a", top="long", lines=True, chin="goatee", wear="open", c=("7a2c3c", "a4485a", "541c28"), tee="2c2a36"),
+ "mikio": dict(back=("241446", "7a3a9a"), skin=("efc6a2", "ca9676", "a06e56", "fcdcc0"), hair=("4a4752", "6e6a76", "9a98a2"), eye="4a3a6a", top="visor", bags=True, chin="goatee", wear="vest", c=("5a3a8a", "7e5ab4", "402664"), tee="e0dceb", tie="f05aa0"),
+ "jun": dict(back=("34404e", "8a949c"), skin=("f2c8a4", "ce9c78", "a67456", "fcdec2"), hair=("262330", "433e50", "5a566a"), eye="2e2622", top="part", chin="", lines=True, grey=True, glass="20202a", wear="suit", c=("6a7080", "8c94a6", "4c5160"), tee="f2ede2", tie="35549a")}
+def folk(who, blink=False, talk=False):
+    q = MEN[who]; f = Face(q["back"]); L = "221620"; S, sh, dk, hi = q["skin"]; K, k, g = q["hair"]; c, ch, cl = q["c"]; w = q["wear"]; top, chin = q["top"], q["chin"]; tee = q.get("tee", S)
+    if top == "long": f.poly([(13, 14), (9, 34), (10, 50), (16, 54), (47, 54), (53, 50), (54, 34), (50, 14), (32, 5)], L); f.poly([(14, 15), (10, 34), (11, 49), (17, 53), (46, 53), (52, 49), (53, 34), (49, 14), (32, 6)], K); f.line([(13, 24), (12, 46)], k, 2); f.line([(16, 40), (16, 51)], k); f.line([(50, 24), (51, 44)], L)
+    # shoulders and what he wears
+    f.poly([(0, 63), (2, 54), (14, 47), (49, 47), (61, 54), (63, 63)], L); f.poly([(1, 63), (3, 55), (15, 48), (48, 48), (60, 55), (62, 63)], c); f.poly([(3, 55), (15, 48), (17, 50), (6, 58), (5, 63), (1, 63)], ch); f.poly([(52, 51), (60, 55), (62, 63), (54, 63)], cl)
+    neck = lambda col=S: (f.poly([(22, 47), (41, 47), (37, 57), (32, 60), (26, 57)], col), f.poly([(24, 48), (40, 48), (36, 54), (28, 52)], sh))
+    if w == "clerk": neck(); f.poly([(19, 46), (24, 48), (31, 59), (24, 61)], ch, True); f.poly([(44, 46), (39, 48), (33, 59), (39, 61)], cl); f.r(2, 60, 60, 4, "f2ede2"); f.r(2, 62, 60, 2, "c2bcb2"); f.r(42, 54, 9, 5, "f8f8f4"); f.r(43, 55, 7, 1, "2f9a5c"); f.r(43, 57, 5, 1, "8a8890")
+    if w == "cook": f.poly([(22, 47), (41, 47), (36, 62), (30, 63)], S); f.poly([(24, 48), (40, 48), (36, 54), (28, 52)], sh); f.poly([(18, 46), (23, 47), (37, 63), (29, 63)], ch); f.line([(23, 47), (38, 63)], cl); f.poly([(45, 46), (40, 47), (33, 58), (37, 63), (43, 63)], c); f.line([(45, 47), (39, 63)], cl); f.r(8, 57, 5, 7, "2c3a66"); f.r(8, 57, 1, 7, "465890"); f.r(51, 57, 5, 7, "2c3a66")
+    if w == "open": f.poly([(20, 47), (43, 47), (42, 63), (21, 63)], tee); neck(); f.poly([(37, 48), (43, 47), (42, 63), (38, 63)], "1e1c26" if who == "leo" else "42607c"); f.poly([(16, 47), (21, 46), (24, 63), (15, 63)], ch); f.poly([(47, 47), (42, 46), (40, 63), (49, 63)], cl)
+    if who == "leo": f.line([(26, 52), (31, 60), (37, 52)], "e0b040"); f.r(30, 60, 3, 3, "f2c14a")
+    if w in ("coat", "suit", "police", "vest"):
+        shirt = tee if w != "police" else "e8ecf4"
+        f.poly([(20, 47), (43, 47), (39, 63), (24, 63)], shirt); f.poly([(24, 47), (40, 47), (36, 52), (28, 51)], sh); f.poly([(20, 46), (31, 52), (25, 57)], "ffffff"); f.poly([(43, 46), (32, 52), (38, 57)], "d4dae0"); f.poly([(29, 52), (34, 52), (36, 63), (28, 63)], q["tie"]); f.poly([(33, 52), (34, 52), (36, 63), (33, 63)], cl if w != "coat" else "1f6458")
+        if w != "vest": f.poly([(15, 48), (20, 46), (27, 63), (17, 63)], ch if w != "police" else c); f.line([(20, 47), (27, 63)], L if w != "coat" else cl); f.poly([(48, 48), (43, 46), (36, 63), (47, 63)], c); f.line([(43, 47), (36, 63)], L if w != "coat" else cl); f.line([(15, 50), (18, 57), (22, 56)], cl); f.line([(48, 50), (45, 57), (41, 56)], cl)
+        else: f.poly([(1, 63), (3, 55), (15, 48), (17, 63)], "e0dceb"); f.poly([(62, 63), (60, 55), (48, 48), (46, 63)], "b2acc4"); f.line([(16, 48), (18, 63)], L); f.line([(47, 48), (45, 63)], L); f.r(40, 58, 5, 3, "ffd84a")
+        if w == "police": f.r(6, 53, 8, 3, "f2c14a"); f.r(50, 53, 8, 3, "d09a2a"); f.r(46, 58, 6, 5, "f2c14a"); f.r(47, 59, 3, 2, "ffe9a0")
+        if w == "coat": f.r(48, 57, 9, 1, cl); f.r(50, 53, 2, 6, "3a8ac8"); f.r(53, 54, 2, 5, "c8382c")
+    if w == "happi": f.poly([(22, 47), (41, 47), (35, 60), (31, 61)], S); f.poly([(24, 48), (40, 48), (36, 54), (28, 52)], sh); f.poly([(16, 47), (22, 46), (37, 63), (29, 63)], "f2ede2"); f.line([(17, 48), (30, 63)], "c2bcb2"); f.poly([(47, 47), (41, 46), (33, 57), (37, 61)], "e4ddd0"); f.d.ellipse((46, 54, 56, 64), outline=C("f2ede2")); f.r(49, 58, 5, 1, "f2ede2")
+    # head
+    f.r(12, 28, 4, 9, L, True); f.r(13, 29, 4, 7, sh, True); f.r(14, 30, 2, 4, S)
+    slim = who in ("seiji", "jun", "leo", "fumio"); j = 2 if slim else 0
+    f.poly([(16, 17), (15, 32), (16 + j, 41), (22 + j, 50), (28, 53), (35, 53), (41 - j, 50), (47 - j, 41), (48, 32), (47, 17), (40, 9), (23, 9)], L)
+    f.poly([(17, 17), (16, 32), (17 + j, 40), (23 + j, 49), (28, 52), (35, 52), (40 - j, 49), (46 - j, 40), (47, 32), (46, 17), (40, 10), (23, 10)], S)
+    f.poly([(43, 16), (46, 17), (47, 32), (46 - j, 40), (40 - j, 49), (35, 52), (40, 44), (43, 36)], sh); f.poly([(21, 13), (28, 11), (25, 17), (20, 19)], hi)
+    if q.get("lines"): f.line([(25, 18), (37, 18)], sh); f.line([(27, 21), (36, 21)], sh); f.line([(26, 15), (35, 15)], sh)
+    # hair
+    if top in ("part", "slick", "mess", "long", "band", "visor", "cap"): f.poly([(15, 30), (15, 18), (18, 18), (18, 29)], L, True); f.poly([(16, 29), (16, 18), (18, 18), (18, 28)], K if top != "cap" else K, True)
+    if top == "part":
+        f.poly([(14, 24), (14, 13), (21, 5), (34, 2), (45, 6), (50, 14), (49, 25), (46, 19), (42, 15), (30, 14), (25, 11), (20, 17), (17, 24)], L); f.poly([(15, 23), (15, 13), (22, 6), (34, 3), (44, 7), (49, 14), (48, 22), (45, 17), (42, 14), (30, 13), (25, 10), (19, 16), (17, 22)], K)
+        f.poly([(27, 6), (36, 4), (44, 9), (40, 9), (33, 8)], k); f.poly([(17, 13), (22, 8), (21, 12), (18, 17)], k); f.line([(26, 6), (25, 10)], L)
+        if q.get("grey"): f.r(16, 20, 2, 8, "9a98a2"); f.r(46, 20, 2, 8, "8a8890")
+        if who == "daichi": f.line([(30, 13), (33, 19)], K, 2)
+    if top == "slick":
+        f.poly([(14, 25), (14, 13), (21, 5), (32, 3), (43, 5), (49, 13), (49, 25), (45, 17), (39, 12), (32, 10), (25, 12), (19, 17)], L); f.poly([(15, 24), (15, 13), (22, 6), (32, 4), (42, 6), (48, 13), (48, 24), (45, 16), (39, 11), (32, 9), (25, 11), (18, 16)], K)
+        for a in ((20, 11, 24, 7), (26, 9, 29, 5), (32, 8, 33, 5), (38, 9, 37, 6), (43, 13, 41, 8)): f.line([(a[0], a[1]), (a[2], a[3])], k)
+        f.r(16, 20, 2, 7, "e4e2e8"); f.r(46, 20, 2, 7, "c4c2c8")
+    if top in ("mess", "visor"):
+        f.poly([(13, 26), (12, 14), (16, 9), (17, 5), (23, 6), (28, 1), (33, 4), (41, 2), (43, 7), (50, 9), (49, 14), (52, 20), (49, 27), (46, 20), (42, 21), (40, 15), (34, 20), (31, 14), (25, 20), (23, 14), (18, 21)], L)
+        f.poly([(14, 24), (13, 14), (17, 10), (18, 6), (23, 7), (28, 2), (33, 5), (40, 3), (42, 8), (48, 10), (48, 14), (50, 20), (48, 24), (46, 18), (43, 19), (40, 13), (35, 18), (31, 12), (25, 18), (23, 12), (18, 19)], K)
+        for a in ((17, 15, 21, 10), (24, 11, 28, 5), (33, 11, 35, 7), (41, 12, 44, 11)): f.line([(a[0], a[1]), (a[2], a[3])], k, 2)
+        f.r(16, 22, 2, 5, g); f.r(46, 22, 2, 5, g)
+    if top == "visor": f.poly([(13, 16), (50, 16), (50, 22), (13, 22)], L); f.r(14, 17, 36, 3, "f05aa0"); f.r(14, 17, 36, 1, "ff9acc"); f.poly([(15, 20), (48, 20), (45, 25), (18, 25)], L); f.poly([(17, 20), (46, 20), (44, 24), (19, 24)], "3a2a5a"); f.r(21, 21, 14, 1, "7e5ab4")
+    if top == "band":
+        f.poly([(15, 18), (16, 11), (22, 5), (32, 3), (42, 5), (47, 11), (48, 18)], L); f.poly([(16, 17), (17, 11), (23, 6), (32, 4), (41, 6), (46, 11), (47, 17)], K); [f.line([(a, 12), (a + (1 if a < 32 else -1), 7)], k) for a in (21, 26, 32, 38, 42)]
+        f.poly([(13, 15), (32, 12), (50, 15), (50, 21), (32, 18), (13, 21)], L); f.poly([(14, 16), (32, 13), (49, 16), (49, 20), (32, 17), (14, 20)], "f4f0e8"); f.line([(14, 19), (32, 16), (49, 19)], "c8c0b4"); [f.line([(a, 15 + abs(32 - a) // 9), (a + 2, 18 + abs(32 - a) // 9)], "c8432f", 2) for a in (18, 26, 35, 43)]
+    if top == "sides":
+        f.poly([(15, 34), (12, 28), (13, 20), (17, 18), (18, 30)], L, True); f.poly([(15, 33), (13, 28), (14, 21), (17, 19), (17, 30)], K, True); f.line([(15, 22), (15, 30)], k); f.poly([(27, 11), (33, 10), (31, 13)], hi)
+        if who == "tomas": f.line([(24, 11), (30, 8), (38, 10)], k); f.line([(26, 9), (34, 7)], K)
+    if top == "cap":
+        w2 = c; f.poly([(11, 19), (10, 10), (17, 3), (32, 0), (46, 3), (53, 10), (52, 19)], L); f.poly([(12, 18), (11, 10), (18, 4), (32, 1), (45, 4), (52, 10), (51, 18)], w2); f.poly([(13, 10), (19, 5), (31, 2), (28, 5), (19, 9), (15, 14)], ch); f.poly([(45, 5), (52, 10), (51, 18), (46, 18)], cl)
+        f.r(12, 14, 40, 4, "e8ecf4"); f.r(12, 17, 40, 1, "a8b0c4"); f.poly([(13, 18), (50, 18), (46, 25), (32, 26), (17, 25)], L); f.poly([(15, 19), (48, 19), (45, 23), (32, 24), (18, 23)], "14161f"); f.r(20, 20, 13, 1, "56608a"); f.r(28, 7, 8, 8, "8a6420"); f.r(29, 8, 6, 6, "f2c14a"); f.r(29, 8, 3, 1, "ffe9a0"); f.r(31, 10, 2, 2, "8a6420")
+    if top == "long":
+        f.poly([(13, 34), (13, 14), (21, 5), (33, 3), (44, 6), (51, 15), (51, 34), (47, 28), (45, 18), (38, 12), (34, 10), (30, 18), (22, 20), (18, 28)], L); f.poly([(14, 32), (14, 14), (22, 6), (33, 4), (43, 7), (50, 15), (50, 32), (47, 26), (45, 16), (38, 11), (34, 9), (30, 16), (21, 18), (17, 27)], K)
+        f.line([(32, 6), (24, 10), (18, 18)], k, 2); f.line([(37, 7), (44, 13), (48, 22)], k, 2); f.line([(33, 5), (33, 9)], L)
+    y = 29 if top in ("cap", "visor") else 28
+    for x in (21, 36):
+        if blink: f.r(x, y + 2, 6, 1, L); f.r(x + 1, y + 3, 4, 1, dk)
+        else: f.r(x, y, 6, 1, L); f.r(x, y + 1, 6, 2, "f6efe6"); f.r(x + 2, y + 1, 3, 2, q["eye"]); f.r(x + 3, y + 1, 1, 2, "141018"); f.r(x + 2, y + 1, 1, 1, "ffffff"); f.r(x + 1, y + 3, 4, 1, dk)
+        f.line([(x, y + 5), (x + 3, y + 6), (x + 5, y + 5)], dk if q.get("bags") else sh)
+    if q.get("lines"): [f.r(a, b, 1, 1, dk) for a in (18, 44) for b in (y, y + 2)]
+    if q.get("glass"):
+        G = q["glass"]
+        for x in (19, 34): f.d.rectangle((x, y - 2, x + 10, y + 5), outline=C(G)); f.line([(x + 1, y + 4), (x + 3, y - 1)], "f4fbff") if not blink else None
+        f.r(30, y, 4, 1, G); f.r(15, y, 4, 1, G); f.r(45, y, 3, 1, G)
+    b = K if top != "sides" else k
+    if who == "seiji": b = "6a6872"
+    f.poly([(19, y - 3), (22, y - 5), (28, y - 4), (28, y - 2), (22, y - 3)], b); f.poly([(43, y - 3), (41, y - 5), (35, y - 4), (35, y - 2), (41, y - 3)], b)
+    f.poly([(30, y), (33, y), (36, y + 9), (33, y + 11), (29, y + 11), (27, y + 9)], S); f.line([(34, y + 1), (36, y + 8)], sh); f.r(28, y + 10, 8, 1, dk); f.r(27, y + 8, 1, 2, sh); f.r(35, y + 8, 2, 2, sh); f.r(30, y + 6, 2, 3, hi)
+    if q.get("glass"): f.r(30, y, 4, 1, q["glass"])
+    f.line([(25, y + 9), (23, y + 13)], sh); f.line([(38, y + 9), (40, y + 13)], dk if q.get("lines") else sh); t = y + 11
+    if chin == "full":
+        f.poly([(16, y + 6), (18, y + 11), (23, t + 1), (28, t), (35, t), (40, t + 1), (45, y + 11), (47, y + 6), (46, 43), (42, 53), (35, 58), (28, 58), (21, 53), (17, 43)], L); f.poly([(17, y + 8), (18, y + 12), (23, t + 2), (28, t + 1), (35, t + 1), (40, t + 2), (45, y + 12), (46, y + 8), (45, 43), (41, 52), (35, 57), (28, 57), (22, 52), (18, 43)], K)
+        for a in ((20, 42, 24, 51), (25, 48, 28, 55), (31, 50, 31, 56), (37, 48, 35, 54), (42, 42, 39, 50)): f.line([(a[0], a[1]), (a[2], a[3])], k)
+    if chin == "stubble": [f.r(a, e, 1, 1, dk) for e in range(41, 52, 2) for a in range(20 + (e // 2 % 2) * 2 + max(0, e - 45), 45 - max(0, e - 45), 4) if not (28 <= a < 36 and t + 3 < e < t + 8)]
+    if chin == "goatee": f.poly([(27, t + 7), (36, t + 7), (36, 51), (32, 55), (27, 51)], K); f.line([(29, 49), (31, 53)], k); f.r(26, t + 2, 2, 7, K); f.r(36, t + 2, 2, 7, K)
+    if chin in ("mous", "wide", "full", "goatee"):
+        u = t + 5 if chin == "wide" else t + 4; o = 2 if chin == "wide" else 0; thin = chin == "goatee"
+        f.poly([(24 - o, u + 1), (28, t), (31, t + 1), (32, t + 1), (35, t), (39 + o, u + 1), (39 + o, u + 1 + o), (32, t + 3), (24 - o, u + 1 + o)], K if thin or chin != "full" else k); f.line([(26, t + 2), (30, t + 1)], k)
+    if talk: f.r(28, t + 4, 8, 4, "5a1e24"); f.r(29, t + 4, 6, 1, "f4ece0"); f.r(30, t + 7, 4, 1, "b85a58")
+    else: f.r(28, t + 5, 8, 1, "7a3a34"); f.r(29, t + 6, 6, 1, "b87064" if chin != "full" else "a86a60")
+    return f.im
+
 def sheet(path):
-    im = Image.new("RGBA", (N * 3, N * 3)); who = {"her": lambda **k: her(**k), "marcus": lambda **k: man("marcus", **k), "hugo": lambda **k: man("hugo", **k)}
+    who = {"her": her, "marcus": lambda **k: man("marcus", **k), "hugo": lambda **k: man("hugo", **k)}
+    for n in MEN: who[n] = lambda n=n, **k: folk(n, **k)
+    im = Image.new("RGBA", (N * 3, N * len(who)))
     for r, (n, f) in enumerate(who.items()):
         for c, k in enumerate(({}, {"blink": True}, {"talk": True})): im.paste(f(**k), (c * N, r * N))
     im.save(path); return {n: r for r, n in enumerate(who)}
 if __name__ == "__main__":
     import sys
-    sheet(sys.argv[1]); i = Image.open(sys.argv[1]); i.resize((i.width * 5, i.height * 5), 0).save(sys.argv[1])
+    sheet(sys.argv[1]); i = Image.open(sys.argv[1]); o = Image.new("RGBA", (N * 7, N * 4)); n = 0
+    for r in range(i.height // N):
+        o.paste(i.crop((0, r * N, N, r * N + N)), (r % 7 * N, r // 7 * 2 * N)); o.paste(i.crop((2 * N, r * N, 3 * N, r * N + N)), (r % 7 * N, r // 7 * 2 * N + N))
+    o.resize((o.width * 4, o.height * 4), 0).save(sys.argv[1])

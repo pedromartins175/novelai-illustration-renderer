@@ -384,7 +384,7 @@ func place(n: String) -> void:
 		return
 	_now = n
 	if n != "":
-		_place.text = "on the roof of " + ("your house" if n == "Home" else n)
+		_place.text = Rooms.label(n.trim_prefix("in ")) if n.begins_with("in ") else "on the roof of " + ("your house" if n == "Home" else n)
 		_place_t = 2.6
 
 

@@ -127,6 +127,13 @@ func know(who: String, line: String) -> void:
 		_entry(who, line)
 
 
+## She is where he is: from now on he has his entry too. (Not all of them at once.)
+func meet(who: String) -> void:
+	if not met.has(who):
+		met.append(who)
+	know(who, facts.get(who, ""))
+
+
 func _say_hello() -> void:
 	hello = "asked"
 	_hello_at = now()
@@ -134,10 +141,11 @@ func _say_hello() -> void:
 		hello = "ok" if d.get("ok", false) else "no"
 		if hello == "ok":
 			_lore.clear()
-			for who in Man.WHO:
+			for who in met:
 				_entry(who, facts.get(who, "")))
 
 
+var met: Array = ["marcus", "hugo"]     # those who have an entry of the Lorebook
 var facts := {}                 # who → what has happened between them (for his entry)
 
 
@@ -159,6 +167,7 @@ func _on_got(d: Dictionary) -> void:
 			_held = {}
 			_lore.clear()
 			facts.clear()
+			met = ["marcus", "hugo"]
 			other_story.emit()
 		story_id = sid
 		_say_hello()

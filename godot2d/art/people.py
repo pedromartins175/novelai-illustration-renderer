@@ -254,6 +254,8 @@ ARM = {"her": ["qR", "RR", "Rr", "Rr", "Rr", "Rr", "Ww", "Ss", "Ss"],
        "marcus": ["qR", "RRr", "RRr", "RRr", "WWr", "SSs", "SSs", "SSs", "SSs", "Ss"],
        "hugo": ["qR", "RRr", "RRr", "RRr", "RRr", "RRr", "RRr", "rrr", "SSs", "Ss"]}
 
+TAIL = {}                        # who -> what hangs over the legs (a coat): rows below the body
+
 def rows(s): return s.strip("\n").split("\n")
 
 class Pen:
@@ -323,7 +325,7 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
                     x = ax + 1 + j + far; y = by + 3 - j * (6 if frame % 2 == 0 else -2) // 8
                     for i, c in enumerate(r): p.put(x, y + i, {"q": "r", "R": "r", "W": "w", "S": "s"}.get(c, c) if far else c)
                 if far: p.map(body, bx, by)
-        else: p.map(body, bx, by); swing(-sw, False)
+        else: p.map(body, bx, by); p.map(TAIL.get(who, []), bx, top); swing(-sw, False)
         if not big:
             for j, q in enumerate(rows(LOCKS[v])): p.map([q], hx - 1 - (j * (1 + (f % 3 == 1)) // 5 if walking else j * (3 + (f % 3 == 1)) // 4 if run else j // 2 if air else 0) + lean, hy + len(head) + j - (j // 2 + 1 if run else 2 if pose == "fall" else 0))
         p.map(head, hx + (1 if big else -1) + lean, hy)
@@ -347,7 +349,7 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
         else:
             q2 = arm[:6] + arm[7:] if run else arm
             p.map(q2, bx - 2 + i, by + 1 + a); p.map([q[::-1] if len(q) == 2 and big else q for q in q2], bx + bw - 1, by + 1 - a)
-        p.map(body, bx, by); p.map(head, hx, hy)
+        p.map(body, bx, by); p.map(TAIL.get(who, []), bx, top); p.map(head, hx, hy)
         if not big:
             s = (0, 1, 0, 0, -1, 0)[f] if walking else 0
             for j, q in enumerate(rows(LOCKS[v])): p.map([q], hx + (s if j > 3 else 0), hy + len(head) + j)

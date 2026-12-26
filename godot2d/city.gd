@@ -70,7 +70,7 @@ func floor_name(x: float, y: float, z: float) -> String:
 	if b != null:
 		return b[FLOOR]
 	if indoors:
-		return "wood"
+		return d.get("floor", "wood")
 	return "asphalt" if y < front or (y > front + 38.0 and y < front + 106.0) else "pave"
 
 
