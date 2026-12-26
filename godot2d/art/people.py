@@ -1,7 +1,8 @@
 """The people of Lantern Street 2D, drawn by script. Every part is a small map of letters; a pose puts the parts together,
 then a dark line goes round the whole. people.sprite(who, view, frame) -> RGBA 28x36, feet at y 34."""
 from PIL import Image
-W, H = 28, 36
+W, H = 52, 46
+G = H - 8                        # the row their feet stand on
 VIEWS = ("down", "up", "right", "left")
 
 def rgb(h): return tuple(int(h[i:i+2], 16) for i in (0, 2, 4)) + (255,)
@@ -284,7 +285,7 @@ def leg_side(p, hx, top, fx, ground, w, far):
 def sprite(who, view="down", frame=0, walking=False, pose=""):
     """frame 0..5 of a walk (or of a run); standing when not walking. pose: breath, run, rise, fall, land, climb, hang"""
     p = Pen(who); flip = view == "left"; v = "right" if flip else view
-    big = who != "her"; g = 34
+    big = who != "her"; g = G
     head, body, arm = rows(HEAD[who][v]), rows(BODY[who][v]), ARM[who]
     bw = len(body[0]); bx = (W - bw) // 2; hx = (W - 12) // 2
     leg = 8 if big else 10                                  # (rows of leg below the body)
@@ -360,17 +361,261 @@ def sprite(who, view="down", frame=0, walking=False, pose=""):
         for x in range(W):
             if not src[x, y][3] and any(0 <= x+a < W and 0 <= y+b < H and src[x+a, y+b][3] for a, b in ((1,0),(-1,0),(0,1),(0,-1))): out[x, y] = ln
     return im
+
+# ---- those who want a fight (men in their fifties; each kind in two colours, so that two of a kind can be told apart)
+def _wide(rs): return [r[:4] + r[3] + r[4:10] + r[9] + r[10:] for r in rs]
+HEAD["common"] = {"down": """
+...SSSSSS...
+..SSSSSSSs..
+.SSSSSSSSSs.
+.SSSSSSSSSs.
+.jSSSSSSSsj.
+SjBBSSSSBBjS
+SsSESSSSESsS
+.SSSSttSSSs.
+.SSSStsSSSs.
+.SKKKKKKKKs.
+.sKKSMMSKKs.
+..sSSSSSSs..
+...ssssss...""", "up": """
+...SSSSSS...
+..SSSSSSSs..
+.SSSSSSSSSs.
+.SSSSSSSSSs.
+.jSSSSSSSsj.
+SKKjSSSSjKKS
+SKKKKKKKKKKS
+.KKKKKKKKKK.
+..SSSSSSSs..
+..SsSSSSsS..
+..SSSSSSSs..
+..sSSSSSSs..
+...tttttt...""", "right": """
+...SSSSSS...
+..SSSSSSSS..
+.SSSSSSSSSS.
+.SSSSSSSSSS.
+.KjSSSSSSSS.
+.KKjSSSSBBB.
+.KKSsSSSSES.
+.KjStSSSSSSS
+..SSSSSSSSSs
+..SSSSSKKKK.
+..sSSSSSKMK.
+....sSSSSSS.
+.....sssss.."""}
+HEAD["fast"] = {"down": """
+...jKKKKj...
+..jKkkKKKj..
+.KKkkKKKKKK.
+.WWWWWWWWWw.
+.jSSSSSSSSj.
+SjBBSSSSBBjS
+SsSESSSSESsS
+.SSSSttSSSs.
+.SSSStsSSSs.
+.sSsSSSSsSs.
+.jsSSMMSSsj.
+..jsssssj...
+....sssss...""", "up": """
+...jKKKKj...
+..jKkkKKKj..
+.KKkkKKKKKK.
+.WWWWWWWWWw.
+.KKKKKKKKKK.
+SKKKKKKKKKKS
+SKkKKKKKKKKS
+.KkKKKKKKKK.
+.jKKKKKKKKj.
+..SjKKKKjS..
+..SSSSSSSs..
+..sSSSSSSs..
+...tttttt...""", "right": """
+...jKKKKK...
+..KKkkKKKKK.
+.KKkkKKKKKKK
+.WWWWWWWWWWw
+.KKKKSSSSSS.
+.KKKjSSSBBB.
+.KKjsSSSSES.
+.KjStSSSSSSS
+..jSsSSSSSSs
+..SSSSSSsSS.
+..sSjsSSSMM.
+....jjssSSS.
+.....sssss.."""}
+HEAD["heavy"] = {"down": """
+...SSSSSS...
+..SSSSSSSs..
+.jSSSSSSSsj.
+.SSSSSSSSSs.
+.SSssssssSs.
+SSBBBSSBBBSS
+SsSESSSSESsS
+.SSSSttSSSs.
+.SSSStsSSSs.
+.SSKKKKKKSs.
+.SSKSMMSKSs.
+.SSKKKKKKSs.
+.SSsKKKKsSs.""", "up": """
+...SSSSSS...
+..SSSSSSSs..
+.jSSSSSSSsj.
+.SSSSSSSSSs.
+.jSSSSSSSsj.
+SjjSSSSSSjjS
+SSSSSSSSSSsS
+.SSsSSSSsSs.
+.SSSssssSSs.
+.SSSSSSSSSs.
+.SSSssssSSs.
+.SSSSSSSSSs.
+.sSSSSSSSSs.""", "right": """
+...SSSSSS...
+..SSSSSSSS..
+.jSSSSSSSSS.
+.jSSSSSSSSS.
+.jjSSSSssss.
+.SSjSSSSBBB.
+.SSSsSSSSES.
+.SSStSSSSSSS
+.SSSSSSSSSSs
+.SSSSSSKKKK.
+.SsSSSSKSMM.
+.SSSSSSKKKK.
+.SSSsSSKKK.."""}
+BODY["common"] = BODY["fast"] = BODY["hugo"]
+BODY["heavy"] = {v: "\n".join((lambda q: q[:4] + [q[4]] + q[4:])(_wide(rows(BODY["hugo"][v])))) for v in ("down", "up", "right")}
+ARM["common"] = ARM["hugo"]; ARM["fast"] = ARM["hugo"]; ARM["heavy"] = ["qRR", "RRr", "RRr", "RRr", "RRr", "RRr", "RRr", "RRr", "rrr", "SSs", "SSs"]
+def _pal(kind, jacket, shirt, trousers, hair, tie=None):
+    J, T, P, K = jacket, shirt, trousers, hair
+    return {"K": K[0], "k": K[1], "j": K[2], "R": J[0], "r": J[1], "q": J[2], "A": J[0], "a": J[1], "z": J[2], "T": T[0], "W": T[1], "w": T[0], "Y": "c8ccd4", "P": P[0], "p": P[1], "o": P[2],
+            "F": "2c2422", "f": "1c1716", "E": "1f1618", "M": "8a443c", "L": "2a2320", "B": K[0]}
+FOES = {"common1": ("common", _pal(0, ("4b3a34", "32261f", "6a544a"), ("8d8a90", "b8b4b8"), ("3a4258", "272d3e", "4e5874"), ("3a2c26", "574238", "8d8078")), ("e2b088", "bb8462", "94634a")),
+        "common2": ("common", _pal(0, ("5a6472", "3e4652", "7c8896"), ("c8b890", "e2d6b4"), ("4a3c30", "33291f", "645242"), ("7a7470", "98928c", "a8a29c")), ("c08a62", "986848", "744c34")),
+        "fast1": ("fast", _pal(0, ("8e2f3c", "621e2a", "b84c58"), ("e8e2d4", "f2ecdc"), ("8e2f3c", "621e2a", "b84c58"), ("4a4650", "6a6672", "9a969e")), ("efc09a", "cb936e", "a06c50")),
+        "fast2": ("fast", _pal(0, ("2f6a5c", "1e483e", "4c9080"), ("e0b040", "f0c860"), ("2a2c38", "1c1d26", "3e4050"), ("8a5a34", "a8744a", "a89880")), ("d8a274", "b27c54", "885a3c")),
+        "heavy1": ("heavy", _pal(0, ("2e3040", "1f202c", "464a60"), ("7a2a34", "e8e2d4"), ("2e3040", "1f202c", "464a60"), ("2c2628", "443c40", "7c7478")), ("e8b48e", "c08a68", "98664c")),
+        "heavy2": ("heavy", _pal(0, ("6a5a40", "4a3e2b", "8a7858"), ("3c5a86", "e8e2d4"), ("3c3a40", "28272c", "545258"), ("8c4a28", "a8623a", "a08878")), ("cc9670", "a47050", "7c523a"))}
+for n, (k, pal, skin) in FOES.items(): PAL[n], SKIN[n], LINE[n] = pal, skin, "1a131c"; HEAD[n], BODY[n], ARM[n] = HEAD[k], BODY[k], ARM[k]
+
+# ---- blows. An arm: elbow and hand, from the shoulder; a leg: knee, from the hip, and the foot: how far forward, how high.
+A, L_ = "arm", "leg"
+SIDE = {        # lean, drop, head (x, y) more; the near arm, the far arm; the near leg, the far leg
+ "guard": (1, 1, 0, 0, (3, 5, 8, 1), (5, 4, 10, 0), (-2, -5, 0), (3, 5, 0)),
+ "guard2": (1, 2, 0, 0, (3, 5, 8, 0), (5, 4, 10, 1), (-2, -5, 0), (3, 5, 0)),
+ "jab1": (3, 1, 0, 0, (2, 5, 6, 2), (7, 1, 14, 0), (-3, -7, 0), (4, 6, 0)),
+ "jab2": (5, 1, 0, 0, (6, 2, 14, 0), (3, 5, 6, 1), (-2, -8, 0), (5, 7, 0)),
+ "upper": (3, -1, 0, -1, (6, 2, 10, -9), (1, 5, 4, 4), (-2, -6, 0), (4, 5, 1)),
+ "kick": (-4, 0, -1, 0, (-3, 5, 0, 9), (4, 5, 7, 2), (7, 17, 15), (-1, -3, 0)),
+ "dodge": (5, 5, 1, 1, (1, 5, 6, 4), (4, 4, 8, 3), (-3, -8, 1), (4, 5, 0)),
+ "parry": (2, 0, 0, 0, (6, 0, 10, -7), (4, 5, 7, 2), (-2, -5, 0), (3, 6, 0)),
+ "hit": (-4, 1, -2, 0, (-4, 3, -7, 0), (3, 4, 8, 5), (-1, -5, 0), (2, 4, 1)),
+ "tired": (3, 3, 1, 2, (1, 6, 4, 10), (3, 6, 6, 9), (-2, -4, 0), (2, 4, 0)),
+ "warn": (-3, 1, 0, 0, (-6, 2, -8, -3), (4, 4, 8, 1), (-2, -6, 0), (3, 5, 0)),
+ "strike": (5, 1, 0, 0, (7, 2, 16, 1), (2, 5, 5, 2), (-2, -8, 0), (5, 7, 0)),
+ "warnk": (-2, 1, 0, 0, (2, 5, 6, 1), (4, 4, 8, 0), (-3, -9, 6), (1, 2, 0)),
+ "strikek": (-4, 0, -1, 0, (-3, 5, 0, 9), (4, 5, 7, 2), (7, 18, 14), (-1, -3, 0)),
+ "warns": (-3, 2, 0, 0, (-4, 5, 1, 2), (-1, 5, 4, 2), (-2, -6, 0), (3, 5, 0)),
+ "strikes": (6, 2, 0, 0, (6, 3, 14, 1), (7, 2, 15, 0), (-3, -9, 0), (5, 7, 0)),
+ "warnc": (3, 5, 2, 2, (-3, 4, -2, 8), (4, 5, 5, 9), (-4, -9, 0), (4, 5, 0)),
+ "charge1": (8, 4, 3, 2, (-3, 3, -6, 6), (4, 5, 8, 7), (6, 8, 1), (-4, -9, 3)),
+ "charge2": (8, 5, 3, 2, (3, 4, 8, 6), (-3, 4, -4, 8), (-4, -8, 3), (6, 8, 1)),
+ "open": (4, 3, 2, 2, (0, 6, 3, 11), (3, 6, 6, 10), (-2, -4, 0), (2, 4, 0)),
+ "block": (0, 1, 0, 0, (5, 5, 7, -4), (7, 4, 9, -4), (-2, -5, 0), (3, 4, 0)),
+ "balance": (-3, 0, 0, 0, (-6, 0, -11, -4), (6, 0, 11, -5), (-2, -4, 0), (3, 7, 5))}
+FRONT = {       # drop, head y more; the arm on the right of the picture, the one on the left (x outwards); the legs likewise: foot outwards, how high
+ "guard": (1, 0, (1, 5, -4, 1), (1, 5, -4, 2), (1, 0), (1, 0)), "guard2": (2, 0, (1, 5, -4, 2), (1, 5, -4, 1), (1, 0), (1, 0)),
+ "jab1": (1, 0, (1, 5, -4, 2), (0, 4, -4, 10), (1, 0), (2, 0)), "jab2": (1, 0, (0, 4, -4, 10), (1, 5, -4, 2), (2, 0), (1, 0)), "upper": (-1, -1, (0, 3, -4, -7), (1, 5, -3, 4), (1, 1), (2, 0)),
+ "kick": (0, 0, (4, 4, 6, 8), (4, 4, 6, 7), (-2, 8), (0, 0)), "dodge": (5, 1, (1, 5, -3, 4), (1, 5, -3, 4), (3, 0), (3, 1)), "parry": (0, 0, (3, 1, 0, -7), (1, 5, -4, 2), (1, 0), (2, 0)),
+ "hit": (1, -1, (5, 2, 8, -1), (5, 3, 8, 1), (1, 1), (2, 0)), "tired": (3, 2, (2, 6, 0, 10), (2, 6, 0, 10), (1, 0), (1, 0)), "warn": (1, 0, (6, 1, 7, -5), (1, 5, -4, 2), (1, 0), (2, 0)),
+ "strike": (1, 0, (0, 4, -4, 11), (1, 5, -4, 2), (2, 0), (1, 0)), "warnk": (1, 0, (1, 5, -4, 1), (1, 5, -4, 2), (4, 6), (0, 0)), "strikek": (0, 0, (4, 4, 6, 8), (4, 4, 6, 7), (-2, 9), (0, 0)),
+ "warns": (2, 0, (4, 5, 1, 3), (4, 5, 1, 3), (1, 0), (2, 0)), "strikes": (2, 0, (0, 4, -3, 10), (0, 4, -3, 10), (2, 0), (1, 0)), "warnc": (5, 2, (4, 4, 5, 8), (4, 4, 5, 8), (3, 0), (3, 0)),
+ "charge1": (4, 2, (4, 4, 2, 7), (4, 4, 6, 8), (1, 4), (1, 0)), "charge2": (5, 2, (4, 4, 6, 8), (4, 4, 2, 7), (1, 0), (1, 4)), "open": (3, 2, (2, 6, 0, 11), (2, 6, 0, 11), (1, 0), (1, 0)),
+ "block": (1, 0, (1, 5, -5, -4), (1, 5, -5, -4), (1, 0), (1, 0)), "balance": (0, 0, (6, 0, 11, -4), (6, 0, 11, -5), (1, 0), (3, 5))}
+
+def _limb(p, pts, w, main, light, dark, end, end_w):
+    """a sleeve or a trouser leg along three points, and what is at its end"""
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        n = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for k in range(n + 1):
+            x, y = round(x0 + (x1 - x0) * k / n), round(y0 + (y1 - y0) * k / n)
+            for j in range(w):
+                for i in range(w): p.put(x - w // 2 + i, y - w // 2 + j, dark if j == w - 1 or i == w - 1 and abs(y1 - y0) > abs(x1 - x0) else light if j == 0 else main)
+    x, y = pts[-1]; a, b, c = end
+    for j in range(end_w):
+        for i in range(end_w + (1 if end_w == 3 and a == "F" else 0)): p.put(x - end_w // 2 + i, y - end_w // 2 + j, c if j == end_w - 1 else b if (i, j) == (end_w - 1, 0) else a)
+
+def fight(who, view, pose):
+    """a pose of a fight -> (picture, where the fist or the foot of a blow is, from the feet)"""
+    if pose == "down":                                                  # on the ground, on his back
+        im = sprite(who, "down", 0); px = im.load(); e = rgb(PAL[who]["E"]); lid = rgb(SKIN[who][2])
+        for y in range(H):
+            for x in range(W):
+                if px[x, y] == e: px[x, y] = lid
+        b = im.crop(im.getbbox()).rotate(90 if view in ("right", "up") else -90, expand=True); out = Image.new("RGBA", (W, H), (0,)*4); out.paste(b, ((W - b.width) // 2, G + 5 - b.height), b); return out, (0, 0)
+    p = Pen(who); big = who != "her"; heavy = who.startswith("heavy"); flip = view == "left"; v = "right" if flip else view
+    head, body = rows(HEAD[who][v]), rows(BODY[who][v]); bw = len(body[0]); leg = 8 if big else 10; cx = W // 2; aw = 4 if heavy else 3; lw = 5 if big else 4
+    hand = ("S", "S", "s"); shoe = ("F", "F", "f"); arm_c = ("R", "q", "r"); leg_c = ("P", "o", "p"); far_c = ("r", "R", "r"); tip = (0, 0)
+    if v == "right":
+        lean, drop, hx, hy, near, far, nl, fl = SIDE[pose]
+        by = G - leg - len(body) + 1 + drop; top = by + len(body); sx, sy = cx + lean, by + 3; hip = cx + lean // 3
+        def leg_(q, c, dark):
+            k, f, up = q; foot = (cx + f, G - 1 - up); knee = (hip + k, (top + foot[1]) // 2 - (2 if up > 8 else 0)); _limb(p, [(hip, top - 1), knee, (foot[0], foot[1] - (1 if up < 9 else 0))], lw - 1, *(("p", "P", "p") if dark else c), shoe, 3); return foot
+        def arm_(q, c): ex, ey, x, y = q; _limb(p, [(sx, sy), (sx + ex, sy + ey), (sx + x, sy + y)], aw, *c, hand, aw); return sx + x, sy + y
+        leg_(fl, leg_c, True); arm_(far, far_c) if pose not in ("jab1", "strikes") else None
+        foot = leg_(nl, leg_c, False); p.map(body, cx - bw // 2 + lean, by)
+        if not big:
+            for j, q in enumerate(rows(LOCKS[v])): p.map([q], cx - 7 + lean + hx - (j if pose in ("jab2", "dodge", "upper") else -j // 2 if pose in ("kick", "hit") else 0), by + 2 + j + hy - len(head) + len(head) - 1)
+        p.map(head, cx - 6 + (1 if big else -1) + lean + hx, by - len(head) + (2 if big else 1) + hy)
+        h2 = arm_(far, arm_c) if pose in ("jab1", "strikes") else None
+        h1 = arm_(near, arm_c); tip = foot if pose in ("kick", "warnk", "strikek", "warnc") else h2 or h1
+    else:
+        drop, hy, ra, la, rl, ll = FRONT[pose]; by = G - leg - len(body) + 1 + drop; top = by + len(body); back = v == "up"
+        def legs():
+            for q, m in ((ll, -1), (rl, 1)):
+                f, up = q; x0 = cx + m * (lw // 2 + 0) - (0 if m > 0 else 1); foot = (x0 + m * f, G - 1 - up); _limb(p, [(x0, top - 1), (foot[0], foot[1] - 1)], lw - 1, *leg_c, shoe, 5 if pose in ("kick", "strikek") and up else 3)
+                if m > 0: legs.tip = foot
+        def arms():
+            for q, m in ((la, -1), (ra, 1)):
+                ex, ey, x, y = q
+                if back and y > 7: y = -y // 2 - 1; ey = 1                      # (a blow away from us goes up the picture)
+                sx, sy = cx + m * (bw // 2 - 1) - (1 if m < 0 else 0), by + 2; blow = pose in ("jab1", "jab2", "strike", "strikes") and q[3] > 7
+                _limb(p, [(sx, sy), (sx + m * ex, sy + ey), (sx + m * x, sy + y)], aw, *arm_c, hand, aw + (1 if blow and not back else 0))
+                if m > 0 or blow: arms.tip = (sx + m * x, sy + y)
+        lift = pose in ("kick", "strikek")
+        if not lift or back: legs()
+        if back: arms()
+        p.map(body, cx - bw // 2, by); p.map(head, cx - 6, by - len(head) + (2 if big else 1) + hy)
+        if not big:
+            for j, q in enumerate(rows(LOCKS[v])): p.map([q], cx - 6, by + 1 + hy + j)
+        if lift and not back: legs()
+        if not back: arms()
+        tip = legs.tip if pose in ("kick", "warnk", "strikek", "warnc") else arms.tip
+    im = p.im
+    if flip: im = im.transpose(Image.FLIP_LEFT_RIGHT); tip = (W - 1 - tip[0], tip[1])
+    src = im.copy().load(); out = im.load(); ln = rgb(LINE[who])
+    for y in range(H):
+        for x in range(W):
+            if not src[x, y][3] and any(0 <= x+a < W and 0 <= y+b < H and src[x+a, y+b][3] for a, b in ((1,0),(-1,0),(0,1),(0,-1))): out[x, y] = ln
+    return im, (tip[0] - W // 2, tip[1] - G - 1)
+
+HERS = ["guard", "guard2", "jab1", "jab2", "upper", "kick", "dodge", "parry", "hit", "tired", "down"]
+THEIRS = ["guard", "guard2", "warn", "strike", "warnk", "strikek", "warns", "strikes", "warnc", "charge1", "charge2", "hit", "open", "block", "balance", "down"]
 MOVES = {"her": [("idle", 2), ("walk", 6), ("run", 6), ("rise", 1), ("fall", 1), ("land", 1), ("climb", 2), ("hang", 1), ("haul", 2)], "marcus": [("idle", 2), ("walk", 6)], "hugo": [("idle", 2), ("walk", 6), ("sit", 1), ("call", 2), ("crouch", 2), ("hurt", 2)]}
+MOVES["her"] += [("f_" + q, 1) for q in HERS]
+for n in FOES: MOVES[n] = [("idle", 2), ("walk", 6)] + [("f_" + q, 1) for q in THEIRS]
 def frame(who, view, move, i):
     if move == "idle": return sprite(who, view, 0, False, "breath" if i else "")
     if move == "walk": return sprite(who, view, i, True)
+    if move.startswith("f_"): return fight(who, view, move[2:])[0]
     if move in ("crouch", "hurt"): view = "down"
     im = sprite(who, "up" if move in ("climb", "hang") else view, i, False, move)
     if move in ("crouch", "hurt") and i: im = im.transform(im.size, Image.AFFINE, (1, 0, 0, 0, 1, 0)); top = im.crop((0, 0, W, 22)); im.paste((0,)*4, (0, 0, W, 22)); im.paste(top, (0, 1), top)      # (he breathes; the head goes down a little)
     return im
 def sheet(path):
     """all of it in one picture: a line for each one's view, the moves one after the other; gives where each begins"""
-    n = max(sum(k for _, k in m) for m in MOVES.values()); im = Image.new("RGBA", (n * W, len(MOVES) * 4 * H), (0,)*4); out = {"w": W, "h": H, "views": VIEWS, "who": {}}
+    n = max(sum(k for _, k in m) for m in MOVES.values()); im = Image.new("RGBA", (n * W, len(MOVES) * 4 * H), (0,)*4); out = {"w": W, "h": H, "views": VIEWS, "feet": G + 1, "who": {}, "tips": {}}
     for r, (who, moves) in enumerate(MOVES.items()):
         x = 0; at = {}
         for m, k in moves:
@@ -379,4 +624,5 @@ def sheet(path):
                 for v, view in enumerate(VIEWS): im.paste(frame(who, view, m, i), ((x + i) * W, (r * 4 + v) * H))
             x += k
         out["who"][who] = {"row": r * 4, "moves": at}
+        out["tips"][who] = {m: [fight(who, v, m[2:])[1] for v in VIEWS] for m, _ in moves if m.startswith("f_")}      # (where the fist or the foot is)
     im.save(path); return out

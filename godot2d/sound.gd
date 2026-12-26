@@ -9,14 +9,16 @@ var volume := 0.8
 
 
 func _ready() -> void:
-	for f in ["step_asphalt", "step_pave", "step_roof", "step_metal", "step_wood", "step_kawara", "jump", "land", "land_hard", "grab", "climb", "door", "paper"]:
+	for f in ["step_asphalt", "step_pave", "step_roof", "step_metal", "step_wood", "step_kawara", "jump", "land", "land_hard", "grab", "climb", "door", "paper", "hit_block", "hit_dodge", "hit_fall", "hit_kick", "hit_ko", "hit_parry", "hit_punch", "hit_swing", "hit_swing_big", "man_effort", "man_hurt", "man_out"]:
 		_files[f] = []
 		for i in range(1, 9):
 			var p := "res://sfx/%s%d.ogg" % [f, i]
 			if ResourceLoader.exists(p):
 				_files[f].append(load(p))
+	for one in {"warn_white": "warn_white.ogg", "warn_red": "warn_red.ogg", "bell": "shop_bell.ogg"}:
+		_files[one] = [load("res://sfx/" + {"warn_white": "warn_white.ogg", "warn_red": "warn_red.ogg", "bell": "shop_bell.ogg"}[one])]
 	_files["call"] = [load("res://sfx/call.wav")]
-	for i in 10:
+	for i in 16:
 		var a := AudioStreamPlayer.new()
 		add_child(a)
 		_free.append(a)

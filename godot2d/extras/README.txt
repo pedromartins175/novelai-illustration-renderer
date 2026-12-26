@@ -25,7 +25,20 @@ The story (NovelAI)
 A day
   - Afternoon: Marcus is behind the counter of Blue Hour Bar (walk down through the door to leave), Hugo waits by his taxi.
   - Night: after a while somebody whistles for help from the roofs. Follow the yellow mark, get up there and press E. What the matter
-    is changes. If nobody comes for five minutes he is gone, and the story hears of that too.
+    is changes, but he is never alone up there: one man the first time, then two, then up to three. If nobody comes for five minutes he is gone, and the story hears of that too.
+
+A fight
+  - It begins when they see you. Your keys change until it is over:
+      Left click    punch (three in a row; the third is the hard one)
+      Right click   kick: pushes him back, and breaks his guard when he covers himself against your punches
+      Space         dodge, with a direction (Shift + Space still jumps)
+  - White flash: punch just before the blow lands (the flash grows to a big star at that moment) and you knock it aside; he stands open.
+    A red ring: a punch is no use, dodge.
+  - Some give up and make off, some stay lying there. The big one hardly feels a punch: kick him, or knock his blow aside first.
+  - The darker and redder the edge of the picture, the worse off she is. A few seconds without a blow, and she gets her breath back.
+  - Go to the man who called when it is over: only then does the story hear of it, once.
+  - If she loses, she comes round in the street. They are gone, with him and with the money she had on her. The next day he is back.
+  - There is a dummy on the roof of your house to practise on: it teaches the four things. Nothing of that goes to the story.
 
 On the roofs
   - Walk up against a yellow ladder to climb it. Down again: walk off the roof's front edge at the ladder.
@@ -33,6 +46,11 @@ On the roofs
   - Hold Shift, run at a gap, press Space, and keep going forward: she catches the edge and pulls herself up.
   - Walking, she stops at an edge. Running or jumping takes her over it. A fall never hurts.
   - A roof two floors higher cannot be jumped to: look for its ladder.
+
+0.3.0
+  - Fights, in every rescue: one to three men of three kinds, punches, kicks, dodges, blows knocked aside. No weapons, no blood.
+  - Losing has its price, and the story goes on from there. There is no purse yet; what they take is told as "the money she had on her".
+  - The dummy on the roof of your house.
 
 0.2.0
   - Blue Hour Bar is open, and Marcus and Hugo talk: what you do goes to your story in NovelAI, and what comes of it is shown in the box.

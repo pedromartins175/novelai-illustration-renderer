@@ -32,6 +32,64 @@ func hold(keys: Array, secs: float, until := Callable()) -> bool:
 	return done or not until.is_valid()
 
 
+func click(b: MouseButton) -> void:
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = b
+		e.pressed = down
+		e.position = Vector2(480, 270)
+		Input.parse_input_event(e)
+
+
+## Fights with the mouse and Space until it is over: the white ones knocked aside, the red ones dodged.
+func brawl(secs: float) -> bool:
+	var f: Fight = g.fight
+	var t := 0.0
+	var next := 0.0
+	var parried := {}
+	var held: Array = []
+	while t < secs and f.done == "":
+		for k in held:
+			key(k, false)
+		held = []
+		var near: Fight.Foe = null
+		var warns: Fight.Foe = null
+		for o in f.foes:
+			if o.up() and (near == null or f.to_her(o).length() < f.to_her(near).length()):
+				near = o
+			if o.st == "warn" and f.to_her(o).length() < 110.0:
+				warns = o
+		if near == null:
+			break
+		var d := -f.to_her(near)
+		if warns:
+			if warns.warn - warns.t < 0.15 and next <= 0.0:
+				if Fight.BLOWS[warns.blow].red:
+					held = [KEY_A if g.hero.x > (f.house.x0 + f.house.x1) / 2.0 else KEY_D]
+					key(held[0], true)
+					key(KEY_SPACE, true)
+					held.append(KEY_SPACE)
+				else:
+					click(MOUSE_BUTTON_LEFT)
+				next = 0.3
+		elif d.length() > 34.0:
+			if absf(d.x) > 6.0:
+				held.append(KEY_D if d.x > 0.0 else KEY_A)
+			if absf(d.y) > 6.0:
+				held.append(KEY_S if d.y > 0.0 else KEY_W)
+			for k in held:
+				key(k, true)
+		elif next <= 0.0:
+			click(MOUSE_BUTTON_RIGHT if near.st == "guard" or near.hits >= 2 else MOUSE_BUTTON_LEFT)
+			next = 0.55 if near.st == "guard" else 0.22
+		await hold([], 0.03)
+		t += 1.0 / 30.0
+		next -= 1.0 / 30.0
+	for k in held:
+		key(k, false)
+	return f.done == "won"
+
+
 func say(ok: bool, t: String) -> void:
 	print("ok      " if ok else "NOT OK  ", t, "   (x %d y %d z %d %s, frame %d)" % [g.hero.x, g.hero.y, g.hero.z, g.hero.state, i])
 
@@ -147,7 +205,33 @@ func talk(h: Hero) -> void:
 	say(await hold([KEY_W, KEY_SHIFT], 4.0, func(): return h.z >= 86.0 and h.state == "ground"), "up the ladder of the bar")
 	await hold([KEY_A, KEY_SHIFT], 3.0, func(): return h.x < 1064.0)
 	await hold([KEY_A, KEY_SHIFT, KEY_SPACE], 0.7)
-	say(await hold([KEY_A], 3.0, func(): return g.at_hand() == "hugo"), "over to Hugo on the roof of Kumo Ramen")
+	say(h.z > 60.0 and g.fight.standing() == 1, "over to the roof of Kumo Ramen, where a man stands over him")
+	await hold([], 14.0, func(): return g.fight.done == "lost") # (she does not lift a hand)
+	say(g.fight.act == "down", "he beats her")
+	g.story.fresh.emit("(something the story wrote in the meantime)")
+	await hold([], 5.0, func(): return h.z == 0.0)
+	await hold([], 1.5)
+	say(h.z == 0.0 and g.men.hugo.place == null and g.fight.foes.is_empty(), "she comes round in the street; they are gone, and Hugo too")
+	await hold([KEY_E], 0.1)
+	await hold([KEY_E], 0.1)
+	if g.ui.box.visible:
+		g.ui.box.close()
+	g.rescue.fights = int(g.args.get("men", "3")) - 1
+	g.rescue.spawn("afraid", "ramen")
+	g.hero.put(g.street.city.d.start[0], g.street.city.d.start[1], 0.0)
+	await hold([KEY_S], 0.35)
+	await hold([KEY_D], 3.0, func(): return h.x >= 1197.0)
+	await hold([KEY_W, KEY_SHIFT], 4.0, func(): return h.z >= 86.0 and h.state == "ground")
+	await hold([KEY_A, KEY_SHIFT], 3.0, func(): return h.x < 1064.0)
+	await hold([KEY_A, KEY_SHIFT, KEY_SPACE], 0.7)
+	say(await brawl(60.0), "she beats %d of them with the mouse and Space (%d blows taken)" % [g.fight.foes.size(), g.fight.taken])
+	await hold([], 1.6)
+	for i2 in 40: # (walk to him, whichever way he sits)
+		if g.at_hand() == "hugo":
+			break
+		var mm: Man = g.men.hugo
+		await hold([KEY_D if mm.x > h.x + 8.0 else KEY_A if mm.x < h.x - 8.0 else KEY_S if mm.y > h.y else KEY_W], 0.15)
+	say(g.at_hand() == "hugo", "over to Hugo")
 	await hold([KEY_E], 0.1)
 	await hold([], 0.4)
 	say(g.rescue.cur.st == "met", "E goes to him")

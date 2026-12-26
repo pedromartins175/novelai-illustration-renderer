@@ -90,7 +90,8 @@ func _turn(dir: Vector2) -> void:
 func _do_move(dt: float, dir: Vector2, run: bool) -> void:
 	var on := state == "ground"
 	var low_step := LOW if on else 0.5 # (in the air nothing is stepped on: a roof a little too high is a wall, or she would be inside it)
-	_turn(dir)
+	if act == "" and _shove_t <= 0.0:
+		_turn(dir)
 	var want := dir * (RUN if run else WALK) * (0.45 if _squat > 0.0 else 1.0)
 	want.y *= DEPTH
 	if on:
@@ -100,7 +101,14 @@ func _do_move(dt: float, dir: Vector2, run: bool) -> void:
 			v = v.move_toward(want.normalized() * maxf(want.length(), minf(v.length(), RUN)), 430.0 * dt)
 		else:
 			v = v.move_toward(Vector2.ZERO, 120.0 * dt)
-	if on and _take_ladder(dir):
+	if _shove_t > 0.0 and on:
+		_shove_t -= dt
+		v = _shove
+		run = false
+		if _shove_t <= 0.0:
+			_shove = Vector2.ZERO
+			v *= 0.3
+	elif on and _take_ladder(dir):
 		return
 	# to the side, then up and down the picture
 	for axis in 2:
@@ -302,6 +310,11 @@ func _show(dir: Vector2, run: bool) -> void:
 			pose = "rise" if vz > 20.0 else "fall"
 			frame = 0
 			return
+	if act != "":
+		pose = act
+		frame = 0
+		_walked = 0.0
+		return
 	var speed := Vector2(v.x, v.y / DEPTH).length()
 	if _squat > 0.0:
 		pose = "land"
@@ -323,9 +336,24 @@ func _show(dir: Vector2, run: bool) -> void:
 		pose = "idle"
 		_walked = 0.0
 		frame = 1 if fmod(_t, 1.7) > 1.05 else 0
+		if on_guard:
+			pose = "f_tired" if weary else "f_guard2" if fmod(_t, 0.7) > 0.4 else "f_guard"
+			frame = 0
 
 
 var _dt_shown := 1.0 / 120.0
+# in a fight (fight.gd)
+var act := ""                   # a pose that comes before all others
+var on_guard := false           # her fists are up when she stands
+var weary := false
+var _shove := Vector2.ZERO
+var _shove_t := 0.0
+
+
+## Moved by something else than her legs for a moment: a lunge, a dodge, a blow. (It never takes her over an edge.)
+func shove(by: Vector2, t: float) -> void:
+	_shove = by
+	_shove_t = t
 
 
 ## How far down the list of what is drawn she stands: in front of whatever she has climbed on.

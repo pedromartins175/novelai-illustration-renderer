@@ -35,6 +35,9 @@ var _book_pic: TextureRect
 var _book_hint: Label
 var _mark: Mark
 var _black: ColorRect
+var _edge: ColorRect            # the picture closes in when she has taken blows
+var _edge_k := 0.0
+var _teach: Label
 
 
 ## The yellow mark: over the one who calls, or at the edge of the picture, on the side where he is.
@@ -66,7 +69,7 @@ func _ready() -> void:
 		g.sound.set_volume(float(cfg.get_value("sound", "volume", 0.8)))
 		if cfg.get_value("screen", "full", false) and not g.args.has("shot"):
 			g.full_screen()
-	_keys = _label("W A S D  walk     Shift  run     Space  jump     E  talk / use     T  write     Tab  story     N  night     Esc  menu")
+	_keys = _label("W A S D  walk     Shift  run     Space  jump     E  talk / use     T  write     Tab  story     N  night     Esc  menu\nIn a fight:   Left click  punch     Right click  kick     Space  dodge")
 	_line = _label("")
 	_place = _label("")
 	_e = _label("E")
@@ -78,6 +81,16 @@ func _ready() -> void:
 		if t == "Lantern Street":
 			l.add_theme_font_override("font", font)
 		_title.add_child(l)
+	_edge = ColorRect.new()
+	_edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_edge.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item; uniform float k = 0.0; void fragment() { float d = length((UV - 0.5) * vec2(1.25, 1.35)); float a = smoothstep(0.78 - 0.42 * k, 0.98 - 0.25 * k, d) * min(1.0, k * 1.5); COLOR = vec4(mix(vec3(0.05, 0.02, 0.07), vec3(0.34, 0.04, 0.08), 0.45), a * 0.92); }"
+	_edge.material = ShaderMaterial.new()
+	_edge.material.shader = sh
+	add_child(_edge)
+	move_child(_edge, 0)
+	_teach = _label("")
 	_hour = _label("")
 	_hour.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_link = _label("")
@@ -140,7 +153,7 @@ func _make_menu() -> void:
 	row.add_child(s)
 	_box.add_child(row)
 	_button("Quit", func(): get_tree().quit())
-	var how := _label("Yellow ladders lead up.  Walking, you stop at an edge; running or jumping takes you over.\nAwnings, crates and drink machines are a way up too.  A fall never hurts.\nNovelAI: open your story in the browser with the same scripts as for the 3D game – and close the 3D game first.", false)
+	var how := _label("Yellow ladders lead up.  Walking, you stop at an edge; running or jumping takes you over.\nAwnings, crates and drink machines are a way up too.  A dummy to practise on: the roof of your house.  A fall never hurts.\nIn a fight: left click punches, right click kicks, Space dodges. White flash: punch at the last moment. Red ring: dodge.\nNovelAI: open your story in the browser with the same scripts as for the 3D game – and close the 3D game first.", false)
 	_box.add_child(how)
 
 
@@ -159,7 +172,7 @@ func _name_day() -> void:
 func _fit() -> void:
 	var w := Vector2(get_viewport().get_visible_rect().size)
 	var k := w.y / 1080.0
-	for q in [[_keys, 26], [_line, 32], [_place, 26], [_e, 27], [_hour, 26], [_link, 24]]:
+	for q in [[_keys, 26], [_line, 32], [_place, 26], [_e, 27], [_hour, 26], [_link, 24], [_teach, 34]]:
 		(q[0] as Label).add_theme_font_size_override("font_size", int(q[1] * k))
 		(q[0] as Label).add_theme_constant_override("outline_size", int(10 * k))
 	_title.get_child(0).add_theme_font_size_override("font_size", int(96 * k))
@@ -168,9 +181,11 @@ func _fit() -> void:
 	_title.get_child(1).add_theme_constant_override("outline_size", int(10 * k))
 	_title.position = Vector2(0, w.y * 0.71) # (over the road, where nothing else is written)
 	_title.size = Vector2(w.x, 10)
-	_keys.position = Vector2(0, w.y - 62 * k)
+	_keys.position = Vector2(0, w.y - 78 * k)
 	_keys.size.x = w.x
 	_hour.position = Vector2(30, 24) * k
+	_teach.position = Vector2(0, 96 * k)
+	_teach.size.x = w.x
 	_link.position = Vector2(w.x - 930 * k, 24 * k)
 	_link.size.x = 900 * k
 	box.fit(w)
@@ -272,11 +287,27 @@ func book() -> void:
 
 
 ## The picture grows dark, something is done, and it comes back.
-func dark(f: Callable) -> void:
+func dark(f: Callable, long := 0.0) -> void:
 	var t := create_tween()
 	t.tween_property(_black, "modulate:a", 1.0, 0.18)
+	t.tween_interval(long)
 	t.tween_callback(f)
 	t.tween_property(_black, "modulate:a", 0.0, 0.25)
+
+
+func hurt(k: float, dt: float) -> void:
+	_edge_k = move_toward(_edge_k, clampf(k, 0.0, 1.0), dt * 2.0)
+	_edge.visible = _edge_k > 0.01
+	(_edge.material as ShaderMaterial).set_shader_parameter("k", _edge_k)
+
+
+func teach(t: String) -> void:
+	_teach.text = t
+	_teach.visible = t != ""
+
+
+func quiet_now() -> bool:
+	return _quiet
 
 
 func hour(t: String) -> void:

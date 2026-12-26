@@ -136,6 +136,80 @@ func play(main: Node, c: City) -> void:
 				var h := Hero.new(city, Vector2.ZERO)
 				h.put(at.x, at.y, at.z)
 				ok(absf(h.z - at.z) < 0.1, "he stands on the roof of " + lot)
+	print("those who are up there")
+	var told: Array = []
+	var keep: Story = main.story
+	for lot in Rescue.LOW + Rescue.HIGH:
+		for kind in Rescue.KINDS:
+			for size in [0, 1, 2, 5]:
+				r.fights = size
+				ok(r.spawn(kind, lot), "a call from " + lot)
+				var roof: Dictionary = main.fight.house
+				var hugo: Man = main.men.hugo
+				for f in r.men:
+					ok(city.wall(f.x, f.y, roof.h, 0.5, 30.0, 6.0, 3.0) == null and f.x > roof.x0 and f.x < roof.x1, "one of them stands inside something on " + lot)
+				ok(r.men.size() == [1, 2, 3, r.men.size()][mini(size, 3)], "how many there are")
+				var seen := {}
+				for f in r.men:
+					ok(FightView.WORDS.has(f.id) and not seen.has(f.id), "two of them are the same man")
+					seen[f.id] = 1
+				# (what the story is told, at its longest)
+				main.talked["hugo"] = true
+				if kind == "lost":
+					r.act()
+					told.append(keep.sent.duplicate())
+				for f in r.men:
+					f.st = "down"
+					f.way = "down" if told.size() % 2 else "gone"
+				main.fight.taken = 5
+				if kind == "lost":
+					r.cur.thing.got = true
+				r.act()
+				told.append(keep.sent.duplicate())
+				r.cur.st = "calling"
+				r.nights.clear()
+				if size == 2:
+					main.purse = 9000
+					r.lost()
+					told.append([r.pending[2], r.pending[3]])
+					r.pending = []
+					r.nights.clear()
+				if size == 0 and lot == "ramen" or size == 5 and lot == "bakery":
+					for q in told.slice(-2 if size else -1):
+						print("    ", q[0], " | ", q[1])
+	var most := [0, 0]
+	for q in told:
+		most = [maxi(most[0], q[0].length()), maxi(most[1], q[1].length())]
+		ok(q[0].length() <= 260 and q[1].length() <= 830 and not "%" in q[0] + q[1], "too long for the story: %d, %d" % [q[0].length(), q[1].length()])
+	print("  the longest that is told: ", most)
+	main.fight_over()
+	r.cur = {}
+	r.fights = 0
+	print("the dummy")
+	var dm: Fight = main.dummy
+	var hd: Hero = main.hero
+	dm.lesson = -1
+	hd.put(dm.foes[0].x - 24.0, dm.foes[0].y, dm.house.h)
+	ok(absf(hd.z - dm.house.h) < 1.0, "she can stand beside it")
+	var tm := 0.0
+	while tm < 60.0 and dm.lesson < 4:
+		tm += (1.0 / 120.0)
+		var f0: Fight.Foe = dm.foes[0]
+		if dm.act == "":
+			match dm.lesson:
+				0: dm.press("punch", Vector2.ZERO)
+				1: dm.press("kick", Vector2.ZERO)
+				2, 3:
+					if f0.st == "warn" and f0.warn - f0.t < 0.12:
+						dm.press("punch" if dm.lesson == 2 else "dodge", Vector2.ZERO)
+					elif Fight.flat(f0.x - hd.x, f0.y - hd.y).length() > 40.0:
+						hd.put(f0.x - 24.0, f0.y, dm.house.h)
+		elif dm.lesson < 1 and dm._want_t <= 0.0:
+			dm.press("punch", Vector2.ZERO)
+		hd.step((1.0 / 120.0), Vector2.ZERO, false, false, false)
+		dm.step((1.0 / 120.0), Vector2.ZERO)
+	ok(dm.lesson == 4, "all four lessons can be learnt (%d, in %.0f s)" % [dm.lesson, tm])
+	ok(hd.z == dm.house.h, "…and she is still up there")
 	print("the bar")
 	var c2: City = main.bar.city
 	var w := Hero.new(c2, Vector2(c2.d.start[0], c2.d.start[1]))

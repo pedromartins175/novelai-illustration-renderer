@@ -23,6 +23,20 @@ func _on(d: Dictionary) -> void:
 			g._go(m.place)
 		g.hero.put(m.x + (0.0 if q.to == "marcus" else 20.0), m.y + (52.0 if q.to == "marcus" else 0.0), m.z)
 	if q.has("e"): g._use()
+	if q.has("fight"): # (how it ends: "won" or "lost", as if she had fought it)
+		var f: Fight = g.fight
+		g.hero.put(f.foes[0].x - 24.0, f.foes[0].y, f.house.h)
+		f._wake()
+		if q.fight == "lost":
+			f.breath = 0.1
+			f._on_her(f.foes[0], Fight.BLOWS.hook)
+		else:
+			f.taken = 1
+			f.act = "upper"
+			for o in f.foes:
+				f._hurt(o, 99.0, true)
+			f.act = ""
+	if q.has("fights"): g.rescue.fights = int(q.fights)
 	if q.has("n"): g.turn_day()
 	if q.has("call"): g.rescue.spawn(q.call, q.get("lot", ""))
 	if q.has("left"): g.rescue.cur.left = float(q.left)
@@ -41,5 +55,5 @@ func _shot(f: String) -> void:
 func _state() -> void:
 	var b: Box = g.ui.box
 	Bridge.dbg_state = {"mode": b.mode, "page": b.page, "pages": b.pages.size(), "name": b._name.text, "done": b.done(), "waiting": g.story.waiting, "stalled": g.story.stalled, "hello": g.story.hello, "hero": g.story.hero_name,
-		"partner": g.partner, "hand": g.at_hand(), "here": g.here.id, "log": g.story.log.map(func(q): return q[0] + ": " + q[1]), "tell": g.ui._line.text if g.ui._line_t > 0.0 else "", "call": g.rescue.cur.get("st", ""), "hugo": g.men.hugo.place.id if g.men.hugo.place else "", "seat": g.men.hugo.move,
+		"partner": g.partner, "hand": g.at_hand(), "here": g.here.id, "log": g.story.log.map(func(q): return q[0] + ": " + q[1]), "tell": g.ui._line.text if g.ui._line_t > 0.0 else "", "men": g.fight.standing(), "z": g.hero.z, "act": g.fight.act, "call": g.rescue.cur.get("st", ""), "hugo": g.men.hugo.place.id if g.men.hugo.place else "", "seat": g.men.hugo.move,
 		"day": g.day, "night": g.night_on, "pic": g.story.pic_tex != null, "hint": "", "box": []}

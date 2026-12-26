@@ -12,6 +12,15 @@ var hero: Hero
 var men := {}
 var story: Story
 var rescue: Rescue
+var fight: Fight
+var fight_view: FightView
+var dummy: Fight                # the one on the roof of her house
+var dummy_view: FightView
+var purse := 0                  # (work and money are still to come: then this is what she loses)
+var _later: Array = []          # what the story wrote while she fought
+var _down_t := 0.0
+var _over_t := 0.0
+var _level := 0.0               # how hard they are: a little easier after she has lost
 var night := 0.0
 var night_on := false
 var day := 1
@@ -47,10 +56,8 @@ func _ready() -> void:
 	get_window().min_size = Vector2i(960, 540)
 	street = Place.new("street")
 	bar = Place.new("bar")
-	if args.has("bot"):
-		rescue = Rescue.new()
-		rescue.g = self
-		(load("res://test/bot.gd") as GDScript).new().play(self, street.city)
+	if args.has("spar"):
+		get_tree().quit(1 if (load("res://test/spar.gd") as GDScript).new().play(self, street.city, int(args.spar) if args.spar != "" else 40) > 0 else 0)
 		return
 	add_child(street)
 	here = street
@@ -75,6 +82,21 @@ func _ready() -> void:
 	rescue = Rescue.new()
 	rescue.g = self
 	add_child(rescue)
+	fight = Fight.new(street.city, hero)
+	fight.ended.connect(_fought)
+	fight.fx.connect(func(kind: String, _at: Vector2, _d: Dictionary):
+		if kind == "seen" and not ui.quiet_now():
+			ui.tell("Left click  punch      Right click  kick      Space  dodge", 7.0))
+	dummy = Fight.new(street.city, hero)
+	dummy_view = _view(dummy)
+	fight_view = _view(fight)
+	var post := Fight.Foe.new()
+	post.kind = "dummy"
+	post.x = street.city.d.dummy[0]
+	post.y = street.city.d.dummy[1]
+	var home: Dictionary = street.city.house_at(post.x)
+	dummy.begin(home, [post])
+	street.city.add([post.x - 5.0, post.x + 5.0, post.y - 4.0, post.y + 1.0, home.h, home.h + 400.0, "roof"])
 	for who in Man.WHO:
 		men[who] = Man.new(who)
 	var q: Array = bar.city.d.marcus
@@ -83,15 +105,23 @@ func _ready() -> void:
 	_hugo_home()
 	hero.stepped.connect(func(f: String, hard: float): sound.play("step_" + f, -15.0 + 7.0 * hard))
 	hero.did.connect(_did)
-	story.fresh.connect(func(t: String): ui.box.read(t, partner))
+	story.fresh.connect(func(t: String):
+		if fight.on or fight.act == "down": # (nothing comes between her and a fight)
+			_later.append([t, partner])
+		else:
+			ui.box.read(t, partner))
 	story.trouble.connect(func(t: String): ui.box.note(t))
 	story.picture.connect(func(): ui.tell("NovelAI has drawn the scene (Tab).", 3.0))
 	story.other_story.connect(func():
 		talked.clear()
 		partner = ""
 		rescue.nights.clear()
+		rescue.fights = 0
 		ui.box.close())
 	_hour()
+	if args.has("bot"):
+		(load("res://test/bot.gd") as GDScript).new().play(self, street.city)
+		return
 	_try_out()
 
 
@@ -117,7 +147,8 @@ func _try_out() -> void:
 		ui.open_menu()
 	shot = args.get("shot", "")
 	if shot != "":
-		ui.quiet()
+		if not args.has("loud"):
+			ui.quiet()
 	if args.has("text"):
 		partner = args.text.get_slice("|", 0)
 		ui.box.read(args.text.get_slice("|", 1).replace("\\n", "\n"), partner)
@@ -127,10 +158,94 @@ func _try_out() -> void:
 	if args.has("test"):
 		_robot = (load("res://test/told.gd") as GDScript).new()
 		_robot.start(self)
+	if args.has("fight"): # (a picture of a fight: --fight=warn|red|parry|hit|open|edge|down with --call)
+		_robot = (load("res://test/pose.gd") as GDScript).new()
+		_robot.start(self, args.fight)
 	below = 1.0 if hero.z > 44.0 else 0.0
 	_follow(100.0)
 	_draw_all()
 	_hour()
+
+
+func _view(f: Fight) -> FightView:
+	var v := FightView.new()
+	v.g = self
+	street.add_child(v)
+	v.watch(f)
+	return v
+
+
+## Those of tonight take their places on a roof (rescue.gd).
+func fight_with(who: Array, house: Dictionary) -> void:
+	fight_view.clear()
+	fight.level = _level
+	fight.begin(house, who)
+
+
+## How it ended.
+func _fought(how: String) -> void:
+	match how:
+		"won":
+			rescue.fights += 1
+			_level = minf(0.6, _level + (0.3 if fight.taken == 0 else 0.1))
+			_over_t = 1.3
+		"lost":
+			_level = maxf(-1.0, _level - 0.5)
+			_down_t = 1.5
+		"left":
+			_over_t = 0.2
+			ui.tell("They have not followed you. He is still up there.", 4.0)
+
+
+## Nobody is up there any more.
+func fight_over() -> void:
+	fight_view.clear()
+	fight.foes = []
+	fight.on = false
+	fight.done = ""
+	fight.act = ""
+	hero.act = ""
+
+
+## What they take from her when she loses: a fifth of it, between 1,000 and 5,000, and never more than she has.
+func robbed() -> int:
+	var took := mini(purse, clampi(purse / 5, 1000, 5000))
+	purse -= took
+	return took
+
+
+## She lost: it grows dark, and she comes round in the street.
+func _carried_down() -> void:
+	_going = true
+	ui.dark(func():
+		rescue.lost()
+		var h := fight.house
+		fight_over()
+		var x: float = (h.x0 + h.x1) / 2.0
+		for i in 40:
+			var tx: float = clampf(x + (i % 2 * 2 - 1) * i * 4.0, h.x0 + 8.0, h.x1 - 8.0)
+			if street.city.wall(tx, street.city.front + 27.0, 0.0, 0.5, 30.0, 9.0, 5.0) == null:
+				x = tx
+				break
+		hero.put(x, street.city.front + 27.0)
+		hero.face = "down"
+		_follow(100.0)
+		ui.tell("They are gone, and Hugo with them.", 6.0)
+		_give_later()
+		_going = false, 0.9)
+
+
+func _give_later() -> void:
+	for q in _later:
+		ui.box.read(q[0], q[1])
+	_later.clear()
+
+
+## The fight whose keys count just now (null: none).
+func _in_fight() -> Fight:
+	if here != street:
+		return null
+	return fight if fight.active() else dummy if dummy.active() else null
 
 
 func _hour() -> void:
@@ -178,14 +293,24 @@ func _dust(n: int) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if hero == null or _going:
 		return
-	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and not ui.typing():
-		ui.box.next()
+	var f := _in_fight()
+	if e is InputEventMouseButton and e.pressed and not ui.typing():
+		if f != null and not ui.box.visible:
+			if e.button_index == MOUSE_BUTTON_LEFT:
+				f.press("punch", _dir())
+			elif e.button_index == MOUSE_BUTTON_RIGHT:
+				f.press("kick", _dir())
+		elif e.button_index == MOUSE_BUTTON_LEFT:
+			ui.box.next()
 		return
 	if not e is InputEventKey or not e.pressed or e.echo or ui.typing():
 		return
 	match e.physical_keycode:
 		KEY_SPACE:
-			_jump = true
+			if f != null and not Input.is_physical_key_pressed(KEY_SHIFT):
+				f.press("dodge", _dir())
+			else:
+				_jump = true
 		KEY_N:
 			turn_day()
 		KEY_E:
@@ -202,6 +327,9 @@ func _unhandled_input(e: InputEvent) -> void:
 
 ## The afternoon goes on until she lets the night begin; the night, until she goes to sleep.
 func turn_day() -> void:
+	if fight.on or fight.act == "down":
+		ui.tell("Not in the middle of this.", 2.0)
+		return
 	if night_on and rescue.calling() and _sure <= 0.0:
 		_sure = 5.0
 		ui.tell("Someone is still calling for help. N once more: go to sleep all the same.", 5.0)
@@ -209,6 +337,7 @@ func turn_day() -> void:
 	_sure = 0.0
 	if night_on:
 		rescue.dawn()
+		fight_over()
 		night_on = false
 		day += 1
 		_hugo_home()
@@ -216,6 +345,7 @@ func turn_day() -> void:
 	else:
 		night_on = true
 		men.hugo.away()
+		fight_over()
 		rescue.dusk()
 		ui.tell("Night falls.", 3.0)
 	_leave_talk()
@@ -250,6 +380,8 @@ func _label_at(id: String) -> String:
 
 
 func _use() -> void:
+	if fight.on or fight.act == "down":
+		return
 	if ui.box.next():
 		return
 	if ui.box.visible and not story.waiting: # (read to the end: one E too many only closes it, and does not become a scene)
@@ -367,15 +499,26 @@ func _process(dt: float) -> void:
 	var dir := Vector2.ZERO
 	_sure = maxf(0.0, _sure - dt)
 	if not ui.typing() and not _going:
-		dir.x = _key(KEY_D, KEY_RIGHT) - _key(KEY_A, KEY_LEFT)
-		dir.y = _key(KEY_S, KEY_DOWN) - _key(KEY_W, KEY_UP)
+		dir = _dir()
+		var f := _in_fight()
+		var pace := 0.3 if fight.slow > 0.0 else 1.0
 		if dir != Vector2.ZERO:
 			ui.seen("walk")
-		_left += dt
+		_left += dt * pace
+		hero.on_guard = f != null
+		hero.weary = f == fight and fight.breath < 1.6
 		while _left >= STEP:
 			_left -= STEP
-			hero.step(STEP, dir, Input.is_physical_key_pressed(KEY_SHIFT), _jump, Input.is_physical_key_pressed(KEY_SPACE))
-			_jump = false
+			if f == null or f.stop <= 0.0:
+				hero.step(STEP, dir if f == null or f.walks() else Vector2.ZERO, Input.is_physical_key_pressed(KEY_SHIFT), _jump, Input.is_physical_key_pressed(KEY_SPACE))
+				_jump = false
+			if here == street:
+				fight.step(STEP, dir)
+				dummy.step(STEP, dir)
+				hero.act = fight.pose() if fight.act != "" else dummy.pose()
+		fight_view.live(dt * pace)
+		dummy_view.live(dt)
+		_after_fight(dt)
 	_jump = false
 	night = move_toward(night, 1.0 if night_on else 0.0, dt / 1.6)
 	below = move_toward(below, 1.0 if hero.z > 44.0 and hero.state != "ladder" else 0.0, dt / 0.45)
@@ -399,6 +542,27 @@ func _process(dt: float) -> void:
 		get_tree().quit()
 
 
+func _dir() -> Vector2:
+	return Vector2(_key(KEY_D, KEY_RIGHT) - _key(KEY_A, KEY_LEFT), _key(KEY_S, KEY_DOWN) - _key(KEY_W, KEY_UP))
+
+
+func _after_fight(dt: float) -> void:
+	if fight.on and ui.box.visible: # (what is in it can be read again: Tab)
+		ui.box.close()
+	ui.hurt(1.0 - fight.breath / Fight.BREATH if fight.on or fight.act == "down" else 0.0, dt)
+	if _down_t > 0.0:
+		_down_t -= dt
+		if _down_t <= 0.0:
+			_carried_down()
+	if _over_t > 0.0:
+		_over_t -= dt
+		if _over_t <= 0.0:
+			_give_later()
+	if fight.done == "won" and rescue.cur.get("st", "") != "calling" and absf(hero.x - (fight.house.x0 + fight.house.x1) / 2.0) > 420.0: # (they have come to, and gone, when she is well away)
+		fight_over()
+	ui.teach(FightView.LESSONS[mini(dummy.lesson, 4)] if _in_fight() == dummy and dummy.lesson >= 0 else "")
+
+
 func _key(a: Key, b: Key) -> float:
 	return 1.0 if Input.is_physical_key_pressed(a) or Input.is_physical_key_pressed(b) else 0.0
 
@@ -416,8 +580,8 @@ func _talk_over() -> void:
 
 func _hints() -> void:
 	var id := at_hand()
-	ui.prompt(_label_at(id) if not ui.typing() and not ui.box.visible and not story.waiting else "", Vector2(hero.x, hero.y - hero.z - 42.0))
-	ui.mark(rescue.mark() if here == street else null)
+	ui.prompt(_label_at(id) if not ui.typing() and not fight.on and (fight.standing() == 0 or id != "hugo" or rescue.cur.get("kind", "") == "lost") and not ui.box.visible and not story.waiting else "", Vector2(hero.x, hero.y - hero.z - 42.0))
+	ui.mark(rescue.mark() if here == street and not fight.on and fight.act != "down" else null)
 	for l in here.city.d.ladders:
 		if hero.state == "ground" and hero.z < 2.0 and absf(hero.x - l[0]) < 26.0 and hero.y < here.city.front + 24.0:
 			ui.tell_once("ladder", "Walk up against a yellow ladder to climb it.")
@@ -444,7 +608,8 @@ func _follow(dt: float) -> void:
 	cam.x = clampf(cam.x, half.x, city.w - half.x) if city.w > half.x * 2.0 else city.w / 2.0
 	cam.y = clampf(cam.y, half.y, city.h - half.y) if city.h > half.y * 2.0 else city.h / 2.0
 	camera.zoom = Vector2(zoom, zoom)
-	camera.position = (cam * zoom).round() / zoom
+	var sh := maxf(fight_view.shake, dummy_view.shake) if fight_view else 0.0
+	camera.position = ((cam + Vector2(randf_range(-sh, sh), randf_range(-sh, sh)) * 0.6) * zoom).round() / zoom
 
 
 func _draw_all() -> void:
@@ -462,6 +627,8 @@ func _draw_all() -> void:
 
 
 func start_again() -> void:
+	if fight.on or fight.act == "down":
+		return
 	if here != street:
 		_go(street)
 	hero.put(street.city.d.start[0], street.city.d.start[1])

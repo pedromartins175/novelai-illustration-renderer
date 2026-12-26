@@ -303,6 +303,14 @@ def t_bus():
     t = thing(20, 58); t.r(9, 14, 3, 40, "1c1826"); t.r(10, 14, 1, 40, "8a90a0"); t.r(4, 53, 13, 5, "1c1826"); t.r(5, 54, 11, 3, "6c738a"); t.d.ellipse((1, 0, 19, 17), fill=C("1c1826") + (255,)); t.d.ellipse((2, 1, 18, 16), fill=C("e8b838") + (255,)); t.r(6, 5, 9, 6, "2a4a7a"); t.r(7, 6, 7, 2, "cfe6ff"); t.r(3, 22, 15, 18, "1c1826"); t.r(4, 23, 13, 16, "f0ead8"); [t.r(6, 25 + i * 3, 9, 1, "7a8290") for i in range(4)]; return t, [[4, 17, 4, 0, 50, "metal"]]
 def t_post():
     t = thing(15, 31); t.r(1, 0, 13, 7, "1c1826"); t.r(2, 1, 11, 5, "e8604a"); t.box(0, 5, 15, 26, "c8382c", "f0705a", "8e2420"); t.r(3, 10, 9, 2, "1c1826"); t.r(4, 15, 7, 7, "f4efe2"); t.r(5, 17, 5, 1, "c8382c"); return t, [[0, 15, 6, 0, 25, "metal"]]
+def t_dummy(arm=0):
+    """a post with a padded body and an arm that swings (0 at rest, 1 drawn back, 2 out); it looks to the left"""
+    t = thing(50, 42); t.r(18, 37, 15, 5, "1c1826"); t.r(19, 38, 13, 3, "6a4a30"); t.r(23, 26, 5, 13, "1c1826"); t.r(24, 26, 3, 12, "8a5a38")
+    t.box(18, 11, 15, 18, "c8a878", "ecd0a0", "94784e"); [t.r(18, y, 15, 2, "8a5a38") for y in (15, 23)]; t.box(20, 1, 11, 11, "d8b888", "f4dcb0", "a08458"); t.r(22, 5, 2, 2, "3a2c26"); t.r(26, 5, 2, 2, "3a2c26"); t.r(22, 9, 6, 1, "8a4a3a")
+    if arm == 0: t.box(31, 15, 6, 12, "b03a34", "dc6a5a", "7a2420")
+    if arm == 1: t.r(32, 15, 8, 5, "1c1826"); t.r(32, 16, 8, 3, "8a5a38"); t.box(38, 11, 11, 11, "b03a34", "dc6a5a", "7a2420")
+    if arm == 2: t.r(8, 16, 12, 5, "1c1826"); t.r(8, 17, 12, 3, "8a5a38"); t.box(0, 13, 11, 11, "b03a34", "dc6a5a", "7a2420")
+    return t, []
 def t_bag():
     t = thing(13, 13); t.r(1, 2, 11, 11, "1c1826"); t.r(2, 3, 9, 9, "c8663a"); t.r(2, 3, 9, 1, "f09a5c"); t.r(9, 4, 2, 8, "93421f"); t.r(3, 7, 6, 4, "a8522c"); t.r(3, 7, 6, 1, "e8d8b0"); t.r(4, 0, 5, 1, "1c1826"); t.r(4, 1, 1, 2, "1c1826"); t.r(8, 1, 1, 2, "1c1826"); return t, []
 def t_keys(): t = thing(11, 9); t.d.ellipse((0, 0, 6, 6), outline=C("f2c14a") + (255,)); t.r(6, 3, 5, 2, "f2c14a"); t.r(8, 5, 1, 2, "d09a2a"); t.r(10, 5, 1, 2, "d09a2a"); t.r(2, 6, 3, 3, "c8483a"); return t, []
@@ -336,7 +344,7 @@ def t_cat(): t = thing(12, 8); t.cat(0, 0); return t, []
 def t_plank(w): t = thing(w, 12); t.r(0, 0, w, 12, "1c1826"); t.r(0, 1, w, 7, "a8703f"); t.r(0, 1, w, 1, "d09858"); t.r(0, 4, w, 1, "845430"); t.r(0, 8, w, 3, "6a4228"); return t, [[0, w, 9, -3, 0, "wood"]]
 RED, GOLD = ("c85a4a", "e88068", "8f3a34"), ("d8a040", "f0c468", "a87428")
 MAKE = {"crate": lambda: t_crate(GOLD), "crate2": lambda: t_crate(RED), "box": t_box, "vending": t_vending, "vending2": lambda: t_vending("c8402f"), "plant": t_plant, "plant2": lambda: t_plant("4a7a94"), "sign": t_sign, "bike": t_bike, "bike2": lambda: t_bike("d8503c"), "bike3": lambda: t_bike("e0b040"), "lamp": t_lamp,
-        "taxi": t_taxi, "bench": t_bench, "bin": t_bin, "bin2": lambda: t_bin("6a8a4a"), "bus": t_bus, "post": t_post, "cone": t_cone, "bag": t_bag, "keys": t_keys, "ac": t_ac, "tank": t_tank, "hatch": t_hatch, "vent": t_vent, "solar": t_solar, "glass": t_glass, "wash": t_wash, "garden": t_garden,
+        "taxi": t_taxi, "bench": t_bench, "bin": t_bin, "bin2": lambda: t_bin("6a8a4a"), "bus": t_bus, "post": t_post, "cone": t_cone, "bag": t_bag, "dummy": t_dummy, "dummy_w": lambda: t_dummy(1), "dummy_s": lambda: t_dummy(2), "keys": t_keys, "ac": t_ac, "tank": t_tank, "hatch": t_hatch, "vent": t_vent, "solar": t_solar, "glass": t_glass, "wash": t_wash, "garden": t_garden,
         "dish": t_dish, "chimney": t_chimney, "bill": t_bill, "torii": t_torii, "stone": t_stone, "cat": t_cat, "plank": lambda: t_plank(28)}
 
 # ---- the row, from the station to the shrine: id, width, height, the gap after it
@@ -443,7 +451,7 @@ def build():
     m.save(f"{OUT}/roofs.png")
     atlas = pack(pics, f"{OUT}/props")
     json.dump({"w": W, "h": H, "front": B, "deep": DEEP, "boxes": boxes, "props": props, "atlas": atlas, "ladders": ladders, "houses": houses, "row_end": end, "people": people.sheet(f"{OUT}/people.png"),
-               "folk": [], "taxi": [at["books"][0] + 104, B + 40], "bounds": [8, W - 8, B - DEEP + 4, B + 131], "door": [at["bar"][0] + 77, B], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
+               "folk": [], "taxi": [at["books"][0] + 104, B + 40], "bounds": [8, W - 8, B - DEEP + 4, B + 131], "dummy": [at["home"][0] + 92, B - 24, 80], "door": [at["bar"][0] + 77, B], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
     print(W, H, len(boxes), "boxes", len(props), "things", len(s.lights), "lights"); return s
 if __name__ == "__main__":
     import bar, faces

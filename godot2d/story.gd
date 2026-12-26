@@ -20,6 +20,7 @@ var clock: Callable             # () -> what hour it is, in words
 var pic_tex: Texture2D
 var story_id := ""
 var hello := ""                 # "" not asked, "asked", "ok", "no" (the script on the page is too old for it, or missing)
+var sent := []                 # (the last that was told: event, about)
 var tail := ""
 var shown := -1
 var ever := false               # (it was connected since the game was opened)
@@ -64,6 +65,7 @@ func not_yet() -> String:
 ## `lore`: {who: a line that is true right now} – goes into his entry of the Lorebook first, for whoever writes the scene reads that.
 func turn(kind: String, text: String, event := "", about := "", lore := {}) -> bool:
 	log.append(["her", text])
+	sent = [event, about]
 	if not linked():
 		trouble.emit("Not connected to NovelAI. Open your story there, in the browser, with the scripts on – then try again.")
 		return false

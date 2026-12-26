@@ -71,7 +71,7 @@ static func person(who: String) -> Sprite2D:
 	s.texture = preload("res://data/people.png")
 	s.region_enabled = true
 	s.centered = false
-	s.offset = Vector2(-14, -35)
+	s.offset = Vector2(-people.w / 2, -people.feet)
 	s.set_meta("who", people.who[who])
 	return s
 

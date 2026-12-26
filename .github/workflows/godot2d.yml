@@ -32,6 +32,7 @@ jobs:
         run: |
           ./godot-bin --headless --path godot2d --import || true
           ./godot-bin --headless --path godot2d -- --bot
+          ./godot-bin --headless --path godot2d -- --spar=20
       - name: Export
         run: |
           mkdir -p godot2d/build
