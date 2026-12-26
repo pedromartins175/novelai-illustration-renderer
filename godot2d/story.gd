@@ -7,6 +7,7 @@ class_name Story extends Node
 signal fresh(text: String)
 signal trouble(text: String)
 signal picture
+signal opened                   # it is known which story it is
 
 const GAP := 5.0
 const SAY := "#f6efe0"
@@ -19,6 +20,7 @@ var log: Array = []             # what is to be read again: [who ("her", "story"
 var clock: Callable             # () -> what hour it is, in words
 var pic_tex: Texture2D
 var story_id := ""
+var v := "0"                    # the version of the script Living World
 var hello := ""                 # "" not asked, "asked", "ok", "no" (the script on the page is too old for it, or missing)
 var sent := []                 # (the last that was told: event, about)
 var tail := ""
@@ -122,6 +124,11 @@ func _entry(who: String, right_now := "") -> bool:
 	return true
 
 
+## Living World is at least of this version.
+func can(major: int, minor: int) -> bool:
+	return hello == "ok" and linked() and (int(v.get_slice(".", 0)) > major or int(v.get_slice(".", 0)) == major and int(v.get_slice(".", 1)) >= minor)
+
+
 func know(who: String, line: String) -> void:
 	if hello == "ok" and linked():
 		_entry(who, line)
@@ -139,6 +146,7 @@ func _say_hello() -> void:
 	_hello_at = now()
 	ask("hello", {}, func(d: Dictionary):
 		hello = "ok" if d.get("ok", false) else "no"
+		v = str(d.get("v", "0"))
 		if hello == "ok":
 			_lore.clear()
 			for who in met:
@@ -170,6 +178,7 @@ func _on_got(d: Dictionary) -> void:
 			met = ["marcus", "hugo"]
 			other_story.emit()
 		story_id = sid
+		opened.emit()
 		_say_hello()
 	elif hello == "" and sid != "" or hello == "no" and Bridge.fresh:
 		_say_hello()

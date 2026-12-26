@@ -56,8 +56,9 @@ func _node(o: Fight.Foe) -> Dictionary:
 func _pose_of(o: Fight.Foe) -> Array:
 	match o.st:
 		"stand": return ["idle", 1 if fmod(_t + o.x, 2.1) > 1.3 else 0]
-		"face": return ["f_guard", 0]
-		"come", "in":
+		"face": return ["f_guard" if not f.asked else "idle", 0]
+		"hold": return ["f_warns", 0]
+		"come", "in", "fetch":
 			if o.get_meta("steps", 0.0) != o.steps:
 				return ["walk", int(o.steps / 8.0) % 6]
 			return ["f_guard2" if fmod(_t + o.x, 0.7) > 0.4 else "f_guard", 0]
@@ -200,6 +201,7 @@ func _fx(kind: String, at: Vector2, d: Dictionary) -> void:
 			s.play("hit_ko" if kind == "last" else "hit_fall", -5.0)
 			s.play("man_out", -11.0)
 			shake = 4.0
+		"caught": s.play("man_effort", -10.0)
 		"learned": s.play("bell", -14.0)
 	if kind in ["punch", "kick", "parry", "block", "hurt", "wall", "seen"]:
 		_sparks.append([kind, at, 0.0, {"parry": 0.32, "seen": 0.9, "wall": 0.4}.get(kind, 0.2), d])
@@ -215,6 +217,8 @@ static func looks(foes: Array) -> String:
 
 
 static func ends(foes: Array) -> String:
+	if foes.any(func(o): return o.way == "talked"):
+		return ""
 	var down := foes.filter(func(o): return o.way == "down").size()
 	var gone := foes.size() - down
 	if foes.size() == 1:

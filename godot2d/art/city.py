@@ -312,6 +312,12 @@ def t_dummy(arm=0):
     if arm == 1: t.r(32, 15, 8, 5, "1c1826"); t.r(32, 16, 8, 3, "8a5a38"); t.box(38, 11, 11, 11, "b03a34", "dc6a5a", "7a2420")
     if arm == 2: t.r(8, 16, 12, 5, "1c1826"); t.r(8, 17, 12, 3, "8a5a38"); t.box(0, 13, 11, 11, "b03a34", "dc6a5a", "7a2420")
     return t, []
+def t_trap(open_=False):
+    """a hatch in the roof, flat: down into the house"""
+    t = thing(28, 26); t.r(1, 8, 26, 18, "1c1826"); t.r(2, 9, 24, 16, "8a6a44"); t.r(2, 9, 24, 2, "c49a68")
+    if open_: t.r(4, 11, 20, 13, "1c1826"); t.r(5, 12, 18, 11, "ffdc92", True); [t.r(5, 14 + i * 3, 18, 1, "a87c48", True) for i in range(3)]; t.box(2, 0, 24, 10, "6a8aa8", "9cbcd8", "46607c"); t.light(14, 18, 44, "ffdc92", .9, .7)
+    else: t.box(4, 11, 20, 13, "6a8aa8", "9cbcd8", "46607c"); t.r(6, 15, 16, 1, "46607c"); t.r(6, 19, 16, 1, "46607c"); t.r(12, 20, 5, 2, "f2c14a")
+    return t, []
 def t_bag():
     t = thing(13, 13); t.r(1, 2, 11, 11, "1c1826"); t.r(2, 3, 9, 9, "c8663a"); t.r(2, 3, 9, 1, "f09a5c"); t.r(9, 4, 2, 8, "93421f"); t.r(3, 7, 6, 4, "a8522c"); t.r(3, 7, 6, 1, "e8d8b0"); t.r(4, 0, 5, 1, "1c1826"); t.r(4, 1, 1, 2, "1c1826"); t.r(8, 1, 1, 2, "1c1826"); return t, []
 def t_keys(): t = thing(11, 9); t.d.ellipse((0, 0, 6, 6), outline=C("f2c14a") + (255,)); t.r(6, 3, 5, 2, "f2c14a"); t.r(8, 5, 1, 2, "d09a2a"); t.r(10, 5, 1, 2, "d09a2a"); t.r(2, 6, 3, 3, "c8483a"); return t, []
@@ -345,7 +351,7 @@ def t_cat(): t = thing(12, 8); t.cat(0, 0); return t, []
 def t_plank(w): t = thing(w, 12); t.r(0, 0, w, 12, "1c1826"); t.r(0, 1, w, 7, "a8703f"); t.r(0, 1, w, 1, "d09858"); t.r(0, 4, w, 1, "845430"); t.r(0, 8, w, 3, "6a4228"); return t, [[0, w, 9, -3, 0, "wood"]]
 RED, GOLD = ("c85a4a", "e88068", "8f3a34"), ("d8a040", "f0c468", "a87428")
 MAKE = {"crate": lambda: t_crate(GOLD), "crate2": lambda: t_crate(RED), "box": t_box, "vending": t_vending, "vending2": lambda: t_vending("c8402f"), "plant": t_plant, "plant2": lambda: t_plant("4a7a94"), "sign": t_sign, "bike": t_bike, "bike2": lambda: t_bike("d8503c"), "bike3": lambda: t_bike("e0b040"), "lamp": t_lamp,
-        "taxi": t_taxi, "bench": t_bench, "bin": t_bin, "bin2": lambda: t_bin("6a8a4a"), "bus": t_bus, "post": t_post, "cone": t_cone, "bag": t_bag, "dummy": t_dummy, "dummy_w": lambda: t_dummy(1), "dummy_s": lambda: t_dummy(2), "keys": t_keys, "ac": t_ac, "tank": t_tank, "hatch": t_hatch, "vent": t_vent, "solar": t_solar, "glass": t_glass, "wash": t_wash, "garden": t_garden,
+        "taxi": t_taxi, "bench": t_bench, "bin": t_bin, "bin2": lambda: t_bin("6a8a4a"), "bus": t_bus, "post": t_post, "cone": t_cone, "bag": t_bag, "trap": t_trap, "trap_open": lambda: t_trap(True), "dummy": t_dummy, "dummy_w": lambda: t_dummy(1), "dummy_s": lambda: t_dummy(2), "keys": t_keys, "ac": t_ac, "tank": t_tank, "hatch": t_hatch, "vent": t_vent, "solar": t_solar, "glass": t_glass, "wash": t_wash, "garden": t_garden,
         "dish": t_dish, "chimney": t_chimney, "bill": t_bill, "torii": t_torii, "stone": t_stone, "cat": t_cat, "plank": lambda: t_plank(28)}
 
 # ---- the row, from the station to the shrine: id, width, height, the gap after it
@@ -437,6 +443,16 @@ def build():
         for n, a, b in ROOF.get(i, []): put(n, x + a, B + b, h)
         for n, a, b in FRONT.get(i, []): put(n, x + a, B + b)
     x, w, h, _ = at["ramen"]; put("plank", x + w - 2, B - 30, 80)
+    traps = {}                                                          # a hatch in every roof where somebody may call from: where nothing stands
+    for i, (x, w, h, gap) in at.items():
+        if i in ("station", "koban", "home", "bar", "flats_w", "flats_e", "arcade", "karaoke"): continue
+        best = None
+        for a in range(x + 16, x + w - 42, 2):
+            for y in range(B - DEEP + 26, B - 12, 2):
+                r = min([max(bx[0] - (a + 28), a - bx[1], 0) + max(bx[2] - y, (y - 18) - bx[3], 0) for bx in boxes if bx[4] >= h - 1 and bx[0] >= x and bx[1] <= x + w] + [min(abs(a + 14 - (q[0] + 5)) - 24 for q in ladders if x <= q[0] <= x + w)] if any(x <= q[0] <= x + w for q in ladders) else [max(bx[0] - (a + 28), a - bx[1], 0) + max(bx[2] - y, (y - 18) - bx[3], 0) for bx in boxes if bx[4] >= h - 1 and bx[0] >= x and bx[1] <= x + w] + [40])
+                r = min(r, 14) * 100 - abs(a + 14 - x - w / 2) * .3 - abs(y - (B - 26)) * .2
+                if best is None or r > best[0]: best = (r, a, y)
+        traps[i] = [best[1] + 14, best[2] - 8, h]; put("trap", best[1], best[2], h)
     lamps = [18] + [x + w + gap // 2 - 10 for x, w, h, gap in at.values()][:-1] + [end + 44, end + 290]       # (between the houses: no sign is hidden)
     for x in lamps: put("lamp", x, B + 38)
     put("taxi", at["books"][0] + 14, B + 68); put("bus", at["mart"][0] + 60, B + 37); put("bench", at["mart"][0] + 84, B + 37)
@@ -452,7 +468,7 @@ def build():
     m.save(f"{OUT}/roofs.png")
     atlas = pack(pics, f"{OUT}/props")
     json.dump({"w": W, "h": H, "front": B, "deep": DEEP, "boxes": boxes, "props": props, "atlas": atlas, "ladders": ladders, "houses": houses, "row_end": end, "people": people.sheet(f"{OUT}/people.png"),
-               "folk": [], "taxi": [at["books"][0] + 104, B + 40], "bounds": [8, W - 8, B - DEEP + 4, B + 131], "dummy": [at["home"][0] + 92, B - 24, 80], "door": [at["bar"][0] + 77, B], "doors": {**{i: next(q for q in s.doors if x < q < x + w) for i, (x, w, h, gap) in at.items() if i in ("home", "mart", "laundry", "clinic", "koban", "sento", "karaoke", "arcade")}, "bar": at["bar"][0] + 77, "ramen": at["bar"][0] - 95}, "jun": [at["home"][0] + at["home"][1] - 12, B + 31], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
+               "folk": [], "traps": traps, "taxi": [at["books"][0] + 104, B + 40], "bounds": [8, W - 8, B - DEEP + 4, B + 131], "dummy": [at["home"][0] + 92, B - 24, 80], "door": [at["bar"][0] + 77, B], "doors": {**{i: next(q for q in s.doors if x < q < x + w) for i, (x, w, h, gap) in at.items() if i in ("home", "mart", "laundry", "clinic", "koban", "sento", "karaoke", "arcade")}, "bar": at["bar"][0] + 77, "ramen": at["bar"][0] - 95}, "jun": [at["home"][0] + at["home"][1] - 12, B + 31], "start": [at["bar"][0] + 74, B + 24]}, open(f"{OUT}/city.json", "w"))
     print(W, H, len(boxes), "boxes", len(props), "things", len(s.lights), "lights"); return s
 if __name__ == "__main__":
     import bar, faces, folk, rooms

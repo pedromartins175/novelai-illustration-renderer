@@ -74,9 +74,10 @@ class Room:
         if marks: [q.r(i, y + h // 2 - 1 + (i // 12 % 2) * 3, 5, 2, marks) for i in range(x + 12, x + w - 12, 12)]
         for i in range(x + 1, x + w - 1, 3): q.r(i, y + h, 1, 2, c)
     # ---- what stands there
-    def put(s, n, x, y, make=None, solid=True):
+    def put(s, n, x, y, make=None, solid=True, z=0):
         if n not in s.pics: s.pics[n] = make() if make else MAKE[n]()
-        t, boxes = s.pics[n]; s.s.shade(x + 2, y - 1, t.w - 1, 4, .7); s.props.append([n, x, y, 0])
+        t, boxes = s.pics[n]; s.props.append([n, x, y, z])
+        if not z: s.s.shade(x + 2, y - 1, t.w - 1, 4, .7)
         if solid:
             for a, b, d, z0, z1, fl in boxes: s.boxes.append([x + a, x + b, y - d, y, z0, max(z1, 40), fl])
         for lx, ly, r, c, k, fl in t.lights: s.s.lights.append((x + lx, y - t.h + ly, r, c, k, fl))
@@ -178,6 +179,7 @@ def ramen_top(t):
 def two_bowls(t):
     for x in (6, 24): t.r(x, 3, 14, 9, INK); t.r(x + 1, 4, 12, 7, "35549a"); t.r(x + 1, 4, 12, 1, "6a8ad0"); t.r(x + 3, 5, 8, 4, "e8b060"); t.r(x + 4, 6, 3, 1, "fff0c0")
     t.r(19, 9, 5, 5, "5a3622"); t.r(20, 7, 1, 4, "e8c890"); t.r(22, 7, 1, 4, "e8c890")
+def sink(): t = thing(52, 34); t.r(0, 6, 52, 28, INK); t.r(1, 7, 50, 11, "c4ccd4"); t.r(1, 7, 50, 2, "eef2f4"); t.r(6, 9, 24, 8, INK); t.r(7, 10, 22, 6, "6a7480"); t.r(8, 12, 20, 3, "8ac4e0"); t.r(17, 0, 2, 10, "c8d0d8"); t.r(17, 0, 7, 2, "c8d0d8"); [t.r(34, 13 - i * 3, 13, 3, INK) or t.r(35, 13 - i * 3, 11, 2, "f4f0e4") for i in range(3)]; t.r(1, 19, 50, 14, "8a949e"); [t.box(3 + i * 24, 21, 22, 11, "a4aeb8", "ccd4da", "78828c") for i in range(2)]; return t, solid(52, 11, 30)
 def tickets():
     t = thing(24, 48); t.box(0, 0, 24, 48, "c8432f", "f0745a", "8a2a20"); t.r(3, 4, 18, 22, "f4efe2", True); [t.r(4 + i * 6, 6 + j * 6, 5, 4, ["f0b840", "e87a4a", "8ac070", "e9a0a0"][(i + j) % 4], True) for i in range(3) for j in range(3)]; t.r(4, 30, 7, 2, INK); t.r(14, 29, 6, 5, "e0b040"); t.r(5, 38, 14, 6, INK); t.light(12, 20, 34, "ffe8c0", .6, .7); return t, solid(24, 10, 40)
 # the laundry
@@ -293,7 +295,7 @@ def ramen():
     R.put("stove", 112, 118, stove); R.put("tickets", 364, 130, tickets)
     R.put("counter", 104, 162, lambda: counter(214, ("c08a54", "e8b880", "8a5a34"), ("7a4a2c", "a06a40", "4a2a1c", "2c1812"), ramen_top)); R.solid(88, 104, 147, 162); q.r(88, 131, 16, 30, "3a2018"); q.r(88, 131, 16, 13, "8a5a34"); q.r(88, 131, 16, 2, "e8b880")
     for x in (118, 152, 194, 228, 270): R.put("stool", x, 178)
-    R.put("table", 102, 220, lambda: table(44, ("a87448", "d09c68", "6a4028"), two_bowls)); R.put("chair", 116, 200, lambda: chair(("8a4a30", "b87050", "5a2c1c"), False)); R.put("table2", 340, 212, lambda: table(44, ("a87448", "d09c68", "6a4028"), two_bowls)); R.put("chair", 354, 192); R.put("plant", 330, 122)
+    R.put("table", 102, 220, lambda: table(44, ("a87448", "d09c68", "6a4028"), two_bowls)); R.put("chair", 116, 200, lambda: chair(("8a4a30", "b87050", "5a2c1c"), False)); R.put("table2", 340, 212, lambda: table(44, ("a87448", "d09c68", "6a4028"), two_bowls)); R.put("chair", 354, 192); R.put("plant", 336, 122); R.put("sink", 262, 116, sink)
     for x in (130, 212, 294, 362): lan(q, x, 74)
     for x in (140, 214, 290): q.light(x, 156, 84, "ffb868", .6, .65)
     q.light(124, 210, 60, "ffa858", .6); q.light(362, 204, 70, "ffa858", .7)
@@ -304,7 +306,8 @@ def laundry():
     R = Room("laundry", 60, 420, 330, "tile", (.70, .74, .81), ("3a5a72", "6a94ac"), ("6a8494", "a8c0cc"), ("3a7ac0", "8ac4f0"), "ffeec8"); q = R.s
     R.tiles("dce8ee", "a8cce0", "94b0c0", "f0f8fa"); R.paint("e8f2f6", "d8e6ec", "ffffff", foot=("7f98a8", "4a6474")); q.r(60, 72, 360, 4, "3a9ad8"); q.r(60, 77, 360, 1, "3a9ad8")
     neon(q, "AWA", 80, 38, "7ad8ff", 6, 2)
-    for i in range(6):                                      # dryers in the wall, over the washers
+    for i in range(6): R.put("dryer1" if i in (1, 4) else "dryer", 146 + i * 30, 105, lambda i=i: dryer(i in (1, 4)), False, 43)      # in the wall, over the washers
+    for i in ():
         x = 146 + i * 30; q.box(x, 32, 28, 30, "c8d8e0", "f0f8fa", "94a8b4"); q.d.ellipse((x + 5, 36, x + 22, 53), fill=C(INK)); q.d.ellipse((x + 6, 37, x + 21, 52), fill=C("6a8494")); q.d.ellipse((x + 8, 39, x + 19, 50), fill=C("f0a868" if i in (1, 4) else "3a5262")); q.r(x + 5, 56, 8, 3, "ffb060" if i in (1, 4) else "4a6474", True)
         if i in (1, 4): q.g.ellipse((x + 8, 39, x + 19, 50), fill=C("f0a868") + (255,)); q.r(x + 10, 44, 5, 4, "e9e2d2", True); q.light(x + 14, 46, 40, "ffb878", .6)
     R.poster(338, 34, 30, 36, "ffffff", "ffffff", "b8c8d0", "3a7ac0"); R.clock(384, 38)
@@ -313,6 +316,10 @@ def laundry():
     R.put("vending", 68, 124, t_vending); R.put("soap", 98, 122, lambda: soap()); R.put("folding", 170, 186, folding); R.put("cart", 284, 184, cart); R.put("bench", 74, 200, lambda: bench(74)); R.put("plant", 386, 124); R.put("bin", 398, 234, t_bin); R.put("chair2", 230, 226, lambda: chair(("f0843a", "ffb070", "b0581e"))); R.put("chair2", 252, 226); R.put("cart", 370, 176)
     for x in (110, 230, 350): q.light(x, 160, 120, "f0faff", .32, .7)
     R.spot("wash", 234, 134, 40); R.spot("bench", 126, 210, 20); R.man("tomas", 94, 199, "down", 32, "sit", 201); R.save()
+def dryer(on=False):
+    t = thing(28, 30); t.box(0, 0, 28, 30, "c8d8e0", "f0f8fa", "94a8b4"); t.d.ellipse((5, 4, 22, 21), fill=C(INK) + (255,)); t.d.ellipse((6, 5, 21, 20), fill=C("6a8494") + (255,)); c = C("f0a868" if on else "3a5262") + (255,); t.d.ellipse((8, 7, 19, 18), fill=c)
+    if on: t.g.ellipse((8, 7, 19, 18), fill=c); t.r(10, 12, 5, 4, "e9e2d2", True); t.r(14, 9, 3, 3, "e87a6a", True); t.light(14, 14, 40, "ffb878", .6)
+    t.r(5, 24, 8, 3, "ffb060" if on else "4a6474", True); return t, []
 def soap(): t = thing(26, 46); t.box(0, 0, 26, 46, "f0b840", "ffe08a", "b0801e"); t.r(3, 4, 20, 18, "fff8e0", True); [t.r(5 + i * 6, 6 + j * 8, 5, 6, ["3a7ac0", "e87aa0", "4a9a5a"][(i + j) % 3], True) for i in range(3) for j in range(2)]; t.r(5, 27, 16, 3, INK); t.r(6, 35, 14, 7, INK); return t, solid(26, 9, 36)
 
 def clinic():
@@ -384,9 +391,30 @@ def arcade():
     R.spot("fight", 160, 148, 64); R.spot("crane", 366, 142, 40); R.man("mikio", 384, 190, "down", 46); R.save()
 def prizes(t): [t.r(6 + i * 14, 2, 10, 9, c) or t.r(7 + i * 14, 0, 2, 3, c) or t.r(13 + i * 14, 0, 2, 3, c) or t.r(8 + i * 14, 5, 1, 1, INK) or t.r(13 + i * 14, 5, 1, 1, INK) for i, c in enumerate(("f0a040", "6ab0f0", "f4f0e4", "e87a8a"))]; t.r(64, 3, 10, 9, INK); t.r(65, 4, 8, 7, "ffe05a", True)
 
+# ---- what she carries at work, and what stands about for it (12 to 18 wide, its foot at the bottom)
+def items():
+    o = {}
+    def it(n, w, h, f): t = thing(w, h); f(t); o[n] = (t, [])
+    def basket(cloth, hi, wet=False): return lambda t: (t.r(1, 0, 16, 7, INK), t.r(2, 1, 14, 6, cloth), t.r(3, 1, 5, 2, hi), t.r(10, 2, 4, 2, hi), t.r(0, 5, 18, 8, INK), t.r(1, 6, 16, 6, "e4eaee"), [t.r(2 + i * 3, 7, 2, 4, "b4c0c8") for i in range(5)], [t.r(3 + i * 5, 12, 1, 1, "6ab8f0") for i in range(3)] if wet else None)
+    it("basket_dirty", 18, 13, basket("a89878", "8a7a5c")); it("basket_wet", 18, 13, basket("5a8ac0", "8ab8e4", True)); it("basket_dry", 18, 13, basket("f4f0e4", "ffffff"))
+    it("parcel", 15, 12, lambda t: (t.box(0, 0, 15, 12, "e8c890", "f8e0b0", "b89860"), t.r(6, 1, 2, 10, "c8483a"), t.r(1, 5, 13, 1, "c8483a")))
+    it("goods", 16, 13, lambda t: (t.r(3, 0, 4, 7, "d8402f"), t.r(8, 1, 5, 6, "3f7ac8"), t.r(0, 5, 16, 8, INK), t.r(1, 6, 14, 6, "2fbf6a"), t.r(1, 6, 14, 1, "7ae0a0"), t.r(1, 9, 14, 1, "1f8a4a")))
+    it("bag", 13, 14, lambda t: (t.r(4, 0, 5, 3, INK), t.r(5, 1, 3, 2, "f4f6f4"), t.box(0, 2, 13, 12, "f4f6f4", "ffffff", "c0c8c4"), t.r(3, 6, 7, 4, "2f9a5c")))
+    def bowl(full): return lambda t: (t.r(0, 2, 15, 6, INK), t.r(2, 7, 11, 3, INK), t.r(1, 3, 13, 4, "c8432f"), t.r(3, 7, 9, 2, "8a2a20"), t.r(1, 1, 13, 3, INK), t.r(2, 1, 11, 2, "e8b060" if full else "6a2a20"), (t.r(4, 0, 3, 2, "f8e4a8"), t.r(9, 1, 2, 1, "5a9a4a"), t.r(7, 1, 2, 1, "f4f0e4")) if full else None)
+    it("bowl", 15, 10, bowl(True)); it("bowl_empty", 15, 10, bowl(False))
+    def plate(full): return lambda t: (t.r(0, 4, 17, 4, INK), t.r(1, 5, 15, 2, "f4f4f0"), t.r(3, 7, 11, 1, "c0c4c8"), (t.r(3, 1, 7, 5, INK), t.r(4, 2, 5, 3, "f0b840"), t.r(5, 2, 3, 1, "d8402f"), t.r(11, 3, 4, 2, "5a9a4a")) if full else t.r(5, 5, 6, 1, "b87a4a"))
+    it("plate", 17, 8, plate(True)); it("plate_empty", 17, 8, plate(False))
+    it("glass", 8, 12, lambda t: (t.r(0, 0, 8, 12, INK), t.r(1, 1, 6, 10, "d8ecf8"), t.r(1, 4, 6, 7, "e8a83a"), t.r(1, 3, 6, 2, "fff6dc"), t.r(1, 5, 1, 5, "ffd88a")))
+    it("card_box", 20, 16, lambda t: (t.box(0, 0, 20, 16, "c09460", "dcb484", "94683c"), t.r(9, 1, 2, 6, "e8d8b0"), t.r(3, 9, 6, 3, "8a5a34")))
+    return o
+def pack_items():
+    from city import pack, OUT
+    json.dump(pack(items(), f"{OUT}/items"), open(f"{OUT}/items.json", "w"))
+
 ALL = [home, mart, ramen, laundry, clinic, koban, sento, karaoke, arcade]
 def build():
     for f in ALL: f()
+    pack_items()
 if __name__ == "__main__":
     import sys
     build()

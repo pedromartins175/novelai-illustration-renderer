@@ -86,6 +86,14 @@ var level := 0.0                # -1 (she has been losing) … 1
 var taken := 0                  # blows she has taken
 var stop := 0.0                 # everything stands still for a moment when a blow lands
 var slow := 0.0                 # the last blow, slowly
+var face_for := 1.0             # so long they look at her before they come (unless she comes too near)
+var asked := false              # she has spoken to them, and they have not answered yet
+var ward: Foe                   # the one she takes along (only his place and his legs)
+var esc := ""                   # "with" he runs with her · "held" one of them has him
+var goal := Vector2.INF         # …or to the open hatch
+var ward_v := 74.0
+var _grab := 0.0
+var _net: AStarGrid2D
 var lesson := -1                # the dummy: what comes next
 var rng := RandomNumberGenerator.new()
 var _want := ""
@@ -130,6 +138,10 @@ func begin(at: Dictionary, who: Array) -> void:
 	_turn = null
 	_lull = 0.6
 	_away = 0.0
+	asked = false
+	ward = null
+	esc = ""
+	goal = Vector2.INF
 	for f in foes:
 		f.hp = KINDS[f.kind].hp * (1.0 if foes.size() == 1 else 0.72 if foes.size() == 2 else 0.56)
 		f.z = at.h
@@ -186,6 +198,7 @@ func step(dt: float, dir: Vector2) -> void:
 			_leave(f, dt)
 		return
 	_see(dt)
+	_follow(dt)
 	for f in foes:
 		_think(f, dt)
 	_apart()
@@ -217,6 +230,10 @@ func _hers(dt: float, dir: Vector2) -> void:
 		may = true
 	elif act == "parry":
 		may = act_t > 0.12
+	elif act == "open" and act_t >= 0.9:
+		_over()
+		fx.emit("opened", _at_her(), {})
+		may = true
 	if _want_t > 0.0 and act != "down" and (may or _want == "dodge" and HERS.has(act) and _landed):
 		var w := _want
 		_want_t = 0.0
@@ -228,7 +245,7 @@ func _hers(dt: float, dir: Vector2) -> void:
 
 ## The picture of what she is doing.
 func pose() -> String:
-	return "" if act == "" else "f_" + act
+	return "" if act == "" else "land" if act == "open" else "f_" + act
 
 
 func _over() -> void:
@@ -370,7 +387,7 @@ func _strike(f: Foe, h: Dictionary, kick: bool) -> void:
 		return
 	if not on:
 		_wake()
-	var ready: bool = f.st in ["come", "in", "face"]
+	var ready: bool = f.st in ["come", "in", "face"] # (one who holds the other man has no hand free)
 	if kick and (ready and f.foot < 2.8 or f.st == "reel" and f.foot < 1.5): # (one kick after another: he sees it coming, and answers)
 		f.foot = 0.0
 		_say("missed", f, {"his": true})
@@ -413,6 +430,8 @@ func _strike(f: Foe, h: Dictionary, kick: bool) -> void:
 		return
 	if f.st == "warn":
 		_release(f, 0.5)
+	if f.st in ["hold", "fetch"]:
+		_grab = 3.0
 	if open and f.st != "after":
 		f.t = minf(f.t, f.warn - 0.25) # (he stays open while they go on landing)
 		_push(f, way * float(h.push) * (1.0 if act in ["upper", "kick"] else 0.3), 0.14)
@@ -505,8 +524,111 @@ func _may_strike(f: Foe) -> bool:
 	return _turn == f or _turn == null
 
 
+## They let him go, because she asked.
+func talked() -> void:
+	asked = false
+	on = false
+	done = "talked"
+	for f in foes:
+		if f.up():
+			f.way = "talked"
+			_to(f, "off")
+	ended.emit("talked")
+
+
+func to_her_from(f: Foe) -> float:
+	return to_her(f).length()
+
+
+func faces() -> bool:
+	return not on and done == "" and foes.any(func(f): return f.st == "face")
+
+
+## He comes along: he runs beside her, or to the hatch once it is open; one of them goes after him.
+func take(x: float, y: float, v: float) -> void:
+	ward = Foe.new()
+	ward.kind = "common"
+	ward.x = x
+	ward.y = y
+	ward.z = house.h
+	ward_v = v
+	esc = "with"
+	_grab = 1.4
+	_map()
+
+
+func open_hatch() -> void:
+	if act == "":
+		_do("open")
+
+
+## The roof as a net of steps, to find a way round what stands on it.
+func _map() -> void:
+	_net = AStarGrid2D.new()
+	_net.region = Rect2i(0, 0, int((house.x1 - house.x0) / 5.0) + 1, int(city.d.deep / 5.0) + 1)
+	_net.cell_size = Vector2(5, 5)
+	_net.offset = Vector2(house.x0, city.back)
+	_net.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	_net.update()
+	for i in _net.region.size.x:
+		for j in _net.region.size.y:
+			var p := _net.get_point_position(Vector2i(i, j))
+			_net.set_point_solid(Vector2i(i, j), p.x < house.x0 + 7.0 or p.x > house.x1 - 7.0 or p.y < city.back + 6.0 or p.y > city.front - 5.0 or city.wall(p.x, p.y, house.h, 6.0, 28.0, 7.0, 4.0) != null)
+
+
+func _near_free(p: Vector2) -> Vector2i:
+	var c := Vector2i(((p - _net.offset) / 5.0).round())
+	for k in 6:
+		var best := Vector2i(-1, -1)
+		var off := 1e9
+		for i in range(-k, k + 1):
+			for j in range(-k, k + 1):
+				var q := c + Vector2i(i, j)
+				if _net.is_in_boundsv(q) and not _net.is_point_solid(q) and Vector2(i, j).length() < off:
+					off = Vector2(i, j).length()
+					best = q
+		if best.x >= 0:
+			return best
+	return c.clamp(Vector2i.ZERO, _net.region.size - Vector2i.ONE)
+
+
+## Which way to go to get there.
+func _toward(from: Vector2, to: Vector2) -> Vector2:
+	var ids := _net.get_id_path(_near_free(from), _near_free(to), true)
+	if ids.size() < 3:
+		return flat(to.x - from.x, to.y - from.y)
+	var p := _net.get_point_position(ids[mini(2, ids.size() - 1)])
+	return flat(p.x - from.x, p.y - from.y)
+
+
+func _follow(dt: float) -> void:
+	_grab = maxf(0.0, _grab - dt)
+	if ward == null or not on:
+		return
+	if esc == "held":
+		if not foes.any(func(f): return f.st == "hold"): # (she has freed him)
+			esc = "with" if to_her_from(ward) < 60.0 else ""
+			_grab = 3.0
+		return
+	if esc != "with":
+		return
+	var to := goal if goal != Vector2.INF else Vector2(hero.x, hero.y)
+	var d := flat(to.x - ward.x, to.y - ward.y)
+	if d.length() > (8.0 if goal != Vector2.INF else 20.0) and absf(hero.z - ward.z) < 40.0:
+		ward.view = ("right" if d.x > 0.0 else "left") if absf(d.x) > absf(d.y) else ("down" if d.y > 0.0 else "up")
+		d = _toward(Vector2(ward.x, ward.y), to)
+		if not _walk(ward, d.normalized() * minf(ward_v, d.length() * 6.0), dt) and rng.randf() < 0.05:
+			ward.side = -ward.side
+	if _grab <= 0.0 and goal == Vector2.INF and not foes.any(func(f): return f.st in ["fetch", "hold"]):
+		var free := foes.filter(func(f): return f.up() and f.st == "come")
+		if free.size() > 1 or free.size() == 1 and standing() == 1 and to_her(free[0]).length() > 40.0:
+			free.sort_custom(func(a, b): return flat(a.x - ward.x, a.y - ward.y).length() < flat(b.x - ward.x, b.y - ward.y).length())
+			_to(free[0], "fetch")
+
+
 func _wake() -> void:
 	on = true
+	asked = false
 	for f in foes:
 		if f.st in ["stand", "face"]:
 			_to(f, "come")
@@ -527,9 +649,18 @@ func _see(dt: float) -> void:
 							_to(o, "face")
 							fx.emit("seen", Vector2(o.x, o.y - o.z - 40.0), {"foe": o})
 					break
-			if foes[0].st == "face" and foes[0].t > 1.0:
+			if not asked and foes.any(func(f): return f.st == "face" and (f.t > face_for or f.t > 1.0 and to_her(f).length() < 30.0)):
 				_wake()
-	elif on:
+			elif foes.any(func(f): return f.st == "face") and foes.all(func(f): return to_her(f).length() > 185.0): # (she has thought better of it)
+				asked = false
+				for f in foes:
+					_to(f, "stand")
+	elif not on:
+		if foes.any(func(f): return f.st == "face"):
+			asked = false
+			for f in foes:
+				_to(f, "stand")
+	else:
 		_away += dt
 		if _away > AWAY:
 			on = false
@@ -584,6 +715,21 @@ func _think(f: Foe, dt: float) -> void:
 			v += d.normalized().orthogonal() * f.side * (0.55 if far < want + 30.0 else 0.15)
 			if not _walk(f, v.limit_length(1.0) * float(k.walk), dt) and rng.randf() < 0.1:
 				f.side = -f.side
+		"fetch":
+			if ward == null or esc != "with" or f.t > 5.0:
+				_to(f, "come")
+				_grab = 2.0
+				return
+			var e := flat(ward.x - f.x, ward.y - f.y)
+			f.view = ("right" if e.x > 0.0 else "left") if absf(e.x) > absf(e.y) else ("down" if e.y > 0.0 else "up")
+			if e.length() < 14.0:
+				esc = "held"
+				_to(f, "hold")
+				_say("caught", f)
+			else:
+				_walk(f, _toward(Vector2(f.x, f.y), Vector2(ward.x, ward.y)).normalized() * float(k.run) * 0.95, dt)
+		"hold":
+			_look(f)
 		"in":
 			_look(f)
 			if f.blow == "":

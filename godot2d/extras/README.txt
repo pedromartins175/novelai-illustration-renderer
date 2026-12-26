@@ -23,19 +23,39 @@ The story (NovelAI)
   Esc                       menu
 
 A day
-  - Afternoon: Marcus is behind the counter of Blue Hour Bar (walk down through the door to leave), Hugo waits by his taxi.
+  - Morning: work, if you like (see below). Afternoon or morning: Marcus is behind the counter of Blue Hour Bar (walk down through the door to leave), Hugo waits by his taxi.
   - Ten doors are open: your house, Blue Hour Bar, Mimasu Mart, Kumo Ramen, Awa Coin Laundry, Hinode Clinic, the police box,
     the Tsuru-no-Yu bathhouse, Niji Karaoke and Pixel Den. Stand before the door and press E; walk down through it to leave.
   - Inside, E talks to the man there, or does what the line over your head says: order a bowl, do the laundry, sing, try the crane...
     What you do goes to the story once, as a fact. Going in does not, and looking at the map or the magazines does not.
   - The mart has another clerk at night, and somebody waits in the laundry then. Your neighbour is in the street by day.
   - Your bed: E sleeps until the next day (by day it asks once). N still works everywhere.
-  - Nothing costs anything yet: money and work come later.
+  - What you order, play and wash costs a little; the price stands beside it. Your money is at the top left.
+  - Days, money and the people you have met are kept by themselves, for each story in NovelAI separately. Esc > Begin again from day 1
+    starts them over; what is written in the story stays as it is.
   - Night: after a while somebody whistles for help from the roofs. Follow the yellow mark, get up there and press E. What the matter
     is changes, but he is never alone up there: one man the first time, then two, then up to three. If nobody comes for five minutes he is gone, and the story hears of that too.
 
+Work
+  - Every morning but Sunday's you may work at one of four places: the bar, the ramen shop, the laundry, the mart. Stand in the yellow
+    ring on the floor there and press E. One shift a day, and nobody minds if you stay away.
+  - Customers come in one after another. Go to each and press E: he says what he needs, and a card shows it. The marks in his colour
+    show where something can be done for him; rings fill while a machine runs or the cook cooks. You carry one thing at a time.
+  - Whoever waits too long leaves. Nobody loses patience while you read or write.
+  - It pays (6,000 yen, more if everybody was served, and tips), and to finish it teaches you something: the bar charm, the ramen shop
+    courage, the laundry empathy, the mart a little of each. What people say of you stands over the story (Tab), in words.
+  - The story hears of the shift once, at its end.
+
+Getting him out of there (the night)
+  - It is not always Hugo who calls: anybody of the street may be up there.
+  - Walk up and the men look at you for a few seconds: E speaks to them. Whether they let him go is for the story to say.
+  - Or fight them. Or, in the middle of the fight, press E beside him and run together to the hatch in the roof (a blue lid): E opens it
+    if nobody hits you meanwhile, E again and the two of you are down in the street. They will try to grab him: hit the one who holds him.
+  - If they have taken something from him, you can snatch it (E) and jump off the roof with it.
+  - Those you have met up there may be back some other night, and remember you.
+
 A fight
-  - It begins when they see you. Your keys change until it is over:
+  - It begins when they come for you. Your keys change until it is over:
       Left click    punch (three in a row; the third is the hard one)
       Right click   kick: pushes him back, and breaks his guard when he covers himself against your punches
       Space         dodge, with a direction (Shift + Space still jumps)
@@ -44,7 +64,8 @@ A fight
   - Some give up and make off, some stay lying there. The big one hardly feels a punch: kick him, or knock his blow aside first.
   - The darker and redder the edge of the picture, the worse off she is. A few seconds without a blow, and she gets her breath back.
   - Go to the man who called when it is over: only then does the story hear of it, once.
-  - If she loses, she comes round in the street. They are gone, with him and with the money she had on her. The next day he is back.
+  - If she loses, she comes round in the street. They are gone, with him and with a fifth of her
+    money (1,000 to 5,000 yen). The next day he is back.
   - There is a dummy on the roof of your house to practise on: it teaches the four things. Nothing of that goes to the story.
 
 On the roofs
@@ -53,6 +74,11 @@ On the roofs
   - Hold Shift, run at a gap, press Space, and keep going forward: she catches the edge and pulls herself up.
   - Walking, she stops at an edge. Running or jumping takes her over it. A fall never hurts.
   - A roof two floors higher cannot be jumped to: look for its ladder.
+
+0.5.0
+  - Work in four places, money, prices, and what people come to say of you.
+  - The rescue: speak to them, flee through the hatch, snatch what they took, other men who call, men who come back.
+  - Days, money and people are kept when the game is closed.
 
 0.4.0
   - Nine more places to go into, each with its own room, and ten more men to meet, with faces.

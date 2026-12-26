@@ -69,7 +69,23 @@ func thing(q: Array, pic: Texture2D, glow: Texture2D) -> Node2D:
 		s.material = mats[kind + g]
 		n.add_child(s)
 	stage.add_child(n)
+	n.set_meta("what", [q[0], q[1]])
 	return n
+
+
+## The hatch in a roof: open or shut.
+func swap_trap(x: float, open: bool) -> void:
+	swap("trap" if open else "trap_open", x, "trap_open" if open else "trap")
+
+
+## Another picture for a thing that stands at x (a machine that begins to run); its size stays.
+func swap(kind: String, x: float, to: String) -> void:
+	for n in stage.get_children():
+		if n.has_meta("what") and n.get_meta("what")[1] == x and str(n.get_meta("what")[0]).trim_suffix("1") == kind:
+			n.set_meta("what", [to, x])
+			var a: Array = city.d.atlas[to]
+			for s in n.get_children():
+				(s as Sprite2D).region_rect = Rect2(a[0], a[1], a[2], a[3])
 
 
 func light(night: float, below: float) -> void:

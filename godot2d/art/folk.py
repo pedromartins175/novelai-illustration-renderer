@@ -251,16 +251,26 @@ FOLK = {      # head; body; arms; colours; skin; a coat's tail
  "fumio":  (head("sides", "mous"), "happi", LONG, pal(("35549a", "23396c", "5a7cc4"), K=WHITE, A=("8a3a34", "62241f", "b05a50"), Tr=("3a4058", "282c40", "525a78"), B="d8d6da"), ("ecc09a", "c8926c", "9c6a4e")),
  "leo":    (head("long", "goatee"), "open", LONG, pal(("7a2c3c", "541c28", "a4485a"), K=("5a3a28", "7e5438", "9a7458"), W=("2c2a36", "1e1c26"), Tr=("2c3448", "1e2434", "424e68")), ("c8906a", "a26c4c", "7a4c36")),
  "mikio":  (head("mess", "goatee", ("visor",)), "vest", LONG, pal(("e0dceb", "b2acc4", "f6f4fc"), T="f05aa0", K=PEPPER, A=("5a3a8a", "402664", "7e5ab4"), h="3a2a5a", Y="ffd84a"), ("efc6a2", "ca9676", "a06e56")),
+ # those who come in where she works (no faces beside the words: they only have orders)
+ "guest1": (head("short", "stubble"), "clerk", SHORT, pal(("d88a3a", "a4622a", "f0b066"), Tr=("4a5a78", "343f56", "62769a"), K=BLACK, W=("d88a3a", "a4622a")), ("dca47a", "b67c56", "8a583c")),
+ "guest2": (head("sides", "", ("glasses",)), "suit", LONG, pal(("4a3a34", "32261f", "6a564c"), T="c8a03a", K=PEPPER, Tr=("4a3a34", "32261f", "6a564c"), G="2a2220"), ("f0c49e", "cc9672", "a06a4c")),
+ "guest3": (head("slick", "mous"), "open", LONG, pal(("3a5a4a", "263e32", "56806a"), K=PEPPER, W=("e8dcc0", "c4b698"), Tr=("5a5248", "3e3830", "746a5c")), ("d09a6e", "a8744e", "7e523a")),
+ "guest4": (head("mess", "full"), "open", LONG, pal(("b8a070", "8e7850", "d8c294"), K=("7a4a2a", "9c6a40", "b8906a"), W=("7a2a2a", "581c1c"), Tr=("3a4a68", "28344a", "50648a")), ("ecbc94", "c68e68", "985f44")),
+ "guest5": (head("short", "wide", ("band",)), "vest", LONG, pal(("6a8ab0", "4a6484", "8caccc"), T="6a8ab0", A=("5a4a3a", "3e3226", "786450"), K=BLACK, W=("e0b040", "a87c22"), Tr=("6a5a48", "4a3e32", "847260"), Y="8a94a4"), ("c88e62", "a06a46", "764a32")),
+ "guest6": (head("bald" if False else "", "goatee"), "clerk", SHORT, pal(("8a3a5a", "64263e", "ac5a7c"), K=("5a5662", "7a7682", "9a96a2"), W=("e9e2d2", "c2bcb2"), Tr=("2c3040", "1e212c", "42485e")), ("a87050", "82523a", "5e3a2a")),
+ "guest7": (head("part", "mous"), "suit", LONG, pal(("35506a", "24384c", "4e7090"), T="d8602f", K=GREY, Tr=("35506a", "24384c", "4e7090"), B="6a6872"), ("f2caa8", "ce9e7c", "a4745a")),
+ "guest8": (head("long", "stubble"), "open", LONG, pal(("5a6a3a", "404c28", "7a8c54"), K=("8a8890", "aaa8b0", "c4c2c8"), W=("d8d0c0", "b0a898"), Tr=("4a4a52", "34343a", "62626c")), ("e0ac80", "ba825a", "8c5c40")),
  "jun":    (head("part", "", ("glasses",)), "suit", LONG, pal(("6a7080", "4c5160", "8c94a6"), T="35549a", K=BLACK, Tr=("5a6070", "40444f", "767e90"), G="20202a"), ("f2c8a4", "ce9c78", "a67456"))}
 for n, (h, b, a, c, s) in FOLK.items():
     P.HEAD[n], P.BODY[n], P.ARM[n], P.PAL[n], P.SKIN[n], P.LINE[n] = h, BODY[b], a, c, s, "1b1420"
-    P.MOVES[n] = [("idle", 2), ("walk", 6)] + ([("sit", 1)] if n == "tomas" else [])
+    P.MOVES[n] = [("idle", 2), ("walk", 6), ("sit", 1)] + ([] if n.startswith("guest") else [("call", 2), ("crouch", 2), ("hurt", 2)])
+P.MOVES["marcus"] += [("sit", 1), ("call", 2), ("crouch", 2), ("hurt", 2)]
 P.TAIL["seiji"] = ["..RRRRrRRRRr..", "..RRRRrRRRRr..", "..RRRRr.RRRr..", "..rrrr...rrr.."]
 P.TAIL["fumio"] = ["..RRRRrRRRRr.."]
 if __name__ == "__main__":
     import sys
     from PIL import Image
-    o = Image.new("RGBA", (P.W * 6, P.H * 10), (120, 110, 130, 255))
+    o = Image.new("RGBA", (P.W * 6, P.H * 18), (120, 110, 130, 255))
     for r, n in enumerate(FOLK):
         for c, (v, i, w) in enumerate((("down", 0, 0), ("right", 0, 0), ("left", 1, 1), ("up", 0, 0), ("down", 0, 1), ("right", 3, 1))): q = P.sprite(n, v, i, bool(w)); o.paste(q, (c * P.W, r * P.H), q)
-    a = o.crop((0, 0, o.width, P.H * 5)); b = o.crop((0, P.H * 5, o.width, P.H * 10)); f = Image.new("RGBA", (o.width * 2, P.H * 5)); f.paste(a, (0, 0)); f.paste(b, (o.width, 0)); f.resize((f.width * 3, f.height * 3), 0).save(sys.argv[1])
+    a = o.crop((0, 0, o.width, P.H * 9)); b = o.crop((0, P.H * 9, o.width, P.H * 18)); f = Image.new("RGBA", (o.width * 2, P.H * 9)); f.paste(a, (0, 0)); f.paste(b, (o.width, 0)); f.resize((f.width * 3, f.height * 3), 0).save(sys.argv[1])

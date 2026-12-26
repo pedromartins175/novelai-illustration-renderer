@@ -38,6 +38,7 @@ var _black: ColorRect
 var _edge: ColorRect            # the picture closes in when she has taken blows
 var _edge_k := 0.0
 var _teach: Label
+var _anew: Button
 
 
 ## The yellow mark: over the one who calls, or at the edge of the picture, on the side where he is.
@@ -152,8 +153,14 @@ func _make_menu() -> void:
 	s.value_changed.connect(func(v: float): g.sound.set_volume(v); _save())
 	row.add_child(s)
 	_box.add_child(row)
+	_anew = _button("Begin again from day 1", func():
+		if _anew.text.begins_with("Sure"):
+			close_menu()
+			g.anew()
+		else:
+			_anew.text = "Sure? Days, money and people met start over")
 	_button("Quit", func(): get_tree().quit())
-	var how := _label("Yellow ladders lead up.  Walking, you stop at an edge; running or jumping takes you over.\nAwnings, crates and drink machines are a way up too.  A dummy to practise on: the roof of your house.  A fall never hurts.\nIn a fight: left click punches, right click kicks, Space dodges. White flash: punch at the last moment. Red ring: dodge.\nNovelAI: open your story in the browser with the same scripts as for the 3D game – and close the 3D game first.", false)
+	var how := _label("Yellow ladders lead up.  Walking, you stop at an edge; running or jumping takes you over.\nAwnings, crates and drink machines are a way up too.  A dummy to practise on: the roof of your house.  A fall never hurts.\nWork: the yellow ring in the bar, the ramen shop, the laundry or the mart, in the morning (not on Sundays).\nIn a fight: E speaks to them first; left click punches, right click kicks, Space dodges. White flash: punch at the last moment. Red ring: dodge.\nNovelAI: open your story in the browser with the same scripts as for the 3D game – and close the 3D game first.", false)
 	_box.add_child(how)
 
 
@@ -166,6 +173,7 @@ func _button(t: String, f: Callable) -> Button:
 
 
 func _name_day() -> void:
+	_anew.text = "Begin again from day 1"
 	_day.text = "Sleep until the next day" if g.night_on else "Let the night begin"
 
 
@@ -281,6 +289,9 @@ func book() -> void:
 			"her": out.append("[color=#8fc7ff]▸ %s[/color]" % t.replace("[", "[lb]"))
 			"note": out.append("[color=#ffcf8a]%s[/color]" % t.replace("[", "[lb]"))
 			_: out.append("\n".join(Array(t.split("\n")).map(func(l): return Box.colour(l))))
+	var known: String = g.traits.line(g.story.hero_name if g.story.hero_name != "" else "you")
+	if known != "":
+		out.push_front("[color=#ffd98a]%s[/color]" % known)
 	_book_text.text = "\n\n".join(out) if not out.is_empty() else "[color=#9fa6c8]Nothing yet. Open your story in NovelAI, then talk to someone (E).[/color]"
 	_fit_book(Vector2(get_viewport().get_visible_rect().size))
 	_book.visible = true

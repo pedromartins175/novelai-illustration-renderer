@@ -41,7 +41,16 @@ func _on(d: Dictionary) -> void:
 			f.act = ""
 	if q.has("fights"): g.rescue.fights = int(q.fights)
 	if q.has("n"): g.turn_day()
-	if q.has("call"): g.rescue.spawn(q.call, q.get("lot", ""))
+	if q.has("call"): g.rescue.spawn(q.call, q.get("lot", ""), q.get("who", "hugo"))
+	if q.has("before"): # (she stands before them, a few steps off)
+		if g.here != g.street:
+			g._go(g.street)
+		var f0: Fight.Foe = g.fight.foes[0]
+		var h0: Dictionary = g.fight.house
+		g.hero.put(f0.x + (60.0 if f0.x < (h0.x0 + h0.x1) / 2.0 else -60.0), f0.y, h0.h)
+	if q.has("work"):
+		g.set_meta("busy", (load("res://test/busy.gd") as GDScript).new())
+		g.get_meta("busy").start(g, q.work)
 	if q.has("left"): g.rescue.cur.left = float(q.left)
 	if q.has("thing"): g.hero.put(g.rescue.cur.thing.x + 8.0, g.rescue.cur.thing.y, g.rescue.cur.thing.z)
 	if q.has("say"): g.say("say", q.say)
@@ -59,4 +68,4 @@ func _state() -> void:
 	var b: Box = g.ui.box
 	Bridge.dbg_state = {"mode": b.mode, "page": b.page, "pages": b.pages.size(), "name": b._name.text, "done": b.done(), "waiting": g.story.waiting, "stalled": g.story.stalled, "hello": g.story.hello, "hero": g.story.hero_name,
 		"partner": g.partner, "hand": g.at_hand(), "here": g.here.id, "log": g.story.log.map(func(q): return q[0] + ": " + q[1]), "tell": g.ui._line.text if g.ui._line_t > 0.0 else "", "men": g.fight.standing(), "z": g.hero.z, "act": g.fight.act, "call": g.rescue.cur.get("st", ""), "hugo": g.men.hugo.place.id if g.men.hugo.place else "", "seat": g.men.hugo.move,
-		"day": g.day, "met": g.story.met, "face": g.ui.box._name.text, "night": g.night_on, "pic": g.story.pic_tex != null, "hint": "", "box": []}
+		"day": g.day, "met": g.story.met, "label": g._label_at(g.at_hand()), "how": g.rescue.cur.get("how", ""), "money": g.work.money, "shift": g.work.on, "morning": g.morning, "known": g._known, "face": g.ui.box._name.text, "night": g.night_on, "pic": g.story.pic_tex != null, "hint": "", "box": []}

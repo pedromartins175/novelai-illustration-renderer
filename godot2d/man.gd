@@ -31,6 +31,7 @@ var pic: Sprite2D
 var shadow: Sprite2D
 var _box: Array = []
 var _t := 0.0
+var guided := 0.0               # (somebody else moves him just now)
 
 
 func _init(who: String) -> void:
@@ -71,6 +72,18 @@ func put(p: Place, px: float, py: float, pz := 0.0, view := "down", how := "idle
 	p.city.add(_box)
 
 
+## He goes along with her: nobody runs into him, and he is where he is told to be.
+func loose(px: float, py: float, view: String, how: String, i: int) -> void:
+	place.city.remove(_box)
+	x = px
+	y = py
+	node.position = Vector2(x, y)
+	pic.position = Vector2(0, -z)
+	shadow.position = pic.position
+	guided = 0.25
+	Place.pose(pic, view, how, i)
+
+
 func near(h: Hero) -> bool:
 	return place != null and h.city == place.city and absf(h.z - z) < 20.0 and Vector2(h.x - x, h.y - y).length() < reach
 
@@ -83,6 +96,9 @@ func live(dt: float, h: Hero) -> void:
 	if place == null:
 		return
 	_t += dt
+	guided -= dt
+	if guided > 0.0:
+		return
 	var view := own
 	var to := Vector2(h.x - x, h.y - y)
 	if h.city == place.city and to.length() < 60.0 and absf(h.z - z) < 24.0 and move in ["idle", "sit"]:

@@ -17,7 +17,13 @@ var fight: Fight
 var fight_view: FightView
 var dummy: Fight                # the one on the roof of her house
 var dummy_view: FightView
-var purse := 0                  # (work and money are still to come: then this is what she loses)
+var work: Work                  # work and money
+var traits := Traits.new()      # what people say of her
+var saves := Saves.new()
+var morning := true             # until a shift is done, or the night begins
+var queue: Array = []           # turns that wait until the story is free: [text, event, about, lore]
+var _known := ""                # what the Lorebook says of her
+var _known_at := 0.0
 var _looked := {}               # what she has looked at, how often
 var _later: Array = []          # what the story wrote while she fought
 var _down_t := 0.0
@@ -67,7 +73,7 @@ func _ready() -> void:
 	add_child(street)
 	here = street
 	story = Story.new()
-	story.clock = func() -> String: return "It is the %s of day %d; the sky is clear." % ["night" if night_on else "afternoon", day]
+	story.clock = func() -> String: return "It is the %s of day %d; the sky is clear." % [_time(), day]
 	add_child(story)
 	hero = Hero.new(street.city, Vector2(street.city.d.start[0], street.city.d.start[1]))
 	her = Node2D.new()
@@ -87,11 +93,27 @@ func _ready() -> void:
 	rescue = Rescue.new()
 	rescue.g = self
 	add_child(rescue)
+	work = Work.new()
+	work.g = self
+	add_child(work)
+	var board := Board.new()
+	board.g = self
+	ui.add_child(board)
+	ui.move_child(board, 1)
+	saves.g = self
+	for a in ["bot", "play", "test", "shot", "spar"]:
+		if args.has(a):
+			saves.dir = args.get("saves", "")
 	fight = Fight.new(street.city, hero)
 	fight.ended.connect(_fought)
+	fight.face_for = 7.0 # (time to speak to them)
 	fight.fx.connect(func(kind: String, _at: Vector2, _d: Dictionary):
+		if kind == "opened":
+			rescue.opened()
+		if kind == "caught":
+			ui.tell("They have him again – hit the one who holds him." if fight.standing() > 1 else "He has him again – hit him.", 3.0)
 		if kind == "seen" and not ui.quiet_now():
-			ui.tell("Left click  punch      Right click  kick      Space  dodge", 7.0))
+			ui.tell("E  speak to them      or:   Left click  punch      Right click  kick      Space  dodge", 7.0))
 	dummy = Fight.new(street.city, hero)
 	dummy_view = _view(dummy)
 	fight_view = _view(fight)
@@ -119,11 +141,14 @@ func _ready() -> void:
 	story.trouble.connect(func(t: String): ui.box.note(t))
 	story.picture.connect(func(): ui.tell("NovelAI has drawn the scene (Tab).", 3.0))
 	story.other_story.connect(func():
-		talked.clear()
 		partner = ""
-		rescue.nights.clear()
-		rescue.fights = 0
+		queue.clear()
+		_known = ""
 		ui.box.close())
+	story.opened.connect(_story_opened)
+	if saves.dir != "" and saves.has(""):
+		saves.read("")
+		_settle_in()
 	_hour()
 	if args.has("bot"):
 		(load("res://test/bot.gd") as GDScript).new().play(self, street.city)
@@ -162,6 +187,13 @@ func _try_out() -> void:
 	if args.has("play"):
 		_robot = (load("res://test/play.gd") as GDScript).new()
 		_robot.play(self, args.play)
+	if args.has("work"): # (a picture of a shift: --work=bar,8)
+		_robot = (load("res://test/busy.gd") as GDScript).new()
+		_robot.start(self, args.work)
+	if args.has("card"):
+		work.place = "mart"
+		work.card = [["Shift over", "+¥8,100   (tips ¥600)"], ["Charm", "now: a friendly face"], ["Courage", "a little more"], ["Empathy", "a little more"]]
+		work.card_t = 60.0
 	if args.has("test"):
 		_robot = (load("res://test/told.gd") as GDScript).new()
 		_robot.start(self)
@@ -196,12 +228,18 @@ func _fought(how: String) -> void:
 			rescue.fights += 1
 			_level = minf(0.6, _level + (0.3 if fight.taken == 0 else 0.1))
 			_over_t = 1.3
+		"talked":
+			_over_t = 0.5
 		"lost":
 			_level = maxf(-1.0, _level - 0.5)
 			_down_t = 1.5
 		"left":
 			_over_t = 0.2
-			ui.tell("They have not followed you. He is still up there.", 4.0)
+			if rescue.cur.get("how", "") != "snatched":
+				rescue.shut()
+				rescue.him().place.city.add(rescue.him()._box) if rescue.him().place and fight.ward != null else null
+				fight.ward = null
+				ui.tell("They have not followed you. He is still up there.", 4.0)
 
 
 ## Nobody is up there any more.
@@ -211,13 +249,16 @@ func fight_over() -> void:
 	fight.on = false
 	fight.done = ""
 	fight.act = ""
+	fight.asked = false
+	fight.ward = null
 	hero.act = ""
 
 
 ## What they take from her when she loses: a fifth of it, between 1,000 and 5,000, and never more than she has.
 func robbed() -> int:
-	var took := mini(purse, clampi(purse / 5, 1000, 5000))
-	purse -= took
+	var took := mini(work.money, clampi(work.money / 5, 1000, 5000))
+	work.money -= took
+	_hour()
 	return took
 
 
@@ -228,18 +269,22 @@ func _carried_down() -> void:
 		rescue.lost()
 		var h := fight.house
 		fight_over()
-		var x: float = (h.x0 + h.x1) / 2.0
-		for i in 40:
-			var tx: float = clampf(x + (i % 2 * 2 - 1) * i * 4.0, h.x0 + 8.0, h.x1 - 8.0)
-			if street.city.wall(tx, street.city.front + 27.0, 0.0, 0.5, 30.0, 9.0, 5.0) == null:
-				x = tx
-				break
-		hero.put(x, street.city.front + 27.0)
+		hero.put(street_before(h.x0, h.x1), street.city.front + 27.0)
 		hero.face = "down"
 		_follow(100.0)
-		ui.tell("They are gone, and Hugo with them.", 6.0)
+		ui.tell("They are gone, and %s with them." % Man.WHO[rescue.cur.who].short, 6.0)
 		_give_later()
 		_going = false, 0.9)
+
+
+## Where there is room on the pavement before a house.
+func street_before(x0: float, x1: float) -> float:
+	var x := (x0 + x1) / 2.0
+	for i in 40:
+		var tx := clampf(x + (i % 2 * 2 - 1) * i * 4.0, x0 + 8.0, x1 - 30.0)
+		if street.city.wall(tx + 11.0, street.city.front + 27.0, 0.0, 0.5, 30.0, 20.0, 5.0) == null:
+			return tx
+	return x
 
 
 func _give_later() -> void:
@@ -256,7 +301,90 @@ func _in_fight() -> Fight:
 
 
 func _hour() -> void:
-	ui.hour("Day %d  ·  %s" % [day, "night" if night_on else "afternoon"])
+	ui.hour("Day %d  ·  %s %s      %s" % [day, ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day % 7], _time(), Work.yen(work.money)])
+
+
+func _time() -> String:
+	return "night" if night_on else "morning" if morning else "afternoon"
+
+
+## A turn that goes to the story as soon as it is free.
+func queue_turn(text: String, event: String, about: String, lore := {}) -> void:
+	queue.append([text, event, about, lore])
+
+
+func keep() -> void:
+	saves.write()
+
+
+## It is known now which story is open: its days and its money, or – if it has none yet – those she has just played.
+func _story_opened() -> void:
+	if saves.id == story.story_id:
+		return
+	var first := saves.id == ""
+	work.drop()
+	if not saves.read(story.story_id):
+		if not first or saves.dir == "":
+			if not first:
+				saves.put(saves.fresh())
+		saves.id = story.story_id
+		keep()
+		saves.forget("")
+	_settle_in()
+
+
+## Everybody where he belongs after a day was loaded.
+func _settle_in() -> void:
+	_going = false
+	fight_over()
+	rescue._no_thing()
+	rescue.shut()
+	rescue.cur = {}
+	rescue.wait = Rescue.WAIT if night_on and not rescue.nights.any(func(q): return q.day == day) else -1.0
+	for m in men.values():
+		if m.id != "marcus":
+			m.away()
+	if not night_on:
+		_hugo_home()
+	_people()
+	_meet()
+	_hour()
+
+
+## From the first day, in the same story (its text is left alone).
+func anew() -> void:
+	work.drop()
+	partner = ""
+	queue.clear()
+	saves.put(saves.fresh())
+	_settle_in()
+	start_again()
+	keep()
+	ui.tell("Day 1 again. What is written in the story stays as it is.", 5.0)
+
+
+## What waits for the story; and once in a while, what people say of her.
+func _quiet(dt: float) -> void:
+	if not queue.is_empty():
+		if not story.linked():
+			if story.ever:
+				queue.clear() # (nobody listens any more)
+		elif story.not_yet() == "" and not ui.typing() and not fight.on and not fight.asked and not (work.on and here.id == work.place):
+			var q: Array = queue.pop_front()
+			_leave_talk()
+			ui.box.wait_for("")
+			story.turn("do", q[0], q[1], q[2], q[3])
+			told_in = here.id
+	_known_at -= dt
+	if _known_at <= 0.0 and story.hero_name != "" and story.can(1, 12) and not story.waiting:
+		_known_at = 20.0
+		var t := traits.line(story.hero_name)
+		if t != "" and t != _known:
+			_known = t
+			story.ask("known", {"name": story.hero_name, "text": t}, func(d: Dictionary):
+				if not d.get("ok", false):
+					_known = ""
+					_known_at = 180.0)
 
 
 func _hugo_home() -> void:
@@ -268,6 +396,11 @@ func _hugo_home() -> void:
 func _people() -> void:
 	for q in Rooms.MEN:
 		var m: Man = men[q[0]]
+		if rescue.who_is_out() == q[0]:
+			continue
+		if work.out.has(q[0]) or work.on and Work.PLACES[work.place].off.has(q[0]):
+			m.away()
+			continue
 		if q[2] != "" and (q[2] == "night") != night_on:
 			m.away()
 		elif m.place == null:
@@ -347,8 +480,11 @@ func _unhandled_input(e: InputEvent) -> void:
 
 ## The afternoon goes on until she lets the night begin; the night, until she goes to sleep.
 func turn_day() -> void:
-	if fight.on or fight.act == "down":
+	if fight.on or fight.act == "down" or fight.asked:
 		ui.tell("Not in the middle of this.", 2.0)
+		return
+	if work.on:
+		ui.tell("Your shift is not over yet.", 2.5)
 		return
 	if night_on and rescue.calling() and _sure <= 0.0:
 		_sure = 5.0
@@ -359,6 +495,7 @@ func turn_day() -> void:
 		rescue.dawn()
 		fight_over()
 		night_on = false
+		morning = true
 		day += 1
 		_hugo_home()
 		_people()
@@ -374,6 +511,7 @@ func turn_day() -> void:
 		ui.tell("Night falls.", 3.0)
 	_leave_talk()
 	_hour()
+	keep()
 
 
 func full_screen() -> void:
@@ -383,6 +521,14 @@ func full_screen() -> void:
 
 ## What E would do where she stands ("" nothing).
 func at_hand() -> String:
+	if work.on and here.id == work.place:
+		return "work" if not work.near().is_empty() else ""
+	if work.at_desk():
+		return "desk"
+	if rescue.hand() != "":
+		return "hand"
+	if fight.on:
+		return ""
 	if rescue.thing_near():
 		return "thing"
 	for id in men:
@@ -404,18 +550,24 @@ func at_hand() -> String:
 func _label_at(id: String) -> String:
 	match id:
 		"": return ""
+		"hand": return "E  " + rescue.hand()
+		"desk": return "E  work here this morning  (%s)" % Work.PLACES[here.id].word
+		"work":
+			var a := work.near()
+			return a.no if a.has("no") else "E  " + a.label
 		"thing": return "E  pick up the %s" % rescue.cur.thing.n
 	if Rooms.DO.has(id):
-		return "E  " + Rooms.DO[id].e
+		return "E  " + Rooms.DO[id].e + ("   (%s)" % Work.yen(Work.PRICES[id]) if Work.PRICES.has(id) else "")
 	if Rooms.ALL.has(id):
 		return "E  go home" if id == "home" else "E  go into " + Rooms.label(id)
-	if id == "hugo" and rescue.calling() and not (rescue.cur.kind == "lost" and rescue.cur.thing.told and not rescue.cur.thing.got):
+	if rescue.calling() and id == rescue.cur.who and not (rescue.cur.kind == "lost" and rescue.cur.thing.told and not rescue.cur.thing.got):
 		return "E  give him the %s" % rescue.cur.thing.n if rescue.cur.kind == "lost" and rescue.cur.thing.got else "E  go to him"
 	return "E  talk to %s" % Man.WHO[id].short
 
 
 func _use() -> void:
-	if fight.on or fight.act == "down":
+	if fight.on or fight.act == "down" or fight.faces():
+		rescue.hand_act()
 		return
 	if ui.box.next():
 		return
@@ -429,6 +581,13 @@ func _use() -> void:
 	match id:
 		"":
 			pass
+		"hand":
+			rescue.hand_act()
+		"desk":
+			_leave_talk()
+			work.begin(here.id)
+		"work":
+			work.act(work.near())
 		"thing":
 			rescue.take()
 		_:
@@ -459,7 +618,10 @@ func _do_at(id: String) -> void:
 	if no != "":
 		ui.tell(no + "  Then E again.", 2.5)
 		return
-	var about: String = q.about
+	if Work.PRICES.has(id) and work.money < Work.PRICES[id]:
+		ui.tell("That costs %s – you have %s." % [Work.yen(Work.PRICES[id]), Work.yen(work.money)], 4.0)
+		return
+	var about: String = q.about + (" She pays %s for it." % Work.yen(Work.PRICES[id]) if Work.PRICES.has(id) else "")
 	var who := ""
 	for w in q.get("with", "").split("|", false):
 		if men[w].place == here:
@@ -469,6 +631,11 @@ func _do_at(id: String) -> void:
 		about += " Also there: %s, %s, %s.%s %s" % [m.n, Man.WHO[who].is, m.where, "" if talked.has(who) else " The two have not talked before.", story.facts.get(who, "")]
 	if not story.turn("do", q.t, q.event, (about.strip_edges() + _came(true)).strip_edges()):
 		return
+	work.money -= Work.PRICES.get(id, 0)
+	_hour()
+	if id == "karaoke.room":
+		traits.grow("charm", 1.0, day)
+	keep.call_deferred()
 	_leave_talk()
 	partner = who
 	if who != "":
@@ -497,7 +664,7 @@ func _to_bed() -> void:
 			return
 	elif _sure <= 0.0:
 		_sure = 5.0
-		ui.tell("It is still afternoon. E once more: sleep through to the next day.", 5.0)
+		ui.tell("It is still %s. E once more: sleep through to the next day." % _time(), 5.0)
 		return
 	_going = true
 	ui.dark(func():
@@ -507,6 +674,10 @@ func _to_bed() -> void:
 		else:
 			_sure = 0.0
 			day += 1
+			morning = true
+			_people()
+			_hugo_home()
+			keep()
 			_leave_talk()
 			_hour()
 			ui.tell("Day %d." % day, 3.0)
@@ -528,7 +699,7 @@ func _talk(id: String) -> void:
 	if no != "":
 		ui.tell(no + "  Then E again.", 2.5)
 		return
-	if id == "hugo" and rescue.calling():
+	if rescue.calling() and id == rescue.cur.who:
 		partner = id
 		if rescue.act():
 			if story.waiting:
@@ -541,10 +712,13 @@ func _talk(id: String) -> void:
 	partner = id
 	var first := "" if talked.has(id) else " The two have not talked before; how they take to each other is for the story to say."
 	if story.turn("do", "Talk to %s." % m.n, ("go on talking with %s, %s" if on else "walk up to %s, %s, and start talking with him") % [m.n, m.where], ("%s is %s.%s %s%s" % [m.n, Man.WHO[id].is, first, story.facts.get(id, ""), _came()]).strip_edges()):
-		talked[id] = true
+		if int(talked.get(id, 0)) != day: # (once a day)
+			traits.grow("empathy", 0.4, day)
+		talked[id] = day
 		told_in = here.id
 		_last_talk = Story.now()
 		ui.box.wait_for(id)
+		keep()
 
 
 ## What she has written herself. False: not now (her line stays).
@@ -647,12 +821,14 @@ func _process(dt: float) -> void:
 	for id in men:
 		men[id].live(dt, hero)
 	rescue.tick(dt)
+	work.tick(dt)
+	_quiet(dt)
 	_talk_over()
 	_follow(dt)
 	_draw_all()
 	sound.mood(night, clampf(hero.z / 110.0, 0.0, 1.0), dt, "" if here == street else Rooms.ALL[here.id].bed)
 	_hints()
-	if here != street and not _going and dir.y > 0.0 and hero.y > here.city.bounds.end.y - 1.0 and absf(hero.x - here.city.d.way_out[0]) < 16.0:
+	if here != street and not _going and dir.y > 0.0 and hero.y > here.city.bounds.end.y - 1.0 and absf(hero.x - here.city.d.way_out[0]) < 16.0 and not work.stay():
 		sound.play(Rooms.ALL[here.id].door, -10.0)
 		_into(street)
 	if shot != "" and _t > float(args.get("wait", "0.6")):
@@ -702,8 +878,8 @@ func _talk_over() -> void:
 
 func _hints() -> void:
 	var id := at_hand()
-	ui.prompt(_label_at(id) if not ui.typing() and not fight.on and (fight.standing() == 0 or id != "hugo" or rescue.cur.get("kind", "") == "lost") and not ui.box.visible and not story.waiting else "", Vector2(hero.x, hero.y - hero.z - 42.0))
-	ui.mark(rescue.mark() if here == street and not fight.on and fight.act != "down" else null)
+	ui.prompt(_label_at(id) if not ui.typing() and (id in ["hand", "work"] or not fight.on and not fight.faces() and (fight.standing() == 0 or id != rescue.cur.get("who", "") or rescue.cur.get("kind", "") == "lost" or rescue.cur.get("how", "") != "")) and not ui.box.visible and (not story.waiting or id == "work") else "", Vector2(hero.x, hero.y - hero.z - 42.0))
+	ui.mark(rescue.mark() if here == street and not fight.on and fight.act != "down" and not fight.asked else null)
 	for l in here.city.d.ladders:
 		if hero.state == "ground" and hero.z < 2.0 and absf(hero.x - l[0]) < 26.0 and hero.y < here.city.front + 24.0:
 			ui.tell_once("ladder", "Walk up against a yellow ladder to climb it.")
@@ -714,6 +890,8 @@ func _hints() -> void:
 			ui.place(h.n)
 	elif here != street:
 		ui.place("in " + here.id)
+		if not work.desk().is_empty():
+			ui.tell_once("work", "The yellow ring: a morning's work here, if you like. It pays, and people get to know you.")
 		ui.tell_once("way out", "Walk down through the door to leave.")
 	elif hero.z < 5.0:
 		ui.place("")
@@ -752,7 +930,7 @@ func _draw_all() -> void:
 
 
 func start_again() -> void:
-	if fight.on or fight.act == "down":
+	if fight.on or fight.act == "down" or work.on:
 		return
 	if here != street:
 		_go(street)

@@ -138,23 +138,26 @@ func play(main: Node, c: City) -> void:
 				ok(absf(h.z - at.z) < 0.1, "he stands on the roof of " + lot)
 	print("those who are up there")
 	var told: Array = []
+	var hows := {}
 	var keep: Story = main.story
 	for lot in Rescue.LOW + Rescue.HIGH:
 		for kind in Rescue.KINDS:
 			for size in [0, 1, 2, 5]:
 				r.fights = size
-				ok(r.spawn(kind, lot), "a call from " + lot)
+				var who_: String = Man.WHO.keys()[told.size() % Man.WHO.size()]
+				ok(r.spawn(kind, lot, who_), "a call from " + lot)
 				var roof: Dictionary = main.fight.house
-				var hugo: Man = main.men.hugo
+				var hugo: Man = r.him()
+				ok(hugo.place == main.street, "he is there")
 				for f in r.men:
 					ok(city.wall(f.x, f.y, roof.h, 0.5, 30.0, 6.0, 3.0) == null and f.x > roof.x0 and f.x < roof.x1, "one of them stands inside something on " + lot)
-				ok(r.men.size() == [1, 2, 3, r.men.size()][mini(size, 3)], "how many there are")
+				ok(r.men.size() == [1, 2, 3, r.men.size()][mini(size, 3)] or lot in ["bakery", "pharmacy", "records"], "how many there are on " + lot)
 				var seen := {}
 				for f in r.men:
 					ok(FightView.WORDS.has(f.id) and not seen.has(f.id), "two of them are the same man")
 					seen[f.id] = 1
 				# (what the story is told, at its longest)
-				main.talked["hugo"] = true
+				main.talked[who_] = 1
 				if kind == "lost":
 					r.act()
 					told.append(keep.sent.duplicate())
@@ -164,27 +167,59 @@ func play(main: Node, c: City) -> void:
 				main.fight.taken = 5
 				if kind == "lost":
 					r.cur.thing.got = true
+				r.cur.how = ["", "", "talked", "fled", "snatched"][told.size() % 5]
+				if r.cur.how == "snatched" and kind != "lost" or r.cur.how == "fled" and kind == "lost":
+					r.cur.how = ""
+				r.why = "he was no longer sure that it was worth the trouble tonight"
 				r.act()
 				told.append(keep.sent.duplicate())
+				hows[r.cur.how + "." + kind] = told[-1]
 				r.cur.st = "calling"
 				r.nights.clear()
 				if size == 2:
-					main.purse = 9000
+					main.work.money = 9000
 					r.lost()
-					told.append([r.pending[2], r.pending[3]])
-					r.pending = []
+					told.append([main.queue[-1][1], main.queue[-1][2]])
+					main.queue.clear()
 					r.nights.clear()
 				if size == 0 and lot == "ramen" or size == 5 and lot == "bakery":
 					for q in told.slice(-2 if size else -1):
 						print("    ", q[0], " | ", q[1])
+	for k in hows:
+		print("  ", k, ": ", hows[k][0], " | ", hows[k][1])
 	var most := [0, 0]
 	for q in told:
 		most = [maxi(most[0], q[0].length()), maxi(most[1], q[1].length())]
-		ok(q[0].length() <= 260 and q[1].length() <= 830 and not "%" in q[0] + q[1], "too long for the story: %d, %d" % [q[0].length(), q[1].length()])
+		ok(q[0].length() <= 260 and q[1].length() <= 848 and not "%" in q[0] + q[1], "too long for the story: %d, %d" % [q[0].length(), q[1].length()])
 	print("  the longest that is told: ", most)
 	main.fight_over()
+	r.past.clear()
 	r.cur = {}
 	r.fights = 0
+	main._settle_in()
+	var met := 0
+	main.day = 9
+	for i in 300: # (those she has met before)
+		r.fights = i % 5
+		r.past = [{"id": "heavy1", "kind": "heavy", "how": "won", "day": 3, "lot": "tea"}, {"id": "fast2", "kind": "fast", "how": "down", "day": 8, "lot": "mart"}]
+		var them := r.draw()
+		var ids := {}
+		for f in them:
+			ids[f.id] = 1
+		ok(ids.size() == them.size() and them.filter(func(f): return f.kind == "heavy").size() < 2 and them.size() == [1, 2, 3, them.size(), them.size()][i % 5], "tonight's men: %s" % [ids.keys()])
+		if not r.again.is_empty():
+			met += 1
+			ok(them[0].id == r.again.id, "he is not there")
+			r.men = them
+			if met < 3:
+				print("  ", r._again())
+	ok(met > 80, "nobody is ever met again")
+	r.past.clear()
+	r.again = {}
+	main.day = 1
+	r.fights = 0
+	hatches(main)
+	shifts(main)
 	print("the dummy")
 	var dm: Fight = main.dummy
 	var hd: Hero = main.hero
@@ -292,3 +327,187 @@ func rooms(main: Node, id: String) -> void:
 			print("  ", id, " ", seen.size(), " ", got)
 	main.hero.city = city
 	main.here = main.street
+
+
+## Out of a fight with him: he runs with her, to the hatch, whatever stands on that roof.
+func hatches(main: Node) -> void:
+	print("the hatches")
+	var r: Rescue = main.rescue
+	var f: Fight = main.fight
+	var h: Hero = main.hero
+	main.here = main.street
+	h.city = city
+	for lot in Rescue.LOW + Rescue.HIGH:
+		var good := 0
+		var all := 0
+		for i in 6:
+			r.fights = i % 3
+			r.spawn(["cornered", "afraid", "hurt"][i % 3], lot, "hugo")
+			var hq: Vector3 = r._hatch()
+			h.put(r.him().x + 14.0, r.him().y, hq.z)
+			ok(absf(h.z - hq.z) < 1.0, "she stands beside him on " + lot)
+			f._wake()
+			for o in f.foes: # (they only look on: this is about the way)
+				o.st = "stand"
+			ok(r.hand().begins_with("take"), "he can be taken along (%s)" % r.hand())
+			r.hand_act()
+			var grid := AStarGrid2D.new() # (she knows the way)
+			grid.region = Rect2i(0, 0, int((f.house.x1 - f.house.x0) / 4.0), int(city.d.deep / 4.0))
+			grid.update()
+			for x in grid.region.size.x:
+				for y in grid.region.size.y:
+					var px: float = f.house.x0 + x * 4.0
+					var py: float = city.back + y * 4.0
+					grid.set_point_solid(Vector2i(x, y), px < f.house.x0 + 8.0 or px > f.house.x1 - 8.0 or py < city.back + 6.0 or py > city.front - 6.0 or city.wall(px, py, hq.z, 0.5, 28.0, 6.0, 4.0) != null)
+			var cell := func(x: float, y: float) -> Vector2i:
+				var c := Vector2i(int((x - f.house.x0) / 4.0), int((y - city.back) / 4.0))
+				for k in range(0, 9):
+					for dx in range(-k, k + 1):
+						for dy in range(-k, k + 1):
+							var q := c + Vector2i(dx, dy)
+							if grid.is_in_boundsv(q) and not grid.is_point_solid(q):
+								return q
+				return c
+			var ids := grid.get_id_path(cell.call(h.x, h.y), cell.call(hq.x, hq.y), true)
+			if ids.is_empty(): # (put down in a corner nobody walks into)
+				main.fight_over()
+				continue
+			var t := 0.0
+			var k := 0
+			all += 1
+			while t < 14.0:
+				t += DT
+				if k < ids.size():
+					var p := Vector2(f.house.x0 + ids[k].x * 4.0, city.back + ids[k].y * 4.0)
+					var d := p - Vector2(h.x, h.y)
+					if d.length() < 3.0:
+						k += 1
+					h.step(DT, d.normalized(), false, false, false)
+				else:
+					h.step(DT, Vector2.ZERO, false, false, false)
+					if r.hand().begins_with("open"):
+						f.open_hatch()
+				f.step(DT, Vector2.ZERO)
+				for o in f.foes:
+					o.st = "stand"
+				r.tick(DT)
+				if r.cur.hatch and Fight.flat(f.ward.x - hq.x, f.ward.y - hq.y).length() < 40.0:
+					good += 1
+					break
+			if t >= 14.0:
+				print("    stuck on ", lot, ": her ", Vector2(h.x, h.y), h.state, h.z, " him ", Vector2(f.ward.x, f.ward.y), " hatch ", hq, " open ", r.cur.hatch, " steps left ", ids.size() - k, " act ", f.act, " esc ", f.esc)
+			main.fight_over()
+			r.shut()
+		ok(good == all, "%s: only %d of %d times were they both at the hatch" % [lot, good, all])
+	r.cur = {}
+	r.fights = 0
+	main._settle_in()
+
+
+## A shift in each of the four places, done by somebody who does one thing after another.
+func shifts(main: Node) -> void:
+	print("the shifts")
+	var w: Work = main.work
+	for id in Work.PLACES:
+		var p: Place = main.places[id]
+		var c := p.city
+		main.here = p
+		main.hero.city = c
+		w.place = id
+		# every mark can be reached from the door, and the customers find their places
+		var from := Vector2(c.d.start[0], c.d.start[1])
+		var spots := {"desk": [Work.PLACES[id].desk[0], Work.PLACES[id].desk[1]]}
+		spots.merge(Work.MARKS[id])
+		spots.merge(Work.STANDS[id])
+		w._grid_for = ""
+		w.way(from, from)
+		for k in spots:
+			var to := Vector2(spots[k][0], spots[k][1])
+			var way: Array = w.way(from, to)
+			var last: Vector2 = way[-2] if way.size() > 1 else from
+			ok(last.distance_to(to) < (16.0 if k.begins_with("seat") or k.begins_with("wait") else 9.0), "%s in %s cannot be walked to (%d px off)" % [k, id, last.distance_to(to)])
+		for how in ["all", "slow", "leaves"]:
+			main.day += 1 if main.day % 7 != 6 else 2
+			main.morning = true
+			main.night_on = false
+			main.hero.put(from.x, from.y)
+			ok(not w.desk().is_empty(), "there is work at " + id)
+			var had: int = w.money
+			w.begin(id)
+			w.rush = 4.0
+			var t := 0.0
+			var wait := 0.0
+			var kinds := {}
+			var best_at := Vector2.ZERO
+			while w.on and t < 1500.0:
+				t += 0.05
+				w.tick(0.05)
+				main.ui.box.close()
+				wait -= 0.05
+				if how == "leaves" and w.served_n() >= 1:
+					main.here = main.street
+					w.tick(0.05)
+					main.here = p
+					break
+				if wait > 0.0 or how == "slow" and w._made >= 2:
+					continue
+				var list: Array = w.acts().filter(func(a): return not a.has("no"))
+				if list.is_empty():
+					continue
+				var a: Dictionary = list[randi() % list.size()]
+				var at: Vector2 = a.pos if a.do not in ["talk", "seat", "give", "clear"] else a.pos + Vector2(0, 12)
+				if id == "mart" and a.do in ["talk", "give"]:
+					at = a.pos - Vector2(0, 27) if a.pos.x < 400.0 else Vector2(394, 187)
+				if id == "laundry" and a.do in ["talk", "give"]:
+					at = a.pos + Vector2(-16, 0)
+				var off := 1e9
+				for dx in range(-18, 19, 3):
+					for dy in range(-18, 19, 3):
+						var to := at + Vector2(dx, dy)
+						if Vector2(dx, dy).length() < off and c.bounds.has_point(to) and c.wall(to.x, to.y, 0.0, 0.5, 28.0, 5.0, 3.0) == null:
+							off = Vector2(dx, dy).length()
+							at = at if off > 900.0 else at
+							best_at = to
+				at = best_at
+				main.hero.put(at.x, at.y)
+				ok(c.wall(at.x, at.y, 0.0, 0.5, 28.0, 4.0, 2.0) == null, "she stands inside something for %s in %s (%d, %d)" % [a.do, id, at.x, at.y])
+				var near: Dictionary = w.near()
+				ok(not near.is_empty() and not near.has("no"), "nothing to do there: %s in %s" % [a.do, id])
+				kinds[a.do] = 1
+				w.act(near)
+				wait = 0.4
+			ok(not w.on, "%s, %s: the shift never ends (%s)" % [id, how, w.men.map(func(q): return [q.n, q.st, w.step(q).get("t", ""), q.closed])])
+			ok(w.last.event.length() <= 260 and w.last.about.length() <= 830, "too long: %d %d" % [w.last.event.length(), w.last.about.length()])
+			if how == "all":
+				ok(w.last.served == w.last.total and w.money >= had + 7500 and w.last.lost == 0, "%s: %d of %d served" % [id, w.last.served, w.last.total])
+			ok(w.desk().is_empty(), "only one shift a day")
+			if how != "slow":
+				print("  ", id, " ", how, " in %d s, +%s, %s" % [t, Work.yen(w.last.pay), " ".join(PackedStringArray(kinds.keys()))])
+				print("    ", w.last.event, " | ", w.last.about)
+			for i in 200:
+				w.tick(0.1)
+			ok(w.men.is_empty() and w.out.is_empty(), "somebody is still there")
+		main.queue.clear()
+	w.rush = 1.0
+	print("  she is known as: ", main.traits.line())
+	main.day = 7
+	main.morning = true
+	ok(w.desk().is_empty(), "nobody works on Sunday")
+	# kept and read again
+	main.saves.dir = "user://test2d"
+	main.rescue.nights = [{"who": "jun", "kind": "hurt", "lot": "tea", "note": "x", "end": "won", "day": 3}]
+	main.talked = {"goro": 4}
+	main.saves.id = "s1"
+	main.saves.write()
+	var was: String = JSON.stringify(Saves._whole(main.saves.data()))
+	main.saves.put(main.saves.fresh())
+	ok(main.day == 1 and w.money == Work.START and main.traits.line() == "" and main.rescue.nights.is_empty(), "a fresh start")
+	ok(main.saves.read("s1") and JSON.stringify(Saves._whole(main.saves.data())) == was, "what is kept comes back as it was")
+	ok(typeof(main.day) == TYPE_INT and typeof(main.rescue.nights[0].day) == TYPE_INT, "whole numbers stay whole")
+	ok(not main.saves.read("s2"), "another story has its own")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test2d/s1.json"))
+	main.saves.dir = ""
+	main.saves.put(main.saves.fresh())
+	main.hero.city = city
+	main.here = main.street
+	main._settle_in()

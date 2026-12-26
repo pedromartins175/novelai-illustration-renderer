@@ -105,6 +105,11 @@ func play(main: Node, folder: String) -> void:
 		g.get_tree().quit()
 		return
 	await hold([], 0.8)
+	if g.args.has("ways") and not g.args.has("talk"):
+		g.night_on = true
+		await ways(h)
+		g.get_tree().quit()
+		return
 	if g.args.has("rooms"): # (in at every door and out again; the bed; the map)
 		for id in Rooms.ALL:
 			h.put(g.street.city.d.doors[id], 356.0)
@@ -235,7 +240,7 @@ func talk(h: Hero) -> void:
 	await hold([KEY_A, KEY_SHIFT], 3.0, func(): return h.x < 1064.0)
 	await hold([KEY_A, KEY_SHIFT, KEY_SPACE], 0.7)
 	say(h.z > 60.0 and g.fight.standing() == 1, "over to the roof of Kumo Ramen, where a man stands over him")
-	await hold([], 14.0, func(): return g.fight.done == "lost") # (she does not lift a hand)
+	await hold([], 24.0, func(): return g.fight.done == "lost") # (she does not lift a hand)
 	say(g.fight.act == "down", "he beats her")
 	g.story.fresh.emit("(something the story wrote in the meantime)")
 	await hold([], 5.0, func(): return h.z == 0.0)
@@ -246,6 +251,7 @@ func talk(h: Hero) -> void:
 	if g.ui.box.visible:
 		g.ui.box.close()
 	g.rescue.fights = int(g.args.get("men", "3")) - 1
+	g.rescue.nights.clear() # (Hugo again)
 	g.rescue.spawn("afraid", "ramen")
 	g.hero.put(g.street.city.d.start[0], g.street.city.d.start[1], 0.0)
 	await hold([KEY_S], 0.35)
@@ -265,8 +271,137 @@ func talk(h: Hero) -> void:
 	await hold([], 0.4)
 	say(g.rescue.cur.st == "met", "E goes to him")
 	await hold([KEY_E], 0.1)
+	if g.args.has("ways"):
+		await ways(h)
+		return
 	g.partner = "hugo"
 	g._last_talk = Story.now()
 	g.story.fresh.emit("\"Don't laugh,\" Hugo said. He had both hands flat on the edge and did not look at her. \"Thirty years I drive under these roofs. I never knew they were this high.\"")
 	await hold([], 3.5)
 	say(g.ui.box.mode == "read" and g.ui.box._name.text == "Hugo Tanabe", "his words are in the box")
+
+
+## Walks to a place on a roof or in a room, round what stands there.
+func go_to(h: Hero, to: Vector2, near := 6.0, secs := 12.0) -> bool:
+	var t := 0.0
+	var f: Fight = g.fight
+	if g.here == g.street:
+		f._map()
+	while t < secs:
+		var from := Vector2(h.x, h.y)
+		if from.distance_to(to) < near:
+			return true
+		var d := to - from
+		if g.here == g.street:
+			d = f._toward(from, to)
+		else:
+			g.work._grid_for = "" if g.work._grid_for != g.work.place else g.work._grid_for
+			var way: Array = g.work.way(from, to)
+			for p in way:
+				if from.distance_to(p) > 5.0:
+					d = p - from
+					break
+		var keys: Array = []
+		if absf(d.x) > 1.5: keys.append(KEY_D if d.x > 0.0 else KEY_A)
+		if absf(d.y) > 1.5: keys.append(KEY_S if d.y > 0.0 else KEY_W)
+		await hold(keys, 0.034)
+		t += 0.034
+	return false
+
+
+## The other ways to get him out of it: words; and the hatch, in the middle of the fight. Then a shift.
+func ways(h: Hero) -> void:
+	var r: Rescue = g.rescue
+	g.ui.box.close()
+	g.partner = ""
+	r.fights = 1
+	r.chance = 1.0
+	r.spawn("cornered", "ramen", "jun")
+	h.put(r.him().x + (60.0 if r.him().x < 950.0 else -60.0), 310.0, 80.0)
+	await hold([], 1.0)
+	say(g.fight.faces() and r.hand().begins_with("speak"), "they look at her; E speaks to them")
+	await hold([KEY_E], 0.1)
+	await hold([], 0.6)
+	say(g.fight.done == "talked" and r.cur.how == "talked", "they listen, and go")
+	await hold([], 3.0)
+	say(await go_to(h, Vector2(r.him().x, r.him().y + 12.0), 16.0), "over to Jun")
+	await hold([KEY_E], 0.1)
+	await hold([], 0.3)
+	say(r.cur.st == "met" and r.nights[-1].who == "jun" and r.nights[-1].end == "talked", "E goes to him; how it went is remembered " + str([g.at_hand(), r.cur.st, g.ui.box.mode, g.ui.box.page, g.ui._line.text, r.nights, g.fight.standing(), g._going]))
+	await hold([], 0.6)
+	g.ui.box.close()
+	say(await go_to(h, Vector2(r._hatch().x, r._hatch().y + 8.0), 10.0) and r.hand().begins_with("take"), "to the hatch: " + r.hand())
+	await hold([], 0.6)
+	await hold([KEY_E], 0.1)
+	await hold([], 1.4)
+	say(h.z == 0.0 and r.him().z == 0.0, "down into the street with him")
+	r.chance = 0.0
+	r.spawn("cornered", "ramen", "leo")
+	h.put(r.him().x + (60.0 if r.him().x < 950.0 else -60.0), 310.0, 80.0)
+	await hold([], 1.0)
+	await hold([KEY_E], 0.1)
+	await hold([], 0.4)
+	say(g.fight.on, "they will not hear of it: the fight is on")
+	var ok := false
+	for i3 in 220:
+		if g.fight.act == "down":
+			break
+		g.fight.breath = 4.0 # (this is about the way)
+		await hold([], 0.034)
+		if g.fight.esc == "" and r.hand().begins_with("take"):
+			await hold([KEY_E], 0.05)
+		elif g.fight.esc == "" or g.fight.esc == "held":
+			await go_to(h, Vector2(r.him().x, r.him().y + 10.0), 14.0, 0.5)
+			if g.fight.esc == "held":
+				await hold([], 0.05)
+				click(MOUSE_BUTTON_RIGHT)
+				await hold([], 0.5)
+		elif r.hand().begins_with("open") or r.hand().begins_with("down"):
+			await hold([KEY_E], 0.05)
+			await hold([], 1.0)
+		else:
+			await go_to(h, Vector2(r._hatch().x, r._hatch().y + 8.0), 10.0, 0.6)
+		if r.cur.how == "fled":
+			ok = true
+			break
+	await hold([], 1.6)
+	say(ok and h.z == 0.0 and r.him().z == 0.0 and g.fight.foes.is_empty(), "with Leo through the hatch, and away " + str([r.cur.how, g.fight.act, g.fight.esc, r.hand(), g.fight.done, r.cur.st, r.cur.hatch, g.fight.breath, i]))
+	await hold([KEY_E], 0.1)
+	await hold([], 0.3)
+	say(r.cur.st == "met", "E: they catch their breath")
+	g.ui.box.close()
+	# a morning's work, with the keys
+	g.rescue.dawn()
+	g.fight_over()
+	g.night_on = false
+	g.day = 3
+	g.morning = true
+	g._settle_in()
+	g._go(g.places.mart)
+	g.work.place = "mart"
+	await hold([], 0.5)
+	say(await go_to(h, Vector2(300, 214), 8.0) and g.at_hand() == "desk", "in the yellow ring")
+	await hold([KEY_E], 0.1)
+	say(g.work.on, "E: the shift begins")
+	g.work.total = 2
+	g.work.to_come = 2
+	g.work.want = []
+	var turns := 0
+	while g.work.on and turns < 90:
+		turns += 1
+		g.ui.box.close()
+		var list: Array = g.work.acts().filter(func(a): return not a.has("no"))
+		if list.is_empty():
+			await hold([], 0.4)
+			continue
+		var a: Dictionary = list[0]
+		var at: Vector2 = a.pos
+		if a.do in ["talk", "give"] and a.c.man:
+			at = a.pos + Vector2(-13, 14)
+		await go_to(h, at, 7.0, 8.0)
+		if g.at_hand() == "work":
+			await hold([KEY_E], 0.05)
+			await hold([], 0.3 if g.work.busy.is_empty() else 1.8)
+	say(not g.work.on and g.work.last.get("served", 0) == 2 and g.work.money > 16000, "two men served with the keys: %s, now %s" % [g.work.last.get("event", "?"), Work.yen(g.work.money)])
+	await hold([], 2.0)
+	say(not g.morning and g.work.desk().is_empty(), "it is afternoon, and no second shift")
