@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1797829031651
-version: 3.72.0
+updatedAt: 1798339279031
+version: 3.73.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script. Part of a suite with Living World and Story Tools.
 memoryLimit: 8
@@ -1300,6 +1300,22 @@ function studioJson(raw: string): any {
   }
   return null;
 }
+// 🌙 Time of day and weather go on from picture to picture: a story that says "night" once stays at night until it says
+// otherwise. Only these two are kept – light, camera and mood belong to each moment.
+const TIME_TAG = /\b(late night|midnight|night|evening|dusk|sunset|twilight|dawn|sunrise|early morning|morning|noon|midday|afternoon|daytime|day)\b/i;
+const WEATHER_TAG = /\b(heavy rain|light rain|rain|raining|rainy|thunderstorm|storm|stormy|snow|snowing|snowy|snowfall|blizzard|fog|foggy|mist|misty|overcast|cloudy|clear sky|sunny)\b/i;
+type SceneNow = { t: string; w: string };
+const nowOf = (text: string): SceneNow => {
+  const t = TIME_TAG.exec(String(text || '')), w = WEATHER_TAG.exec(String(text || ''));
+  return { t: t ? t[1].toLowerCase() : '', w: w ? w[1].toLowerCase() : '' };
+};
+async function sceneNow(): Promise<SceneNow> {
+  const v: any = await api.v1.storyStorage.getOrDefault('il-sceneNow', null);
+  return v && typeof v === 'object' ? { t: String(v.t || ''), w: String(v.w || '') } : nowOf(String((await setting('il-scene')) || ''));
+}
+// What the new picture says replaces the old. Another time of day without a word about the weather: the old weather is over.
+const nextNow = (old: SceneNow, seen: SceneNow): SceneNow =>
+  ({ t: seen.t || old.t, w: seen.w || (seen.t && seen.t !== old.t ? '' : old.w) });
 // true = planned; false = the answer could not be read (the Standard plan takes over)
 async function studioPlan(story: string, forcedMoment: string, correction: string): Promise<boolean> {
   const n = await slotCount();
@@ -1338,12 +1354,15 @@ async function studioPlan(story: string, forcedMoment: string, correction: strin
   const curLoc = String((await setting('il-location')) || '').trim();
   const guideText = await guidelinesFor([story, names.join(', '), curLoc].join('\n'));
   const hero = await protagonist();
+  const was = await sceneNow();
   const Q = '"""';
   const user =
     guideText +
     (hero ? '"You" / "I" in the story is ' + hero + '.\n\n' : '') +
     (places.length ? 'Locations already used in this story (reuse one letter for letter when the scene is there):\n' + places.map((p) => '- ' + p).join('\n') + '\n\n' : '') +
     (curLoc ? 'The story is now at: ' + curLoc + '\n\n' : '') +
+    (was.t || was.w ? 'In the last picture it was: ' + [was.t, was.w].filter(Boolean).join(', ') + '. This goes on, also when the story does not repeat it: ' +
+      'name the time of day in "prompt" and fit the light to it, until the story says or clearly shows that it changed. Weather is only named when it can be seen.\n\n' : '') +
     (cast.some((x, k) => x.m.outfit && !locked[k]) ? 'An empty "outfit" keeps what a character is wearing now.\n\n' : '') +
     'Story:\n' + Q + '\n' + story + '\n' + Q + '\n' +
     (forcedMoment ? '\nTHE MOMENT TO DRAW (chosen by the user):\n' + Q + '\n' + forcedMoment + '\n' + Q + '\n' : '') +
@@ -1361,6 +1380,7 @@ async function studioPlan(story: string, forcedMoment: string, correction: strin
   const prompt = dropFiller(baseOnly(cleanTags(stripEmphasis(String(sc.prompt || ''))), names));
   const location = cleanTags(stripEmphasis(String(sc.location || '')));
   await api.v1.storage.set('il-scene', prompt);
+  if (!forcedMoment) await api.v1.storyStorage.set('il-sceneNow', nextNow(was, nowOf(prompt))); // an earlier moment picked by hand does not move the clock
   if (location && !(await sceneLocked())) {
     await api.v1.storage.set('il-location', location);
     const list = [location, ...places.filter((p) => p.toLowerCase() !== location.toLowerCase())].slice(0, 12);
@@ -2442,7 +2462,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.72.0';
+const SCRIPT_VERSION = '3.73.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.
@@ -3228,6 +3248,7 @@ async function reviewContent(): Promise<any[]> {
       ? [note('🔒 **Scene locked:** the location and characters stay the same; only actions follow the story.')]
       : []),
     ...(await vnParts()),
+    ...(await vnStyleParts()),
     { type: 'button', text: '▶ Continue story', callback: () => { continueStory(); } },
     ...turnParts(),
     ...editParts(),
@@ -3558,7 +3579,7 @@ const CHANGE_WORDS = new RegExp('\\b(' + [
 // 🚪 words that say someone left (the automatic lock then reads the scene again)
 const EXIT_WORDS = /\b(left the|leaves the|walked out|walks out|went home|goes home|headed out|heads out|stormed (out|off)|storms (out|off)|walked away|walks away|ran off|runs off|disappeared|disappears|said goodbye|says goodbye|waved goodbye|waves goodbye|took (her|his|their) leave|takes (her|his|their) leave|excused (herself|himself|themselves)|excuses (herself|himself|themselves)|was gone|is gone|were gone|are gone|alone now|left alone|left (her|him|them|you|me) alone|departed|departs|closed the door behind)\b/i;
 const EXIT_MIN_TEXT = 400; // with this much new text, someone in the picture who is never named is probably gone
-async function sceneChange(story: string): Promise<string> {
+async function sceneChange(story: string, clothesToo = false): Promise<string> { // clothesToo: the layered view has no picture plan that checks the outfits
   // a full reading at the start, and every 5th picture as a safety net
   const cast = (await readCast()).filter((m) => m.prompt);
   if (!cast.length) return 'no characters yet';
@@ -3632,7 +3653,7 @@ async function sceneChange(story: string): Promise<string> {
     }
   } catch (_) { /* no name check */ }
   // a change of clothes needs the full reading only when the plan does not check the outfits itself
-  const m = CHANGE_WORDS.exec(fresh) || ((await setting('il-outfitFollow')) === false ? CLOTHES_WORDS.exec(fresh) : null);
+  const m = CHANGE_WORDS.exec(fresh) || (clothesToo || (await setting('il-outfitFollow')) === false ? CLOTHES_WORDS.exec(fresh) : null);
   return m ? '"' + m[0] + '" in the new text' : '';
 }
 
@@ -3940,7 +3961,7 @@ async function vnUpdate(manual: boolean) {
       const key = await storyKey();
       if (castFor && castFor === key) { /* 🖼 the picture read this same text: the same people */ }
       else {
-        const why = (await setting('il-autoLock')) !== false && (await setting('il-engine')) !== 'none' ? await sceneChange(story) : 'off';
+        const why = (await setting('il-autoLock')) !== false && (await setting('il-engine')) !== 'none' ? await sceneChange(story, true) : 'off';
         if (why) { await api.v1.storage.set('il-autoLockRun', 0); await detectCast(story); }
         else await api.v1.storage.set('il-autoLockRun', (Number(await setting('il-autoLockRun')) || 0) + 1);
         castFor = key;
@@ -4217,6 +4238,45 @@ async function setMood(m: any) {
   await api.v1.storyStorage.set('il-moodLine', text);
   await api.v1.storyStorage.set('il-mood', text ? id : '');
   await status(text ? '🌗 Mood set in the Author\'s Note: ' + text : '🌗 Mood removed from the Author\'s Note.');
+}
+
+// 📝 Visual novel text: a short [ Style … ] block in the Author's Note, so the story leaves out what the picture shows.
+// Whether it is on is read from the note itself, so it is right for every story, copy and chapter – and also after the
+// block was edited or deleted by hand. Everything else in the note stays.
+const VN_STYLE = '[ Style: visual novel. The place, the light, the clothes and the faces are already known, so leave their description out. ' +
+  'Write what people say, do and think, and what is heard, smelled or felt. When something changes - another place, other clothes, nightfall, rain - ' +
+  'say so once, in a few plain words. Someone new gets one short line about how they look. Short paragraphs of 1 to 3 sentences. ]';
+const VN_STYLE_RE = /\n*\[ ?Style: visual novel\.[^\]]*\]/gi;
+async function vnStyleOn(): Promise<boolean> {
+  try { return String((await (api.v1 as any).an.get()) || '').search(VN_STYLE_RE) >= 0; } catch (_) { return false; }
+}
+async function toggleVnStyle() {
+  try {
+    if (!(await api.v1.permissions.request('storyEdit' as any, 'Story Illustrator writes the visual novel text style into the Author\'s Note.'))) {
+      await status('Permission to change the Author\'s Note was not granted.');
+      return;
+    }
+    const an = (api.v1 as any).an;
+    const old = String((await an.get()) || '');
+    const on = old.search(VN_STYLE_RE) >= 0;
+    const rest = old.replace(VN_STYLE_RE, '').trim();
+    await an.set(on ? rest : (rest ? rest + '\n' : '') + VN_STYLE);
+    await status(on
+      ? '📝 Visual novel text off – the style was taken out of the Author\'s Note.'
+      : '📝 Visual novel text on for this story – from the next generation on, the text leaves out what the picture shows.');
+    await refreshReviewWindow();
+  } catch (e: any) {
+    logError('changing the text style', e);
+    await status('Could not change the Author\'s Note: ' + (e && e.message ? e.message : String(e)));
+  }
+}
+async function vnStyleParts(): Promise<any[]> {
+  const on = await vnStyleOn();
+  return [
+    { type: 'button', text: on ? '📝 Visual novel text: ON' : '📝 Visual novel text: OFF', callback: () => { toggleVnStyle(); } },
+    note(on ? 'The story leaves out what the picture shows and says a change (place, clothes, time of day) once, briefly. The style is in this story\'s Author\'s Note.'
+      : 'Turn on for less description in the story: dialogue, actions and thoughts, while the picture shows the rest. For this story only.'),
+  ];
 }
 
 async function sendTurn(mode: string) {
