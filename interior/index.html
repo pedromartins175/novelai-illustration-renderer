@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Interiors sample</title>
+<meta name="claude:search" content="A walkable pixel-art sample of building interiors seen from above, like a classic role-playing game. Walk through a house with a living room, kitchen, bedroom and bathroom, or a dungeon lit by torches. Walls and furniture are solid, and standing next to a piece of furniture offers an action. Day, evening and night light.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* the game's own night palette, in both themes */
+:root{--ink:#f3ead8;--dim:#c5b8a4;--panel:#241a20ee;--line:#7a5a3c;--gold:#f2c76a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#0c090d;color:var(--ink);font:16px/1.45 "Pixelify Sans",system-ui,sans-serif;overflow:hidden;color-scheme:dark}
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;image-rendering:pixelated;cursor:pointer}
+button{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var(--line);border-radius:4px;min-height:44px;padding:4px 12px;cursor:pointer}
+button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#2a1a10}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:1px}
+#bar{position:fixed;left:10px;right:10px;top:10px;display:flex;flex-wrap:wrap;gap:8px 16px;pointer-events:none}
+#bar div{display:flex;gap:4px;pointer-events:auto}
+#zoom{margin-left:auto}
+#room{position:fixed;left:50%;top:72px;transform:translateX(-50%);font-size:24px;text-shadow:0 2px 0 #000,0 0 8px #000;opacity:0;transition:opacity .4s;pointer-events:none}
+#room.on{opacity:1}
+#hint{position:fixed;transform:translate(-50%,-100%);white-space:nowrap}
+#hint b{color:var(--gold);margin-right:6px}
+#box,#log{position:fixed;bottom:12px;background:var(--panel);border:2px solid var(--line);border-radius:6px;padding:12px}
+#box{left:50%;transform:translateX(-50%);width:min(520px,calc(100% - 20px));z-index:2}
+#box h2{margin:0 0 8px;font-size:20px;line-height:1.1;font-weight:600}
+#box form{display:flex;gap:6px;margin-top:8px}
+#say{flex:1;font:inherit;font-size:16px;color:var(--ink);background:#120c11;border:2px solid var(--line);border-radius:4px;padding:8px}
+#do{width:100%;text-align:left;background:var(--gold);border-color:var(--gold);color:#2a1a10}
+#log{left:10px;width:min(380px,calc(100% - 20px));pointer-events:none;font-size:15px}
+#log p{margin:4px 0 0;color:var(--gold)}#log span{color:var(--dim)}
+[hidden]{display:none!important}
+@media(max-width:600px){#hint{left:50%!important;top:auto!important;bottom:160px;transform:translateX(-50%)}#bar button{padding:4px 9px}#room{top:124px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&display=swap">
+</head><body>
+<canvas id="stage" tabindex="0" aria-label="The building, seen from above. Walk with the arrow keys or W A S D, press E next to furniture."></canvas>
+<div id="bar">
+  <div id="place"><button data-v="house">House</button><button data-v="dungeon">Dungeon</button></div>
+  <div id="hour"><button data-v="day">Day</button><button data-v="evening">Evening</button><button data-v="night">Night</button></div>
+  <div id="zoom"><button data-v="-1" aria-label="Zoom out">−</button><button data-v="1" aria-label="Zoom in">+</button></div>
+</div>
+<div id="room" aria-live="polite"></div>
+<button id="hint" hidden></button>
+<div id="log"><span>What the story would get</span><div id="lines"><p>Nothing yet. Walking around is not sent.</p></div></div>
+<div id="box" role="dialog" aria-labelledby="what" hidden><h2 id="what"></h2><button id="do"></button>
+  <form><input id="say" autocomplete="off" aria-label="Write your own action" placeholder="or write what you do…"><button>Send</button><button type="button" id="no" aria-label="Close">✕</button></form></div>
+<script src="art.js"></script><script src="interior.js"></script>
+<script>{
+const PLANS = {
+  house: () => ({ w: 25, h: 20, floor: ['planks'], face: ['plaster'], top: 'wood',
+    rooms: [
+      { n: 'Bedroom', in: 'in the bedroom', x: 1, y: 3, w: 7, h: 5, face: ['plaster', '#cfd6dc'] },
+      { n: 'Bathroom', in: 'in the bathroom', x: 9, y: 3, w: 6, h: 5, floor: ['tiles'], face: ['tiles'] },
+      { n: 'Kitchen', in: 'in the kitchen', x: 16, y: 3, w: 8, h: 5, floor: ['tiles', '#cfc3ae', '#e6dcc8'], face: ['plaster', '#e9dfc2'] },
+      { n: 'Living room', in: 'in the living room', x: 1, y: 11, w: 14, h: 7 },
+      { n: 'Entrance', in: 'by the front door', x: 16, y: 11, w: 8, h: 7 }],
+    doors: [[5, 8, 1, 3], [12, 8, 1, 3], [20, 8, 1, 3], [15, 14, 1, 2]], exit: [20, 18, 2],
+    things: [['window', 1, 2], ['bed', 1, 3], ['nightstand', 3, 3], ['desk', 4, 3], ['chairBack', 4, 4], ['wardrobe', 6, 3], ['picture', 5, 2], ['plant', 7, 7],
+      ['shower', 9, 3], ['basin', 11, 3], ['window', 12, 2], ['toilet', 13, 3], ['washer', 14, 3], ['basket', 14, 5], ['mat', 9, 5],
+      ['fridge', 16, 3], ['counter', 17, 3], ['sink', 18, 3], ['drawers', 20, 3], ['stove', 21, 3], ['drawers', 22, 3], ['window', 18, 2], ['cabinet', 20, 2], ['table', 17, 5], ['chair', 16, 6], ['chair', 19, 6], ['plant', 23, 7],
+      ['shelf', 1, 11], ['window', 3, 10], ['rug', 5, 13], ['tv', 7, 11], ['lowtable', 6, 14], ['sofa', 6, 16], ['lamp', 4, 16], ['plant', 14, 11], ['plant', 10, 11], ['window', 9, 10], ['picture', 11, 10], ['desk', 1, 16], ['clock', 2, 10],
+      ['hooks', 16, 10], ['shoes', 16, 11], ['window', 22, 10], ['lamp', 23, 11], ['doormat', 20, 17], ['plant', 16, 17]],
+    folk: [{ n: 'Nora', x: 10.6 * T, y: 15.1 * T, dir: 'left', act: 'Talk to Nora', L: { hair: '#8b3a1a', style: 'bob', skin: '#f6d3b3', shirt: '#4f8a5a', pants: '#4a3b2a', eyes: '#4e7a46' } }],
+    start: [20.9, 16.6, 'up'] }),
+  dungeon: () => ({ w: 26, h: 19, dark: 1, floor: ['cobble'], face: ['brick'], top: 'rock',
+    rooms: [
+      { n: 'Gatehouse', in: 'in the gatehouse', x: 1, y: 12, w: 5, h: 5 },
+      { n: 'Passage', in: 'in the passage', x: 7, y: 13, w: 11, h: 2 },
+      { n: 'Great hall', in: 'in the great hall', x: 8, y: 3, w: 10, h: 7 },
+      { n: 'Cells', in: 'by the cells', x: 19, y: 12, w: 6, h: 5 },
+      { n: 'Hidden store', in: 'in the hidden store', x: 1, y: 4, w: 6, h: 4 }],
+    doors: [[6, 13, 1, 2], [12, 10, 2, 3], [18, 13, 1, 1], [7, 6, 1, 1]], exit: [3, 17, 1],
+    things: [['torch', 2, 11], ['barrel', 1, 12], ['crate', 1, 13], ['crate', 5, 16], ['banner', 4, 11], ['bones', 1, 16], ['torch', 8, 12], ['torch', 16, 12], ['puddle', 10, 14], ['bones', 15, 14],
+      ['altar', 11, 3], ['banner', 10, 2], ['banner', 14, 2], ['torch', 8, 2], ['torch', 17, 2], ['pillar', 9, 4], ['pillar', 16, 4], ['pillar', 9, 9], ['pillar', 16, 9], ['puddle', 14, 8], ['bones', 10, 7],
+      ['bars', 21, 14], ['bars', 23, 14], ['chains', 22, 11], ['chains', 24, 11], ['hay', 23, 16], ['torch', 20, 11], ['barrel', 19, 16],
+      ['chest', 2, 4], ['chest', 4, 4], ['barrel', 1, 7], ['crate', 1, 4], ['barrel', 2, 7], ['torch', 3, 3]],
+    folk: [{ n: 'Guard', x: 13 * T, y: 7.5 * T, dir: 'down', act: 'Face the guard', L: { hair: '#4a3020', style: 'short', skin: '#d9a577', shirt: '#7a2f38', pants: '#3a3d46', beard: true, hat: 'helmet', eyes: '#55412c' } }],
+    start: [3.5, 16.3, 'up'] }) };
+const HERO = { hair: '#5a3423', style: 'long', skin: '#f6d3b3', shirt: '#3f6fb0', pants: '#39435e', eyes: '#3f6fb0' };
+const $ = (s) => document.querySelector(s), stage = $('#stage'), g = stage.getContext('2d'), lit = document.createElement('canvas'), lg = lit.getContext('2d');
+const AIR = { day: [255, 252, 244], evening: [226, 184, 160], night: [104, 112, 168] };
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const me = { x: 0, y: 0, dir: 'down', step: 0, far: 0 }, held = new Set(), sets = new Map();
+let B, name = 'house', hour = 'day', Z = 2, route = [], goal = null, near = null, seen = new Set(), told = -1, last = 0, box = null, W = 0, H = 0, D = 1, tRoom = 0, lines = [];
+const sprites = (L) => { if (!sets.has(L)) { const m = {}; for (const d of ['down', 'up', 'left', 'right']) m[d] = [0, 1, 2].map((s) => drawPerson(L, d, s)); sets.set(L, m); } return sets.get(L); };
+function open(n) { name = n; B = buildInterior(PLANS[n]()); const [x, y, d] = B.plan.start; Object.assign(me, { x: x * T, y: y * T, dir: d, step: 0 }); route = []; goal = null; seen = new Set(); told = -1; B.here = -1; shut(); press(); }
+function press() { for (const [id, v] of [['place', name], ['hour', hour]]) for (const b of document.querySelectorAll('#' + id + ' button')) b.setAttribute('aria-pressed', b.dataset.v === v); $('#hour').hidden = !!B.plan.dark; }
+function size() { D = Math.max(1, Math.round(devicePixelRatio || 1)); W = innerWidth; H = innerHeight; stage.width = W * D; stage.height = H * D; lit.width = Math.ceil(W / Z) + 2; lit.height = Math.ceil(H / Z) + 2; }
+function cam() { const vw = W / Z, vh = H / Z, mw = B.plan.w * T, mh = B.plan.h * T, c = (p, v, m) => (m + 64 <= v ? (m - v) / 2 : Math.max(-48, Math.min(m - v + 48, p - v / 2))); return [Math.round(c(me.x, vw, mw)), Math.round(mh + 130 / Z <= vh ? (mh - vh) / 2 - 20 / Z : Math.max(-78 / Z, Math.min(mh - vh + 90 / Z, me.y - 16 - vh / 2)))]; }
+// what you can use: the nearest thing, rather the one you look at
+function reach() {
+  let best = null, bd = 27; const f = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[me.dir];
+  const look = (o, x, y, w, h) => { const px = Math.max(x, Math.min(x + w, me.x)), py = Math.max(y, Math.min(y + h, me.y - 3)), dx = px - me.x, dy = py - me.y + 3, d = Math.hypot(dx, dy); const s = d - (d && (dx * f[0] + dy * f[1]) / d > 0.6 ? 9 : 0); if (d < 27 && s < bd) { bd = s; best = o; } };
+  for (const t of B.things) if (t.act) look(t, t.zone.x, t.zone.y, t.zone.w, t.zone.h);
+  for (const p of B.plan.folk) look(p, p.x - 8, p.y - 8, 16, 8);
+  return best;
+}
+function walk(dt) {
+  let dx = 0, dy = 0; const v = 118 * dt;
+  if (held.has('l')) dx--; if (held.has('r')) dx++; if (held.has('u')) dy--; if (held.has('d')) dy++;
+  if (dx || dy) { route = []; goal = null; const q = dx && dy ? 0.7071 : 1; dx *= v * q; dy *= v * q; }
+  else if (route.length) { const p = route[0], d = Math.hypot(p.x - me.x, p.y - me.y); if (d <= v) { me.x = p.x; me.y = p.y; route.shift(); if (!route.length && goal) { const o = goal; goal = null; const cx = o.zone ? o.zone.x + o.zone.w / 2 : o.x, cy = o.zone ? o.zone.y + o.zone.h / 2 : o.y, ax = cx - me.x, ay = cy - me.y; me.dir = Math.abs(ax) > Math.abs(ay) ? (ax < 0 ? 'left' : 'right') : ay < 0 ? 'up' : 'down'; if (reach() === o) { near = o; use(); } } return; } dx = ((p.x - me.x) / d) * v; dy = ((p.y - me.y) / d) * v; }
+  if (!dx && !dy) { me.step = 0; me.far = 0; return; }
+  me.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+  const x = me.x, y = me.y;
+  if (route.length) { me.x += dx; me.y += dy; } // (the way was checked when it was made)
+  else {
+    if (dx && !B.blocked(x + dx, y)) me.x += dx; else if (dx && !dy) for (const o of [4, -4, 8, -8, 12, -12]) if (!B.blocked(x + dx, y + o) && !B.blocked(x, y + Math.sign(o) * v)) { me.y += Math.sign(o) * v; break; } // round the post of a doorway
+    if (dy && !B.blocked(me.x, y + dy)) me.y += dy; else if (dy && !dx) for (const o of [4, -4, 8, -8, 12, -12]) if (!B.blocked(x + o, y + dy) && !B.blocked(x + Math.sign(o) * v, y)) { me.x += Math.sign(o) * v; break; }
+  }
+  me.far += Math.hypot(me.x - x, me.y - y); me.step = me.x === x && me.y === y ? 0 : [1, 0, 2, 0][Math.floor(me.far / 11) % 4];
+}
+function enter() {
+  const r = B.roomAt(me.x, me.y); if (r < 0) return; seen.add(r);
+  if (r !== B.here) { B.here = r; const el = $('#room'); el.textContent = B.plan.rooms[r].n; el.classList.add('on'); clearTimeout(tRoom); tRoom = setTimeout(() => el.classList.remove('on'), 1500); }
+}
+function draw(now) {
+  const [cx, cy] = cam(), k = Z * D; near = box ? box : reach();
+  g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false; g.fillStyle = '#0c090d'; g.fillRect(0, 0, stage.width, stage.height); g.setTransform(k, 0, 0, k, -cx * k, -cy * k);
+  g.drawImage(B.cv, 0, 0);
+  for (const t of B.things) if (t.K.flat) g.drawImage(t.cv, t.x, t.y);
+  for (const t of B.things) if (t.K.wall) { g.drawImage(t.cv, t.x, t.y); if (t.K.win) { const c = { day: ['#a9dcf5', '#e6f6fd'], evening: ['#e88f5a', '#f8cf8a'], night: ['#1b2550', '#33427c'] }[hour]; for (const x of [9, 34]) { R(g, c[0], t.x + x, t.y + 5, 20, 12); R(g, c[1], t.x + x, t.y + 21, 20, 12); } if (hour === 'night') for (const [a, b] of [[13, 8], [22, 12], [41, 7], [48, 13]]) R(g, '#e8ecff', t.x + a, t.y + b); else { R(g, '#ffffff', t.x + 12, t.y + 7, 7, 1); R(g, '#ffffff', t.x + 38, t.y + 7, 7, 1); } } if (t.K.fire) flame(t.x + 16, t.y + 18, now); }
+  const list = B.things.filter((t) => !t.K.flat && !t.K.wall).map((t) => ({ b: t.base, f: () => { g.fillStyle = 'rgba(8,4,16,.28)'; g.fillRect(t.x + 5, t.base - 3, t.K.w * T - 3, 5); g.drawImage(t.cv, t.x, t.y); } }));
+  const person = (p, L, step) => ({ b: p.y, f: () => { disc(g, 'rgba(8,4,16,.34)', p.x, p.y, 10, 4); g.drawImage(sprites(L)[p.dir][step], Math.round(p.x) - 16, Math.round(p.y) - 45); } });
+  for (const p of B.plan.folk) list.push(person(p, p.L, 0)); list.push(person(me, HERO, me.step));
+  list.sort((a, b) => a.b - b.b).forEach((o) => o.f());
+  if (near && !box) { const z = near.zone || { x: near.x - 12, y: near.y - 8, w: 24, h: 12 }; g.strokeStyle = 'rgba(255,226,130,.95)'; g.lineWidth = 1; const e = 6; for (const [a, b, i, j] of [[z.x, z.y, 1, 1], [z.x + z.w, z.y, -1, 1], [z.x, z.y + z.h, 1, -1], [z.x + z.w, z.y + z.h, -1, -1]]) { g.beginPath(); g.moveTo(a + i * e, b); g.lineTo(a, b); g.lineTo(a, b + j * e); g.stroke(); } }
+  g.drawImage(B.over, 0, 0);
+  light(cx, cy, k, now);
+  if (B.plan.dark) for (let y = 0; y < B.plan.h; y++) for (let x = 0; x < B.plan.w; x++) { const s = B.seenBy(x, y); if (s.size && ![...s].some((r) => seen.has(r)) && !(B.at(x, y) === 1000 && false)) { g.fillStyle = '#0c090d'; g.fillRect(x * T - 0.2, y * T - 0.2, T + 0.4, T + 0.4); } }
+  const h = $('#hint'); if (near && !box && near.act) { const z = near.zone || { x: near.x - 8, w: 16 }, ty = Math.min(near.cv ? near.y : near.y - 46, me.y - 48); h.hidden = false; h.innerHTML = '<b>E</b>'; h.append(near.act); h.style.left = Math.max(90, Math.min(W - 90, (z.x + z.w / 2 - cx) * Z)) + 'px'; h.style.top = Math.max(118, (ty - cy) * Z - 4) + 'px'; } else h.hidden = true;
+}
+function flame(x, y, now) { const t = still ? 0 : now / 90, w = Math.sin(t) * 1.2, v = Math.sin(t * 1.7) * 1.5; disc(g, '#c9431c', x + w * 0.4, y - 7, 5, 8 + v * 0.6); disc(g, '#f58a2a', x + w * 0.7, y - 7, 4, 6 + v * 0.5); disc(g, '#ffd75e', x + w, y - 5, 2, 4); R(g, '#fff6c8', x, y - 5, 1, 3); R(g, '#f58a2a', x + w * 2, y - 18 - v * 2, 1, 2); }
+function light(cx, cy, k, now) {
+  const dark = B.plan.dark, a = dark ? [62, 59, 86] : AIR[hour], lw = lit.width, lh = lit.height;
+  lg.globalCompositeOperation = 'source-over'; lg.fillStyle = `rgb(${a})`; lg.fillRect(0, 0, lw, lh); lg.globalCompositeOperation = 'lighter';
+  const glow = (x, y, r, c, f) => { const q = lg.createRadialGradient(x - cx, y - cy, 2, x - cx, y - cy, r); q.addColorStop(0, `rgba(${c},${f})`); q.addColorStop(0.45, `rgba(${c},${f * 0.45})`); q.addColorStop(1, `rgba(${c},0)`); lg.fillStyle = q; lg.fillRect(x - cx - r, y - cy - r, r * 2, r * 2); };
+  const f = dark ? 1 : { day: 0, evening: 0.45, night: 0.85 }[hour];
+  for (const t of B.things) { const L = t.K.light; if (L && t.on && f && !(L.night && hour !== 'night')) glow(t.x + L.x, t.y + L.y + 22, L.r * (t.K.fire && !still ? 1 + Math.sin(now / 130 + t.x) * 0.03 : 1), L.c, f); }
+  if (dark) glow(me.x, me.y - 16, 84, [200, 180, 150], 0.5);
+  if (!dark && hour !== 'day') for (const r of B.plan.rooms) glow((r.x + r.w / 2) * T, (r.y + 1.5) * T, r.w * 20, [255, 205, 140], f * 0.5); // the lamp on the ceiling
+  g.save(); g.globalCompositeOperation = 'multiply'; g.imageSmoothingEnabled = true; g.drawImage(lit, cx, cy); g.restore();
+  if (!dark && hour !== 'night') for (const t of B.things) if (t.K.win) { g.save(); g.globalCompositeOperation = 'lighter'; const y0 = t.y + 52, c = hour === 'day' ? '255,244,205' : '255,150,80'; const q = g.createLinearGradient(0, y0, 0, y0 + 84); q.addColorStop(0, `rgba(${c},.17)`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; for (const o of [9, 34]) { g.beginPath(); g.moveTo(t.x + o, y0); g.lineTo(t.x + o + 20, y0); g.lineTo(t.x + o + 48, y0 + 84); g.lineTo(t.x + o + 24, y0 + 84); g.fill(); } g.restore(); }
+}
+function use() { if (!near || box) return; box = near; route = []; held.clear(); $('#what').textContent = near.n || near.name; $('#do').textContent = 'E   ' + near.act; $('#say').value = ''; $('#box').hidden = false; $('#log').hidden = true; $('#hint').hidden = true; stage.focus({ preventScroll: true }); }
+function shut() { box = null; $('#box').hidden = true; $('#log').hidden = false; stage.focus({ preventScroll: true }); }
+function tell(text) {
+  const t = box, r = B.roomAt(me.x, me.y); let s = String(text).trim().replace(/^(>|i |you )\s*/i, '').replace(/[.]+$/, ''); if (!s) return;
+  if (/lamp on or off/.test(s)) { t.on = !t.on; s = 'switch the lamp ' + (t.on ? 'on' : 'off'); }
+  lines.push('> You ' + s[0].toLowerCase() + s.slice(1) + (r >= 0 && r !== told ? ' (' + B.plan.rooms[r].in + ')' : '') + '.'); told = r; lines = lines.slice(-3);
+  $('#lines').replaceChildren(...lines.map((l) => { const p = document.createElement('p'); p.textContent = l; return p; })); shut();
+}
+const KEY = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd' };
+addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'Escape' && box) return shut(); if (e.target.id === 'say') return; if (e.code === 'KeyE') { e.preventDefault(); if (!e.repeat) { if (box) tell(box.act); else use(); } return; } if (KEY[e.code] && !box) { e.preventDefault(); held.add(KEY[e.code]); } });
+addEventListener('keyup', (e) => held.delete(KEY[e.code])); addEventListener('blur', () => held.clear());
+stage.addEventListener('pointerdown', (e) => {
+  if (box) return shut(); const [cx, cy] = cam(), x = e.clientX / Z + cx, y = e.clientY / Z + cy;
+  const hit = (o) => (o.cv ? x >= o.x && x < o.x + o.cv.width && y >= o.y && y < o.y + o.cv.height : Math.abs(x - o.x) < 14 && y > o.y - 46 && y < o.y + 2);
+  goal = [...B.things.filter((t) => t.act), ...B.plan.folk].filter(hit).sort((a, b) => (b.base || b.y) - (a.base || a.y))[0] || null;
+  if (goal && reach() === goal) { near = goal; goal = null; return use(); }
+  if (goal) { const z = goal.zone || { x: goal.x - 10, y: goal.y - 8, w: 20, h: 8 }; const spots = [[z.x + z.w / 2, z.y + z.h + 12], [z.x - 14, z.y + z.h], [z.x + z.w + 14, z.y + z.h], [z.x + z.w / 2, z.y - 8]].filter(([a, b]) => !B.blocked(a, b)); const p = spots[0] || [z.x + z.w / 2, z.y + z.h + 12]; route = B.path(me.x, me.y, ...p); } else route = B.path(me.x, me.y, x, y);
+});
+$('#hint').onclick = use; $('#do').onclick = () => tell(box.act); $('#no').onclick = shut; $('#box form').onsubmit = (e) => { e.preventDefault(); tell($('#say').value); };
+$('#place').onclick = (e) => { if (e.target.dataset.v) open(e.target.dataset.v); };
+$('#hour').onclick = (e) => { if (e.target.dataset.v) { hour = e.target.dataset.v; press(); stage.focus(); } };
+$('#zoom').onclick = (e) => { const v = Number(e.target.dataset.v); if (v) { Z = Math.max(1, Math.min(4, Z + v)); size(); stage.focus(); } };
+addEventListener('resize', size);
+Z = innerWidth < 600 ? 1.5 : innerWidth > 1700 ? 3 : 2; size(); open('house');
+self.sample = { me, get B() { return B; }, open, set hour(h) { hour = h; press(); }, set Z(z) { Z = z; size(); }, get route() { return route; } };
+const loop = (now) => { const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; if (!box) walk(dt); enter(); draw(now); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
+}</script></body></html>
