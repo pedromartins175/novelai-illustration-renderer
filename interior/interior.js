@@ -1,6 +1,6 @@
 // 🧱 The interiors: a building is ONE plan. Only the floors are given (rooms and doorways) – the walls follow from them, two blocks
 // high where they face you and one block seen from above, as in an RPG Maker map. Needs art.js.
-// plan = { w, h, floor, face, top, rooms: [{ n, in, x, y, w, h, floor?, face? }], doors: [[x, y, w, h]], exit: [x, y, w], things: [[kind, x, y, {…}]], people, start, dark }
+// plan = { w, h, floor, face, top: [which, colour…], rooms: [{ n, in, x, y, w, h, floor?, face? }], doors: [[x, y, w, h]], exit: [x, y, w], things: [[kind, x, y, {…}]], people, start, dark }
 function buildInterior(plan) {
   const { w, h } = plan, cell = new Int16Array(w * h).fill(-1); // -1 nothing, 0… room, 1000 doorway, 1001 the way out
   const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? -1 : cell[y * w + x]);
@@ -22,10 +22,10 @@ function buildInterior(plan) {
     const k = kindAt(x, y), r = at(x, y);
     if (k === 'floor') { const room = r < 1000 ? plan.rooms[r] : null, f = (room && room.floor) || plan.floor; FLOORS[f[0]](g, x, y, ...f.slice(1)); if (r === 1001) { const s = g.createLinearGradient(0, y * T, 0, y * T + T); s.addColorStop(0, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,.85)'); g.fillStyle = s; g.fillRect(x * T, y * T, T, T); } }
     else if (k === 'face0' || k === 'face1') { const f = roomNear(x, y).face || plan.face; FACES[f[0]](g, x, y, k === 'face1' ? 1 : 0, ...f.slice(1)); }
-    else if (k === 'top') TOPS[plan.top](g, x, y);
+    else if (k === 'top') TOPS[plan.top[0]](g, x, y, ...plan.top.slice(1));
   }
   // edges and shadows
-  const lineC = plan.top === 'rock' ? '#0f0f12' : '#2a170b', hi = plan.top === 'rock' ? 'rgba(190,195,210,.5)' : '#8a5f3c';
+  const rock = plan.top[0] === 'rock', slab = plan.top[0] === 'slab' ? plan.top[1] || '#8b8f98' : '', lineC = rock ? '#0f0f12' : slab ? shade(slab, -0.66) : '#2a170b', hi = rock ? 'rgba(190,195,210,.5)' : slab ? shade(slab, 0.38) : '#8a5f3c';
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const k = kindAt(x, y), X = x * T, Y = y * T;
     if (k === 'top') { const not = (i, j) => kindAt(x + i, y + j) !== 'top';
@@ -37,9 +37,9 @@ function buildInterior(plan) {
       if (kindAt(x, y - 1) === 'face1') { g.fillStyle = 'rgba(10,5,20,.3)'; g.fillRect(X, Y, T, 4); g.fillStyle = 'rgba(10,5,20,.13)'; g.fillRect(X, Y + 4, T, 5); } }
   }
   for (const [x, y, dw, dh] of plan.doors) {
-    const rock = plan.top === 'rock', wd = rock ? '#6d6a64' : '#8a5a34';
+    const wd = plan.post || (rock ? '#6d6a64' : '#8a5a34');
     if (dh >= 3) { // through a wall you look at: two blocks of wall over your head, posts at the sides
-      for (let i = 0; i < dw; i++) TOPS[plan.top](o, x + i, y);
+      for (let i = 0; i < dw; i++) TOPS[plan.top[0]](o, x + i, y, ...plan.top.slice(1));
       R(o, lineC, x * T, y * T, dw * T, 2); R(o, hi, x * T, y * T + 2, dw * T, 2); R(o, lineC, x * T, y * T + T - 3, dw * T, 3);
       const Y = (y + 1) * T; R(o, lineC, x * T, Y, dw * T, 15); R(o, wd, x * T, Y + 1, dw * T, 12); R(o, shade(wd, 0.25), x * T, Y + 1, dw * T, 2); R(o, shade(wd, -0.25), x * T, Y + 10, dw * T, 2);
       for (const px of [x * T, (x + dw) * T - 6]) { R(g, lineC, px, Y, 6, 2 * T); R(g, wd, px + 1, Y, 4, 2 * T - 1); R(g, shade(wd, 0.25), px + 1, Y, 1, 2 * T - 1); }

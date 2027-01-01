@@ -47,7 +47,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:1
 <script src="art.js"></script><script src="interior.js"></script>
 <script>{
 const PLANS = {
-  house: () => ({ w: 25, h: 20, floor: ['planks'], face: ['plaster'], top: 'wood',
+  house: () => ({ w: 25, h: 20, floor: ['planks'], face: ['plaster'], top: ['wood'],
     rooms: [
       { n: 'Bedroom', in: 'in the bedroom', x: 1, y: 3, w: 7, h: 5, face: ['plaster', '#cfd6dc'] },
       { n: 'Bathroom', in: 'in the bathroom', x: 9, y: 3, w: 6, h: 5, floor: ['tiles'], face: ['tiles'] },
@@ -62,7 +62,7 @@ const PLANS = {
       ['hooks', 16, 10], ['shoes', 16, 11], ['window', 22, 10], ['lamp', 23, 11], ['doormat', 20, 17], ['plant', 16, 17]],
     folk: [{ n: 'Nora', x: 10.6 * T, y: 15.1 * T, dir: 'left', act: 'Talk to Nora', L: { hair: '#8b3a1a', style: 'bob', skin: '#f6d3b3', shirt: '#4f8a5a', pants: '#4a3b2a', eyes: '#4e7a46' } }],
     start: [20.9, 16.6, 'up'] }),
-  dungeon: () => ({ w: 26, h: 19, dark: 1, floor: ['cobble'], face: ['brick'], top: 'rock',
+  dungeon: () => ({ w: 26, h: 19, dark: 1, floor: ['cobble'], face: ['brick'], top: ['rock'],
     rooms: [
       { n: 'Gatehouse', in: 'in the gatehouse', x: 1, y: 12, w: 5, h: 5 },
       { n: 'Passage', in: 'in the passage', x: 7, y: 13, w: 11, h: 2 },

@@ -291,7 +291,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.15.0';
+const SCRIPT_VERSION = '1.16.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -972,6 +972,80 @@ async function fightZone(raw: any) {
     await status('☠ ' + name + ': a dungeon (threat ' + lv + ')' + (why ? ' – ' + why : '') + '.');
   } catch (e: any) {
     logError('reading whether a place is hostile', e);
+    const msg = String(e && e.message ? e.message : e);
+    await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
+  }
+}
+
+// 🧱 The rooms of a building, for the map that draws it as one plan with walls and furniture. The AI reads the place's Lorebook
+// entry and the story and says which rooms there are, what stands in them and which room each one opens on; the map draws the
+// walls and puts the furniture in by itself. (The name of the request begins with "fight" so that older Story Illustrators pass it on.)
+// raw = { id, name, desc, have: [rooms already there], kinds: ['bed = Bedroom'…], looks: ['in_wood = Wooden house'…] }
+// → { ok, look, rooms: [[name, kind, size, what it looks like, what stands in it, opens on]] }
+async function roomPlan(raw: any) {
+  const id = String((raw && raw.id) || '').replace(/[^\w-]/g, '').slice(0, 24);
+  const name = bizClean(raw && raw.name, 50);
+  if (!id) return;
+  if ((await setting('il-engine')) === 'none') { await showMapAnswer(id, { err: 'the AI is switched off' }); return; }
+  try {
+    const list = (k: string, n: number, len: number) => (Array.isArray(raw[k]) ? raw[k] : []).map((x: any) => String(x).replace(/[^\p{L}\p{N} =_\/,'-]/gu, '').trim().slice(0, len)).filter(Boolean).slice(0, n);
+    const kindLines = list('kinds', 24, 50), kindKeys = kindLines.map((k: string) => k.split('=')[0].trim().toLowerCase());
+    const lookLines = list('looks', 10, 50), lookKeys = lookLines.map((k: string) => k.split('=')[0].trim().toLowerCase());
+    const have = list('have', 20, 40), desc = bizClean(raw.desc, 600);
+    let entry = '';
+    try {
+      const all = (await readLorebook()).filter((e) => e.kind !== 'character');
+      const low = name.toLowerCase();
+      const hit = all.find((e) => e.name.trim().toLowerCase() === low) || all.find((e) => e.name.trim().length > 3 && low.length > 3 && (e.name.toLowerCase().includes(low) || low.includes(e.name.trim().toLowerCase())))
+        || all.find((e) => e.keys.some((k) => keyMatches(k, name)));
+      if (hit) entry = (loreBody(hit) || hit.text.replace(/\s+/g, ' ').trim()).slice(0, 800);
+    } catch (_) { /* no lorebook */ }
+    const tail = (await storyLines()).join('\n').slice(-2400);
+    const q = '"""';
+    await status('🧱 Drawing up the rooms of ' + (name || 'the building') + '…');
+    const response = await glmGenerate(
+      [
+        { role: 'system', content: 'You draw up the rooms of a building for the map of a story. You answer with short lines in the exact format asked, nothing else.' },
+        { role: 'user', content:
+          'The building: ' + (name || 'a building') + '.\n' +
+          (desc ? 'What the player says about it:\n' + q + '\n' + desc + '\n' + q + '\n' : '') +
+          (entry ? 'Its Lorebook entry:\n' + q + '\n' + entry + '\n' + q + '\n' : '') +
+          (tail.trim() ? '\nThe end of the story (use it only for what it says about this building):\n' + q + '\n' + tail + '\n' + q + '\n' : '') +
+          (have.length ? '\nRooms already there (do NOT list these again): ' + have.join(', ') + '.\n' : '') +
+          '\nList its rooms: first every room the texts name, then the ones such a building needs to be used. A home has 4 to 6, a small shop 2 or 3, a big building up to 9. Nothing the texts contradict.\n' +
+          (lookLines.length ? 'First ONE line:\nLook: <the word before the = sign that fits this building and its world: ' + lookLines.join('; ') + '>\nThen one' : 'One') +
+          ' line for each room, in EXACTLY this format:\n' +
+          'Room: <name> | <kind> | <size S, M or L> | <what it looks like, max 8 words> | <what stands in it, 2 to 5 things, with commas> | <the room its door opens on, or ->\n\n' +
+          'name: short, as the story would say it (Bathroom, Mira\'s room, Shop floor).\n' +
+          'kind: ONE word before the = sign: ' + kindLines.join('; ') + '.\n' +
+          'size: L for the main room, S for small ones.\n' +
+          'what stands in it: plain furniture, for example bed, desk, piano, fireplace, sofa, bookshelf, shower, bathtub, hot spring, drinks fridge, magazines, display case, weapons, training dummy, mats, altar, candles, barrels, plants.\n' +
+          'A bathroom or a storeroom never leads to other rooms. The room with the front door is an entrance, or the main public room.' },
+      ] as any,
+      { model: String(await setting('il-glmModel')), temperature: 0.5, max_tokens: 420 } as any,
+      undefined,
+      'background'
+    );
+    const text = String(response.choices[0].text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const rooms: any[] = [];
+    let look = '';
+    for (const line of text.split(/\r?\n/)) {
+      const lk = /^\s*[-*]?\s*\**look\**\s*:\s*\**\s*([a-z_0-9]+)/i.exec(line);
+      if (lk) { if (!look && lookKeys.includes(lk[1].toLowerCase())) look = lk[1].toLowerCase(); continue; }
+      const m = /^\s*[-*]?\s*\**room\s*\d*\**\s*:\s*(.+)$/i.exec(line);
+      if (!m) continue;
+      const c = m[1].split('|').map((x) => x.replace(/[*<>\[\]{}"]/g, '').trim());
+      const nm = (c[0] || '').replace(/[.]$/, '').slice(0, 40), low = nm.toLowerCase();
+      if (!nm || rooms.some((p) => p[0].toLowerCase() === low) || have.some((h: string) => h.toLowerCase() === low)) continue;
+      const kind = (c[1] || '').toLowerCase().split(/[ =]/)[0];
+      rooms.push([nm, kindKeys.includes(kind) ? kind : '', /^l/i.test(c[2] || '') ? 'L' : /^s/i.test(c[2] || '') ? 'S' : 'M', (c[3] || '').replace(/[.]$/, '').slice(0, 80), (c[4] || '').slice(0, 120), /^(-|none|outside|street)?$/i.test(c[5] || '') ? '' : (c[5] || '').slice(0, 40)]);
+      if (rooms.length >= 10) break;
+    }
+    if (!rooms.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🧱 The AI\'s rooms could not be read.'); return; }
+    await showMapAnswer(id, { ok: true, look, rooms });
+    await status('🧱 ' + (name || 'The building') + ': ' + rooms.map((x) => x[0]).join(', ') + '.');
+  } catch (e: any) {
+    logError('drawing up the rooms', e);
     const msg = String(e && e.message ? e.message : e);
     await showMapAnswer(id, { err: /Out of AI tokens/i.test(msg) ? 'no AI tokens left for now' : msg.slice(0, 80) });
   }
@@ -2750,6 +2824,7 @@ async function lwHandle(req: any) {
     if (req.bizcomeback) { await bizComeback(req.bizcomeback); return; }
     if (req.bizquest) { await bizQuest(req.bizquest); return; }
     if (req.fightzone) { await fightZone(req.fightzone); return; }
+    if (req.fightrooms) { await roomPlan(req.fightrooms); return; }
     if (req.fightally) { await fightAlly(req.fightally); return; }
     if (req.fighttwist) { await fightTwist(req.fighttwist); return; }
     if (req.fightnews) { await fightNews(req.fightnews); return; }

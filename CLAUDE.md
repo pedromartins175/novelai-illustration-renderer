@@ -153,6 +153,16 @@ voz nos pulos; ajustar a duração das fases e os valores em ienes depois que el
 - Percursos nunca foram corridos inteiros em tempo real, só por trechos.
 - Benji não anda: não há espaço atrás da barraca. No ramen só o shoyu (¥900) é cobrado.
 
+## Interiores do Living Map 2D (navegador, desde 01/01/2027)
+Combinado com ele em duas rodadas de perguntas; a arte foi aprovada numa amostra (`interior/index.html`).
+- **Decidido:** um prédio é UMA planta com paredes e móveis sólidos, como no RPG Maker; câmera segue; movimento livre; Shift (ou 🏃) anda mais rápido, também na cidade. Arte própria por código (nada do RPG Maker: a licença não deixa e o repositório é público).
+  A IA diz os cômodos, móveis e ligações; o script monta a planta. Sem IA: cômodos de costume. Trocar de cômodo não vai para a história; o lugar vai com a primeira ação. E no móvel = ação pronta ou texto próprio. Interruptor de lâmpada não vira turno.
+  Sete estilos (falta a caverna). O visual antigo não convive com o novo; o que havia fica em `rec.before`. Até três andares; a história só sugere mudanças, ele aceita.
+- **Entregas:** 1 amostra (aprovada), 2 casas e lojas, IA e conversão (Living Map 1.9.0, Living World 1.16.0). Faltam: 3 dungeons (`in_cave` e lugares hostis ainda usam o desenho antigo), melhorias do negócio como móvel ou cômodo, andares; 4 editor de cômodos e móveis, sugestões da história.
+- **Arquivos:** `interior/art.js` (blocos, móveis em `KINDS`, pessoas), `plan.js` (de uma lista de cômodos à planta: fileiras, portas, móveis em `ROOM`, palavras em `WORDS`), `interior.js` (paredes, colisão, caminho), `shell.js` (luz). Editar ali e rodar `python3 build-interior.py`, que os põe dentro de `nai-living-map.user.js`. O lado do mapa está em `openMap`, a partir de "Inside a building the map is one plan".
+  Os cômodos continuam sendo `rec.tiles`; a planta é sempre refeita a partir deles (mesmos cômodos = mesma planta). Posições seguem em %, agora do prédio. O pedido à IA chama-se `fightrooms` porque o Story Illustrator repassa tudo que começa com "fight".
+- **Testar:** `node tools/tests/interior.js` (precisa de `python3 -m http.server 8765` numa pasta com `blank.html`; `SHOTS=pasta` guarda fotos).
+
 ## Lantern Street 2D (`godot2d/`, desde 25/12/2026)
 Teste pedido por ele: a mesma ideia vista de cima. **O 3D não é alterado por causa dele.** Vale a pena continuar se andar e pular for gostoso por si só e a conversa com a IA funcionar nessa câmera.
 - **Decidido:** pixel art original, toda desenhada por script (sem Meshy, sem pacotes, nada da Nintendo nem de personagem existente); blocos de 16 px, gente de cerca de 24×32, vista de 270 px de altura ampliada por número inteiro; rua na horizontal, lojas de frente; câmera que segue; telhados como segundo andar, com pulo entre vãos; queda sem dano e fora da história.

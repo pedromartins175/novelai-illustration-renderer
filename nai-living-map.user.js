@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.8.2
+// @version      1.9.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -30,6 +30,605 @@
   function start(S) {
   Object.assign(S, { mapSpriteLook, mapSpriteDraw, mapHintFor, mapNamesTaken, mapNewPerson, mapStore, mapRec, mapMeta, mapZoomIn, useMap, ownSlot, questAdd, questHit, questDeliver, questScan, statAdd, fighterType, partyNow, classSet, diceBonus, rpgAddExp, rpgBuy, invLose, invScan, openInvCard, gameSaveNow, gameLoadNow, openStatsCard, startTry, openIdeas, diceRoll, setbackOptions, payCost, tellViewer, sendLively, openMap });
 
+
+  // >>> interiors (made by build-interior.py from interior/*.js – edit there)
+  const INT = (() => {
+// 🎨 The art of the interiors: every block and piece of furniture is drawn here by code (32-pixel blocks, no image files).
+// A piece of furniture is an entry of KINDS: w × d blocks on the floor, h pixels tall, and how it is drawn.
+const T = 32;
+const shade = (c, a) => { // a < 0 darker, a > 0 lighter
+  const n = parseInt(c.slice(1), 16), t = a < 0 ? 0 : 255, k = Math.abs(a);
+  const f = (v) => Math.round(v + (t - v) * k);
+  return '#' + ((1 << 24) + (f(n >> 16) << 16) + (f((n >> 8) & 255) << 8) + f(n & 255)).toString(16).slice(1);
+};
+const seeded = (s) => () => { s |= 0; s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const hash = (x, y) => seeded(x * 7349 + y * 9151 + 17)();
+const R = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w === undefined ? 1 : w), Math.round(h === undefined ? 1 : h)); };
+const disc = (g, c, x, y, rx, ry) => { // a filled ellipse without soft edges
+  g.fillStyle = c; ry = ry || rx;
+  for (let j = -Math.floor(ry); j <= ry; j++) { const hw = Math.floor(rx * Math.sqrt(Math.max(0, 1 - (j * j) / (ry * ry)))); if (hw >= 0) g.fillRect(Math.round(x) - hw, Math.round(y) + j, hw * 2 + 1, 1); }
+};
+// a box seen a little from above: its top, its front (f pixels high), a dark outline, light from the upper left
+function block(g, x, y, w, h, f, c, o = {}) {
+  const line = shade(c, -0.62), top = shade(c, 0.16), front = shade(c, -0.14);
+  R(g, line, x, y + 1, w, h - 2); R(g, line, x + 1, y, w - 2, h);
+  R(g, top, x + 1, y + 1, w - 2, h - f - 1); R(g, shade(c, 0.42), x + 1, y + 1, w - 2, 1); R(g, shade(c, 0.28), x + 1, y + 2, 1, h - f - 3);
+  R(g, front, x + 1, y + h - f, w - 2, f - 1); R(g, shade(c, -0.02), x + 1, y + h - f, w - 2, 1); R(g, shade(c, -0.34), x + 1, y + h - 2, w - 2, 1); R(g, shade(c, -0.28), x + w - 2, y + h - f + 1, 1, f - 2);
+  if (o.grain) { for (let k = 0; k < (w * h) / 130; k++) { const r = hash(k * 3 + w, h + k), q = hash(k, w * 5 + h); R(g, shade(c, q > 0.5 ? -0.02 : 0.07), x + 3 + r * (w - 14), y + 3 + q * Math.max(1, h - f - 5), 4 + r * 7, 1); R(g, shade(c, -0.22), x + 3 + q * (w - 14), y + h - f + 3 + r * Math.max(1, f - 6), 4 + q * 7, 1); } }
+}
+const door2 = (g, x, y, w, h, c, knob) => { R(g, shade(c, -0.45), x, y, w, h); R(g, shade(c, -0.05), x + 1, y + 1, w - 2, h - 2); R(g, shade(c, 0.2), x + 1, y + 1, w - 2, 1); R(g, shade(c, -0.2), x + 3, y + 4, w - 6, h - 8); R(g, shade(c, -0.1), x + 4, y + 5, w - 7, h - 9); R(g, '#e8d08a', knob, y + h / 2, 2, 3); };
+const legs = (g, c, W, H, n = 3) => { for (const x of [2, W - 2 - n]) { R(g, shade(c, -0.6), x - 1, H - 9, n + 2, 9); R(g, shade(c, -0.22), x, H - 9, n, 8); } };
+const pot = (g, x, y) => { R(g, '#4b2416', x - 8, y - 13, 16, 13); R(g, '#b3623a', x - 7, y - 12, 14, 11); R(g, '#d5835a', x - 7, y - 12, 14, 3); R(g, '#8a4526', x + 3, y - 9, 4, 8); };
+const WOOD = '#9a6236', DARK = '#6e4324', WHITE = '#e6e8ea', STEEL = '#aeb6bf';
+
+// ---- blocks ----
+// stones: every pixel belongs to the nearest of a jittered grid of points; the gap between two stones is dark, each stone is lit from the upper left
+function stonePixel(x, y, size, pal, sy = 1) {
+  const cx = Math.floor(x / size), cy = Math.floor((y * sy) / size);
+  let a = 1e9, b = 1e9, ax = 0, ay = 0, id = 0;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const gx = cx + i, gy = cy + j, px = (gx + 0.15 + 0.7 * hash(gx, gy)) * size, py = (gy + 0.15 + 0.7 * hash(gy + 99, gx)) * size;
+    const d = Math.hypot(x - px, y * sy - py);
+    if (d < a) { b = a; a = d; ax = x - px; ay = y * sy - py; id = hash(gx * 3 + 1, gy * 5 + 2); } else if (d < b) b = d;
+  }
+  const edge = b - a;
+  if (edge < 1.3) return pal[0];
+  const lit = -(ax + ay) / size + (hash(x, y) - 0.5) * 0.28 + (id - 0.5) * 0.9;
+  if (edge < 2.6) return lit > 0.1 ? pal[4] : pal[1];
+  return pal[lit > 0.42 ? 4 : lit > 0.02 ? 3 : 2];
+}
+const PAL = { cobble: ['#3a3833', '#5b574e', '#777166', '#8a8477', '#a39d8e'], rock: ['#1f1f23', '#35353b', '#4a4a52', '#5c5d66', '#757783'] };
+const FLOORS = {
+  planks(g, X, Y, c = '#b57f4b') {
+    for (let r = 0; r < 4; r++) {
+      const row = Y * 4 + r, off = (row * 37) % 96;
+      for (let x = 0; x < T; x++) {
+        const wx = X * T + x + off, id = Math.floor(wx / 96), v = (hash(id, row) - 0.5) * 0.2, j = wx % 96 === 0;
+        R(g, shade(c, j ? -0.42 : v), X * T + x, Y * T + r * 8, 1, 8);
+        R(g, shade(c, j ? -0.42 : v + 0.13), X * T + x, Y * T + r * 8, 1, 1);
+      }
+      R(g, shade(c, -0.38), X * T, Y * T + r * 8 + 7, T, 1);
+      for (let k = 0; k < 3; k++) R(g, shade(c, -0.14), X * T + hash(X * 9 + k, row) * 22, Y * T + r * 8 + 2 + k * 1.6, 5 + hash(row, X + k) * 7, 1);
+    }
+  },
+  tiles(g, X, Y, a = '#c9dbe0', b = '#dbe8ea', s = 16) {
+    for (let j = 0; j < T / s; j++) for (let i = 0; i < T / s; i++) {
+      const c = (X * (T / s) + i + Y * (T / s) + j) % 2 ? a : b, x = X * T + i * s, y = Y * T + j * s, v = (hash(x, y) - 0.5) * 0.06;
+      R(g, shade(a, -0.3), x, y, s, s); R(g, shade(c, v), x, y, s - 1, s - 1); R(g, shade(c, 0.45), x, y, s - 1, 1); R(g, shade(c, 0.3), x, y, 1, s - 1); R(g, shade(c, -0.09), x + 1, y + s - 2, s - 2, 1);
+    }
+  },
+  flags(g, X, Y, c = '#8e939b') { // worked stone slabs
+    for (let j = 0; j < 2; j++) { const off = ((Y * 2 + j) % 2) * 16; for (let x = 0; x < T; x++) { const wx = X * T + x + off, id = Math.floor(wx / 32), v = (hash(id, Y * 2 + j) - 0.5) * 0.16, m = wx % 32; for (let y = 0; y < 16; y++) R(g, m === 31 || y === 15 ? shade(c, -0.42) : m === 0 || y === 0 ? shade(c, v + 0.2) : shade(c, v + (hash(wx, Y * 32 + j * 16 + y) - 0.5) * 0.08), X * T + x, Y * T + j * 16 + y); } }
+  },
+  tatami(g, X, Y, c = '#c9c184') { // mats of two blocks, laid crosswise
+    const x = X * T, y = Y * T, flat = (X + Y * 2) % 4 < 2; R(g, c, x, y, T, T);
+    for (let k = 0; k < T; k += 2) flat ? R(g, shade(c, -0.07), x, y + k, T, 1) : R(g, shade(c, -0.07), x + k, y, 1, T);
+    for (let k = 0; k < 8; k++) R(g, shade(c, hash(X * 7 + k, Y) > 0.5 ? 0.12 : -0.13), x + hash(X + k, Y * 3) * 27, y + hash(Y + k, X * 3) * 30, 4, 1);
+    if (flat) { R(g, '#4a5a3a', x, y, T, 2); R(g, '#4a5a3a', x, y + 30, T, 2); if ((X + Y * 2) % 4 === 0) R(g, shade(c, -0.4), x, y, 1, T); } else { R(g, '#4a5a3a', x, y, 2, T); R(g, '#4a5a3a', x + 30, y, 2, T); R(g, shade(c, -0.4), x, y, T, 1); }
+  },
+  metal(g, X, Y, c = '#566073') { const x = X * T, y = Y * T, v = (hash(X, Y) - 0.5) * 0.1; R(g, shade(c, -0.45), x, y, T, T); R(g, shade(c, v), x, y, T - 1, T - 1); R(g, shade(c, v + 0.18), x, y, T - 1, 1); R(g, shade(c, v + 0.12), x, y, 1, T - 1); for (const [a, b] of [[3, 3], [27, 3], [3, 27], [27, 27]]) { R(g, shade(c, -0.35), x + a, y + b, 2, 2); R(g, shade(c, 0.3), x + a, y + b, 1, 1); } if ((X + Y) % 3 === 0) for (let k = 0; k < 4; k++) R(g, shade(c, -0.25), x + 9, y + 9 + k * 4, 13, 1); },
+  grass(g, X, Y, c = '#5f9c48') { const x = X * T, y = Y * T; R(g, c, x, y, T, T); for (let k = 0; k < 26; k++) { const a = hash(X * 31 + k, Y), b = hash(Y * 31 + k, X); R(g, shade(c, k % 3 ? -0.16 : 0.18), x + a * 30, y + b * 28, 1, 3); } if (hash(X, Y * 2) < 0.22) { const fx = x + 6 + hash(X, 5) * 18, fy = y + 6 + hash(Y, 5) * 18; R(g, '#f6f0d8', fx - 1, fy, 3, 1); R(g, '#f6f0d8', fx, fy - 1, 1, 3); R(g, '#f0c040', fx, fy); } },
+  cobble(g, X, Y) { for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) R(g, stonePixel(X * T + x, Y * T + y, 11, PAL.cobble), X * T + x, Y * T + y); },
+};
+// the face of a wall: two blocks high. part 0 = upper, 1 = lower
+const FACES = {
+  plaster(g, X, Y, part, c = '#e3d3b4') {
+    const x = X * T, y = Y * T; R(g, c, x, y, T, T);
+    for (let k = 0; k < 9; k++) R(g, shade(c, k % 2 ? -0.05 : 0.2), x + hash(X * 5 + k, Y) * 28, y + hash(Y * 5 + k, X) * 30, 3, 1);
+    if (!part) { R(g, '#4e2f1a', x, y, T, 7); R(g, '#8a5a34', x, y + 1, T, 4); R(g, '#b07c4c', x, y + 1, T, 1); R(g, shade(c, -0.22), x, y + 7, T, 3); }
+    else { // panelling
+      R(g, '#4e2f1a', x, y + 6, T, 26); R(g, '#b07c4c', x, y + 6, T, 1); R(g, '#8a5a34', x, y + 7, T, 2);
+      for (let i = 0; i < 4; i++) { R(g, '#7b4f2d', x + i * 8, y + 11, 7, 15); R(g, '#94633a', x + i * 8, y + 11, 1, 15); R(g, '#94633a', x + i * 8, y + 11, 7, 1); }
+      R(g, '#8a5a34', x, y + 27, T, 3); R(g, '#a87546', x, y + 27, T, 1);
+    }
+  },
+  tiles(g, X, Y, part, c = '#dfeaec') {
+    const x = X * T, y = Y * T; R(g, shade(c, -0.24), x, y, T, T);
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = (hash(X * 4 + i, Y * 4 + j) - 0.5) * 0.07, k = part && j === 0 ? '#5f9fb0' : shade(c, v); R(g, k, x + i * 8, y + j * 8, 7, 7); R(g, shade(k, 0.5), x + i * 8, y + j * 8, 7, 1); }
+    if (!part) { R(g, '#53636a', x, y, T, 4); R(g, '#8da0a8', x, y + 1, T, 2); R(g, shade(c, -0.34), x, y + 4, T, 2); } else R(g, '#7f9097', x, y + 29, T, 3);
+  },
+  brick(g, X, Y, part, c = '#6b5648') {
+    const x = X * T, y = Y * T; R(g, '#2a211d', x, y, T, T);
+    for (let r = 0; r < 4; r++) for (let px = 0; px < T; px++) {
+      const wx = X * T + px + (r % 2) * 8, id = Math.floor(wx / 16), m = wx % 16; if (m === 15) continue;
+      const v = (hash(id, Y * 4 + r) - 0.5) * 0.36; R(g, shade(c, v), x + px, y + r * 8, 1, 7); R(g, shade(c, v + 0.16), x + px, y + r * 8, 1, 1); R(g, shade(c, v - 0.2), x + px, y + r * 8 + 6, 1, 1); if (m === 0) R(g, shade(c, v + 0.1), x + px, y + r * 8, 1, 6);
+    }
+    if (!part) { g.fillStyle = 'rgba(0,0,0,.34)'; g.fillRect(x, y, T, 6); }
+    else if (hash(X, Y) < 0.5) for (let k = 0; k < 9; k++) R(g, k % 2 ? '#4d6a3c' : '#3a5230', x + hash(X + k, 3) * 28, y + 24 + hash(k, X) * 7, 3, 2);
+  },
+};
+Object.assign(FACES, {
+  paint(g, X, Y, part, c = '#dcd6ca', low = '') { // a painted wall with a skirting board; low = another colour below
+    const x = X * T, y = Y * T, d = part && low ? low : c; R(g, d, x, y, T, T); for (let k = 0; k < 5; k++) R(g, shade(d, 0.14), x + hash(X * 5 + k, Y) * 26, y + hash(Y * 5 + k, X) * 28, 4, 1);
+    if (!part) { R(g, shade(c, -0.42), x, y, T, 3); R(g, '#f4f2ee', x, y + 3, T, 4); R(g, shade(c, -0.18), x, y + 7, T, 2); } else { if (low) R(g, shade(low, -0.3), x, y, T, 2); R(g, '#8b8c90', x, y + 25, T, 7); R(g, '#f4f2ee', x, y + 26, T, 4); R(g, '#c8c8ca', x, y + 30, T, 1); }
+  },
+  timber(g, X, Y, part, c = '#ece4d0') { // white plaster in a dark timber frame
+    const x = X * T, y = Y * T; R(g, c, x, y, T, T); for (let k = 0; k < 6; k++) R(g, shade(c, -0.05), x + hash(X * 5 + k, Y) * 26, y + hash(Y * 5 + k, X) * 28, 4, 1);
+    if (X % 3 === 0) { R(g, '#24160d', x, y, 7, T); R(g, '#5b3a24', x + 1, y, 5, T); R(g, '#7a5236', x + 1, y, 1, T); }
+    if (!part) { R(g, '#24160d', x, y, T, 8); R(g, '#5b3a24', x, y + 1, T, 5); R(g, '#7a5236', x, y + 1, T, 1); } else { R(g, '#24160d', x, y + 5, T, 6); R(g, '#5b3a24', x, y + 6, T, 4); R(g, '#24160d', x, y + 25, T, 7); R(g, '#5b3a24', x, y + 26, T, 5); R(g, '#7a5236', x, y + 26, T, 1); }
+  },
+  ashlar(g, X, Y, part, c = '#8b909a') { // dressed stone
+    const x = X * T, y = Y * T; R(g, shade(c, -0.5), x, y, T, T);
+    for (let r = 0; r < 2; r++) for (let px = 0; px < T; px++) { const wx = X * T + px + ((r + part) % 2) * 12, id = Math.floor(wx / 24), m = wx % 24; if (m === 23) continue; const v = (hash(id, Y * 2 + r) - 0.5) * 0.2; R(g, shade(c, v), x + px, y + r * 16, 1, 15); R(g, shade(c, v + 0.22), x + px, y + r * 16, 1, 1); R(g, shade(c, v - 0.18), x + px, y + r * 16 + 14, 1, 1); if (!m) R(g, shade(c, v + 0.16), x + px, y + r * 16, 1, 14); }
+    if (!part) { g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(x, y, T, 5); }
+  },
+  panel(g, X, Y, part, c = '#4c566b') { const x = X * T, y = Y * T; R(g, c, x, y, T, T); R(g, shade(c, -0.45), x, y, 1, T); R(g, shade(c, 0.2), x + 1, y, 1, T); if (!part) { R(g, shade(c, -0.5), x, y, T, 4); R(g, shade(c, -0.25), x + 5, y + 12, 22, 14); R(g, shade(c, -0.12), x + 6, y + 13, 20, 12); R(g, shade(c, 0.15), x + 6, y + 13, 20, 1); } else { R(g, '#1c2a38', x, y + 3, T, 5); R(g, '#3fd0f0', x, y + 4, T, 2); R(g, '#b8f4ff', x, y + 4, T, 1); for (let k = 0; k < 3; k++) R(g, shade(c, -0.3), x + 7, y + 13 + k * 4, 18, 2); R(g, shade(c, -0.5), x, y + 28, T, 4); } },
+  hedge(g, X, Y, part) { const x = X * T, y = Y * T; R(g, '#2c5a30', x, y, T, T); for (let k = 0; k < 60; k++) R(g, ['#2f6b38', '#3f8446', '#244a28', '#5aa256'][k % 4], x + hash(X * 61 + k, Y) * 30, y + hash(Y * 61 + k, X) * 30, 3, 2); if (part) R(g, '#4a3020', x, y + 29, T, 3); },
+});
+const TOPS = { // seen from above
+  slab(g, X, Y, c = '#8b8f98') { const x = X * T, y = Y * T; R(g, c, x, y, T, T); for (let k = 0; k < 6; k++) R(g, shade(c, k % 2 ? 0.06 : -0.06), x + hash(X * 3 + k, Y) * 24, y + hash(Y * 3 + k, X) * 31, 7, 1); },
+  wood(g, X, Y) { const x = X * T, y = Y * T; R(g, '#54341f', x, y, T, T); for (let k = 0; k < 7; k++) R(g, k % 2 ? '#5f3c24' : '#4a2d1a', x + hash(X * 3 + k, Y) * 24, y + hash(Y * 3 + k, X) * 31, 8, 1); },
+  rock(g, X, Y) { for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) R(g, stonePixel(X * T + x, Y * T + y, 10, PAL.rock), X * T + x, Y * T + y); },
+};
+
+// ---- furniture ---- act: what E offers; say: the words for the story; flat = lies on the floor; wall = hangs on a wall (y = the lower wall block)
+const KINDS = {
+  bed: { w: 2, d: 2, h: 86, name: 'Bed', act: 'Lie down for a while', light: 0, draw(g, W, H) {
+    block(g, 1, 0, W - 2, 30, 20, DARK, { grain: 1 }); R(g, '#3d2413', 2, 26, W - 4, H - 28); R(g, '#eef0f4', 4, 22, W - 8, H - 30);
+    for (const x of [6, W / 2 + 1]) { R(g, '#aab2c0', x, 23, W / 2 - 8, 15); R(g, '#ffffff', x + 1, 23, W / 2 - 10, 12); R(g, '#dfe4ec', x + 2, 31, W / 2 - 12, 3); }
+    R(g, '#274a78', 3, 42, W - 6, H - 50); R(g, '#3c6ea8', 4, 42, W - 8, H - 52); R(g, '#dfe9f5', 4, 42, W - 8, 6); R(g, '#a9bed8', 4, 47, W - 8, 1);
+    for (let k = 0; k < 5; k++) { R(g, '#346298', 9 + k * 11, 50, 1, H - 62); R(g, '#4f83bf', 10 + k * 11, 50, 1, H - 64); }
+    block(g, 1, H - 14, W - 2, 14, 10, DARK, { grain: 1 }); } },
+  nightstand: { w: 1, d: 1, h: 52, name: 'Lamp', act: 'Switch the lamp on or off', light: { x: 16, y: 10, r: 92, c: [255, 190, 110] }, draw(g, W, H) {
+    block(g, 3, 20, 26, 32, 21, WOOD, { grain: 1 }); R(g, '#4b2c17', 6, 35, 20, 12); R(g, '#a66d3f', 7, 36, 18, 10); R(g, '#e8d08a', 15, 40, 3, 2);
+    R(g, '#5a4630', 15, 16, 3, 10); R(g, '#8a6c49', 11, 25, 11, 2); R(g, '#7c5a22', 8, 3, 17, 14); R(g, '#ffe7a8', 9, 4, 15, 12); R(g, '#fff6d6', 11, 5, 6, 10); } },
+  wardrobe: { w: 2, d: 1, h: 84, name: 'Wardrobe', act: 'Change clothes', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 12, WOOD, { grain: 1 }); door2(g, 5, 17, 26, H - 24, WOOD, 27); door2(g, 33, 17, 26, H - 24, WOOD, 35); } },
+  desk: { w: 2, d: 1, h: 48, name: 'Desk', act: 'Sit down and work at the desk', draw(g, W, H) {
+    legs(g, WOOD, W, H); block(g, 0, 12, W, 30, 7, WOOD, { grain: 1 }); R(g, '#2b2f38', 20, 3, 25, 17); R(g, '#8fd0e8', 22, 5, 21, 12); R(g, '#c9eef8', 23, 6, 8, 3); R(g, '#5d9fc0', 24, 12, 12, 1); R(g, '#3a3f4a', 18, 20, 29, 7); R(g, '#6a7180', 20, 21, 25, 4);
+    R(g, '#f5f1e4', 50, 20, 9, 11); R(g, '#b6b09c', 51, 23, 6, 1); R(g, '#b6b09c', 51, 26, 6, 1); R(g, '#b3443c', 6, 19, 8, 9); R(g, '#d96a60', 7, 19, 5, 7); } },
+  chair: { w: 1, d: 1, h: 42, draw(g, W, H) { R(g, '#3d2413', 6, H - 16, 20, 15); R(g, '#7b4f2d', 7, H - 13, 3, 11); R(g, '#7b4f2d', 22, H - 13, 3, 11); block(g, 6, H - 26, 20, 14, 4, WOOD); R(g, '#b8503f', 8, H - 24, 16, 7); R(g, '#d8705c', 8, H - 24, 16, 1); } },
+  chairBack: { w: 1, d: 1, h: 46, name: 'Desk', act: 'Sit down and work at the desk', draw(g, W, H) { R(g, '#3d2413', 6, H - 14, 4, 14); R(g, '#3d2413', 22, H - 14, 4, 14); block(g, 6, H - 24, 20, 14, 4, WOOD); block(g, 5, H - 42, 22, 24, 20, WOOD); for (let k = 0; k < 3; k++) R(g, '#4b2c17', 9 + k * 5, H - 35, 3, 13); } },
+  shelf: { w: 2, d: 1, h: 82, name: 'Bookshelf', act: 'Pick a book and read', draw(g, W, H) {
+    block(g, 1, 0, W - 2, H, H - 10, DARK, { grain: 1 }); const r = seeded(5);
+    for (let s = 0; s < 3; s++) { const y = 14 + s * 22; R(g, '#2b180c', 5, y, W - 10, 18); let x = 6; while (x < W - 11) { const w = 3 + Math.floor(r() * 3), h = 11 + Math.floor(r() * 6); if (r() < 0.1) { x += 5; continue; } const c = ['#a33b36', '#3f62a8', '#4e8a46', '#c79a3a', '#7a559e', '#d9d2bd', '#3a8a8a'][Math.floor(r() * 7)]; R(g, shade(c, -0.35), x, y + 18 - h, w, h); R(g, c, x, y + 18 - h, w - 1, h); R(g, shade(c, 0.35), x, y + 18 - h, 1, h); R(g, '#efe3b8', x, y + 21 - h, w - 1, 1); x += w; } R(g, '#a06a3e', 5, y + 18, W - 10, 2); } } },
+  sofa: { w: 3, d: 1, h: 50, name: 'Sofa', act: 'Sit on the sofa', draw(g, W, H) {
+    const c = '#4f7f78'; block(g, 4, 2, W - 8, 30, 14, c); for (let k = 0; k < 2; k++) { block(g, 11 + k * 37, 22, 37, 22, 9, shade(c, 0.08)); } block(g, 0, 12, 13, 36, 24, c); block(g, W - 13, 12, 13, 36, 24, c);
+    R(g, '#7c4a24', 20, 12, 15, 15); R(g, '#e0a050', 21, 12, 13, 13); R(g, '#f0c07a', 21, 12, 13, 2); R(g, '#2f2016', 3, H - 2, 4, 2); R(g, '#2f2016', W - 7, H - 2, 4, 2); } },
+  lowtable: { w: 2, d: 1, h: 34, name: 'Low table', act: 'Have a cup of tea at the table', draw(g, W, H) { legs(g, WOOD, W, H); block(g, 1, 4, W - 2, 24, 5, WOOD, { grain: 1 }); disc(g, '#5a6570', 20, 12, 5, 3); disc(g, '#eef1f4', 20, 11, 5, 3); disc(g, '#9a6a34', 20, 11, 3, 1.5); R(g, '#b3443c', 38, 9, 13, 9); R(g, '#f3ecd8', 39, 16, 11, 1); } },
+  tv: { w: 2, d: 1, h: 66, name: 'TV', act: 'Turn on the TV', light: { x: 32, y: 20, r: 60, c: [120, 170, 255], night: 1 }, draw(g, W, H) { block(g, 2, 38, W - 4, 28, 18, DARK, { grain: 1 }); R(g, '#301c0e', 8, 52, 22, 10); R(g, '#301c0e', 34, 52, 22, 10); R(g, '#15171c', 7, 2, 50, 34); R(g, '#3a3f4a', 7, 2, 50, 1); R(g, '#1f3550', 9, 4, 46, 29); R(g, '#35557c', 9, 4, 46, 9); for (let k = 0; k < 9; k++) R(g, '#4f7cae', 12 + k * 2, 28 - k * 2, 9, 1); R(g, '#15171c', 27, 36, 10, 5); } },
+  rug: { w: 5, d: 3, h: 96, flat: 1, draw(g, W, H) { const c = '#a5443c'; R(g, shade(c, -0.5), 2, 4, W - 4, H - 8); R(g, c, 4, 6, W - 8, H - 12); R(g, '#e7c98a', 8, 10, W - 16, H - 20); R(g, shade(c, -0.14), 10, 12, W - 20, H - 24); for (let x = 20; x < W - 16; x += 24) for (let y = 24; y < H - 16; y += 24) { disc(g, '#e7c98a', x + 4, y, 6, 6); disc(g, c, x + 4, y, 4, 4); disc(g, '#e7c98a', x + 4, y, 1.5, 1.5); } for (let y = 6; y < H - 6; y += 3) { R(g, '#e7d9b4', 0, y, 3, 1); R(g, '#e7d9b4', W - 3, y, 3, 1); } } },
+  mat: { w: 2, d: 1, h: 32, flat: 1, draw(g, W, H) { R(g, '#2f5f74', 6, 5, W - 12, 21); R(g, '#6fb0c8', 7, 6, W - 14, 19); R(g, '#a5d6e6', 9, 8, W - 18, 15); for (let x = 12; x < W - 10; x += 5) R(g, '#6fb0c8', x, 10, 2, 11); } },
+  doormat: { w: 2, d: 1, h: 32, flat: 1, draw(g, W, H) { R(g, '#3c2a18', 5, 5, W - 10, 22); R(g, '#8b6a3e', 6, 6, W - 12, 20); for (let y = 8; y < 25; y += 3) R(g, '#a5834f', 7, y, W - 14, 1); } },
+  plant: { w: 1, d: 1, h: 62, name: 'Plant', act: 'Water the plant', draw(g, W, H) { const r = seeded(9); for (const [n, c] of [[26, '#1f4a2a'], [22, '#2f6b38'], [16, '#4a9148'], [8, '#7fc063']]) for (let k = 0; k < n; k++) { const a = r() * 6.28, q = r() * (c === '#7fc063' ? 8 : 14); disc(g, c, 16 + Math.cos(a) * q * 0.9 - (c === '#7fc063' ? 2 : 0), 22 + Math.sin(a) * q * 1.25 - (c === '#7fc063' ? 4 : 0), 3, 2); } R(g, '#5b3a20', 15, 36, 3, 14); pot(g, 16, H - 1); } },
+  lamp: { w: 1, d: 1, h: 74, name: 'Floor lamp', act: 'Switch the lamp on or off', light: { x: 16, y: 14, r: 125, c: [255, 195, 120] }, draw(g, W, H) { disc(g, '#26211c', 16, H - 4, 8, 3); disc(g, '#5a5148', 16, H - 5, 7, 2); R(g, '#26211c', 14, 20, 4, H - 25); R(g, '#8a7c6a', 15, 20, 2, H - 26); for (let y = 0; y < 20; y++) { const w = 7 + y * 0.3; R(g, '#7c5a22', 16 - w - 1, y + 2, w * 2 + 2, 1); R(g, y > 2 && y < 18 ? '#ffe7a8' : '#e0b868', 16 - w, y + 2, w * 2, 1); R(g, '#fff6d6', 16 - w + 3, y + 2, 5, 1); } } },
+  counter: { w: 1, d: 1, h: 46, draw(g, W, H) { kitchenUnit(g, W, H); R(g, '#7b4f2d', 7, 6, 18, 11); R(g, '#c99a62', 8, 6, 16, 9); R(g, '#d9473c', 11, 8, 5, 4); R(g, '#f0f0ea', 19, 8, 2, 6); } },
+  drawers: { w: 1, d: 1, h: 46, draw(g, W, H) { kitchenUnit(g, W, H); disc(g, '#3a3f46', 11, 10, 5, 4); disc(g, '#8fa0ae', 11, 9, 5, 4); R(g, '#c9a53a', 20, 3, 5, 12); R(g, '#f0d070', 21, 3, 2, 12); } },
+  sink: { w: 2, d: 1, h: 50, name: 'Kitchen sink', act: 'Wash the dishes', draw(g, W, H) { kitchenUnit(g, W, H, 4); R(g, '#5d676f', 14, 8, 36, 14); R(g, '#8d99a3', 15, 9, 34, 12); R(g, '#6c7881', 16, 10, 32, 5); R(g, '#c8d2d9', 15, 20, 34, 1); R(g, '#3e464d', 30, 0, 5, 12); R(g, '#dbe3e8', 31, 1, 2, 10); R(g, '#dbe3e8', 31, 1, 7, 2); } },
+  stove: { w: 1, d: 1, h: 46, name: 'Stove', act: 'Cook something', light: 0, draw(g, W, H) { block(g, 0, 0, W, H, 26, '#8b939c'); R(g, '#23262b', 3, 3, 26, 15); for (const [x, y] of [[9, 7], [22, 7], [9, 14], [22, 14]]) { disc(g, '#4a5058', x, y, 4, 2.4); disc(g, '#15171a', x, y, 2, 1); } for (let k = 0; k < 4; k++) R(g, '#22262b', 5 + k * 6, 22, 3, 3); R(g, '#22262b', 4, 28, 24, 13); R(g, '#3d4650', 6, 30, 20, 9); R(g, '#d8dfe4', 5, 27, 22, 1); R(g, '#2a2d31', 4, 1, 12, 9); R(g, '#b8503f', 5, 1, 10, 7); R(g, '#d8705c', 5, 1, 10, 2); } },
+  fridge: { w: 1, d: 1, h: 82, name: 'Fridge', act: 'Look for something to eat', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 10, '#d5dbe0'); R(g, '#8a949c', 2, 36, W - 4, 2); R(g, '#77818a', 24, 18, 3, 14); R(g, '#77818a', 24, 42, 3, 18); R(g, '#ffffff', 4, 13, 2, 20); R(g, '#ffffff', 4, 42, 2, 28); R(g, '#f0d070', 9, 16, 7, 7); R(g, '#e07a6a', 12, 46, 6, 8); } },
+  cabinet: { w: 2, d: 1, h: 34, wall: 1, up: 18, draw(g, W, H) { block(g, 0, 0, W, H, H - 5, WOOD); door2(g, 3, 7, 28, H - 10, WOOD, 27); door2(g, 33, 7, 28, H - 10, WOOD, 35); } },
+  table: { w: 2, d: 2, h: 70, name: 'Dining table', act: 'Sit down to eat', draw(g, W, H) { legs(g, WOOD, W, H, 5); block(g, 0, 12, W, 52, 7, WOOD, { grain: 1 }); R(g, '#c9dfe2', 18, 14, 28, 42); R(g, '#e9f4f5', 19, 14, 26, 41); for (const y of [23, 46]) { disc(g, '#8b98a0', 32, y + 1, 8, 5); disc(g, '#ffffff', 32, y, 8, 5); disc(g, '#dfe6ea', 32, y, 5, 3); } disc(g, '#5b3a20', 32, 35, 7, 4); disc(g, '#b07c4c', 32, 34, 7, 4); disc(g, '#d9473c', 29, 32, 3); disc(g, '#e8b23a', 34, 33, 3); disc(g, '#6fae4a', 32, 30, 2.5); } },
+  shower: { w: 2, d: 2, h: 128, name: 'Shower', act: 'Take a shower', draw(g, W, H) { // a stall: the tiled corner behind, the tray, and glass in front of it
+    R(g, '#8fb4c0', 2, 12, W - 4, 52); for (let j = 0; j < 7; j++) for (let i = 0; i < 8; i++) { const c = (i + j) % 2 ? '#8cc4d4' : '#a9d8e4'; R(g, c, 3 + i * 7.3, 13 + j * 7.3, 6, 6); R(g, '#d8f2f7', 3 + i * 7.3, 13 + j * 7.3, 6, 1); }
+    R(g, '#55646b', 2, 62, W - 4, 62); R(g, '#e9f0f2', 3, 62, W - 6, 58); R(g, '#cddadd', 7, 67, W - 14, 46); R(g, '#dde8ea', 8, 69, W - 16, 42); for (let k = 0; k < 5; k++) R(g, '#c3d2d6', 11, 74 + k * 8, W - 22, 1); disc(g, '#68767c', 32, 90, 4, 3); disc(g, '#2f383c', 32, 90, 2, 1.4);
+    R(g, '#4a555b', 47, 18, 4, 38); R(g, '#dbe5ea', 48, 18, 2, 38); R(g, '#4a555b', 30, 16, 20, 4); R(g, '#dbe5ea', 31, 17, 18, 2); R(g, '#4a555b', 24, 19, 14, 6); R(g, '#c0ccd2', 25, 19, 12, 4); R(g, '#c0483e', 45, 46, 4, 4); R(g, '#3f6fb0', 50, 46, 4, 4);
+    g.fillStyle = 'rgba(200,235,245,.55)'; for (let k = 0; k < 6; k++) g.fillRect(26 + k * 2, 26 + (k % 2) * 3, 1, 50);
+    g.fillStyle = 'rgba(170,220,235,.34)'; g.fillRect(2, 48, W - 4, 76); g.fillStyle = 'rgba(255,255,255,.5)'; for (let k = 0; k < 22; k++) { g.fillRect(10 + k, 96 - k * 1.6, 3, 2); g.fillRect(40 + k * 0.8, 112 - k * 1.6, 2, 2); }
+    for (const [x, y, w, h] of [[1, 46, W - 2, 4], [1, 122, W - 2, 5], [1, 46, 4, 80], [W - 5, 46, 4, 80], [31, 48, 3, 76]]) { R(g, '#4a555b', x, y, w, h); R(g, '#c9d5da', x + 1, y + 1, Math.max(1, w - 2), Math.max(1, h - 2)); } R(g, '#4a555b', 36, 84, 3, 14); } },
+  basin: { w: 1, d: 1, h: 78, name: 'Washbasin', act: 'Look in the mirror and freshen up', draw(g, W, H) { R(g, '#5f6e75', 4, 0, 24, 30); R(g, '#9fd0e0', 6, 2, 20, 26); R(g, '#d5f0f7', 7, 3, 7, 24); R(g, '#eefbff', 9, 3, 2, 24); block(g, 2, 42, 28, 36, 22, '#a87a50'); R(g, '#eef3f5', 2, 42, 28, 12); R(g, '#8b989e', 2, 54, 28, 1); disc(g, '#9aa9b0', 16, 48, 9, 4); disc(g, '#cfe6ee', 16, 48, 7, 3); R(g, '#59666c', 14, 37, 4, 8); R(g, '#dbe5ea', 15, 37, 2, 7); door2(g, 5, 58, 11, 16, '#a87a50', 12); door2(g, 16, 58, 11, 16, '#a87a50', 18); } },
+  toilet: { w: 1, d: 1, h: 58, name: 'Toilet', act: 'Use the toilet', draw(g, W, H) { block(g, 6, 4, 20, 26, 18, WHITE); R(g, '#9aa5ab', 14, 6, 5, 2); disc(g, '#5f6a70', 16, 40, 11, 12); disc(g, '#f6f8f9', 16, 39, 10, 11); disc(g, '#b8c4ca', 16, 39, 7, 8); disc(g, '#86b8cc', 16, 41, 5, 5); R(g, '#5f6a70', 9, 50, 14, 8); R(g, '#d5dce0', 10, 49, 12, 8); } },
+  washer: { w: 1, d: 1, h: 50, name: 'Washing machine', act: 'Do the laundry', draw(g, W, H) { block(g, 1, 0, W - 2, H, 34, WHITE); R(g, '#8a949c', 4, 19, 24, 1); R(g, '#3f6fb0', 5, 17, 7, 1); disc(g, '#5f6a70', 16, 34, 10, 10); disc(g, '#b9c4ca', 16, 34, 9, 9); disc(g, '#2c4a66', 16, 34, 7, 7); disc(g, '#5f93bd', 14, 32, 3, 3); } },
+  basket: { w: 1, d: 1, h: 36, name: 'Laundry basket', act: 'Sort the laundry', draw(g, W, H) { R(g, '#5b3f1f', 4, 10, 24, 25); R(g, '#b88d52', 5, 11, 22, 23); for (let y = 12; y < 33; y += 4) for (let x = 5; x < 27; x += 4) R(g, '#94693a', x + (y % 8 ? 2 : 0), y, 2, 3); disc(g, '#3c6ea8', 12, 10, 7, 4); disc(g, '#e6e8ea', 21, 9, 6, 4); disc(g, '#c0483e', 16, 7, 5, 3); } },
+  shoes: { w: 2, d: 1, h: 42, name: 'Shoe rack', act: 'Put on or take off your shoes', draw(g, W, H) { block(g, 1, 0, W - 2, H, 28, WOOD, { grain: 1 }); R(g, '#2b180c', 5, 18, W - 10, 9); R(g, '#2b180c', 5, 30, W - 10, 9); ['#c0483e', '#e6e8ea', '#3c3f46', '#7b4f2d'].forEach((c, k) => { R(g, c, 8 + k * 13, 23, 9, 4); R(g, shade(c, -0.3), 8 + k * 13, 26, 9, 1); R(g, c, 8 + k * 13, 35, 9, 4); }); R(g, '#5f8f4a', 44, 2, 6, 5); } },
+  window: { w: 2, d: 1, h: 42, wall: 1, up: 12, win: 1, draw(g, W, H) { R(g, '#3d2413', 4, 0, W - 8, 40); R(g, '#a87546', 5, 1, W - 10, 37); R(g, '#3d2413', 8, 4, W - 16, 30); R(g, '#a87546', 30, 4, 4, 30); R(g, '#a87546', 8, 18, W - 16, 2); R(g, '#c89a68', 2, 37, W - 4, 3); R(g, '#3d2413', 2, 40, W - 4, 2); } },
+  picture: { w: 1, d: 1, h: 26, wall: 1, up: 20, draw(g, W, H) { R(g, '#4b2c17', 2, 0, 28, 24); R(g, '#d3a94e', 3, 1, 26, 22); R(g, '#8fc4e0', 6, 4, 20, 16); R(g, '#5f9a56', 6, 13, 20, 7); disc(g, '#3f7a44', 12, 13, 5, 4); R(g, '#fff2b0', 20, 6, 4, 3); } },
+  clock: { w: 1, d: 1, h: 20, wall: 1, up: 24, draw(g) { disc(g, '#2b180c', 16, 10, 9); disc(g, '#f3eee0', 16, 10, 7); R(g, '#2b180c', 16, 5, 1, 6); R(g, '#b3443c', 16, 10, 5, 1); } },
+  hooks: { w: 2, d: 1, h: 44, wall: 1, up: 6, draw(g, W) { R(g, '#4b2c17', 2, 0, W - 4, 6); R(g, '#a87546', 3, 1, W - 6, 4); for (const [x, c] of [[8, '#5a6b4a'], [34, '#8a3f46']]) { R(g, shade(c, -0.5), x, 5, 19, 34); R(g, c, x + 1, 6, 17, 32); R(g, shade(c, 0.2), x + 2, 7, 3, 29); R(g, shade(c, -0.25), x + 9, 8, 1, 30); } } },
+  // ---- dungeon ----
+  torch: { w: 1, d: 1, h: 44, wall: 1, up: 8, fire: 1, light: { x: 16, y: 10, r: 150, c: [255, 160, 70], always: 1 }, draw(g) { R(g, '#17130f', 13, 18, 7, 24); R(g, '#7b4f2d', 14, 19, 5, 22); R(g, '#55595f', 11, 20, 11, 5); R(g, '#8b9199', 11, 20, 11, 1); } },
+  barrel: { w: 1, d: 1, h: 44, name: 'Barrel', act: 'Look inside the barrel', draw(g, W, H) { for (let y = 8; y < H; y++) { const k = Math.sin(((y - 8) / (H - 8)) * 3.14), w = 10 + k * 3.4; R(g, '#2b180c', 16 - w - 1, y, w * 2 + 2, 1); for (let x = -w; x < w; x++) { const s = Math.floor((x + 16) / 5); R(g, shade('#96602f', (x < -3 ? 0.14 : x > 6 ? -0.3 : 0) + (s % 2 ? 0.05 : -0.05) - ((Math.floor(x) + 16) % 5 === 0 ? 0.25 : 0)), 16 + x, y); } } for (const y of [14, 33]) { R(g, '#33373d', 4, y, 24, 4); R(g, '#8b9199', 5, y, 14, 1); } disc(g, '#2b180c', 16, 9, 11, 6); disc(g, '#b57b43', 16, 8, 10, 5); disc(g, '#7b4f2d', 16, 8, 8, 3.6); R(g, '#a06a3a', 9, 8, 14, 1); } },
+  crate: { w: 1, d: 1, h: 44, name: 'Crate', act: 'Break the crate open', draw(g, W, H) { block(g, 1, 0, W - 2, H, 28, '#a3733f', { grain: 1 }); R(g, '#5b3a1c', 4, 19, 24, 22); R(g, '#b98a52', 5, 20, 22, 20); R(g, '#8a5f33', 7, 23, 18, 14); for (let k = 0; k < 15; k++) { R(g, '#5b3a1c', 7 + k * 1.2, 36 - k, 4, 1); R(g, '#c99a62', 7 + k * 1.2, 35 - k, 4, 1); } } },
+  chest: { w: 1, d: 1, h: 38, name: 'Chest', act: 'Open the chest', draw(g, W, H) { block(g, 2, 2, 28, H - 2, 20, '#8f5326', { grain: 1 }); R(g, '#3a2110', 2, 17, 28, 2); for (const x of [5, 24]) { R(g, '#6d5414', x - 1, 2, 5, H - 3); R(g, '#e2b93f', x, 3, 3, H - 5); } R(g, '#6d5414', 12, 14, 9, 11); R(g, '#f2d262', 13, 15, 7, 9); R(g, '#3a2110', 16, 18, 2, 4); } },
+  pillar: { w: 1, d: 1, h: 98, draw(g, W, H) { const c = '#7d7a72'; for (let y = 12; y < H - 12; y++) for (let x = -10; x < 11; x++) R(g, shade(c, (x < -5 ? 0.16 : x > 5 ? -0.34 : 0) + (hash(x + 40, y) - 0.5) * 0.1 - ((y % 20 === 0) ? 0.3 : 0)), 16 + x, y); R(g, '#22211f', 5, 12, 1, H - 24); R(g, '#22211f', 27, 12, 1, H - 24); block(g, 1, 0, 30, 16, 7, c); block(g, 1, H - 20, 30, 20, 10, c); } },
+  hay: { w: 2, d: 1, h: 34, name: 'Straw bed', act: 'Search the straw', draw(g, W, H) { const r = seeded(3); disc(g, '#5f4a1c', 32, 19, 30, 13); disc(g, '#b8943f', 32, 17, 29, 12); for (let k = 0; k < 110; k++) { const a = r() * 6.28, q = Math.sqrt(r()); R(g, ['#d9b95c', '#f0d684', '#94742e', '#c7a54a'][k % 4], 30 + Math.cos(a) * q * 26, 17 + Math.sin(a) * q * 10, 5 + r() * 5, 1); } } },
+  bars: { w: 2, d: 1, h: 76, name: 'Iron bars', act: 'Try the iron bars', draw(g, W, H) { for (const y of [6, 40, H - 8]) { R(g, '#131518', 0, y, W, 6); R(g, '#5d646d', 0, y + 1, W, 3); R(g, '#8b939c', 0, y + 1, W, 1); } for (let x = 3; x < W; x += 8) { R(g, '#131518', x, 0, 5, H); R(g, '#5d646d', x + 1, 0, 3, H - 1); R(g, '#9aa3ac', x + 1, 0, 1, H - 1); } } },
+  bones: { w: 1, d: 1, h: 26, flat: 1, name: 'Bones', act: 'Look at the bones', draw(g) { disc(g, '#3a382f', 12, 12, 7, 6); disc(g, '#d9d3bd', 12, 11, 6, 5); R(g, '#3a382f', 9, 11, 3, 3); R(g, '#3a382f', 14, 11, 3, 3); for (const [x, y] of [[17, 19], [5, 21], [20, 9]]) { R(g, '#3a382f', x, y, 10, 4); R(g, '#d9d3bd', x + 1, y + 1, 8, 2); } } },
+  altar: { w: 3, d: 1, h: 60, name: 'Stone altar', act: 'Examine the altar', light: { x: 48, y: 8, r: 70, c: [150, 120, 255], always: 1 }, draw(g, W, H) { block(g, 2, 14, W - 4, H - 14, 28, '#6b6872'); R(g, '#3a2454', 34, 16, 28, 40); R(g, '#6a439a', 35, 16, 26, 38); R(g, '#d8b84a', 35, 50, 26, 2); disc(g, '#d8b84a', 48, 38, 6, 6); disc(g, '#6a439a', 48, 38, 3, 3); for (const x of [12, 82]) { R(g, '#e9e3cd', x, 6, 5, 14); R(g, '#b9b199', x + 3, 6, 2, 14); R(g, '#ffd36a', x + 1, 0, 3, 6); R(g, '#fff6c8', x + 2, 2, 1, 3); } disc(g, '#2a1b40', 48, 11, 8, 9); disc(g, '#9a78f0', 48, 10, 7, 8); disc(g, '#d9caff', 46, 7, 3, 3); } },
+  puddle: { w: 2, d: 1, h: 32, flat: 1, draw(g) { disc(g, '#27343a', 30, 17, 25, 10); disc(g, '#3f5a66', 30, 17, 23, 9); disc(g, '#57798a', 26, 15, 13, 4); R(g, '#a9c8d6', 18, 12, 9, 1); R(g, '#a9c8d6', 34, 20, 6, 1); } },
+  banner: { w: 1, d: 1, h: 54, wall: 1, up: 4, draw(g) { R(g, '#17130f', 3, 0, 26, 4); R(g, '#9a7838', 4, 1, 24, 2); for (let y = 3; y < 50; y++) { const cut = y > 40 ? (y - 40) : 0; R(g, '#3f1216', 5, y, 22, 1); R(g, '#8a2a30', 6, y, 20, 1); if (cut) g.clearRect(16 - cut, y, cut * 2, 1); } R(g, '#a8434a', 7, 4, 3, 36); disc(g, '#d8b84a', 16, 20, 6, 7); disc(g, '#8a2a30', 16, 19, 3, 3); } },
+  chains: { w: 1, d: 1, h: 46, wall: 1, up: 10, draw(g) { for (const [x, n] of [[9, 9], [21, 7]]) for (let k = 0; k < n; k++) { R(g, '#131518', x - 1, k * 4, 5, 5); R(g, k % 2 ? '#8b939c' : '#5d646d', x, k * 4, 3, 4); R(g, '#131518', x + 1, k * 4 + 1, 1, 2); } } },
+};
+const fruit = (g, x, y, n, cs) => { for (let k = 0; k < n; k++) { const c = cs[k % cs.length]; R(g, shade(c, -0.4), x + k * 6, y, 5, 6); R(g, c, x + k * 6, y, 4, 5); R(g, shade(c, 0.4), x + k * 6, y, 2, 1); } };
+Object.assign(KINDS, {
+  // ---- more for the home ----
+  bathtub: { w: 3, d: 1, h: 46, name: 'Bathtub', act: 'Take a long bath', draw(g, W, H) { block(g, 1, 4, W - 2, H - 4, 18, WHITE); R(g, '#9aa7ae', 7, 9, W - 14, 16); R(g, '#7fc4dc', 8, 11, W - 16, 13); R(g, '#b5e4f0', 10, 12, 26, 2); R(g, '#b5e4f0', 50, 17, 18, 1); for (const [x, y, q] of [[22, 20, 4], [30, 21, 3], [68, 15, 4]]) disc(g, '#ffffff', x, y, q, q - 1); R(g, '#4a555b', W - 12, 0, 4, 10); R(g, '#dbe5ea', W - 11, 1, 2, 8); } },
+  pool: { w: 3, d: 2, h: 66, name: 'Hot bath', act: 'Soak in the hot water', draw(g, W, H) { for (let y = 2; y < H; y++) for (let x = 0; x < W; x++) R(g, stonePixel(x + 7, y + 3, 11, PAL.rock), x, y); R(g, '#2f5f70', 9, 11, W - 18, H - 24); R(g, '#5fb0c6', 10, 13, W - 20, H - 27); for (let k = 0; k < 9; k++) R(g, '#a9dfea', 14 + (k * 29) % 62, 17 + k * 3, 9, 1); g.fillStyle = 'rgba(255,255,255,.3)'; for (let k = 0; k < 5; k++) g.fillRect(18 + k * 14, 4 + (k % 2) * 7, 8, 12); } },
+  futon: { w: 2, d: 2, h: 62, name: 'Futon', act: 'Lie down for a while', draw(g, W, H) { R(g, '#6a6f7a', 4, 4, W - 8, H - 6); R(g, '#f0ede4', 5, 5, W - 10, H - 9); R(g, '#b9b4a6', 18, 8, 28, 12); R(g, '#ffffff', 19, 8, 26, 10); R(g, '#3a4f7a', 6, 24, W - 12, H - 30); R(g, '#4f6ba3', 7, 24, W - 14, H - 32); R(g, '#e9eef7', 7, 24, W - 14, 5); for (let k = 0; k < 6; k++) { const x = 13 + (k % 3) * 15, y = 36 + Math.floor(k / 3) * 11; disc(g, '#dfe7f5', x, y, 3, 3); disc(g, '#4f6ba3', x, y, 1, 1); } } },
+  kotatsu: { w: 2, d: 2, h: 58, name: 'Low table', act: 'Sit down at the low table', draw(g, W, H) { R(g, '#5b2626', 1, 8, W - 2, H - 10); R(g, '#a04848', 2, 9, W - 4, H - 13); for (let x = 6; x < W - 6; x += 9) R(g, '#c77a6a', x, 46, 4, 4); block(g, 9, 2, W - 18, 36, 5, DARK, { grain: 1 }); disc(g, '#4a5a50', 24, 17, 5, 3); disc(g, '#7fa38a', 24, 16, 5, 3); disc(g, '#c7d8a8', 24, 16, 3, 1.5); fruit(g, 34, 15, 2, ['#e8902f']); R(g, '#f5f1e4', 20, 25, 12, 7); } },
+  cushion: { w: 1, d: 1, h: 26, flat: 1, draw(g) { R(g, '#4a2048', 6, 5, 20, 17); R(g, '#8a4a86', 7, 6, 18, 14); R(g, '#a866a2', 7, 6, 18, 2); R(g, '#e0c060', 15, 12, 2, 2); } },
+  dresser: { w: 2, d: 1, h: 52, name: 'Chest of drawers', act: 'Look through the drawers', draw(g, W, H) { block(g, 1, 6, W - 2, H - 6, 32, WOOD, { grain: 1 }); for (let k = 0; k < 3; k++) { R(g, '#4b2c17', 5, 21 + k * 9, W - 10, 8); R(g, '#a66d3f', 6, 22 + k * 9, W - 12, 6); R(g, '#e8d08a', 18, 24 + k * 9, 4, 2); R(g, '#e8d08a', 42, 24 + k * 9, 4, 2); } R(g, '#3f6f8a', 10, 0, 8, 12); R(g, '#6fa8c4', 11, 1, 5, 10); R(g, '#d96a80', 11, 0, 5, 3); R(g, '#d3a94e', 42, 1, 12, 12); R(g, '#f0dcc0', 44, 3, 8, 8); } },
+  fireplace: { w: 2, d: 1, h: 80, name: 'Fireplace', act: 'Warm up at the fire', light: { x: 32, y: 40, r: 140, c: [255, 150, 70], always: 1 }, draw(g, W, H) { for (let y = 0; y < H; y++) for (let x = 4; x < W - 4; x++) R(g, stonePixel(x, y + 40, 10, PAL.cobble), x, y); block(g, 0, 18, W, 12, 7, DARK, { grain: 1 }); R(g, '#1a1210', 14, 38, 36, 38); R(g, '#4b2c17', 18, 68, 28, 6); R(g, '#7b4f2d', 20, 65, 24, 4); disc(g, '#c9431c', 32, 60, 10, 11); disc(g, '#f58a2a', 32, 62, 7, 9); disc(g, '#ffd75e', 32, 65, 4, 6); disc(g, '#f3eee0', 20, 12, 5, 6); R(g, '#b3443c', 38, 6, 8, 12); } },
+  writing: { w: 2, d: 1, h: 48, name: 'Writing desk', act: 'Sit down and write', light: { x: 52, y: 4, r: 60, c: [255, 200, 120] }, draw(g, W, H) { legs(g, DARK, W, H, 4); block(g, 0, 12, W, 30, 12, WOOD, { grain: 1 }); R(g, '#4b2c17', 8, 33, 20, 7); R(g, '#a66d3f', 9, 34, 18, 5); R(g, '#e8d08a', 17, 36, 3, 2); R(g, '#f3ecd8', 16, 15, 18, 12); for (let k = 0; k < 3; k++) R(g, '#8a8068', 18, 17 + k * 3, 12 - k * 2, 1); R(g, '#1d1620', 38, 18, 6, 6); R(g, '#3f4a7a', 39, 19, 4, 4); for (let k = 0; k < 9; k++) R(g, '#f4f1ea', 42 + k * 0.5, 17 - k, 2, 1); R(g, '#a33b36', 4, 17, 9, 9); R(g, '#c9605a', 4, 17, 9, 2); R(g, '#8a6a1c', 48, 20, 9, 3); R(g, '#efe7d0', 50, 11, 5, 9); R(g, '#f58a2a', 51, 5, 3, 6); R(g, '#fff0a8', 52, 7, 1, 3); } },
+  piano: { w: 2, d: 1, h: 60, name: 'Piano', act: 'Play the piano', draw(g, W, H) { block(g, 1, 0, W - 2, H, 48, '#3a2a28'); R(g, '#14100f', 4, 32, W - 8, 10); R(g, '#f4f1ea', 5, 33, W - 10, 7); for (let x = 9; x < W - 6; x += 4) R(g, '#14100f', x, 33, 2, 4); R(g, '#f5f1e4', 20, 17, 24, 11); for (let k = 0; k < 3; k++) R(g, '#8a8578', 22, 19 + k * 3, 20, 1); R(g, '#6b4f4a', 2, 2, W - 4, 1); } },
+  stool: { w: 1, d: 1, h: 34, draw(g, W, H) { R(g, '#2b180c', 10, H - 16, 3, 15); R(g, '#2b180c', 19, H - 16, 3, 15); R(g, '#2b180c', 11, H - 8, 10, 2); disc(g, '#2b180c', 16, H - 19, 9, 5); disc(g, '#b8503f', 16, H - 20, 8, 4); disc(g, '#d8705c', 15, H - 21, 5, 2); } },
+  // ---- shops and bars ----
+  goods: { w: 2, d: 1, h: 64, name: 'Shelves', act: 'Look at what is on the shelves', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 8, '#c3c9ce'); const r = seeded(21); for (let s = 0; s < 3; s++) { const y = 11 + s * 17; R(g, '#5d676f', 4, y, W - 8, 14); let x = 5; while (x < W - 10) { const w = 4 + Math.floor(r() * 3), h = 7 + Math.floor(r() * 5), c = ['#d9473c', '#e8b23a', '#4f8ac9', '#5aa256', '#e07aa8', '#f0ede4', '#8a5ab0'][Math.floor(r() * 7)]; R(g, shade(c, -0.35), x, y + 14 - h, w, h); R(g, c, x, y + 14 - h, w - 1, h); R(g, shade(c, 0.45), x, y + 14 - h, w - 1, 2); x += w; } R(g, '#f4f6f7', 4, y + 14, W - 8, 2); R(g, '#e8b23a', 10 + s * 9, y + 14, 6, 2); } } },
+  cooler: { w: 2, d: 1, h: 86, name: 'Drinks fridge', act: 'Take something to drink', light: { x: 32, y: 40, r: 70, c: [170, 215, 255] }, draw(g, W, H) { block(g, 0, 0, W, H, H - 10, '#6f7c88'); R(g, '#d9473c', 2, 11, W - 4, 7); R(g, '#ffffff', 10, 13, 18, 2); for (const dx of [2, 33]) { R(g, '#2c3a46', dx, 19, 29, H - 24); R(g, '#bfe2f2', dx + 2, 21, 25, H - 29); for (let s = 0; s < 4; s++) { const y = 23 + s * 14; for (let k = 0; k < 4; k++) { const c = ['#4f8ac9', '#d9473c', '#5aa256', '#e8902f', '#f0ede4'][(k + s * 2 + dx) % 5]; R(g, shade(c, -0.3), dx + 4 + k * 6, y + 2, 5, 9); R(g, c, dx + 4 + k * 6, y + 3, 4, 8); R(g, '#f4f6f7', dx + 5 + k * 6, y, 2, 3); } R(g, '#7f95a3', dx + 2, y + 11, 25, 2); } g.fillStyle = 'rgba(255,255,255,.28)'; for (let k = 0; k < 24; k++) g.fillRect(dx + 3 + k * 0.5, 64 - k * 1.7, 5, 2); } R(g, '#dbe3e8', 29, 44, 2, 14); R(g, '#dbe3e8', 33, 44, 2, 14); } },
+  register: { w: 2, d: 1, h: 52, name: 'Counter', act: 'Step up to the counter', draw(g, W, H) { block(g, 0, 12, W, H - 12, 27, '#b8814f', { grain: 1 }); R(g, '#8a5a34', 4, 33, W - 8, 13); R(g, '#a06d42', 5, 34, W - 10, 11); R(g, '#23262b', 34, 2, 20, 18); R(g, '#4a5058', 35, 3, 18, 15); R(g, '#8fe0b0', 37, 5, 14, 5); for (let k = 0; k < 8; k++) R(g, '#dfe4e8', 37 + (k % 4) * 4, 12 + Math.floor(k / 4) * 3, 2, 2); R(g, '#d9473c', 8, 9, 15, 11); R(g, '#f0ede4', 10, 11, 11, 4); } },
+  magazines: { w: 2, d: 1, h: 58, name: 'Magazine rack', act: 'Leaf through a magazine', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 6, '#98a0a8'); for (let s = 0; s < 3; s++) for (let k = 0; k < 4; k++) { const c = ['#d9473c', '#4f8ac9', '#e8b23a', '#5aa256', '#c96aa0', '#3a3f4a'][(k * 2 + s * 3) % 6]; R(g, shade(c, -0.4), 5 + k * 14, 8 + s * 15, 12, 13); R(g, c, 6 + k * 14, 8 + s * 15, 10, 12); R(g, '#ffffff', 7 + k * 14, 10 + s * 15, 8, 2); disc(g, '#f0d0b0', 11 + k * 14, 16 + s * 15, 2, 2); } } },
+  display: { w: 2, d: 1, h: 46, name: 'Display case', act: 'Look into the display case', light: { x: 32, y: 14, r: 50, c: [255, 235, 190] }, draw(g, W, H) { block(g, 1, 0, W - 2, H, 16, DARK, { grain: 1 }); R(g, '#31424c', 4, 4, W - 8, 25); R(g, '#a9d2de', 5, 5, W - 10, 23); R(g, '#8a2a30', 6, 18, W - 12, 9); disc(g, '#e2b93f', 16, 19, 4, 4); disc(g, '#8a2a30', 16, 19, 2, 2); R(g, '#9a78f0', 29, 15, 6, 7); R(g, '#d9caff', 30, 15, 2, 3); disc(g, '#dfe4e8', 48, 19, 5, 3); g.fillStyle = 'rgba(255,255,255,.5)'; for (let k = 0; k < 12; k++) g.fillRect(8 + k, 17 - k, 4, 1); } },
+  bar: { w: 1, d: 1, h: 46, name: 'Bar', act: 'Order a drink', draw(g, W, H) { block(g, 0, 0, W, H, 29, '#7b4a28', { grain: 1 }); R(g, '#b07c4c', 0, 15, W, 2); R(g, '#54301a', 4, 21, W - 8, 19); R(g, '#8a5a34', 5, 22, W - 10, 17); R(g, '#a9c8d6', 9, 3, 6, 9); R(g, '#e0a83a', 10, 6, 4, 5); R(g, '#f4f1ea', 10, 5, 4, 1); } },
+  bottles: { w: 2, d: 1, h: 80, name: 'Bottles', act: 'Study the bottles on the shelf', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 8, DARK, { grain: 1 }); const r = seeded(8); for (let s = 0; s < 3; s++) { const y = 12 + s * 21; R(g, '#2b180c', 5, y, W - 10, 18); for (let x = 7; x < W - 10; x += 6) { const c = ['#3f8a4a', '#b0602a', '#d9c08a', '#8a2a3a', '#4f7ab0', '#e0a83a'][Math.floor(r() * 6)], h = 8 + Math.floor(r() * 4); R(g, shade(c, -0.35), x, y + 17 - h, 5, h); R(g, c, x, y + 17 - h, 4, h); R(g, shade(c, 0.5), x + 1, y + 18 - h, 1, h - 3); R(g, shade(c, -0.1), x + 1, y + 13 - h, 2, 4); } R(g, '#a06a3e', 5, y + 18, W - 10, 2); } } },
+  vending: { w: 1, d: 1, h: 78, name: 'Vending machine', act: 'Buy a drink from the machine', light: { x: 16, y: 26, r: 62, c: [190, 225, 255] }, draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 9, '#c9473f'); R(g, '#20303c', 4, 13, 24, 34); R(g, '#d5eef8', 5, 14, 22, 32); for (let s = 0; s < 3; s++) for (let k = 0; k < 4; k++) R(g, ['#4f8ac9', '#5aa256', '#e8902f', '#8a5ab0', '#d9473c'][(k + s * 3) % 5], 7 + k * 5, 17 + s * 10, 3, 7); R(g, '#f4f6f7', 5, 50, 15, 6); R(g, '#23262b', 23, 50, 4, 8); R(g, '#23262b', 6, 62, 20, 9); } },
+  arcade: { w: 1, d: 1, h: 74, name: 'Arcade machine', act: 'Play a round', light: { x: 16, y: 20, r: 60, c: [200, 130, 255] }, draw(g, W, H) { block(g, 2, 0, 28, H, H - 8, '#3a3f78'); R(g, '#f0c040', 5, 10, 22, 6); R(g, '#d9473c', 7, 11, 18, 4); R(g, '#0f1420', 5, 18, 22, 20); R(g, '#2a7ab0', 7, 20, 18, 16); R(g, '#f0c040', 14, 28, 4, 4); for (let k = 0; k < 4; k++) R(g, '#ffffff', 9 + k * 4, 23, 2, 2); R(g, '#8a90c8', 4, 40, 24, 8); R(g, '#d9473c', 8, 41, 3, 4); R(g, '#f0c040', 18, 43, 3, 2); R(g, '#5aa256', 23, 43, 3, 2); R(g, '#14183a', 11, 54, 10, 12); } },
+  // ---- storage and workshops ----
+  wares: { w: 2, d: 1, h: 64, name: 'Wares', act: 'Look at the wares', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 8, WOOD, { grain: 1 }); for (let s = 0; s < 3; s++) { const y = 11 + s * 17; R(g, '#2b180c', 4, y, W - 8, 15); } for (const [x, c] of [[12, '#b3623a'], [25, '#4f7a8a'], [38, '#c9a46a'], [51, '#8a4a5a']]) { disc(g, shade(c, -0.5), x, 20, 5, 6); disc(g, c, x, 20, 4, 5); R(g, shade(c, 0.3), x - 2, 17, 2, 4); R(g, shade(c, -0.2), x - 2, 13, 4, 2); } for (let k = 0; k < 5; k++) { const c = ['#a33b36', '#3f62a8', '#d9b95c', '#4e8a46', '#e9e3cd'][k]; disc(g, shade(c, -0.4), 11 + k * 10, 36, 5, 5); disc(g, c, 11 + k * 10, 36, 4, 4); disc(g, shade(c, -0.25), 11 + k * 10, 36, 1, 1); } R(g, '#8a5a34', 8, 48, 20, 11); R(g, '#c98a5a', 9, 46, 5, 5); R(g, '#c98a5a', 16, 46, 5, 5); R(g, '#d9ad7a', 22, 47, 5, 4); fruit(g, 34, 52, 4, ['#c0392b', '#e8b23a', '#5aa256']); } },
+  boxes: { w: 2, d: 1, h: 76, name: 'Storage shelf', act: 'Search the storage shelf', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 8, '#7d8790'); for (let s = 0; s < 3; s++) { const y = 11 + s * 21; R(g, '#39424a', 4, y, W - 8, 18); for (let k = 0; k < 3; k++) { const c = ['#b98a52', '#a3733f', '#c99a62'][(k + s) % 3], h = 11 + ((k * 5 + s * 3) % 5); R(g, shade(c, -0.45), 6 + k * 18, y + 18 - h, 16, h); R(g, c, 7 + k * 18, y + 19 - h, 14, h - 2); R(g, '#e8dcc0', 12 + k * 18, y + 19 - h, 3, h - 2); } R(g, '#aab3ba', 4, y + 18, W - 8, 2); } } },
+  sacks: { w: 1, d: 1, h: 38, name: 'Sacks', act: 'Look into the sacks', draw(g, W, H) { for (const [x, y, c] of [[11, 24, '#b39b6a'], [22, 26, '#c9b27e']]) { disc(g, shade(c, -0.55), x, y, 10, 11); disc(g, c, x, y, 9, 10); disc(g, shade(c, 0.2), x - 2, y - 3, 5, 5); R(g, shade(c, -0.4), x - 4, y - 11, 8, 3); R(g, c, x - 5, y - 15, 10, 5); } } },
+  workbench: { w: 2, d: 1, h: 48, name: 'Workbench', act: 'Work at the bench', draw(g, W, H) { legs(g, DARK, W, H, 5); block(g, 0, 8, W, 32, 9, '#8a6238', { grain: 1 }); R(g, '#5d646d', 8, 14, 16, 5); R(g, '#aeb6bf', 8, 14, 16, 2); R(g, '#7b4f2d', 24, 15, 12, 3); R(g, '#c9a53a', 42, 12, 13, 9); R(g, '#8a6a1c', 42, 20, 13, 2); R(g, '#4a5058', 50, 4, 9, 12); R(g, '#8b9199', 50, 4, 9, 4); } },
+  furnace: { w: 2, d: 1, h: 84, name: 'Furnace', act: 'Work the furnace', light: { x: 32, y: 48, r: 150, c: [255, 140, 60], always: 1 }, draw(g, W, H) { for (let y = 0; y < H; y++) { const i = y < 26 ? Math.round((26 - y) * 0.5) : 0; for (let x = 2 + i; x < W - 2 - i; x++) R(g, stonePixel(x, y + 9, 10, PAL.rock), x, y); } disc(g, '#131518', 32, 56, 17, 17); R(g, '#131518', 15, 56, 35, 20); disc(g, '#c9431c', 32, 60, 13, 13); R(g, '#c9431c', 19, 60, 27, 14); disc(g, '#f58a2a', 32, 64, 10, 10); disc(g, '#ffd75e', 32, 68, 7, 7); R(g, '#2a2d31', 18, 74, 28, 4); R(g, '#5d646d', 12, 79, 40, 4); } },
+  anvil: { w: 1, d: 1, h: 36, name: 'Anvil', act: 'Hammer away at the anvil', draw(g, W, H) { R(g, '#3d2413', 8, 20, 16, 15); R(g, '#7b4f2d', 9, 21, 14, 13); R(g, '#14161a', 2, 5, 28, 9); R(g, '#6a727b', 3, 6, 26, 6); R(g, '#a9b2ba', 3, 6, 26, 2); R(g, '#14161a', 10, 13, 12, 8); R(g, '#4a5058', 11, 13, 10, 7); } },
+  tools: { w: 2, d: 1, h: 34, wall: 1, up: 14, draw(g, W) { R(g, '#3d2413', 2, 2, W - 4, 5); R(g, '#8a5a34', 3, 3, W - 6, 3); for (const [x, t] of [[9, 0], [22, 1], [36, 2], [50, 0]]) { R(g, '#3d2413', x, 7, 4, 24); R(g, '#a06d42', x + 1, 7, 2, 23); if (t === 0) { R(g, '#3a3f46', x - 4, 24, 12, 7); R(g, '#9aa3ac', x - 3, 25, 10, 4); } else if (t === 1) { R(g, '#3a3f46', x - 2, 8, 8, 18); R(g, '#c9d2da', x - 1, 9, 6, 16); } else { R(g, '#3a3f46', x - 3, 26, 10, 4); R(g, '#9aa3ac', x - 2, 27, 3, 6); R(g, '#9aa3ac', x + 3, 27, 3, 6); } } } },
+  cauldron: { w: 1, d: 1, h: 46, name: 'Cooking pot', act: 'Stir the pot', light: { x: 16, y: 34, r: 90, c: [255, 150, 70], always: 1 }, draw(g, W, H) { R(g, '#4b2c17', 4, H - 7, 24, 5); disc(g, '#f58a2a', 16, H - 8, 8, 5); disc(g, '#ffd75e', 16, H - 7, 4, 3); disc(g, '#131518', 16, 24, 13, 13); disc(g, '#4a5058', 16, 23, 12, 12); disc(g, '#131518', 16, 14, 12, 5); disc(g, '#b0783a', 16, 14, 10, 4); disc(g, '#e0a85a', 13, 13, 3, 1.5); } },
+  // ---- training halls ----
+  weapons: { w: 2, d: 1, h: 62, name: 'Weapon rack', act: 'Take a weapon from the rack', draw(g, W, H) { block(g, 1, H - 20, W - 2, 20, 12, DARK, { grain: 1 }); R(g, '#3d2413', 3, 14, W - 6, 5); R(g, '#8a5a34', 4, 15, W - 8, 3); for (const [x, c] of [[9, '#c9a06a'], [20, '#a9b2ba'], [31, '#c9a06a'], [42, '#a9b2ba'], [53, '#8a5a34']]) { R(g, '#1d1620', x - 1, 0, 5, 48); R(g, c, x, 1, 3, 32); R(g, shade(c, 0.4), x, 1, 1, 32); R(g, '#8a2a30', x, 34, 3, 12); R(g, '#d8b84a', x - 2, 32, 7, 2); } } },
+  dummy: { w: 1, d: 1, h: 62, name: 'Training dummy', act: 'Train at the dummy', draw(g, W, H) { disc(g, '#3d2413', 16, H - 4, 10, 3); disc(g, '#7b4f2d', 16, H - 5, 9, 3); R(g, '#3d2413', 13, 18, 7, H - 23); R(g, '#a06d42', 14, 18, 5, H - 24); R(g, '#3d2413', 1, 24, 30, 6); R(g, '#a06d42', 2, 25, 28, 4); block(g, 8, 20, 17, 22, 20, '#c9a46a'); for (let k = 0; k < 3; k++) R(g, '#8a6a3a', 9, 25 + k * 6, 15, 1); disc(g, '#4b3520', 16, 11, 9, 9); disc(g, '#d9b97c', 16, 11, 8, 8); R(g, '#8a2a30', 9, 8, 15, 3); } },
+  mats: { w: 4, d: 3, h: 96, flat: 1, draw(g, W, H) { R(g, '#1f3a5a', 1, 1, W - 2, H - 2); for (let j = 0; j < 3; j++) for (let i = 0; i < 4; i++) { const c = (i + j) % 2 ? '#3f6fa8' : '#4f86c2'; R(g, c, 3 + i * 31, 3 + j * 30.4, 30, 29); R(g, shade(c, 0.22), 3 + i * 31, 3 + j * 30.4, 30, 1); R(g, shade(c, -0.2), 3 + i * 31, 31 + j * 30.4, 30, 1); } } },
+  weights: { w: 2, d: 1, h: 36, name: 'Weights', act: 'Lift some weights', draw(g, W, H) { block(g, 1, 10, W - 2, H - 10, 12, '#4a5058'); for (let k = 0; k < 4; k++) { const x = 6 + k * 14; R(g, '#131518', x, 6, 5, 12); R(g, '#131518', x + 7, 6, 5, 12); R(g, '#5d646d', x + 1, 7, 3, 9); R(g, '#5d646d', x + 8, 7, 3, 9); R(g, '#c9d2da', x + 4, 11, 4, 3); } } },
+  // ---- school, office, laboratory ----
+  board: { w: 4, d: 1, h: 42, wall: 1, up: 10, draw(g, W, H) { R(g, '#5b3a1c', 2, 0, W - 4, 38); R(g, '#a06d42', 3, 1, W - 6, 36); R(g, '#1f4034', 6, 4, W - 12, 29); R(g, '#2f5a48', 7, 5, W - 14, 27); for (const [x, y, w] of [[14, 10, 34], [14, 16, 26], [14, 22, 30], [70, 11, 12]]) R(g, '#cfe0d4', x, y, w, 2); disc(g, '#cfe0d4', 96, 18, 8, 8); disc(g, '#2f5a48', 96, 18, 6, 6); R(g, '#a06d42', 2, 36, W - 4, 4); R(g, '#ffffff', 44, 36, 8, 2); } },
+  schooldesk: { w: 1, d: 1, h: 42, name: 'School desk', act: 'Sit down at the desk', draw(g, W, H) { R(g, '#3a3f46', 5, 24, 3, 17); R(g, '#3a3f46', 24, 24, 3, 17); block(g, 2, 4, 28, 20, 6, '#c99a5f', { grain: 1 }); R(g, '#f5f1e4', 8, 7, 11, 7); R(g, '#4f8ac9', 21, 7, 5, 7); R(g, '#3a3f46', 8, 30, 16, 3); R(g, '#b07c4c', 7, 27, 18, 5); } },
+  lockers: { w: 2, d: 1, h: 80, name: 'Lockers', act: 'Open a locker', draw(g, W, H) { block(g, 1, 0, W - 2, H, H - 9, '#6f8a9c'); for (let k = 0; k < 4; k++) { const x = 3 + k * 14.6; R(g, '#33454f', x, 12, 14, H - 16); R(g, '#7f9aac', x + 1, 13, 12, H - 18); R(g, '#a5bccb', x + 1, 13, 12, 1); for (let j = 0; j < 3; j++) R(g, '#33454f', x + 4, 18 + j * 3, 6, 1); R(g, '#e8d08a', x + 10, 42, 2, 5); } } },
+  console: { w: 2, d: 1, h: 52, name: 'Console', act: 'Use the console', light: { x: 32, y: 14, r: 72, c: [90, 210, 255], always: 1 }, draw(g, W, H) { block(g, 0, 8, W, H - 8, 24, '#465066'); R(g, '#10161f', 5, 0, 24, 18); R(g, '#1f6a8a', 7, 2, 20, 14); R(g, '#8ff0ff', 9, 11, 3, 4); R(g, '#8ff0ff', 14, 7, 3, 8); R(g, '#8ff0ff', 19, 9, 3, 6); R(g, '#10161f', 35, 0, 24, 18); R(g, '#1f8a5a', 37, 2, 20, 14); disc(g, '#9fffc8', 47, 9, 5, 5); disc(g, '#1f8a5a', 47, 9, 3, 3); for (let k = 0; k < 14; k++) R(g, ['#ff6a5a', '#ffd75e', '#8ff0ff', '#dfe4e8'][k % 4], 6 + k * 4, 21 + (k % 2) * 3, 2, 2); R(g, '#3fd0f0', 3, 36, W - 6, 2); } },
+  server: { w: 1, d: 1, h: 84, name: 'Machine', act: 'Check the machine', light: { x: 16, y: 40, r: 46, c: [90, 255, 190] }, draw(g, W, H) { block(g, 1, 0, 30, H, H - 9, '#39414f'); for (let k = 0; k < 8; k++) { R(g, '#1a202a', 4, 13 + k * 8, 24, 6); R(g, '#4a5568', 5, 14 + k * 8, 14, 4); R(g, k % 3 ? '#5affb0' : '#ffb84a', 21, 15 + k * 8, 2, 2); R(g, '#3fd0f0', 25, 15 + k * 8, 2, 2); } } },
+  medbed: { w: 2, d: 2, h: 70, name: 'Sickbed', act: 'Lie down on the sickbed', draw(g, W, H) { block(g, 3, 0, W - 6, 18, 10, '#c3ccd2'); R(g, '#7f8c95', 3, 14, W - 6, H - 20); R(g, '#f4f7f8', 5, 14, W - 10, H - 24); R(g, '#c9d5da', 16, 17, 32, 12); R(g, '#ffffff', 17, 17, 30, 10); R(g, '#8fc4c0', 5, 34, W - 10, H - 46); R(g, '#b5deda', 5, 34, W - 10, 4); for (const x of [5, W - 9]) { R(g, '#5d676f', x, H - 8, 4, 7); } } },
+  // ---- halls, temples ----
+  throne: { w: 2, d: 1, h: 92, name: 'Throne', act: 'Stand before the throne', draw(g, W, H) { block(g, 8, 0, W - 16, H - 4, H - 12, '#b8923a'); R(g, '#5a1a20', 14, 12, W - 28, 42); R(g, '#a8343c', 15, 13, W - 30, 40); R(g, '#c9525a', 16, 14, 3, 38); block(g, 4, 50, 13, 36, 24, '#c9a53a'); block(g, W - 17, 50, 13, 36, 24, '#c9a53a'); R(g, '#a8343c', 17, 58, W - 34, 12); R(g, '#7a242a', 17, 70, W - 34, 12); disc(g, '#f2d262', 32, 6, 6, 5); disc(g, '#d9473c', 32, 6, 3, 3); block(g, 0, H - 8, W, 8, 5, '#8b909a'); } },
+  carpet: { w: 2, d: 4, h: 128, flat: 1, draw(g, W, H) { R(g, '#4a1418', 5, 0, W - 10, H); R(g, '#a8343c', 6, 0, W - 12, H); R(g, '#d8b84a', 9, 0, 2, H); R(g, '#d8b84a', W - 11, 0, 2, H); for (let y = 6; y < H; y += 16) { R(g, '#c9525a', 30, y, 4, 4); R(g, '#c9525a', 28, y + 1, 8, 2); } } },
+  candles: { w: 1, d: 1, h: 58, name: 'Candles', act: 'Light a candle', light: { x: 16, y: 8, r: 90, c: [255, 200, 120], always: 1 }, draw(g, W, H) { disc(g, '#3a2a10', 16, H - 4, 8, 3); disc(g, '#b8923a', 16, H - 5, 7, 2); R(g, '#3a2a10', 14, 22, 5, H - 27); R(g, '#d8b84a', 15, 22, 3, H - 28); R(g, '#3a2a10', 4, 20, 24, 4); R(g, '#d8b84a', 5, 21, 22, 2); for (const x of [5, 14, 23]) { R(g, '#efe7d0', x, 10, 5, 11); R(g, '#c9bf9f', x + 3, 10, 2, 11); R(g, '#f58a2a', x + 1, 3, 3, 7); R(g, '#fff0a8', x + 2, 5, 1, 4); } } },
+  pew: { w: 2, d: 1, h: 42, name: 'Bench', act: 'Sit down on the bench', draw(g, W, H) { block(g, 1, 12, W - 2, 16, 6, WOOD, { grain: 1 }); block(g, 0, 20, W, H - 20, 18, DARK, { grain: 1 }); } },
+  stairs: { w: 2, d: 2, h: 100, name: 'Stairs', act: 'Take the stairs', draw(g, W, H) { R(g, '#1d1209', 3, 0, W - 6, H - 2); for (let k = 0; k < 11; k++) { const y = H - 10 - k * 9, c = shade('#b07c4c', -k * 0.055); R(g, shade(c, -0.5), 5, y, W - 10, 9); R(g, c, 5, y, W - 10, 5); R(g, shade(c, 0.3), 5, y, W - 10, 1); } for (const x of [0, W - 7]) { R(g, '#2b180c', x, 4, 7, H - 4); R(g, '#8a5a34', x + 1, 5, 5, H - 7); R(g, '#b07c4c', x + 1, 5, 1, H - 7); } } },
+  scroll: { w: 1, d: 1, h: 50, wall: 1, up: 6, draw(g) { R(g, '#3d2413', 5, 0, 22, 4); R(g, '#8a6a4a', 7, 3, 18, 40); R(g, '#f3ecd8', 9, 6, 14, 33); for (const [x, y, w, h] of [[14, 9, 2, 9], [11, 12, 9, 2], [12, 21, 8, 2], [15, 19, 2, 11], [12, 30, 8, 2]]) R(g, '#2b2420', x, y, w, h); R(g, '#b3443c', 19, 34, 3, 3); R(g, '#3d2413', 5, 43, 22, 4); } },
+  screen: { w: 3, d: 1, h: 64, name: 'Folding screen', act: 'Look behind the folding screen', draw(g, W, H) { for (let k = 0; k < 3; k++) { const x = k * 32, y = k % 2 ? 3 : 0; R(g, '#24160d', x, y, 32, H - 6); R(g, '#5b3a24', x + 1, y + 1, 30, H - 8); R(g, '#ead9a8', x + 4, y + 4, 24, H - 15); } for (const [x, y] of [[14, 30], [22, 24], [44, 34], [56, 22], [72, 30], [84, 20]]) { disc(g, '#d98aa0', x, y, 4, 3); disc(g, '#f3c0cc', x - 1, y - 1, 2, 1.5); } R(g, '#5b4030', 8, 38, 26, 2); R(g, '#5b4030', 40, 42, 20, 2); R(g, '#5b4030', 68, 36, 22, 2); } },
+  // ---- gardens ----
+  tree: { w: 2, d: 1, h: 104, name: 'Tree', act: 'Rest under the tree', draw(g, W, H) { R(g, '#3a2413', 27, 62, 11, 40); R(g, '#7b4f2d', 28, 62, 9, 39); R(g, '#9a6a3e', 28, 62, 3, 38); disc(g, '#3a2413', 32, H - 4, 11, 3); const r = seeded(4); for (const [n, c, q] of [[34, '#1f4a2a', 29], [30, '#2f6b38', 27], [26, '#4a9148', 23], [14, '#7fc063', 15]]) for (let k = 0; k < n; k++) { const a = r() * 6.28, e = Math.sqrt(r()) * q; disc(g, c, 32 + Math.cos(a) * e - (q < 20 ? 5 : 0), 36 + Math.sin(a) * e * 1.05 - (q < 20 ? 8 : 0), 5, 4); } } },
+  pond: { w: 3, d: 2, h: 64, name: 'Pond', act: 'Watch the fish in the pond', draw(g, W, H) { disc(g, '#4a4a44', 48, 33, 46, 28); for (let k = 0; k < 22; k++) { const a = k * 0.2856; disc(g, k % 2 ? '#8a8a80' : '#a5a598', 48 + Math.cos(a) * 42, 33 + Math.sin(a) * 25, 5, 4); } disc(g, '#2f6a86', 48, 33, 37, 21); disc(g, '#4f96b4', 48, 32, 35, 19); R(g, '#a5d6e6', 28, 24, 14, 1); R(g, '#a5d6e6', 52, 42, 12, 1); for (const [x, y, c] of [[38, 34, '#e8702f'], [60, 28, '#f4f1ea']]) { disc(g, c, x, y, 5, 2); R(g, c, x + 5, y - 2, 3, 4); } disc(g, '#3f8446', 66, 40, 6, 3); disc(g, '#5aa256', 66, 39, 5, 2.5); disc(g, '#f3c0cc', 68, 38, 2, 2); } },
+  flowers: { w: 1, d: 1, h: 34, name: 'Flower bed', act: 'Tend the flowers', draw(g, W, H) { R(g, '#3a2413', 2, 18, 28, 14); R(g, '#6b4628', 3, 19, 26, 12); const r = seeded(6); for (let k = 0; k < 14; k++) { const x = 5 + r() * 20, y = 8 + r() * 15; R(g, '#3f8446', x + 1, y, 1, 9); } for (let k = 0; k < 11; k++) { const x = 5 + r() * 21, y = 5 + r() * 14, c = ['#e8607a', '#f0c040', '#f4f1ea', '#9a78f0'][k % 4]; disc(g, c, x, y, 2, 2); R(g, '#fff6c8', x, y); } } },
+  lantern: { w: 1, d: 1, h: 58, name: 'Stone lantern', act: 'Look at the stone lantern', light: { x: 16, y: 20, r: 80, c: [255, 205, 130] }, draw(g, W, H) { const c = '#8d9088'; block(g, 6, H - 12, 20, 12, 7, c); R(g, '#33352f', 12, 30, 9, H - 42); R(g, c, 13, 30, 7, H - 42); block(g, 7, 14, 18, 18, 14, c); R(g, '#5a3a10', 11, 19, 10, 9); R(g, '#ffe0a0', 12, 20, 8, 7); R(g, '#33352f', 2, 9, 28, 7); R(g, shade(c, 0.15), 3, 10, 26, 4); R(g, '#33352f', 9, 4, 14, 6); R(g, shade(c, 0.2), 10, 5, 12, 5); disc(g, c, 16, 3, 2, 2); } },
+});
+function kitchenUnit(g, W, H, y0 = 0) { block(g, 0, y0, W, H - y0, 26, '#c9ced2'); R(g, '#5d676f', 0, y0 + 19 - (y0 ? 3 : 0), W, 1); const n = W / 32; R(g, '#3d2413', 0, H - 25, W, 25); for (let k = 0; k < n; k++) door2(g, k * 32 + 1, H - 24, 30, 21, WOOD, k * 32 + 24); R(g, '#2b180c', 0, H - 3, W, 3); }
+
+// 🧍 People: 32 × 46, from the same facts the map already knows (hair, style, clothes, ears). dir: down · up · left · right; step: 0 standing, 1 and 2 walking
+function drawPerson(L, dir, step) {
+  const cv = document.createElement('canvas'); cv.width = 32; cv.height = 48; const g = cv.getContext('2d');
+  const back = dir === 'up', side = dir === 'left' || dir === 'right', h = L.hair, hd = shade(h, -0.3), hl = shade(h, 0.3), s = L.skin, sd = shade(s, -0.18), c = L.shirt, cd = shade(c, -0.25), cl = shade(c, 0.2), p = L.pants, pd = shade(p, -0.3);
+  const a = step === 1 ? 2 : 0, b = step === 2 ? 2 : 0;
+  if (L.ears === 'cat' || L.ears === 'fox' || L.ears === 'wolf') { const x = dir === 'left' ? 22 : dir === 'right' ? 6 : back ? 18 : 23, q = dir === 'right' ? -1 : 1, t = L.ears === 'fox' ? '#ffffff' : h; R(g, hd, x, 33, 4, 4); R(g, h, x + q * 2, 29, 4, 6); R(g, h, x + q * 4, 25, 3, 6); R(g, t, x + q * 4, 23, 3, 3); }
+  if (!back && L.style === 'twin') for (const x of [2, 26]) { R(g, hd, x, 11, 5, 18); R(g, h, x, 11, 4, 16); R(g, hl, x + 1, 12, 1, 9); }
+  if (!back && L.style === 'pony') { const x = dir === 'left' ? 24 : dir === 'right' ? 3 : 25; R(g, hd, x, 8, 6, 20); R(g, h, x, 8, 5, 18); R(g, hl, x + 1, 9, 1, 11); }
+  if (L.style === 'long' && !back) { R(g, hd, 6, 12, 20, 17); R(g, h, 7, 12, 18, 16); }
+  // legs
+  if (side) { const o = step ? 3 : 0; R(g, pd, 15 - o, 36, 5, 8 - (o ? 1 : 0)); R(g, '#33221a', 15 - o, 43 - (o ? 1 : 0), 6, 3); R(g, p, 13 + o, 36, 5, 8); R(g, '#4a3226', 13 + o, 43, 6, 3); }
+  else { R(g, p, 11, 36, 5, 8 - a); R(g, pd, 14, 36, 2, 8 - a); R(g, p, 17, 36, 5, 8 - b); R(g, pd, 20, 36, 2, 8 - b); R(g, '#4a3226', 10, 43 - a, 6, 3); R(g, '#4a3226', 17, 43 - b, 6, 3); }
+  // body and arms
+  if (side) { R(g, c, 11, 25, 11, 12); R(g, cl, 12, 25, 3, 11); R(g, cd, 19, 26, 3, 11); R(g, cd, 11, 35, 11, 2); const o = step === 1 ? 2 : step === 2 ? -2 : 0; R(g, cd, 14 + o, 26, 5, 8); R(g, c, 14 + o, 26, 4, 7); R(g, s, 14 + o, 33, 4, 3); }
+  else { R(g, c, 10, 25, 13, 12); R(g, cl, 11, 25, 4, 10); R(g, cd, 20, 26, 3, 11); R(g, cd, 10, 35, 13, 2); R(g, c, 7, 26, 4, 8 - b); R(g, cl, 7, 26, 1, 7 - b); R(g, s, 7, 33 - b, 4, 3); R(g, cd, 22, 26, 4, 8 - a); R(g, s, 22, 33 - a, 4, 3); if (!back) { R(g, s, 14, 24, 5, 2); } }
+  if (L.dress) { const w = side ? 15 : 19, x = side ? 9 : 7; R(g, c, x, 34, w, 7); R(g, cl, x + 1, 34, 3, 6); R(g, cd, x + w - 3, 34, 3, 7); R(g, cd, x, 40, w, 1); R(g, s, side ? 13 : 11, 41, side ? 5 : 4, 2); if (!side) R(g, s, 18, 41, 4, 2); }
+  // head
+  R(g, sd, 7, 9, 19, 15); R(g, s, 8, 9, 17, 14); R(g, s, 7, 11, 19, 10); R(g, sd, 9, 22, 15, 2);
+  g.clearRect(7, 22, 2, 2); g.clearRect(24, 22, 2, 2);
+  if (!back) {
+    const ex = dir === 'left' ? [9, 15] : dir === 'right' ? [15, 21] : [11, 19];
+    for (const x of ex) { R(g, '#241c26', x, 14, 3, 6); R(g, L.eyes || '#4a7ab0', x, 17, 3, 2); R(g, '#ffffff', x, 15, 1, 2); }
+    R(g, '#e8a08c', dir === 'left' ? 8 : 9, 20, 2, 1); R(g, '#e8a08c', dir === 'right' ? 23 : 22, 20, 2, 1); R(g, shade(s, -0.4), dir === 'left' ? 12 : dir === 'right' ? 19 : 15, 21, 3, 1);
+    if (L.beard) { R(g, hd, 9, 20, 15, 4); R(g, h, 10, 21, 13, 4); R(g, s, 14, 20, 5, 1); }
+  }
+  // hair
+  if (L.style === 'bald') { R(g, s, 8, 5, 17, 5); R(g, shade(s, 0.35), 11, 6, 6, 1); R(g, sd, 7, 9, 1, 3); R(g, sd, 25, 9, 1, 3); } else {
+  R(g, hd, 8, 3, 17, 3); R(g, hd, 6, 5, 21, 7); R(g, h, 9, 3, 15, 4); R(g, h, 7, 5, 19, 6); R(g, hl, 10, 5, 9, 2); R(g, hl, 9, 7, 4, 1); R(g, shade(h, 0.5), 12, 5, 4, 1);
+  if (back) { R(g, h, 7, 9, 19, L.style === 'short' ? 11 : 15); R(g, hd, 7, L.style === 'short' ? 19 : 23, 19, 1); for (let x = 9; x < 25; x += 4) R(g, hd, x, 11, 1, L.style === 'short' ? 7 : 12); if (L.style === 'long') { R(g, h, 8, 22, 17, 5); R(g, h, 10, 27, 13, 3); R(g, h, 12, 30, 9, 2); R(g, hd, 8, 26, 2, 1); R(g, hd, 23, 26, 2, 1); R(g, hd, 10, 29, 2, 1); R(g, hd, 21, 29, 2, 1); R(g, hd, 12, 31, 9, 1); for (let x = 13; x < 22; x += 4) R(g, hd, x, 21, 1, 9); } }
+  else { const f = dir === 'left' ? [[7, 4], [11, 3], [15, 2], [20, 9], [23, 10]] : dir === 'right' ? [[7, 10], [10, 9], [15, 2], [19, 3], [23, 4]] : [[7, 6], [10, 3], [14, 2], [18, 3], [22, 6]]; for (const [x, n] of f) { R(g, h, x, 10, 4, n); R(g, hd, x + 3, 10, 1, n); } if (L.style !== 'short') { R(g, h, 5, 9, 3, 12); R(g, hd, 5, 20, 3, 1); R(g, h, 25, 9, 3, 12); R(g, hd, 27, 9, 1, 12); } if (L.style === 'long') { R(g, h, 6, 20, 2, 8); R(g, h, 25, 20, 2, 8); R(g, hd, 26, 20, 1, 8); } }
+  if (back && L.style === 'twin') for (const x of [3, 25]) { R(g, hd, x, 11, 5, 18); R(g, h, x, 11, 4, 16); }
+  if (back && L.style === 'pony') { R(g, hd, 13, 10, 7, 22); R(g, h, 14, 10, 5, 21); R(g, hl, 15, 11, 1, 16); R(g, L.shirt, 13, 11, 7, 2); } }
+  const ec = L.style === 'bald' ? '#8a5a3c' : h, ed = shade(ec, -0.3);
+  if (L.ears === 'cat' || L.ears === 'fox' || L.ears === 'wolf') { const n = L.ears === 'cat' ? 0 : -1; for (const [x, q] of [[7, 1], [25, -1]]) { R(g, ec, x, 2 + n, 2, 6); R(g, ec, x + q * 2 - (q < 0 ? 0 : 0), 3 + n, 2, 4); R(g, ec, x + q * 4, 5 + n, 2, 2); if (!back) R(g, '#f0a0b0', x + (q > 0 ? 1 : 0), 4 + n, 2, 3); if (L.ears === 'fox') R(g, '#ffffff', x, 1, 2, 2); } }
+  else if (L.ears === 'rabbit') for (const x of [10, 19]) { R(g, ec, x, 0, 4, 7); R(g, ed, x + 3, 0, 1, 7); if (!back) R(g, '#f0a0b0', x + 1, 1, 1, 5); }
+  else if (L.ears === 'elf') { R(g, s, 4, 14, 3, 3); R(g, s, 2, 12, 3, 3); R(g, s, 26, 14, 3, 3); R(g, s, 28, 12, 3, 3); }
+  if (L.hat === 'straw') { R(g, '#b8923a', 2, 8, 29, 4); R(g, '#e6c877', 3, 8, 27, 2); R(g, '#d9b55a', 8, 1, 17, 7); R(g, '#f0dc9a', 9, 2, 8, 2); R(g, '#b3443c', 8, 6, 17, 2); }
+  else if (L.hat === 'cap') { R(g, '#1a2342', 7, 2, 19, 8); R(g, '#2f3f72', 8, 2, 17, 6); if (!back) { R(g, '#14182c', 6, 9, 21, 2); R(g, '#e8c860', 15, 4, 3, 3); } }
+  else if (L.hat === 'chef') { R(g, '#d4d4d4', 8, 4, 17, 5); R(g, '#fafafa', 7, 0, 19, 5); R(g, '#ffffff', 8, 4, 16, 3); }
+  if (L.hat === 'helmet') { R(g, '#4a515a', 6, 2, 21, 10); R(g, '#8f99a4', 7, 3, 19, 7); R(g, '#c9d2da', 9, 3, 7, 3); R(g, '#5f6872', 6, 10, 21, 3); R(g, '#b0413a', 15, 0, 3, 4); }
+  const im = g.getImageData(0, 0, 32, 48), d = im.data, on = (x, y) => x >= 0 && y >= 0 && x < 32 && y < 48 && d[(y * 32 + x) * 4 + 3] > 0, edge = [];
+  for (let y = 0; y < 48; y++) for (let x = 0; x < 32; x++) if (!on(x, y) && (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1))) edge.push([x, y]);
+  for (const [x, y] of edge) R(g, '#1d1620', x, y);
+  return cv;
+}
+// 📐 From a list of rooms to a building: rows of rooms, doors so that every room can be reached, furniture that never stands in the way.
+// The same rooms always give the same plan. Needs KINDS of art.js for the sizes of the furniture.
+// rooms: [{ id, n: name, k: kind, s: 's'|'m'|'l', d: description, f: [furniture asked for], to: name of the room it opens on }]
+const STYLES = {
+  in_wood: { floor: ['planks'], face: ['plaster'], top: ['wood'], wet: ['tiles', '#b9c8c6', '#cfdbd8'], post: '#8a5a34' },
+  in_stone: { floor: ['flags'], face: ['ashlar'], top: ['slab', '#6f747e'], wet: ['flags', '#a3adb3'], post: '#7b4f2d' },
+  in_modern: { floor: ['planks', '#c79f6e'], face: ['paint', '#e3ddd0'], top: ['slab', '#8e9299'], wet: ['tiles'], post: '#e9e6df' },
+  in_japan: { floor: ['tatami'], face: ['timber'], top: ['wood'], wet: ['flags', '#9aa0a0'], post: '#5b3a24' },
+  in_school: { floor: ['planks', '#cda873'], face: ['paint', '#ece6d2', '#8fb09a'], top: ['slab', '#8b8f86'], wet: ['tiles'], post: '#b98a52' },
+  in_scifi: { floor: ['metal'], face: ['panel'], top: ['slab', '#39414f'], wet: ['metal', '#7b8698'], post: '#8fa0b8' },
+};
+// size of a room by kind (blocks), how public it is (the way in leads through public rooms), its furniture:
+// 'name' at the back wall · '<' left · '>' right · '.' in the middle · '_' at the front · '*' any free edge · '=' composed (see GROUPS)
+const ROOM = {
+  entry: [6, 5, 9, ['shoes', '_doormat', '*plant', '>lamp']], living: [9, 6, 6, ['=lounge', 'shelf', '*plant', '>lamp', 'dresser', '*plant']],
+  kitchen: [8, 5, 3, ['=kitchen', '=table']], bed: [7, 5, 0, ['bed', 'nightstand', 'wardrobe', '=desk', '*plant']],
+  bath: [6, 5, 0, ['shower', 'basin', 'toilet', 'washer', '*basket', '=mat']], store: [7, 5, 0, ['boxes', 'boxes', '*crate', '*barrel', '*sacks', '*crate']],
+  study: [7, 5, 2, ['shelf', 'shelf', '=desk', '>lamp', '*plant', 'shelf']], forge: [8, 6, 5, ['furnace', '.anvil', 'workbench', '*barrel', '*crate', 'weapons']],
+  bar: [12, 8, 8, ['=bar', '=table', '=table', '*barrel', '*plant']], counter: [12, 7, 8, ['=shop', 'goods', '*plant']],
+  stairs: [5, 5, 4, ['stairs', '*plant']], throne: [10, 8, 5, ['=throne', '*candles', '*candles', '=pews']], cell: [5, 5, 0, ['_hay', '*barrel']],
+  garden: [10, 6, 1, ['tree', '.pond', '*flowers', '*lantern', '*flowers', 'pew', '*flowers']], class: [11, 7, 3, ['=class', '*plant', 'shelf']],
+  tech: [9, 6, 3, ['console', 'server', 'server', 'console', '.console', '*server']], dojo: [11, 7, 7, ['=mats', 'weapons', '*dummy', '*dummy', 'weights', 'lockers']],
+  clinic: [8, 6, 2, ['medbed', 'dresser', 'medbed', 'basin', '*plant']], room: [7, 5, 2, ['dresser', '=table', '*plant', 'shelf']], hall: [0, 3, 10, ['*plant', '*plant']],
+};
+const SWAP = { // the same piece in another world
+  in_japan: { bed: 'futon', sofa: 'kotatsu', lounge: 'tea', shower: 'bathtub', lamp: 'lantern', wardrobe: 'dresser', doormat: 'doormat', table: 'tea' },
+  in_wood: { shower: 'bathtub', washer: 'barrel', tv: 'fireplace', fridge: 'boxes', stove: 'cauldron', cooler: 'barrel', magazines: 'sacks', lockers: 'chest', weights: 'chest', register: 'display', toilet: 'basket', desk: 'writing', goods: 'wares' },
+  in_stone: { shower: 'bathtub', washer: 'barrel', tv: 'fireplace', fridge: 'boxes', stove: 'cauldron', cooler: 'barrel', magazines: 'sacks', lockers: 'chest', weights: 'chest', register: 'display', toilet: 'basket', lamp: 'candles', desk: 'writing', goods: 'wares' },
+  in_scifi: { shelf: 'server', fireplace: 'console', lamp: 'server', dresser: 'lockers', bottles: 'vending' },
+  in_modern: {}, in_school: {},
+};
+const WORDS = [ // furniture named in a description
+  ['piano', /piano|organ\b/], ['fireplace', /fireplace|hearth/], ['bathtub', /bath ?tub|\btub\b/], ['pool', /hot spring|onsen|pool|hot bath|large bath/], ['shower', /shower/], ['tv', /\btv\b|television/],
+  ['arcade', /arcade|game machine/], ['vending', /vending/], ['weapons', /weapon|sword|spear|armou?r/], ['dummy', /dumm(y|ies)/], ['weights', /weights|dumbbell|gym/], ['mats', /\bmats?\b|sparring/], ['altar', /altar/], ['throne', /throne/],
+  ['shelf', /book/], ['cauldron', /cauldron|cooking pot|stew/], ['screen', /folding screen|byobu/], ['chest', /chest\b|treasure/], ['barrel', /barrel|keg/], ['sacks', /sack|grain|rice bag/], ['medbed', /hospital|sick ?bed|infirm|patient/],
+  ['anvil', /anvil/], ['furnace', /furnace|forge/], ['workbench', /work ?bench/], ['tree', /tree|sakura|cherry/], ['pond', /pond|koi/], ['flowers', /flower/], ['candles', /candle/], ['display', /display case|showcase|jewel/], ['cooler', /drinks fridge|cooler|refrigerated/],
+  ['magazines', /magazine|manga|comic/], ['console', /console|control panel|monitors/], ['server', /server/], ['lockers', /locker/], ['sofa', /sofa|couch/], ['kotatsu', /kotatsu/], ['plant', /plants?\b/], ['bed', /\bbeds?\b|bunk/], ['stairs', /\bstairs|staircase/],
+];
+const phraseIn = (n) => { const own = /['’]s\b|^(the|my|your|his|her|our)\b/i.test(n), t = own ? n.replace(/^The\b/, 'the') : 'the ' + (/^[A-Z][a-z]+( [a-z]+)*$/.test(n) ? n[0].toLowerCase() + n.slice(1) : n); return 'in ' + t; };
+const kindOfRoom = (r) => { const t = (r.n + ' ' + (r.d || '')).toLowerCase(); if (/dojo|training (hall|room)|gym\b|sparring/.test(r.n.toLowerCase())) return 'dojo'; if (/infirmary|clinic|sick ?bay|med ?bay|nurse|hospital|ward\b/.test(t)) return 'clinic'; return ROOM[r.k] ? r.k : 'room'; };
+
+function makePlan(rooms, style, seed) {
+  const st = STYLES[style] || STYLES.in_wood, rnd = seeded([...String(seed || 'plan')].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619), 2166136261));
+  const R0 = rooms.slice(0, 14).map((r) => { const kind = kindOfRoom(r), b = ROOM[kind], q = { s: 0.8, m: 1, l: 1.3, xl: 1.45 }[r.s] || 1; return { ...r, kind, w: Math.max(5, Math.round(b[0] * q)), h: Math.max(4, Math.round(b[1] * (q > 1 ? 1.2 : q))), pub: b[2] }; });
+  if (!R0.length) R0.push({ id: '', n: 'Room', kind: 'room', k: 'room', w: 8, h: 6, pub: 2 });
+  // ---- rows: the public rooms at the front, the private ones behind; a hallway between them when there are many
+  const byPub = R0.slice().sort((a, b) => b.pub - a.pub), sum = (l) => l.reduce((a, r) => a + r.w + 1, 0), total = sum(R0);
+  let front = [], back = [];
+  if (R0.length < 3 && total < 26) front = byPub.slice();
+  else for (const r of byPub) (!front.length || (sum(front) < total / 2 - r.w * 0.45 && r.kind !== 'garden') ? front : back).push(r);
+  if (!back.length && front.length > 2) back = front.splice(Math.ceil(front.length / 2));
+  const many = R0.length > 5, like = (a, b) => a && b && ((a.to && a.to.toLowerCase() === b.n.toLowerCase()) || (b.to && b.to.toLowerCase() === a.n.toLowerCase()) ? 5 : a.kind === 'kitchen' && /living|bar|room/.test(b.kind) ? 2 : a.kind === 'bath' && b.kind === 'bed' ? 2 : 0);
+  const lay = (list, W) => { // widths stretched to the width of the building, but no room beyond half again its size
+    const extra = W - (sum(list) - 1), base = list.reduce((a, r) => a + r.w, 0); let used = 0, x = 1;
+    return list.map((r, i) => { const e = i === list.length - 1 ? extra - used : Math.round((extra * r.w) / base); used += e; const w = Math.min(r.w + e, Math.round(r.w * 1.35)); const o = { ...r, x, w }; x += w + 1; return o; });
+  };
+  const over = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const W = Math.max(sum(front), sum(back), many ? 20 : 0) - 1;
+  let best = null;
+  for (let t = 0; t < 160; t++) { // the order in a row: rooms that belong together touch
+    const mix = (l) => l.map((r) => [rnd(), r]).sort((a, b) => a[0] - b[0]).map((x) => x[1]), f = lay(mix(front), W), b = lay(mix(back), W); let sc = 0;
+    for (let i = 1; i < f.length; i++) sc += like(f[i], f[i - 1]) + like(f[i - 1], f[i]); for (let i = 1; i < b.length; i++) sc += like(b[i], b[i - 1]) + like(b[i - 1], b[i]);
+    if (!many) for (const u of b) { let good = -9; for (const v of f) if (over(u, v) >= 3) good = Math.max(good, v.pub > 2 ? 3 : 0); sc += good; for (const v of f) if (over(u, v) >= 3) sc += like(u, v) + like(v, u); }
+    const mid = f.findIndex((r) => r.id === byPub[0].id); sc -= Math.abs(mid - (f.length - 1) / 2) * 0.5;
+    if (!best || sc > best.sc) best = { sc, f, b };
+  }
+  const rows = [];
+  if (best.b.length) rows.push(best.b);
+  if (many && best.b.length) rows.push([{ id: '', n: 'Hallway', k: 'hall', kind: 'hall', auto: 1, x: 1, w: W, h: 3, pub: 10 }]);
+  rows.push(best.f);
+  let y = 3; for (const row of rows) { const h = Math.max(...row.map((r) => r.h)); for (const r of row) { r.y = y; r.h = h; } y += h + 3; }
+  const all = rows.flat(), width = Math.max(...all.map((r) => r.x + r.w)) + 1, height = y - 1;
+  // ---- doors: from the way in, each room is joined through the most public neighbour
+  const root = rows[rows.length - 1].slice().sort((a, b) => b.pub - a.pub)[0], doors = [], links = [], inSet = new Set([root]);
+  const taken = (x, yy) => doors.some((d) => d[3] === 3 && d[1] === yy && Math.abs(d[0] - x) < 3);
+  const join = (a, b) => { // a doorway between two rooms that touch; null when there is no place for it
+    const [u, v] = a.y <= b.y ? [a, b] : [b, a];
+    if (u.y === v.y) { const [l, r] = u.x < v.x ? [u, v] : [v, u]; if (r.x - (l.x + l.w) !== 1) return null; const dy = u.y + Math.max(1, Math.floor(u.h / 2)); return [l.x + l.w, Math.min(dy, u.y + u.h - 2), 1, 2]; }
+    if (v.y - (u.y + u.h) !== 3) return null;
+    const a0 = Math.max(u.x, v.x) + 1, a1 = Math.min(u.x + u.w, v.x + v.w) - 2; if (a1 < a0) return null;
+    const c = Math.round((a0 + a1) / 2), wide = a1 - a0 > 4 && Math.min(a.pub, b.pub) > 4 ? 2 : 1;
+    for (let k = 0; k <= a1 - a0 + 1; k++) for (const x of [c + k, c - k]) if (x >= a0 && x + wide - 1 <= a1 && !taken(x, u.y + u.h)) return [x, u.y + u.h, wide, 3]; return null;
+  };
+  const add = (a, b) => { const d = join(a, b); if (d) { doors.push(d); links.push([a, b, d]); } return !!d; };
+  while (inSet.size < all.length) {
+    let pick = null;
+    for (const a of inSet) for (const b of all) if (!inSet.has(b)) { const d = join(a, b); if (!d) continue; const cost = (a.pub < 2 ? 9 - a.pub : 3 - a.pub * 0.2) + (a.y === b.y ? 0.6 : 0) - like(a, b) - like(b, a) + (b.pub > 4 ? -1 : 0); if (!pick || cost < pick.cost) pick = { cost, a, b }; }
+    if (!pick) break; add(pick.a, pick.b); inSet.add(pick.b);
+  }
+  for (const a of all) for (const b of all) if (a !== b && a.to && a.to.toLowerCase() === b.n.toLowerCase() && !links.some((l) => l.includes(a) && l.includes(b))) add(a, b);
+  const ew = root.w > 6 ? 2 : 1; let ex = root.x + Math.floor((root.w - ew) / 2);
+  const exit = [ex, root.y + root.h, ew];
+  // ---- furniture
+  const things = [], note = [];
+  for (const r of all) {
+    const own = { bath: [st.wet, ['tiles']], kitchen: [style === 'in_japan' ? ['planks', '#a8764a'] : style === 'in_stone' ? null : style === 'in_scifi' ? null : ['tiles', '#cfc3ae', '#e6dcc8'], null], garden: [['grass'], ['hedge']],
+      store: [style === 'in_wood' || style === 'in_japan' ? ['planks', '#8f6a48'] : null, null], forge: [['cobble'], null], cell: [['cobble'], ['brick']], dojo: [['planks', '#c08a52'], null], bar: [style === 'in_japan' ? ['planks', '#a8764a'] : null, null], counter: [style === 'in_modern' ? ['tiles', '#d9dcdf', '#e8eaec', 16] : style === 'in_japan' ? ['planks', '#b57f4b'] : null, null],
+      clinic: [['tiles', '#d3e2e0', '#e4eeec'], null], entry: [style === 'in_japan' ? ['flags', '#8e918c'] : null, null], hall: [style === 'in_japan' ? ['planks', '#a8764a'] : null, null] }[r.kind];
+    if (own) { if (own[0]) r.floor = own[0]; if (own[1] && !(style === 'in_scifi' && r.kind === 'bath')) r.face = own[1]; }
+    const g = new Map(), key = (x, yy) => yy * 200 + x, inside = (x, yy) => x >= r.x && yy >= r.y && x < r.x + r.w && yy < r.y + r.h, must = [], tall = new Set(), wallUsed = new Set(), noWall = new Set();
+    const keep = (x, yy) => { if (inside(x, yy)) { g.set(key(x, yy), 'k'); must.push([x, yy]); } };
+    for (const d of doors) for (let i = 0; i < d[2]; i++) {
+      if (d[3] === 3) { if (d[1] + 3 === r.y) { keep(d[0] + i, r.y); keep(d[0] + i, r.y + 1); if (inside(d[0] + i, r.y)) { noWall.add(d[0] + i); } } if (d[1] === r.y + r.h) { keep(d[0] + i, r.y + r.h - 1); keep(d[0] + i, r.y + r.h - 2); } }
+      else for (let j = 0; j < d[3]; j++) for (const x of [d[0] - 2, d[0] - 1, d[0] + 1, d[0] + 2]) if (Math.abs(x - (x < d[0] ? r.x + r.w : r.x - 1)) < 3) keep(x, d[1] + j);
+    }
+    if (r === root) for (let i = 0; i < ew; i++) { keep(ex + i, r.y + r.h - 1); keep(ex + i, r.y + r.h - 2); }
+    const use = [], solidAt = (x, yy) => g.get(key(x, yy)) === 's';
+    const sound = () => { // every free spot of the room can be walked to, and everything can be reached
+      let n = 0, s0 = null; for (let j = 0; j < r.h; j++) for (let i = 0; i < r.w; i++) if (!solidAt(r.x + i, r.y + j)) { n++; s0 = s0 || [r.x + i, r.y + j]; } if (must[0]) s0 = must[0]; if (!s0) return false;
+      const seen = new Set([key(...s0)]), q = [s0]; while (q.length) { const [x, yy] = q.pop(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (inside(x + a, yy + b) && !solidAt(x + a, yy + b) && !seen.has(key(x + a, yy + b))) { seen.add(key(x + a, yy + b)); q.push([x + a, yy + b]); } }
+      if (seen.size !== n) return false;
+      return use.every((u) => { for (let i = 0; i < u.w; i++) if (seen.has(key(u.x + i, u.y + u.d)) || seen.has(key(u.x + i, u.y - 1))) return true; for (let j = 0; j < u.d; j++) if (seen.has(key(u.x - 1, u.y + j)) || seen.has(key(u.x + u.w, u.y + j))) return true; return false; });
+    };
+    const fits = (list) => { // all pieces at once, or none
+      const was = new Map(g), n = use.length; let ok = true;
+      for (const [k, x, yy] of list) { const K = KINDS[k]; for (let j = 0; j < K.d && ok; j++) for (let i = 0; i < K.w && ok; i++) { const c = key(x + i, yy + j); if (!inside(x + i, yy + j) || (!K.flat && g.has(c)) || (K.flat && solidAt(x + i, yy + j))) ok = false; else if (!K.flat) g.set(c, 's'); } if (!ok) break; if (!K.flat && K.act) use.push({ x, y: yy, w: K.w, d: K.d }); if (!K.flat && K.h - K.d * T > 18 && yy > r.y && inside(x, yy - 1)) { const up = Math.ceil((K.h - K.d * T) / T); if (K.h > 66 && k !== 'lamp' && k !== 'plant' && k !== 'candles') ok = false; else for (let i = 0; i < K.w; i++) if (up > 1 && solidAt(x + i, yy - 1)) ok = false; } }
+      if (ok && !sound()) ok = false;
+      if (!ok) { g.clear(); for (const [a, b] of was) g.set(a, b); use.length = n; return false; }
+      for (const [k, x, yy, more] of list) { things.push([k, x, yy, more]); note.push([r, k]); const K = KINDS[k]; if (yy === r.y && K.h - K.d * T > 12) for (let i = 0; i < K.w; i++) tall.add(x + i); }
+      return true;
+    };
+    const swap = (k) => (SWAP[style] && SWAP[style][k]) || k;
+    const spots = (w, d, where) => { const out = []; const x1 = r.x + r.w - w, y1 = r.y + r.h - d; for (let yy = r.y; yy <= y1; yy++) for (let x = r.x; x <= x1; x++) {
+      const N = yy === r.y, S = yy === y1, L = x === r.x, Q = x === x1, cx = x + w / 2 - r.x - r.w / 2, cy = yy + d / 2 - r.y - r.h / 2; let sc = rnd() * 1.5;
+      if (where === 'n') { if (!N) continue; const side = [solidAt(x - 1, yy), solidAt(x + w, yy)].filter(Boolean).length; sc += (L || Q ? 1.2 : 0) + side * 0.8; } else if (where === '<') { if (!L) continue; sc += N ? 0 : 0.6; } else if (where === '>') { if (!Q) continue; sc += N ? 0 : 0.6; }
+      else if (where === '_') { if (!S) continue; sc -= Math.abs(cx) * 0.3; } else if (where === '.') { if (N || S || L || Q) continue; sc -= Math.hypot(cx, cy) * 1.2; } else if (where === '*') { if (!(N || S || L || Q)) continue; sc += (N || S) && (L || Q) ? 2 : 0; } else sc -= Math.hypot(cx, cy);
+      if (where === '' || where === '.') for (let j = -1; j <= d; j++) for (let i = -1; i <= w; i++) if ((j < 0 || j === d || i < 0 || i === w) && solidAt(x + i, yy + j)) sc -= 1.1; // not pressed against what stands there
+      out.push([sc, x, yy]); } return out.sort((a, b) => b[0] - a[0]); };
+    const put = (k, where) => { if (!KINDS[k] || KINDS[k].wall) return false; for (const [, x, yy] of spots(KINDS[k].w, KINDS[k].d, where)) if (fits([[k, x, yy]])) return true; return false; };
+    const group = (w, d, where, make) => { for (const [, x, yy] of spots(w, d, where)) { const l = make(x, yy); if (l && fits(l)) return true; } return false; };
+    const GROUPS = {
+      lounge: () => (group(5, 6, '', (x, yy) => (yy === r.y ? [['tv', x + 1, yy], ['lowtable', x + 1, yy + 2], ['sofa', x + 1, yy + 4]].map((p) => [swap(p[0]), p[1], p[2]]) : null)) && (things.push(['rug', things[things.length - 1][1] - 1, r.y + 1 + (r.h > 6 ? 1 : 0)]), true)) || group(4, 3, '', (x, yy) => [['lowtable', x + 1, yy], ['sofa', x, yy + 1]]) || put(swap('sofa'), '_'),
+      tea: () => group(4, 2, '', (x, yy) => [['kotatsu', x + 1, yy], ['cushion', x, yy], ['cushion', x + 3, yy], ['cushion', x, yy + 1], ['cushion', x + 3, yy + 1]]) || put('kotatsu', ''),
+      table: () => group(4, 2, '', (x, yy) => [['chair', x, yy + 1], ['table', x + 1, yy], ['chair', x + 3, yy + 1]]) || put('table', ''),
+      desk: () => group(2, 2, 'n', (x, yy) => [[swap('desk'), x, yy], ['chairBack', x + (rnd() < 0.5 ? 0 : 1), yy + 1]]) || put(swap('desk'), 'n'),
+      kitchen: () => { const u = [['fridge', 1], ['counter', 1], ['sink', 2], ['drawers', 1], ['stove', 1], ['drawers', 1]]; for (const cut of [0, 1, 2, 3]) { const l = cut === 3 ? [u[2], u[4]] : u.slice(0, u.length - cut).concat(cut > 1 ? [u[4]] : []), w = l.reduce((a, c) => a + c[1], 0); if (group(w, 1, 'n', (x, yy) => { let o = x; return l.map(([k, n]) => { const q = [swap(k), o, yy]; o += n; return q; }); })) return true; } return put(swap('stove'), 'n'); },
+      mat: () => { const s = things.filter((t) => (t[0] === 'shower' || t[0] === 'bathtub') && inside(t[1], t[2])).pop(); return !!s && fits([['mat', s[1], s[2] + KINDS[s[0]].d]]); },
+      bar: () => { // the counter along the back, room to stand behind it, stools before it, bottles on the wall
+        for (let n = Math.min(8, r.w - 3); n >= 4; n--) for (const x0 of [r.x, r.x + r.w - n]) if (fits([...Array.from({ length: n }, (_, i) => ['bar', x0 + i, r.y + 2]), ...[1, 3, 5].filter((i) => i < n).map((i) => ['stool', x0 + i, r.y + 3])])) { for (let x = x0, c = 0; x < x0 + n - 1 && c < 3; x++) if (fits([['bottles', x, r.y]])) { c++; x++; } return true; }
+        return put('bottles', 'n') && put('bar', '*'); },
+      shop: () => { const modern = style === 'in_modern' || style === 'in_school' || style === 'in_scifi'; for (const flip of [0, 1]) { const x = flip ? r.x + 1 : r.x + r.w - 3; if (fits([[modern ? 'register' : 'display', x, r.y + r.h - 3]])) break; } if (modern) { put('cooler', 'n'); put('cooler', 'n'); put('magazines', 'n'); } for (let yy = r.y + 2; yy < r.y + r.h - 2; yy += 2) for (let x = r.x + 2; x + 2 < r.x + r.w - 3; x += 3) fits([[swap('goods'), x, yy]]); return true; },
+      class: () => { const c = r.x + Math.floor(r.w / 2); fits([['desk', c - 1, r.y + 1]]); for (let yy = r.y + 3; yy < r.y + r.h; yy += 2) for (let x = r.x + 1; x < r.x + r.w - 1; x += 2) fits([['schooldesk', x, yy]]); return true; },
+      mats: () => group(4, 3, '.', (x, yy) => [['mats', x, yy]]) || true, throne: () => { const k = /altar|shrine|chapel|temple|church|sanct|main hall/i.test(r.n + ' ' + (r.d || '')) ? 'altar' : 'throne', mid = r.x + Math.floor(r.w / 2) - 1;
+        for (const o of [0, 1, -1, 2, -2, 3, -3, 4, -4]) if (fits([[k, mid + o - (k === 'altar' ? 0 : 0), r.y]])) { r.axis = mid + o; for (let yy = r.y + 1; yy + 4 <= r.y + r.h; yy += 4) fits([['carpet', mid + o + (k === 'altar' ? 0.5 : 0), yy]]); return true; } return false; },
+      pews: () => { const c = r.axis || r.x + Math.floor(r.w / 2) - 1; for (let yy = r.y + 3; yy < r.y + r.h - 1; yy += 2) { fits([['pew', c - 3, yy]]); fits([['pew', c + 3, yy]]); } return true; },
+    };
+    const place = (e) => { const w = /^[<>._*=]/.test(e) ? e[0] : 'n', k = w === 'n' ? e : e.slice(1); if (w === '=') { const s = swap(k); return GROUPS[s] ? GROUPS[s]() : GROUPS[k] ? GROUPS[k]() : put(s, 'n'); } const s = swap(k); return put(s, w) || (w === 'n' ? put(s, KINDS[s] && KINDS[s].h > 62 ? 'n' : '*') : false); };
+    // what was asked for comes first; then what such a room has
+    const text = (r.n + ' ' + (r.d || '')).toLowerCase(), asked = [...new Set([...(r.f || []), ...WORDS.filter(([, re]) => re.test(text)).map((x) => x[0])])].filter((k, i, l) => KINDS[k] && !KINDS[k].wall && !(k === 'bed' && l.includes('medbed'))).slice(0, 7), base = ROOM[r.kind][3];
+    const has = (k) => things.some((t) => inside(t[1], t[2]) && t[0] === k), area = r.w * r.h, full = () => things.filter((t) => inside(t[1], t[2]) && !KINDS[t[0]].flat).reduce((a, t) => a + KINDS[t[0]].w * KINDS[t[0]].d, 0) / area;
+    const first = base.filter((e) => e[0] === '='), big = ['bed', 'shower', 'stairs', 'shoes', 'furnace', 'medbed', 'console', 'tree'];
+    for (const e of first) if (!(asked.length && /table|desk/.test(e))) place(e);
+    for (const k of asked) if (!has(k)) { if (KINDS[k].h - KINDS[k].d * T > 30) put(k, 'n'); else if (KINDS[k].flat || /pond|anvil|pool/.test(k)) put(k, '.') || put(k, '*'); else put(k, 'n') || put(k, '*'); }
+    for (const e of base) { const k = e.replace(/^[<>._*=]/, ''); if (asked.includes(k) && has(k)) continue; if (e[0] === '=' && !(asked.length && /table|desk/.test(e))) continue; if (full() > 0.34 && !big.includes(k)) continue; place(e); }
+    // a big room gets more of what belongs there, so it does not stand empty
+    const more = { bar: ['=table', '=table', '*barrel'], counter: ['*plant', 'goods', '*crate'], kitchen: ['=table', '*barrel', 'boxes'], living: ['=table', 'shelf', '*plant', '=desk'], room: ['=table', '*plant', 'shelf'], store: ['boxes', '*crate', '*barrel', '*sacks'], garden: ['tree', '*flowers', '*lantern'], entry: ['pew', '*plant', 'dresser'], throne: ['.pillar', '.pillar', '*candles'],
+      study: ['=table', 'shelf', '*plant'], bed: ['dresser', '=table', '*plant'], clinic: ['medbed', '*plant', '=desk'], forge: ['*crate', '*barrel', 'workbench'], tech: ['.console', 'server'], bath: ['bathtub', '*plant'], dojo: ['*dummy', 'weapons'] }[r.kind] || [];
+    for (let k = 0; k < 9 && more.length && area > 30 && full() < 0.2; k++) place(more[k % more.length]);
+    // ---- on the back wall: windows where the wall is an outer one, pictures and the like elsewhere
+    const outer = r.y === 3, faceOk = (x, w) => { for (let i = 0; i < w; i++) if (x + i < r.x || x + i >= r.x + r.w || tall.has(x + i) || wallUsed.has(x + i) || noWall.has(x + i)) return false; return true; };
+    const hang = (k, x) => { const w = KINDS[k].w; if (!faceOk(x, w)) return false; for (let i = -1; i <= w; i++) wallUsed.add(x + i); things.push([k, x, r.y - 1]); return true; };
+    if (r.kind === 'class') for (const o of [0, 1, -1, 2, -2, 3, -3, 4, -4]) if (hang('board', r.x + Math.floor(r.w / 2) - 2 + o)) break;
+    if (r.kind !== 'garden' && r.kind !== 'cell') {
+      const deco = { entry: ['hooks', 'picture', 'clock'], kitchen: ['cabinet', 'clock'], forge: ['tools', 'tools'], throne: ['banner', 'banner', 'banner'], dojo: ['scroll', 'scroll'], store: ['tools'], bath: [] }[r.kind] || (style === 'in_japan' ? ['scroll', 'picture'] : style === 'in_stone' ? ['banner', 'picture'] : style === 'in_scifi' ? [] : ['picture', 'clock', 'picture']);
+      if (outer && style !== 'in_scifi') { const n = Math.max(1, Math.round(r.w / 6)); for (let k = 0; k < n; k++) { const c = r.x + Math.round(((k + 0.5) * r.w) / n) - 1; for (const o of [0, 1, -1, 2, -2]) if (hang('window', c + o)) break; } }
+      for (const k of deco) { const a = []; for (let x = r.x; x < r.x + r.w; x++) a.push([rnd(), x]); for (const [, x] of a.sort((p, q) => p[0] - q[0])) if (hang(k, x)) break; }
+      if (style === 'in_stone' && r.kind !== 'bath') for (let x = r.x; x < r.x + r.w; x++) if (hang('torch', x)) x += 5;
+    }
+  }
+  return { w: width, h: height, floor: st.floor, face: st.face, top: st.top, post: st.post, style, rooms: all.map((r) => ({ id: r.id, n: r.n, k: r.kind, auto: r.auto, in: r.auto ? 'in the hallway' : phraseIn(r.n), x: r.x, y: r.y, w: r.w, h: r.h, floor: r.floor, face: r.face, d: r.d || '' })), doors, exit, things, folk: [], start: [exit[0] + ew / 2, exit[1] - 0.25, 'up'] };
+}
+// A building nobody described: its usual rooms, from its name and kind
+const HOUSES = [
+  [/konbini|convenience|7.?eleven|mini ?mart|supermarket|grocery/i, [['Shop floor', 'counter', 'l', 'shelves, drinks fridge, magazines'], ['Back room', 'store', 's', 'boxes, lockers'], ['Staff toilet', 'bath', 's', '']]],
+  [/caf[eé]|restaurant|diner|ramen|izakaya|tavern|\binn\b|\bbar\b|\bpub\b|saloon|guild/i, [['Common room', 'bar', 'l', ''], ['Kitchen', 'kitchen', 'm', ''], ['Cellar', 'store', 's', 'barrels, sacks'], ['Upstairs room', 'bed', 's', '']]],
+  [/dojo|training|gym\b/i, [['Training hall', 'dojo', 'l', 'mats, weapons, dummy'], ['Changing room', 'store', 's', 'lockers'], ['Bath', 'bath', 's', ''], ['Master\'s room', 'study', 's', ''], ['Entrance', 'entry', 's', '']]],
+  [/shop|store|market|boutique|merchant|pharmacy|jewel/i, [['Shop floor', 'counter', 'l', ''], ['Storeroom', 'store', 's', ''], ['Back office', 'study', 's', '']]],
+  [/smith|forge|workshop/i, [['Forge', 'forge', 'l', ''], ['Front shop', 'counter', 'm', 'weapons'], ['Living quarters', 'bed', 's', '']]],
+  [/school|academy/i, [['Entrance hall', 'entry', 'm', 'lockers'], ['Classroom A', 'class', 'm', ''], ['Classroom B', 'class', 'm', ''], ['Library', 'study', 'm', ''], ['Staff room', 'study', 's', ''], ['Infirmary', 'bed', 's', 'sickbed'], ['Washroom', 'bath', 's', '']]],
+  [/clinic|hospital|healer|infirm/i, [['Waiting room', 'entry', 'm', 'bench'], ['Ward', 'bed', 'l', 'hospital beds'], ['Doctor\'s office', 'study', 's', ''], ['Supplies', 'store', 's', '']]],
+  [/temple|shrine|church|chapel|cathedral/i, [['Main hall', 'throne', 'l', 'altar, candles'], ['Priest\'s room', 'study', 's', ''], ['Garden', 'garden', 'm', '']]],
+  [/castle|palace|keep|manor|mansion/i, [['Great hall', 'throne', 'l', 'throne'], ['Entrance hall', 'entry', 'm', ''], ['Kitchen', 'kitchen', 'm', ''], ['Library', 'study', 'm', ''], ['Bedchamber', 'bed', 'l', ''], ['Armoury', 'store', 's', 'weapons'], ['Bath', 'bath', 's', '']]],
+  [/onsen|bath ?house|hot spring/i, [['Entrance', 'entry', 'm', 'lockers'], ['Women\'s bath', 'bath', 'l', 'hot spring'], ['Men\'s bath', 'bath', 'l', 'hot spring'], ['Rest room', 'living', 'm', 'vending machine']]],
+  [/office|station|guard|police|headquarters|bank/i, [['Front desk', 'entry', 'm', 'bench'], ['Office', 'study', 'm', ''], ['Chief\'s office', 'study', 's', ''], ['Storage', 'store', 's', 'lockers']]],
+  [/ship|station|lab|spaceship|base\b/i, [['Airlock', 'entry', 's', ''], ['Bridge', 'tech', 'l', ''], ['Crew quarters', 'bed', 'm', ''], ['Galley', 'kitchen', 's', ''], ['Med bay', 'bed', 's', 'sickbed'], ['Storage', 'store', 's', '']]],
+  [/./, [['Living room', 'living', 'l', ''], ['Kitchen', 'kitchen', 'm', ''], ['Bedroom', 'bed', 'm', ''], ['Bathroom', 'bath', 's', ''], ['Entrance', 'entry', 's', '']]],
+];
+const usualRooms = (text) => (HOUSES.find(([re]) => re.test(text)) || HOUSES[HOUSES.length - 1])[1];
+// 🧱 The interiors: a building is ONE plan. Only the floors are given (rooms and doorways) – the walls follow from them, two blocks
+// high where they face you and one block seen from above, as in an RPG Maker map. Needs art.js.
+// plan = { w, h, floor, face, top: [which, colour…], rooms: [{ n, in, x, y, w, h, floor?, face? }], doors: [[x, y, w, h]], exit: [x, y, w], things: [[kind, x, y, {…}]], people, start, dark }
+function buildInterior(plan) {
+  const { w, h } = plan, cell = new Int16Array(w * h).fill(-1); // -1 nothing, 0… room, 1000 doorway, 1001 the way out
+  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? -1 : cell[y * w + x]);
+  plan.rooms.forEach((r, i) => { for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) cell[y * w + x] = i; });
+  for (const [x, y, dw, dh] of plan.doors) for (let j = 0; j < dh; j++) for (let i = 0; i < dw; i++) cell[(y + j) * w + x + i] = 1000;
+  const [ex, ey, ew] = plan.exit; for (let i = 0; i < ew; i++) cell[ey * w + ex + i] = 1001;
+  const open = (x, y) => at(x, y) >= 0;
+  const kindAt = (x, y) => { // what a block is: floor · face0 / face1 (upper and lower half of a wall you look at) · top · ''
+    if (open(x, y)) return 'floor';
+    if (open(x, y + 1) && at(x, y + 1) !== 1001) return 'face1';
+    if (open(x, y + 2) && at(x, y + 2) !== 1001) return 'face0';
+    for (let j = -1; j <= 3; j++) for (let i = -1; i <= 1; i++) if (at(x + i, y + j) >= 0 && at(x + i, y + j) !== 1001 && !(j > 0 && j < 3 && !i)) return 'top';
+    return at(x - 1, y) === 1001 || at(x + 1, y) === 1001 ? 'top' : '';
+  };
+  const roomNear = (x, y) => { for (let j = 0; j < 4; j++) { const r = at(x, y + j); if (r >= 0 && r < 1000) return plan.rooms[r]; if (r === 1000) break; } for (const i of [-1, 1]) for (let j = 0; j < 3; j++) { const r = at(x + i, y + j); if (r >= 0 && r < 1000) return plan.rooms[r]; } return plan.rooms[0]; };
+  const cv = document.createElement('canvas'); cv.width = w * T; cv.height = h * T; const g = cv.getContext('2d');
+  const over = document.createElement('canvas'); over.width = w * T; over.height = h * T; const o = over.getContext('2d'); // what hangs above your head: the walls over the doorways
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = kindAt(x, y), r = at(x, y);
+    if (k === 'floor') { const room = r < 1000 ? plan.rooms[r] : null, f = (room && room.floor) || plan.floor; FLOORS[f[0]](g, x, y, ...f.slice(1)); if (r === 1001) { const s = g.createLinearGradient(0, y * T, 0, y * T + T); s.addColorStop(0, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,.85)'); g.fillStyle = s; g.fillRect(x * T, y * T, T, T); } }
+    else if (k === 'face0' || k === 'face1') { const f = roomNear(x, y).face || plan.face; FACES[f[0]](g, x, y, k === 'face1' ? 1 : 0, ...f.slice(1)); }
+    else if (k === 'top') TOPS[plan.top[0]](g, x, y, ...plan.top.slice(1));
+  }
+  // edges and shadows
+  const rock = plan.top[0] === 'rock', slab = plan.top[0] === 'slab' ? plan.top[1] || '#8b8f98' : '', lineC = rock ? '#0f0f12' : slab ? shade(slab, -0.66) : '#2a170b', hi = rock ? 'rgba(190,195,210,.5)' : slab ? shade(slab, 0.38) : '#8a5f3c';
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = kindAt(x, y), X = x * T, Y = y * T;
+    if (k === 'top') { const not = (i, j) => kindAt(x + i, y + j) !== 'top';
+      if (not(0, -1)) { R(g, lineC, X, Y, T, 2); R(g, hi, X, Y + 2, T, 2); } if (not(0, 1)) { R(g, hi, X, Y + T - 4, T, 1); R(g, lineC, X, Y + T - 3, T, 3); }
+      if (not(-1, 0)) { R(g, lineC, X, Y, 2, T); R(g, hi, X + 2, Y, 2, T); } if (not(1, 0)) { R(g, lineC, X + T - 2, Y, 2, T); R(g, hi, X + T - 4, Y, 1, T); } }
+    if (k === 'face0' || k === 'face1') { if (kindAt(x - 1, y) === 'top') { g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(X, Y, 6, T); } if (kindAt(x + 1, y) === 'top') { g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(X + T - 3, Y, 3, T); } }
+    if (k === 'floor' && at(x, y) !== 1001) { // the shadow a wall throws: to the right of it, as the light comes from the upper left, and at its foot
+      if (!open(x - 1, y)) { g.fillStyle = 'rgba(10,5,20,.26)'; g.fillRect(X, Y, 12, T); g.fillStyle = 'rgba(10,5,20,.12)'; g.fillRect(X + 12, Y, 4, T); }
+      if (kindAt(x, y - 1) === 'face1') { g.fillStyle = 'rgba(10,5,20,.3)'; g.fillRect(X, Y, T, 4); g.fillStyle = 'rgba(10,5,20,.13)'; g.fillRect(X, Y + 4, T, 5); } }
+  }
+  for (const [x, y, dw, dh] of plan.doors) {
+    const wd = plan.post || (rock ? '#6d6a64' : '#8a5a34');
+    if (dh >= 3) { // through a wall you look at: two blocks of wall over your head, posts at the sides
+      for (let i = 0; i < dw; i++) TOPS[plan.top[0]](o, x + i, y, ...plan.top.slice(1));
+      R(o, lineC, x * T, y * T, dw * T, 2); R(o, hi, x * T, y * T + 2, dw * T, 2); R(o, lineC, x * T, y * T + T - 3, dw * T, 3);
+      const Y = (y + 1) * T; R(o, lineC, x * T, Y, dw * T, 15); R(o, wd, x * T, Y + 1, dw * T, 12); R(o, shade(wd, 0.25), x * T, Y + 1, dw * T, 2); R(o, shade(wd, -0.25), x * T, Y + 10, dw * T, 2);
+      for (const px of [x * T, (x + dw) * T - 6]) { R(g, lineC, px, Y, 6, 2 * T); R(g, wd, px + 1, Y, 4, 2 * T - 1); R(g, shade(wd, 0.25), px + 1, Y, 1, 2 * T - 1); }
+      const s = g.createLinearGradient(0, Y, 0, Y + 44); s.addColorStop(0, 'rgba(0,0,0,.6)'); s.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = s; g.fillRect(x * T + 6, Y, dw * T - 12, 44);
+    }
+  }
+  // things
+  const things = plan.things.map(([k, x, y, more]) => {
+    const K = KINDS[k], W = K.w * T, c = document.createElement('canvas'); c.width = W; c.height = K.h; K.draw(c.getContext('2d'), W, K.h);
+    const t = { k, K, cv: c, x: x * T, y: K.wall ? (y + 1) * T - K.up - K.h : (y + K.d) * T - K.h, base: K.wall ? 0 : (y + K.d) * T, on: true, ...(more || {}) };
+    const b = K.flat ? null : K.wall ? null : { x: x * T + 2, y: y * T + (K.d === 1 ? 8 : 6), w: W - 4, h: K.d * T - (K.d === 1 ? 10 : 8) };
+    t.solid = b; t.zone = b || { x: x * T, y: y * T, w: W, h: K.d * T }; t.act = (more && more.act) || K.act; t.name = (more && more.name) || K.name;
+    return t;
+  });
+  const blocked = (x, y, skip) => { // feet: 14 × 7 pixels
+    for (const [i, j] of [[-7, -6], [6, -6], [-7, 0], [6, 0]]) if (!open(Math.floor((x + i) / T), Math.floor((y + j) / T))) return true;
+    for (const t of things) { const b = t.solid; if (b && x + 7 > b.x && x - 7 < b.x + b.w && y > b.y && y - 6 < b.y + b.h) return true; }
+    for (const p of plan.folk || []) if (p !== skip && Math.abs(p.x - x) < 15 && Math.abs(p.y - y) < 10) return true;
+    return false;
+  };
+  const roomAt = (x, y) => { const r = at(Math.floor(x / T), Math.floor((y - 2) / T)); return r >= 0 && r < 1000 ? r : -1; };
+  const S = 16; // 👣 the way round walls and furniture, on a grid of half blocks
+  const path = (x0, y0, x1, y1) => {
+    const gw = (w * T) / S, gh = (h * T) / S, id = (i, j) => j * gw + i, mid = (i) => i * S + S / 2, free = (i, j) => i >= 0 && j >= 0 && i < gw && j < gh && !blocked(mid(i), mid(j) + 3);
+    const near = (x, y) => { let best = null, bd = 1e9; const ci = Math.floor(x / S), cj = Math.floor((y - 3) / S); for (let r = 0; r < 7 && !best; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (free(ci + i, cj + j)) { const d = Math.hypot(mid(ci + i) - x, mid(cj + j) + 3 - y); if (d < bd) { bd = d; best = [ci + i, cj + j]; } } return best; };
+    const a = near(x0, y0), b = near(x1, y1); if (!a || !b) return [];
+    const from = new Map([[id(...a), -1]]), q = [a];
+    for (let n = 0; n < q.length; n++) { const [i, j] = q[n]; if (i === b[0] && j === b[1]) break; for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) { const u = i + di, v = j + dj; if (from.has(id(u, v)) || !free(u, v) || (di && dj && (!free(u, j) || !free(i, v)))) continue; from.set(id(u, v), id(i, j)); q.push([u, v]); } }
+    if (!from.has(id(...b))) return [];
+    const out = []; for (let c = id(...b); c !== -1; c = from.get(c)) out.unshift({ x: mid(c % gw), y: mid(Math.floor(c / gw)) + 3 }); return out;
+  };
+  const seenBy = (x, y) => { const s = new Set(); for (let j = -1; j <= 3; j++) for (let i = -1; i <= 1; i++) { const r = at(x + i, y + j); if (r >= 0 && r < 1000) s.add(r); } return s; };
+  return { plan, cv, over, things, blocked, roomAt, path, at, seenBy, kindAt };
+}
+// 🧍 What the map needs besides the plan: people as sprites, the light of the hour, and the building of a place.
+const AIR = { day: [255, 252, 244], dawn: [246, 214, 206], dusk: [226, 184, 160], night: [104, 112, 168] };
+const sets = new Map();
+function personSprite(L, dir, step) { // drawn once per look, kept
+  const id = JSON.stringify(L) + dir + step; let c = sets.get(id);
+  if (!c) { if (sets.size > 900) sets.clear(); c = drawPerson({ ...L, style: L.style || 'short' }, dir, step); sets.set(id, c); }
+  return c;
+}
+function paintWindow(t, hour) { // the glass shows the hour
+  const g = t.cv.getContext('2d'), c = { day: ['#a9dcf5', '#e6f6fd'], dawn: ['#f3b6a4', '#fde3c4'], dusk: ['#e88f5a', '#f8cf8a'], night: ['#1b2550', '#33427c'] }[hour];
+  for (const x of [9, 34]) { R(g, c[0], x, 5, 20, 12); R(g, c[1], x, 21, 20, 12); }
+  if (hour === 'night') for (const [a, b] of [[13, 8], [22, 12], [41, 7], [48, 13]]) R(g, '#e8ecff', a, b); else { R(g, '#ffffff', 12, 7, 7, 1); R(g, '#ffffff', 38, 7, 7, 1); }
+}
+// the light in the part you see (x0, y0, in blocks' pixels), to be laid over the picture by multiplying
+function paintLight(cv, B, x0, y0, hour) {
+  const g = cv.getContext('2d'), a = AIR[hour] || AIR.day;
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = `rgb(${a})`; g.fillRect(0, 0, cv.width, cv.height); g.globalCompositeOperation = 'lighter';
+  const f = { day: 0, dawn: 0.3, dusk: 0.45, night: 0.85 }[hour] || 0;
+  const glow = (x, y, r, c, s) => { if (x + r < x0 || y + r < y0 || x - r > x0 + cv.width || y - r > y0 + cv.height) return; const q = g.createRadialGradient(x - x0, y - y0, 2, x - x0, y - y0, r); q.addColorStop(0, `rgba(${c},${s})`); q.addColorStop(0.45, `rgba(${c},${s * 0.45})`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(x - x0 - r, y - y0 - r, r * 2, r * 2); };
+  if (f) { for (const t of B.things) { const L = t.K.light; if (L && t.on && !(L.night && hour !== 'night')) glow(t.x + L.x, t.y + L.y + 22, L.r, L.c, f); } for (const r of B.plan.rooms) for (let k = 0, n = Math.max(1, Math.round(r.w / 9)); k < n; k++) glow((r.x + ((k + 0.5) * r.w) / n) * T, (r.y + r.h * 0.4) * T, Math.max(r.h, r.w / n) * 21, [255, 205, 140], f * 0.55); }
+}
+// daylight falling in through the windows
+function paintBeams(cv, B, hour) {
+  const g = cv.getContext('2d'); g.clearRect(0, 0, cv.width, cv.height); if (hour === 'night') return;
+  const c = { day: '255,244,205', dawn: '255,190,150', dusk: '255,150,80' }[hour];
+  for (const t of B.things) if (t.K.win) { const y0 = t.y + 52, q = g.createLinearGradient(0, y0, 0, y0 + 84); q.addColorStop(0, `rgba(${c},.2)`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; for (const o of [9, 34]) { g.beginPath(); g.moveTo(t.x + o, y0); g.lineTo(t.x + o + 20, y0); g.lineTo(t.x + o + 48, y0 + 84); g.lineTo(t.x + o + 24, y0 + 84); g.fill(); } }
+}
+const thingWords = (text) => [...new Set(WORDS.filter(([, re]) => re.test(String(text || '').toLowerCase())).map((x) => x[0]))];
+
+return { T, KINDS, STYLES, makePlan, usualRooms, buildInterior, personSprite, paintWindow, paintLight, paintBeams, thingWords };
+  })();
+  // <<< interiors
 
   // ---------------------------------------------------------------
   // 🗺 Map: a top view of the story's places. Each place is a square you can drag where you like; a click on it
@@ -3298,6 +3897,7 @@
     let selected = '';
     const HINT_GO = 'Click a place or a person – or walk with the arrow keys and press E next to them · the 🌀 portal at the bottom leads out to the map around this one · drag things to move them' +
       (flips ? ' · 🖥 after you act, the picture and the story are shown – 🗺 Map there (or the M key) brings you back' : '');
+    const HINT_IN = 'Arrow keys walk, Shift goes faster, E uses what stands next to you or talks – or click furniture, people and the floor · the way out is the door at the bottom';
     const HINT_EDIT = 'Editing: click a place to change or delete it · drag to move it';
     const say = (t) => { hint.textContent = t; hint.classList.toggle('warn', /^(⚠️|Can't|The NovelAI script|Your NovelAI script)/.test(String(t))); };
     // 📍 Tells the NovelAI script which place of the map you are at now: it remembers each place's background and reuses it
@@ -3333,11 +3933,186 @@
     const save = (m) => { setMap(m); draw(); };
     const view0 = win || (inVnWindow ? S.lb.win : window);
 
+    // 🧱 Inside a building the map is one plan with walls and furniture (INT), larger than the board: `depth`, which holds everyone,
+    // becomes the whole building and moves under the board as you walk. Places are still kept in %, now of the building.
+    // Caves and dungeons keep the old drawing for now.
+    let B = null, bSig = '', bHour = '', roomNow = '', bView = { x: 0, y: 0 }, fast = false, useBox = null, nearThing = null, route = [], routeGoal = null;
+    let bZoom = Number(S.GM_getValue('mapInZoom', 0)) || 0; // 0: by the size of the board
+    const bLights = new Map(); // lamps you switched
+    const bBase = d.createElement('canvas'), bBeams = d.createElement('canvas'), bOver = d.createElement('canvas'), bLight = d.createElement('canvas');
+    bLight.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:4;pointer-events:none;mix-blend-mode:multiply';
+    const bTools = d.createElement('div');
+    bTools.className = 'nai-il-map-bt';
+    const isPlan = (rec) => !!rec && rec.level === 'inside' && rec.theme !== 'in_cave' && !dzOf(rec) && (rec.tiles || []).length > 0;
+    const bScale = () => bZoom || Math.max(1, Math.round((board.clientWidth / (INT.T * 20)) * 2) / 2);
+    const bPx = (x, y) => [(x / 100) * B.W, (y / 100) * B.H], bPc = (x, y) => [(x / B.W) * 100, (y / B.H) * 100];
+    const bHourNow = () => (alive && INT && /^(night|dusk|dawn)$/.test(mood.time) ? mood.time : 'day');
+    const bRoom = () => { const [x, y] = bPx(pos.x, pos.y); const i = B.roomAt(x, y); return i < 0 ? null : B.plan.rooms[i]; };
+    const bFree = (x, y, skip) => { // the free spot nearest to a place, in the building's pixels
+      if (!B.blocked(x, y, skip)) return [x, y];
+      for (let r = 8; r < Math.max(B.W, B.H); r += 8) for (let a = 0; a < 16; a++) { const px = x + Math.cos(a * 0.3927) * r, py = y + Math.sin(a * 0.3927) * r; if (!B.blocked(px, py, skip)) return [px, py]; }
+      return [B.plan.start[0] * INT.T, B.plan.start[1] * INT.T];
+    };
+    const bClear = (x0, y0, x1, y1) => { for (let k = 1; k <= 8; k++) if (B.blocked(x0 + ((x1 - x0) * k) / 8, y0 + ((y1 - y0) * k) / 8)) return false; return true; };
+    // Which building is shown; made anew when its rooms change. Returns whether the map is a plan now.
+    const planSet = () => {
+      const st = mapStore(), rec = mapRec(st);
+      if (!isPlan(rec)) { if (B) { B = null; bSig = ''; route = []; useClose(); } board.classList.remove('plan'); bTools.remove(); bLight.remove(); return false; }
+      const rooms = rec.tiles.filter((t, i, l) => !(/\b(sign|signboard|poster|banner|flag)\b/i.test(t.n) && !t.k && l.length > 1)).map((t) => ({ id: t.id, n: t.n, k: MAP_ROOM_NAMES[t.k] ? t.k : mapKindOf(t, 'inside'), s: t.s || 'm', d: t.d || '', f: t.f || [], to: t.to || '' }));
+      const sig = JSON.stringify([rec.id, rec.theme, rooms]);
+      if (sig !== bSig) {
+        const plan = INT.makePlan(rooms, rec.theme, rec.id);
+        B = INT.buildInterior(plan); B.W = plan.w * INT.T; B.H = plan.h * INT.T; bSig = sig; bHour = ''; route = []; useClose();
+        for (const [to, from] of [[bBase, B.cv], [bOver, B.over]]) { to.width = B.W; to.height = B.H; to.getContext('2d').drawImage(from, 0, 0); }
+        bBeams.width = B.W; bBeams.height = B.H;
+        for (const t of B.things) t.on = bLights.get(rec.id + ':' + t.k + ':' + t.x + ':' + t.y) !== false;
+        if (!rec.before) { // the first time: what the old drawing kept is put aside, and you come in by the door
+          rec.before = { px: rec.px, py: rec.py, people: (rec.people || []).map((q) => ({ id: q.id, x: q.x, y: q.y })) };
+          delete rec.px; delete rec.py; pos.map = '';
+          for (const q of rec.people || []) q.x = -1;
+        }
+        // everyone stands on free floor, in a room that suits them
+        const want = (q) => { const j = String(q.job || '').toLowerCase(); const k = /cook|baker|chef/.test(j) ? 'kitchen' : /clerk|merchant|trader|cashier|shop/.test(j) ? 'counter' : /bartender|waiter|innkeep|barista/.test(j) ? 'bar' : /guard|guest|visitor|messenger/.test(j) ? 'entry' : /student|teacher/.test(j) ? 'class' : /smith/.test(j) ? 'forge' : ''; const l = plan.rooms.filter((r) => r.k === k); return l.length ? l : plan.rooms.filter((r) => !/bath|cell|store/.test(r.k)); };
+        let moved = false; const rnd = S.seeded(rec.id + plan.rooms.length);
+        for (const q of rec.people || []) { let [x, y] = bPx(q.x, q.y); if (q.x >= 0 && !B.blocked(x, y)) continue; const l = want(q), r = l.length ? l[Math.floor(rnd() * l.length)] : plan.rooms[0];
+          for (let k = 0; k < 60; k++) { x = (r.x + 0.5 + rnd() * (r.w - 1)) * INT.T; y = (r.y + 1 + rnd() * (r.h - 1.2)) * INT.T; if (!B.blocked(x, y) && !(rec.people || []).some((o) => o !== q && o.x >= 0 && Math.hypot(bPx(o.x, o.y)[0] - x, bPx(o.x, o.y)[1] - y) < 34)) break; }
+          [x, y] = bFree(x, y); const c = bPc(x, y); q.x = Math.round(c[0] * 10) / 10; q.y = Math.round(c[1] * 10) / 10; moved = true; }
+        if (moved || !rec.plan) { rec.plan = 1; S.GM_setValue('maps', st); }
+      }
+      board.classList.remove('look-tiles', 'look-picture'); board.classList.add('plan'); board.style.backgroundImage = '';
+      depth.style.setProperty('--man', (INT.T / B.W) * 100 + '%');
+      const at = (c, x, y, z, w, h) => { c.className = 'up'; c.style.left = (x / B.W) * 100 + '%'; c.style.top = (y / B.H) * 100 + '%'; c.style.width = ((w || c.width) / B.W) * 100 + '%'; c.style.height = ((h || c.height) / B.H) * 100 + '%'; c.style.zIndex = z; depth.appendChild(c); };
+      at(bBase, 0, 0, '0');
+      for (const t of B.things) { if (t.cv.ownerDocument !== d) { const c = d.createElement('canvas'); c.width = t.cv.width; c.height = t.cv.height; c.getContext('2d').drawImage(t.cv, 0, 0); t.cv = c; }
+        at(t.cv, t.x, t.y, t.K.flat ? '1' : t.K.wall ? '2' : zOf((t.base / B.H) * 100)); t.cv.dataset.k = t.k; }
+      at(bBeams, 0, 0, '3'); bBeams.style.mixBlendMode = 'screen';
+      at(bOver, 0, 0, '2000');
+      board.append(bLight, bTools);
+      bHour = '';
+      return true;
+    };
+    const planPaint = () => { // the camera: you in the middle, as far as the building goes
+      if (!B || !board.clientWidth) return;
+      const Z = bScale(), vw = board.clientWidth, vh = board.clientHeight, w = B.W * Z, h = B.H * Z, [px, py] = bPx(pos.x, pos.y), m = 40;
+      const c = (p, v, all) => (all + m <= v ? (v - all) / 2 : Math.max(v - all - m, Math.min(m, v / 2 - p)));
+      bView = { x: Math.round(c(px * Z, vw, w)), y: Math.round(c((py - 16) * Z, vh, h)) };
+      depth.style.inset = 'auto'; depth.style.left = '0'; depth.style.top = '0'; depth.style.width = w + 'px'; depth.style.height = h + 'px'; depth.style.transform = 'translate(' + bView.x + 'px,' + bView.y + 'px)';
+      const hour = bHourNow();
+      if (hour !== bHour) { bHour = hour; for (const t of B.things) if (t.K.win) INT.paintWindow(t, hour); INT.paintBeams(bBeams, B, hour); }
+      const lw = Math.ceil(vw / Z), lh = Math.ceil(vh / Z); if (bLight.width !== lw || bLight.height !== lh) { bLight.width = lw; bLight.height = lh; }
+      INT.paintLight(bLight, B, -bView.x / Z, -bView.y / Z, hour);
+    };
+    const bToView = (x, y) => { const Z = bScale(), [px, py] = bPx(x, y); return { x: ((px * Z + bView.x) / board.clientWidth) * 100, y: ((py * Z + bView.y) / board.clientHeight) * 100 }; }; // % of the building → % of the board
+    const exitAt = () => { const [x, y, w] = B.plan.exit; const c = bPc((x + w / 2) * INT.T, (y + 0.3) * INT.T); return { x: c[0], y: c[1] }; };
+    const planNear = () => { // what is next to you: someone, the way out, or a piece of furniture – rather what you look at
+      const [px, py] = bPx(pos.x, pos.y), f = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[player._dir || 'up'];
+      let who = null, whoD = 40, best = null, bd = 99;
+      for (const q of peopleNow) { if (q.temp) continue; const at = wander.get(q.id) || q, [x, y] = bPx(at.x, at.y), dist = Math.hypot(x - px, y - py); if (dist < whoD) { whoD = dist; who = q; } }
+      const e = bPx(exitAt().x, exitAt().y), atExit = !who && Math.abs(e[0] - px) < (B.plan.exit[2] * INT.T) / 2 + 10 && py > e[1] - 30;
+      if (!who && !atExit) for (const t of B.things) { if (!t.act) continue; const z = t.zone, qx = Math.max(z.x, Math.min(z.x + z.w, px)), qy = Math.max(z.y, Math.min(z.y + z.h, py - 3)), dx = qx - px, dy = qy - py + 3, dist = Math.hypot(dx, dy), ahead = dist && (dx * f[0] + dy * f[1]) / dist > 0.8; if (dist < (ahead ? 40 : 27) && dist - (ahead ? 40 : 0) < bd) { bd = dist - (ahead ? 40 : 0); best = t; } }
+      if (nearThing !== best) { if (nearThing && nearThing.cv) nearThing.cv.classList.remove('near'); nearThing = best; if (best) best.cv.classList.add('near'); }
+      if (who && (!nearNpc || nearNpc.id !== who.id)) greet(who);
+      nearNpc = who; nearPortal = atExit; nearTile = null;
+      for (const el2 of depth.querySelectorAll('.nai-il-map-npc')) el2.classList.toggle('near', !!who && el2.dataset.id === who.id);
+      const label = editing || useBox ? '' : who ? 'Talk to ' + who.n : atExit ? leaveText() : best ? best.act : '';
+      enter.style.display = label ? '' : 'none'; if (label) { enter.textContent = 'E · ' + label; const v = bToView(pos.x, pos.y); const side = Math.min(48, (95 / board.clientWidth) * 100); enter.style.left = Math.max(side, Math.min(100 - side, v.x)) + '%'; enter.style.top = Math.max(9, v.y - ((56 * bScale()) / board.clientHeight) * 100) + '%'; }
+      const r = bRoom();
+      if (r && r.n !== roomNow) { roomNow = r.n; const rec = mapRec(mapStore()); if (r.id && rec && rec.here !== r.id) { const st = mapStore(), x = mapRec(st); x.here = r.id; S.GM_setValue('maps', st); } roomName(r.n); }
+    };
+    let roomTimer = 0;
+    const roomEl = d.createElement('div'); roomEl.className = 'nai-il-map-room';
+    const roomName = (n) => { roomEl.textContent = n; board.appendChild(roomEl); roomEl.classList.add('on'); view0.clearTimeout(roomTimer); roomTimer = view0.setTimeout(() => roomEl.classList.remove('on'), 1500); };
+    // walking inside: smooth, in the building's pixels; round door posts by itself
+    let bFrame = 0, bLast = 0, bFar = 0, bSaved = 0;
+    const planWalk = (now) => {
+      bFrame = 0; if (!B || !S.mapUi || S.mapUi.el !== el) { bLast = 0; return; }
+      const dt = Math.min(0.05, bLast ? (now - bLast) / 1000 : 0.016); bLast = now;
+      const v = (fast ? 215 : 118) * dt; let [x, y] = bPx(pos.x, pos.y), dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0), going = true;
+      if (useBox) { dx = dy = 0; route = []; }
+      if (dx || dy) { route = []; routeGoal = null; const q = dx && dy ? 0.7071 : 1; dx *= v * q; dy *= v * q; const x0 = x, y0 = y, stuck = B.blocked(x, y);
+        const free = (a, b) => !B.blocked(a, b) || (stuck && a > 0 && b > 0 && a < B.W && b < B.H);
+        if (dx && free(x + dx, y)) x += dx; else if (dx && !dy) { for (const o of [4, -4, 8, -8, 12, -12]) if (free(x + dx, y + o) && free(x, y + Math.sign(o) * v)) { y += Math.sign(o) * v; break; } }
+        if (dy && free(x, y + dy)) y += dy; else if (dy && !dx) { for (const o of [4, -4, 8, -8, 12, -12]) if (free(x + o, y + dy) && free(x + Math.sign(o) * v, y)) { x += Math.sign(o) * v; break; } }
+        player._dir = facing(dx, dy); if (x !== x0 || y !== y0) { bFar += Math.hypot(x - x0, y - y0); player._walkAt = Date.now(); } }
+      else if (route.length) { const p = route[0], dist = Math.hypot(p.x - x, p.y - y); player._walkAt = Date.now(); if (dist <= v) { x = p.x; y = p.y; route.shift(); } else { player._dir = facing(p.x - x, p.y - y); x += ((p.x - x) / dist) * v; y += ((p.y - y) / dist) * v; } bFar += v;
+        if (!route.length && routeGoal) { const o = routeGoal; routeGoal = null; const z = o.zone; if (z) player._dir = facing(z.x + z.w / 2 - x, z.y + z.h / 2 - y); [pos.x, pos.y] = bPc(x, y); planNear(); if (nearThing && nearThing.act === o.act) useOpen(nearThing); } }
+      else going = false;
+      [pos.x, pos.y] = bPc(x, y);
+      player.style.left = pos.x + '%'; player.style.top = pos.y + '%'; player.style.zIndex = zOf(pos.y);
+      planPaint(); planNear();
+      if (going) { bFrame = view0.requestAnimationFrame(planWalk); if (now - bSaved > 2500) { bSaved = now; savePlayer(); } } else { bLast = 0; savePlayer(); }
+    };
+    const planGo = () => { if (!bFrame) bFrame = view0.requestAnimationFrame(planWalk); };
+    const planClick = (e) => { // a click: on furniture – walk there and use it; on the floor – walk there, round what stands in the way
+      const Z = bScale(), r = board.getBoundingClientRect(), x = (e.clientX - r.left - bView.x) / Z, y = (e.clientY - r.top - bView.y) / Z;
+      if (useBox) { useClose(); return; }
+      if (editing || deleting) { const k = B.plan.rooms.find((q) => x >= q.x * INT.T && x < (q.x + q.w) * INT.T && y >= (q.y - 2) * INT.T && y < (q.y + q.h) * INT.T); const t = k && getMap().tiles.find((q) => q.id === k.id); if (t) { if (deleting) askRemove(t); else openEditor(t.id); } return; }
+      const me = bPx(pos.x, pos.y), t = B.things.filter((q) => q.act && x >= q.x && x < q.x + q.cv.width && y >= q.y && y < q.y + q.cv.height).sort((a, b) => b.base - a.base)[0];
+      routeGoal = t || null;
+      if (t && nearThing === t) { routeGoal = null; useOpen(t); return; }
+      let to = [x, y];
+      if (t) { const z = t.zone, l = [[z.x + z.w / 2, z.y + z.h + 12], [z.x - 14, z.y + z.h], [z.x + z.w + 14, z.y + z.h], [z.x + z.w / 2, z.y - 8]].filter(([a, b]) => !B.blocked(a, b)); to = l[0] || to; }
+      route = B.path(me[0], me[1], to[0], to[1]); planGo();
+    };
+    // E at a piece of furniture: what it is for, ready to send – or your own words
+    const useClose = () => { if (useBox) { useBox.remove(); useBox = null; } };
+    const useOpen = (t) => {
+      useClose(); closeCard(); held.clear(); route = [];
+      const room = bRoom(), b = useBox = d.createElement('div'); b.className = 'nai-il-map-use'; b._t = t;
+      for (const ev of ['click', 'pointerdown', 'pointerup']) b.addEventListener(ev, (e) => e.stopPropagation());
+      const h = d.createElement('b'); h.textContent = t.name || 'Use';
+      const go = mk('E   ' + t.act, 'Sends this as your turn. Press E again to choose it', () => useSend('')); go.className = 'go';
+      const row = d.createElement('div'); row.className = 'row';
+      const inp = d.createElement('input'); inp.type = 'text'; inp.placeholder = 'or write what you do' + (room ? ' ' + room.in : '') + '…'; inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); useSend(inp.value); } });
+      b._inp = inp; row.append(inp, mk('Send', 'Sends your own words as your turn', () => useSend(inp.value)), mk('✕', 'Never mind', () => { useClose(); planNear(); }));
+      b.append(h, go, row); board.appendChild(b); enter.style.display = 'none';
+    };
+    const useSend = (own) => {
+      const t = useBox && useBox._t; if (!t) return; own = String(own || '').trim().replace(/^(>|you |i )\s*/i, '');
+      if (!own && /lamp on or off/.test(t.act)) { t.on = !t.on; bLights.set(mapMeta().id + ':' + t.k + ':' + t.x + ':' + t.y, t.on); useClose(); planPaint(); planNear(); return; } // (a switch is no scene)
+      const meta = mapMeta(), room = bRoom(), story = S.vnInputMode() === 'storyteller', where = room ? room.in + (meta.name ? ' of ' + (/['’]s\b|^the /i.test(meta.name) ? meta.name : 'the ' + meta.name) : '') : '';
+      const act = own || t.act[0].toLowerCase() + t.act.slice(1), key = meta.id + ':' + (room ? room.n : ''), fresh = key !== S.toldRoom, plain = act.replace(/[.]$/, '') + (fresh && room && !act.toLowerCase().includes(room.in) ? ' (' + room.in + ')' : '');
+      const text = story ? 'You ' + plain + '.' : plain, ctl = S.findTurnControls(S.liveViewer()), kind = story && ctl && ctl.buttons.write ? 'write' : 'do';
+      const ok = own ? S.sendTurn(S.liveViewer(), text, kind) : sendLively(text, kind, { event: act + (where ? ', ' + where : ''), about: room && room.d ? room.n + ': ' + room.d : '' });
+      if (!ok) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open.'); return; }
+      useClose(); expectReaction(); if (fresh && room) tellPlace((meta.name ? meta.name + ' – ' : '') + room.n, room.d); S.toldRoom = key; savePlayer();
+      afterAct('✍️ ' + act[0].toUpperCase() + act.slice(1) + '…');
+    };
+    for (const [t, tip, f] of [['🏃', 'Walk faster – or hold Shift', () => { fast = !fast; S.GM_setValue('mapFast', fast); bTools.firstChild.classList.toggle('on', fast); }], ['−', 'See more of the building', () => zoomBy(-0.5)], ['+', 'See it closer', () => zoomBy(0.5)]]) { const b = mk(t, tip, (e) => { e.stopPropagation(); f(); }); b.addEventListener('pointerdown', (e) => e.stopPropagation()); bTools.appendChild(b); }
+    const zoomBy = (k) => { bZoom = Math.max(1, Math.min(4, bScale() + k)); S.GM_setValue('mapInZoom', bZoom); planPaint(); planNear(); };
+    fast = S.GM_getValue('mapFast', false) === true; bTools.firstChild.classList.toggle('on', fast);
+    // ✨ The rooms of a building: the AI reads the place's Lorebook entry and the story and says which rooms there are, what stands in
+    // them and how they join; without it (or with an older Living World) the building gets its usual rooms. o.desc = your own description
+    const askedRooms = new Set();
+    const buildRooms = (desc, usual) => {
+      const meta = mapMeta(), id = 'r' + Date.now().toString(36); if (building && !usual) return;
+      const put = (list, theme, why) => {
+        if (building) { clearInterval(building); building = null; }
+        const st = mapStore(), rec = st.list.find((x) => x.id === meta.id); if (!rec) return;
+        if (theme && INT.STYLES[theme] && rec.themeAuto !== false) rec.theme = theme;
+        let n = 0; for (const [name, kind, size, look, things, to] of list) { const nm = String(name || '').trim().slice(0, 40); if (!nm || (rec.tiles || []).some((t) => t.n.toLowerCase() === nm.toLowerCase())) continue; const k = rec.tiles.length;
+          const t = { id: 't' + Date.now().toString(36) + k, n: nm, ic: mapIconFor(nm), c: MAP_COLORS[k % MAP_COLORS.length], s: /^l/i.test(size) ? 'l' : /^s/i.test(size) ? 's' : 'm', msg: '', d: String(look || '').slice(0, 90), x: 8 + (k % 5) * 18, y: 10 + Math.floor(k / 5) * 26 };
+          if (MAP_ROOM_NAMES[kind]) t.k = kind; const f = INT.thingWords(things); if (f.length) t.f = f.slice(0, 7); if (to) t.to = String(to).slice(0, 40); rec.tiles.push(t); n++; }
+        if (desc) rec.desc = desc; S.GM_setValue('maps', st);
+        if (mapMeta().id !== meta.id || !S.mapUi || S.mapUi.el !== el) return;
+        draw(); say(n ? why + ' ' + n + ' room' + (n === 1 ? '' : 's') + '. Walk with the arrow keys, Shift goes faster, E uses what stands next to you. ✏️ Edit, then a click on a room, changes it.' : 'Every room of that description is there already.');
+      };
+      const plain = (why) => put(desc ? (() => { const l = mapPlacesFromWords(desc, 'inside'); return l.length ? l.map((p) => [p[0], p[1], p[4], p[5], p[5]]) : INT.usualRooms(meta.name + ' ' + desc); })() : INT.usualRooms(meta.name + ' ' + (meta.desc || '')), '', why);
+      if (usual) { plain('🏠 The usual rooms of such a place:'); return; }
+      const names = mapKindNames('inside'), looks = mapMeta().auto ? Object.keys(INT.STYLES).map((k) => k + ' = ' + MAP_THEMES[k].name.replace(/^\S+\s/, '')) : [];
+      // (a request whose name begins with "fight" is passed on to Living World by every Story Illustrator since 3.68)
+      if (!S.sendCastRequest({ fightrooms: { id, name: meta.name, desc: String(desc || meta.desc || '').slice(0, 600), have: getMap().tiles.map((t) => t.n), kinds: Object.keys(names).map((k) => k + ' = ' + names[k]), looks } })) { plain('The NovelAI script is not reachable, so this is made from the name:'); return; }
+      say('✨ The AI is drawing up the plan of ' + (meta.name || 'this building') + '…');
+      let n = 0;
+      building = setInterval(() => { n++; if (!S.mapUi || S.mapUi.el !== el) { clearInterval(building); building = null; return; } const a = S.readMapAnswer(id); if (!a && n < 45) return;
+        if (a && Array.isArray(a.rooms) && a.rooms.length) put(a.rooms, a.look, '✨ The AI drew up the plan:'); else if (getMap().tiles.length) { clearInterval(building); building = null; say('⚠️ The AI gave no new rooms' + (a && a.err ? ' (' + a.err + ')' : '') + '.'); } else plain(a && a.err ? 'The AI could not do it (' + a.err + '), so these are its usual rooms:' : 'The AI did not answer (for plans made by the AI, import Living World 1.16), so these are its usual rooms:'); }, 1000);
+    };
     // 🎨 the town picture under the places
     let paintQueued = false;
     let shown = [];
     const paint = () => {
       paintQueued = false;
+      if (B) { planPaint(); return; }
       depthBuild(null, 0, 0); // (nothing stands up until the town is drawn)
       const meta = mapMeta();
       board.classList.toggle('look-tiles', meta.look === 'tiles');
@@ -3359,7 +4134,15 @@
     depthCss.textContent = '.nai-il-map-depth>.nai-il-map-npc,.nai-il-map-depth>.nai-il-map-portal{pointer-events:auto}'
       + '.nai-il-map-depth>.up{position:absolute;image-rendering:pixelated;image-rendering:crisp-edges;pointer-events:none}'
       + '.nai-il-map-depth>.nai-il-map-npc::before,.nai-il-map-depth>.nai-il-map-player::before{content:"";position:absolute;left:14%;right:14%;bottom:4%;height:12%;border-radius:50%;background:rgba(0,0,0,.3);z-index:-1}'
-      + '.nai-il-map-depth>.nai-il-map-npc.beast::before{display:none}';
+      + '.nai-il-map-depth>.nai-il-map-npc.beast::before{display:none}'
+      + '.nai-il-map-board.plan{background:#0c090d;border-color:#3b2c24;isolation:isolate;border-radius:8px}.nai-il-map-board.plan .nai-il-map-cv{display:none}'
+      + '.plan .nai-il-map-depth>.nai-il-map-npc,.plan .nai-il-map-depth>.nai-il-map-player{width:var(--man);aspect-ratio:32/48;transform:translate(-50%,-94%)}'
+      + '.plan .nai-il-map-depth>.nai-il-map-npc.stroll{transition:left 1.5s linear,top 1.5s linear}'
+      + '.plan .nai-il-map-depth>.up.near{filter:drop-shadow(0 0 1px #ffe282) drop-shadow(0 0 2px #ffe282)}'
+      + '.nai-il-map-room{position:absolute;left:50%;top:12%;transform:translateX(-50%);z-index:7;font:600 20px sans-serif;color:#fff;text-shadow:0 2px 0 #000,0 0 8px #000;opacity:0;transition:opacity .4s;pointer-events:none}.nai-il-map-room.on{opacity:1}'
+      + '.nai-il-map-bt{position:absolute;right:6px;bottom:6px;z-index:7;display:flex;gap:4px}.nai-il-map-bt button{min-width:36px;min-height:36px;padding:2px 8px!important;font-size:16px!important}'
+      + '.nai-il-map-use{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:9;width:min(460px,92%);box-sizing:border-box;padding:10px;border-radius:8px;background:rgba(36,26,32,.96);border:2px solid #7a5a3c;color:#f3ead8;display:flex;flex-direction:column;gap:7px;font:15px sans-serif}'
+      + '.nai-il-map-use .go{text-align:left;background:#f2c76a!important;border-color:#f2c76a!important;color:#2a1a10!important;min-height:38px;font-size:15px!important}.nai-il-map-use .row{display:flex;gap:6px}.nai-il-map-use input{flex:1;min-width:0;font:16px sans-serif;padding:7px;border-radius:6px;border:1px solid #7a5a3c;background:#120c11;color:#fff}';
     let solids = [];
     const zOf = (y) => String(100 + Math.round(y * 10)); // (feet further down the board are nearer: drawn later)
     const depthBuild = (up, W, H) => {
@@ -3482,6 +4265,7 @@
     let busyAsking = false;
     const buildTown = () => {
       const desc = fTown.value.trim();
+      if (mapMeta().level === 'inside' && mapMeta().theme !== 'in_cave' && !dzOf(mapRec(mapStore()))) { buildRooms(desc); return; }
       if (!desc) { fTown.focus(); say('Describe the place first, e.g. "' + mapThemeOf(mapMeta().theme).eg + '".'); return; }
       if (building) return;
       setMapMeta({ desc });
@@ -4011,6 +4795,7 @@
     const closeCard = () => { if (card) { card.remove(); card = null; } };
     const savePeople = (list) => setMapMeta({ people: list });
     const placeFor = (q) => { // the place this person stands next to, for the first mention in the story
+      if (B) { const at = wander.get(q.id) || q, i = B.roomAt(...bPx(at.x, at.y)); return i < 0 ? '' : ' ' + B.plan.rooms[i].in; }
       let best = null, bestD = 26;
       for (const t of getMap().tiles) { const at = doorOf(t); const dist = Math.hypot(at.x - q.x, (at.y - q.y) / 1.2); if (dist < bestD) { bestD = dist; best = t; } }
       if (!best) return '';
@@ -4036,7 +4821,7 @@
       const list = mapPeople();
       const mine = list.find((x) => x.id === q.id);
       if (mine) { mine.met = 1; savePeople(list); }
-      { const at = wander.get(q.id) || q; pos.x = Math.max(1.5, Math.min(98.5, at.x + 2.6)); pos.y = at.y; pos.map = mapMeta().id; walkTo = null; savePlayer(); }
+      { const at = wander.get(q.id) || q; pos.x = Math.max(1.5, Math.min(98.5, at.x + 2.6)); pos.y = at.y; if (B) { const c = bPx(at.x, at.y); [pos.x, pos.y] = bPc(...bFree(c[0] + 24, c[1])); } pos.map = mapMeta().id; walkTo = null; savePlayer(); }
       const got = errand ? questDeliver(errand.id) : null;
       afterAct(got ? '📜 Quest done: ' + got.quest.title + '! +' + got.money + ' 💰, +' + got.exp + ' exp' + (got.lvlUp ? ' – ⬆ Level ' + got.lvlUp + '!' + (got.learned.length ? ' New spell: ' + got.learned.join(', ') + '.' : '') : '.')
         : (what === 'look' ? '👀 Looking at ' : '💬 Talking to ') + q.n + '…');
@@ -4045,7 +4830,7 @@
       closeCard();
       card = d.createElement('div');
       card.className = 'nai-il-map-card';
-      const at = wander.get(q.id) || q;
+      const at0 = wander.get(q.id) || q, at = B ? bToView(at0.x, at0.y) : at0;
       card.style.left = Math.max(2, Math.min(60, at.x - 14)) + '%';
       if (at.y > 55) card.style.bottom = (100 - at.y + 4) + '%'; else card.style.top = (at.y + 5) + '%';
       for (const ev of ['click', 'pointerdown', 'pointerup']) card.addEventListener(ev, (e) => e.stopPropagation());
@@ -4545,6 +5330,7 @@
     const paintSky = () => {
       sctx.globalCompositeOperation = 'source-over';
       sctx.clearRect(0, 0, 240, 200);
+      if (B) { if (bHour !== bHourNow()) planPaint(); return; } // (inside a plan the light is its own)
       if (!alive) return;
       const inside = mapMeta().level === 'inside';
       const fill = (c) => { if (c) { sctx.fillStyle = c; sctx.fillRect(0, 0, 240, 200); } };
@@ -4601,12 +5387,15 @@
         if (q.temp) { // with you: comes along when you walk away
           const cur = wander.get(q.id) || q;
           x = Math.max(3, Math.min(97, pos.x + q.ox)); y = Math.max(4, Math.min(96, pos.y + q.oy));
-          if (Math.hypot(cur.x - x, cur.y - y) < 2.5) continue;
+          if (B) { const c = bPx(x, y), p = bPx(pos.x, pos.y), o = bPx(cur.x, cur.y); if (B.blocked(c[0], c[1]) || !bClear(p[0], p[1], c[0], c[1])) { c[0] = p[0] + (q.ox < 0 ? -20 : 20); c[1] = p[1]; if (B.blocked(c[0], c[1])) { c[0] = p[0]; c[1] = p[1] - 1; } } if (Math.hypot(o[0] - c[0], o[1] - c[1]) < 26) continue; [x, y] = bPc(c[0], c[1]); }
+          else if (Math.hypot(cur.x - x, cur.y - y) < 2.5) continue;
         } else {
           if (Math.random() > 0.3 || (nearNpc && nearNpc.id === q.id)) continue;
+          if (B) { const cur = wander.get(q.id) || q, [a, c] = bPx(cur.x, cur.y), [hx, hy] = bPx(q.x, q.y), nx = hx + (Math.random() * 2 - 1) * 60, ny = hy + (Math.random() * 2 - 1) * 44; if (!bClear(a, c, nx, ny)) continue; [x, y] = bPc(nx, ny); } else {
           x = Math.max(3, Math.min(97, q.x + (Math.random() * 2 - 1) * 4.5)); y = Math.max(4, Math.min(96, q.y + (Math.random() * 2 - 1) * 4.5));
+          }
         }
-        if (!q.temp && tiles.some((t) => { const r = rectOf(t); return x > r.x - 1 && x < r.x + r.w + 1 && y > r.y - 1 && y < r.y + r.h + 2; })) continue;
+        if (!B && !q.temp && tiles.some((t) => { const r = rectOf(t); return x > r.x - 1 && x < r.x + r.w + 1 && y > r.y - 1 && y < r.y + r.h + 2; })) continue;
         const from = wander.get(q.id) || q;
         b._dir = facing(x - from.x, y - from.y);
         b._walkUntil = Date.now() + 1500;
@@ -4630,13 +5419,16 @@
       const mine = bubble = d.createElement('div');
       mine.className = 'nai-il-map-say';
       mine.textContent = line;
-      mine.style.left = Math.max(8, Math.min(92, at.x)) + '%';
-      mine.style.top = at.y + '%';
+      const v = B ? bToView(at.x, at.y) : at;
+      mine.style.left = Math.max(8, Math.min(92, v.x)) + '%';
+      mine.style.top = (B ? v.y - ((18 * bScale()) / board.clientHeight) * 100 : v.y) + '%';
       board.appendChild(mine);
       view0.setTimeout(() => { mine.remove(); if (bubble === mine) bubble = null; }, 2600);
     };
     // 🧍 sprites
     const spriteCanvas = () => { const c = d.createElement('canvas'); c.width = 16; c.height = 20; return c; };
+    const bodyCanvas = () => { const c = spriteCanvas(); if (B) { c.width = 32; c.height = 48; } return c; }; // (inside a plan people are drawn larger)
+    const bodyDraw = (c, L, dir, ph) => { if (c.width === 32) { const g = c.getContext('2d'); g.clearRect(0, 0, 32, 48); g.drawImage(INT.personSprite(L, dir, ph), 0, 0); } else mapSpriteDraw(c, L, dir, ph); };
     const lookOf = (q) => { const hint = q.lore ? mapHintFor(q.n) : { a: '', g: '' }; return mapSpriteLook(q.n, q.g || hint.g, q.lore ? '' : q.job, hint.a, q.c, false); };
     const heroLook = () => {
       const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
@@ -4655,18 +5447,18 @@
         let dir = going ? b._dir : 'down';
         if (!going && nearNpc && nearNpc.id === b.dataset.id) dir = facing(pos.x - parseFloat(b.style.left), pos.y - parseFloat(b.style.top)); // turns to you
         const key = dir + (going ? ph : 0);
-        if (b._drawn !== key && b._look && b.firstChild) { b._drawn = key; mapSpriteDraw(b.firstChild, b._look, dir, going ? ph : 0); }
+        if (b._drawn !== key && b._look && b.firstChild) { b._drawn = key; bodyDraw(b.firstChild, b._look, dir, going ? ph : 0); }
       }
       if (portal && portal.firstChild) { const pp = Math.floor(now / 420) % 2; if (portal._ph !== pp) { portal._ph = pp; portalPaint(portal.firstChild, pp); } }
       const going = now - (player._walkAt || 0) < 150;
       const key = (player._dir || 'down') + (going ? ph : 0);
-      if (player._drawn !== key && player._look) { player._drawn = key; mapSpriteDraw(player.firstChild, player._look, player._dir || 'down', going ? ph : 0); }
+      if (player._drawn !== key && player._look) { player._drawn = key; bodyDraw(player.firstChild, player._look, player._dir || 'down', going ? ph : 0); }
     };
     const spriteTimer = view0.setInterval(spriteTick, 85);
     // 🌀 The way out: every place and every building has a portal that leads to the map around it.
     let portal = null;
     let nearPortal = false;
-    const portalAt = () => ({ x: 50, y: mapThemeOf(mapMeta().theme).sea ? 76 : 94.5 });
+    const portalAt = () => B ? exitAt() : ({ x: 50, y: mapThemeOf(mapMeta().theme).sea ? 76 : 94.5 });
     const portalPaint = (cv, ph) => {
       const g = cv.getContext('2d');
       g.clearRect(0, 0, 16, 16);
@@ -4696,6 +5488,7 @@
       closeCard();
       if (!sendLively(text, kind, { event: text.replace(/^You /, '').replace(/\.$/, '') })) { say('Can\'t find the ✍️ Your turn box – update the NovelAI script and keep its 🎨 Illustration panel open on the NovelAI page.'); return; }
       expectReaction();
+      if (B) { const st = mapStore(), rec = mapRec(st); delete rec.px; delete rec.py; S.GM_setValue('maps', st); pos.map = ''; S.toldRoom = ''; roomNow = ''; } // (next time you come in by the door)
       const problem = mapZoomOut(); // the map around it (made the first time)
       if (problem) { say(problem); return; }
       const m = getMap();
@@ -4714,6 +5507,7 @@
       const at = portalAt();
       const b = d.createElement('div');
       b.className = 'nai-il-map-portal';
+      if (B) b.style.display = 'none'; // (a plan has a real door)
       b.style.left = at.x + '%';
       b.style.top = at.y + '%';
       b.dataset.name = '🌀 ' + leaveText();
@@ -4806,6 +5600,7 @@
       closeCard();
       const residents = mapPeople().filter((q) => !q.lore || !partyHas(q.n)); // (🛡 someone in your party is at your side, not at home)
       peopleNow = residents.concat(presentPeople(residents));
+      if (B) for (const q of peopleNow) { const c = bPx(q.x, q.y); if (q.temp || B.blocked(c[0], c[1])) { const p = q.temp ? bPx(pos.x, pos.y) : c; const f = q.temp && !B.blocked(c[0], c[1]) && bClear(p[0], p[1], c[0], c[1]) ? c : bFree(p[0] + (q.temp ? (q.ox < 0 ? -22 : 22) : 0), p[1]); [q.x, q.y] = bPc(f[0], f[1]); } }
       presentSig = presentNames();
       for (const q of peopleNow) {
         const b = d.createElement('div');
@@ -4815,7 +5610,7 @@
         b.style.left = q.x + '%';
         b.style.top = q.y + '%';
         b.style.zIndex = zOf(q.y);
-        b.appendChild(spriteCanvas());
+        b.appendChild(q.beast ? spriteCanvas() : bodyCanvas());
         if (q.beast) b.appendChild(Object.assign(d.createElement('span'), { className: 'emo', textContent: ((S.BEAST_BY || {})[q.beast] || {}).icon || '🐾' }));
         b._look = lookOf(q);
         b._walkUntil = 0;
@@ -4826,7 +5621,7 @@
         b.addEventListener('pointerdown', (e) => {
           if (e.button) return;
           e.preventDefault(); e.stopPropagation();
-          const r = board.getBoundingClientRect();
+          const r = (B ? depth : board).getBoundingClientRect();
           const at0 = wander.get(q.id) || q; // where they stand right now
           start = { px: e.clientX, py: e.clientY, x: at0.x, y: at0.y, w: r.width, h: r.height, moved: false };
           try { b.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
@@ -4852,6 +5647,7 @@
           b.classList.remove('drag');
           if (moved && q.temp && !q.party) { pinPerson(q, q); draw(); say('📌 ' + q.n + ' stays on this map now.'); return; } // dropped somewhere: lives here
           if (moved) {
+            if (B) { [q.x, q.y] = bPc(...bFree(...bPx(q.x, q.y))); b.style.left = q.x + '%'; b.style.top = q.y + '%'; }
             wander.delete(q.id);
             const list = mapPeople();
             const mine = list.find((x) => x.id === q.id);
@@ -5077,8 +5873,11 @@
       board.textContent = '';
       depth.textContent = '';
       board.append(cv, depthCss, depth);
+      depth.style.cssText = 'position:absolute;inset:0;z-index:3;pointer-events:none';
       shown = m.tiles;
-      nearTile = null;
+      const wasPlan = !!B; planSet(); if (wasPlan !== !!B) { fit(); if (B) say(HINT_IN); }
+      look.style.display = preset.style.display = B ? 'none' : '';
+      nearTile = null; nearThing = null;
       enter.style.display = 'none';
       paint();
       showPicture();
@@ -5106,13 +5905,20 @@
           more.textContent = 'Or describe the place in the second box and press ✨ Build – or add places one by one with ＋ Add.';
           e.append(txt, row, more);
           board.appendChild(e);
+        } else if (meta0.level === 'inside' && mapRec(st0) && mapRec(st0).theme !== 'in_cave') { // 🧱 a building nobody has been in yet
+          const txt = d.createElement('div'); txt.textContent = building ? '✨ The AI is drawing up the plan…' : 'This building has no rooms yet.';
+          const row = d.createElement('div'); row.className = 'row';
+          row.append(mk('🏠 Use its usual rooms', 'Makes the rooms such a building usually has, at once and without the AI', () => buildRooms('', true)));
+          if (!building) row.prepend(mk('✨ Let the AI draw up the plan', 'The AI reads the story and the Lorebook entry of this place and decides the rooms and what stands in them', () => { buildRooms(''); draw(); }));
+          e.append(txt, row); board.appendChild(e);
+          if (!building && !askedRooms.has(meta0.id)) { askedRooms.add(meta0.id); view0.setTimeout(() => { if (S.mapUi && S.mapUi.el === el && mapMeta().id === meta0.id && !getMap().tiles.length) { buildRooms(''); draw(); } }, 60); }
         } else {
         e.textContent = 'No places yet. Describe the whole town in the second box and press ✨ Build town – or add places one by one: type a name (Selka\'s house, Blacksmith, Tavern…), optionally a short description, and press ＋ Add. Drag a place to move it; a click on it sends "go to …" to your story.';
         board.appendChild(e);
         }
       }
       const stDz = mapStore();
-      for (const t of m.tiles) {
+      for (const t of B ? [] : m.tiles) { // (the rooms of a plan are walls and floor, not squares)
         const side = MAP_SIZES[t.s] || MAP_SIZES.m;
         const b = d.createElement('div');
         b.className = 'nai-il-map-tile' + (m.here === t.id ? ' here' : '');
@@ -5209,6 +6015,7 @@
       placePlayer();
       showMood();
       findNear();
+      if (B) { planPaint(); if (useBox) board.appendChild(useBox); }
       if (S.map3d && S.map3d.onDraw) S.map3d.onDraw(); // 🧊
     }
     // 🔵 The player: a dot for the protagonist. Arrow keys (or W A S D) walk it, a click on open ground sends it there;
@@ -5235,7 +6042,10 @@
         const here = m.tiles.find((t) => t.id === m.here);
         const at = rec && typeof rec.px === 'number' ? { x: rec.px, y: rec.py } : here ? doorOf(here) : { x: 50, y: mapThemeOf(meta.theme).sea ? 68 : 85 };
         pos.x = at.x; pos.y = at.y; pos.map = meta.id; walkTo = null;
+        if (B && !(rec && typeof rec.px === 'number')) { [pos.x, pos.y] = bPc(B.plan.start[0] * INT.T, B.plan.start[1] * INT.T); player._dir = 'up'; }
       }
+      if (B) { const q = bPx(pos.x, pos.y); if (B.blocked(q[0], q[1])) [pos.x, pos.y] = bPc(...bFree(q[0], q[1])); }
+      if (player.firstChild.width !== (B ? 32 : 16)) { player.textContent = ''; player.appendChild(bodyCanvas()); }
       player.style.left = pos.x + '%';
       player.style.top = pos.y + '%';
       player.style.zIndex = zOf(pos.y);
@@ -5247,6 +6057,7 @@
       spriteTick();
     };
     const findNear = () => {
+      if (B) { planNear(); return; }
       let best = null, bestD = 4.2; // how close counts as "next to it"
       for (const t of shown) {
         const r = rectOf(t);
@@ -5276,12 +6087,13 @@
       placeEnter();
     };
     // the "E · …" prompt floats above your head (below it near the top edge), so it never hides a place or the portal
-    const placeEnter = () => { enter.style.left = Math.max(9, Math.min(91, pos.x)) + '%'; enter.style.top = (pos.y < 16 ? pos.y + 9 : pos.y - 7) + '%'; };
+    const placeEnter = () => { if (B) return; enter.style.left = Math.max(9, Math.min(91, pos.x)) + '%'; enter.style.top = (pos.y < 16 ? pos.y + 9 : pos.y - 7) + '%'; };
     const savePlayer = () => { if (pos.map === mapMeta().id) { const st = mapStore(); const rec = mapRec(st); const x = Math.round(pos.x * 10) / 10, y = Math.round(pos.y * 10) / 10; if (rec && (rec.px !== x || rec.py !== y)) { rec.px = x; rec.py = y; S.GM_setValue('maps', st); } } };
     const movePlayerTo = (t) => { const at = doorOf(t); pos.x = at.x; pos.y = at.y; pos.map = mapMeta().id; walkTo = null; placePlayer(); savePlayer(); };
     let walkVia = null, walkStuck = 0; // a corner to go round first, and how long nothing moved
     const step = () => {
-      let sp = 0.72; // % of the width per tick
+      if (B) { view0.clearInterval(walking); walking = null; planGo(); return; }
+      let sp = fast ? 1.3 : 0.72; // % of the width per tick
       let dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
       const drive = S.map3d && S.map3d.drive ? S.map3d.drive(held) : null; // 🧊 in the 3D view the keys go by where the camera looks, at a walking pace
       if (drive) { dx = drive.x; dy = drive.y; sp = drive.sp; }
@@ -5318,17 +6130,21 @@
       findNear();
       dzAmbush(); // ☠ in a dungeon, whoever you walk up to attacks
     };
-    const startWalking = () => { if (!walking) walking = view0.setInterval(step, 30); };
+    const startWalking = () => { if (B) { planGo(); return; } if (!walking) walking = view0.setInterval(step, 30); };
     const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', a: 'left', d: 'right', w: 'up', s: 'down' };
     const typing = (e) => { const t = e.target; return !!(t && t.closest && el.contains(t) && t.closest('input, textarea, select, [contenteditable="true"]')); };
+    let shiftOn = false;
     const onWalkKey = (e) => {
+      if (useBox && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (e.type === 'keydown') { useClose(); planNear(); } return; }
       if (!S.mapUi || S.mapUi.el !== el || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
       if (S.fight && S.fight.host.d === d && board.contains(S.fight.el)) { // ⚔️ a fight takes the keys: 1 2 3 choose, Enter continues
         e.preventDefault(); e.stopPropagation();
         if (e.type === 'keydown' && !e.repeat) S.fightKey?.(e);
         return;
       }
+      if (e.key === 'Shift' && !e.repeat) { const on = e.type === 'keydown'; if (on !== shiftOn) { shiftOn = on; fast = on !== (S.GM_getValue('mapFast', false) === true); } return; } // 🏃
       const dir = KEYS[e.key] || KEYS[String(e.key).toLowerCase()];
+      if (dir && useBox) { e.preventDefault(); e.stopPropagation(); return; }
       if (dir) {
         e.preventDefault(); e.stopPropagation();
         if (e.type === 'keydown') { held.add(dir); startWalking(); } else held.delete(dir);
@@ -5336,7 +6152,7 @@
       }
       if (String(e.key).toLowerCase() === 'e') {
         e.preventDefault(); e.stopPropagation();
-        if (e.type === 'keydown' && !e.repeat && !editing) { if (chestNear()) openChest(); else if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); }
+        if (e.type === 'keydown' && !e.repeat && !editing) { if (useBox) useSend(''); else if (chestNear()) openChest(); else if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (B && nearThing) useOpen(nearThing); else if (nearTile) visit(nearTile); }
       }
       if (flips && String(e.key).toLowerCase() === 'm') { // 🖥 one screen: M flips between the map and the scene
         e.preventDefault(); e.stopPropagation();
@@ -5345,12 +6161,13 @@
     };
     d.addEventListener('keydown', onWalkKey, true);
     d.addEventListener('keyup', onWalkKey, true);
-    view0.addEventListener('blur', () => held.clear());
-    enter.addEventListener('click', (e) => { e.stopPropagation(); if (editing) return; if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); });
+    view0.addEventListener('blur', () => { held.clear(); if (shiftOn) { shiftOn = false; fast = S.GM_getValue('mapFast', false) === true; } });
+    enter.addEventListener('click', (e) => { e.stopPropagation(); if (editing) return; if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (B && nearThing) useOpen(nearThing); else if (nearTile) visit(nearTile); });
     for (const ev of ['pointerdown', 'pointerup']) enter.addEventListener(ev, (e) => e.stopPropagation());
     board.addEventListener('click', (e) => { // a click on open ground: walk there
       if (e.target !== board && e.target !== cv) return;
       if (card) { closeCard(); return; }
+      if (B) { planClick(e); return; }
       const r = board.getBoundingClientRect();
       walkTo = { x: Math.max(1.5, Math.min(98.5, ((e.clientX - r.left) / r.width) * 100)), y: Math.max(2, Math.min(98, ((e.clientY - r.top) / r.height) * 100)) };
       startWalking();
@@ -5362,6 +6179,7 @@
     const fit = () => {
       const aw = stage.clientWidth, ah = stage.clientHeight;
       if (!aw || !ah) return;
+      if (B) { board.style.width = Math.min(aw, 1600) + 'px'; board.style.height = Math.min(ah, 1100) + 'px'; queuePaint(); return; } // (a plan fills the room there is)
       const w = Math.floor(Math.min(aw, ah * 1.2, 1200));
       board.style.width = w + 'px';
       board.style.height = Math.floor(w / 1.2) + 'px';
@@ -5738,7 +6556,7 @@
     const onKey = (e) => { if (e.key === 'Escape' && S.mapUi && !S.mapUi.win) { e.stopPropagation(); e.preventDefault(); closeMap(); } };
     d.addEventListener('keydown', onKey, true);
     S.mapUi = { el, doc: d, onKey, win, say, redraw: () => draw(), watch: null, slot: mapNow(), shownMap: mapMeta().id,
-      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); view0.clearInterval(storyTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
+      stop: () => { d.removeEventListener('keydown', onWalkKey, true); d.removeEventListener('keyup', onWalkKey, true); if (walking) view0.clearInterval(walking); if (bFrame) view0.cancelAnimationFrame(bFrame); view0.clearInterval(strollTimer); view0.clearInterval(spriteTimer); view0.clearInterval(storyTimer); if (skyTimer) view0.clearInterval(skyTimer); } };
     let v3Save = 0;
     // 🧊 What the 3D view (its own add-on) needs: the same map, people and walking – only seen another way.
     S.mapUi.v3 = {
@@ -5763,6 +6581,7 @@
         pos.x = nx; pos.y = ny; walkTo = null; player.style.left = nx + '%'; player.style.top = ny + '%'; player.style.zIndex = zOf(ny); findNear(); dzAmbush();
         if (!v3Save) v3Save = view0.setTimeout(() => { v3Save = 0; savePlayer(); }, 2500); return true; },
       use: () => { if (editing) return; if (chestNear()) openChest(); else if (nearNpc) personSend(nearNpc, 'talk'); else if (nearPortal) leave(); else if (nearTile) visit(nearTile); },
+      plan: () => (B ? { w: B.plan.w, h: B.plan.h, rooms: B.plan.rooms.map((r) => ({ ...r })), exit: B.plan.exit.slice(), things: B.things.map((t) => ({ k: t.k, act: t.act, x: t.x, y: t.y, zone: t.zone })), px: bPx(pos.x, pos.y), view: { ...bView, z: bScale() }, blocked: (x, y) => B.blocked(x, y), path: (x, y) => B.path(...bPx(pos.x, pos.y), x, y) } : null), // (for tests)
       prompt: () => (enter.style.display === 'none' ? '' : enter.textContent), hint: () => hint.textContent || '',
       repaint: () => queuePaint(), setSolids: (list) => { solids3 = Array.isArray(list) ? list : []; },
     };
@@ -5777,7 +6596,8 @@
       const slot = mapNow();
       if (slot !== S.mapUi.slot) { S.mapUi.slot = slot; selected = ''; if (!asking()) editor.style.display = 'none'; draw(); } // (going into a place opens its own map: a Lorebook question about it stays)
     }, 1200);
-    say(mapHello || HINT_GO);
+    const hello0 = mapHello || HINT_GO.replace('press E next to them', 'press E next to them (Shift goes faster)');
+    say(hello0);
     mapHello = '';
     showStory();
     fit();
@@ -5788,6 +6608,6 @@
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.8.1';
+  S.parts.map = '1.9.0';
   }
 })();
