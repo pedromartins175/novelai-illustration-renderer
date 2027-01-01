@@ -291,7 +291,7 @@ function findLore(lore: LoreEntry[], name: string): LoreEntry | null {
 async function protagonist(): Promise<string> {
   return String((await presetGetValue('il-protagonist', '')) || '').trim();
 }
-const SCRIPT_VERSION = '1.16.0';
+const SCRIPT_VERSION = '1.17.0';
 async function presetGetValue(key: string, fallback: any): Promise<any> {
   try { return await api.v1.storyStorage.getOrDefault(key, fallback); }
   catch (e) { return await api.v1.storage.getOrDefault('story-' + key, fallback); }
@@ -1015,11 +1015,12 @@ async function roomPlan(raw: any) {
           '\nList its rooms: first every room the texts name, then the ones such a building needs to be used. A home has 4 to 6, a small shop 2 or 3, a big building up to 9. Nothing the texts contradict.\n' +
           (lookLines.length ? 'First ONE line:\nLook: <the word before the = sign that fits this building and its world: ' + lookLines.join('; ') + '>\nThen one' : 'One') +
           ' line for each room, in EXACTLY this format:\n' +
-          'Room: <name> | <kind> | <size S, M or L> | <what it looks like, max 8 words> | <what stands in it, 2 to 5 things, with commas> | <the room its door opens on, or ->\n\n' +
+          'Room: <name> | <kind> | <size S, M or L> | <what it looks like, max 8 words> | <what stands in it, 2 to 5 things, with commas> | <the room its door opens on, or -> | <floor: 0, 1 or -1>\n\n' +
           'name: short, as the story would say it (Bathroom, Mira\'s room, Shop floor).\n' +
           'kind: ONE word before the = sign: ' + kindLines.join('; ') + '.\n' +
           'size: L for the main room, S for small ones.\n' +
           'what stands in it: plain furniture, for example bed, desk, piano, fireplace, sofa, bookshelf, shower, bathtub, hot spring, drinks fridge, magazines, display case, weapons, training dummy, mats, altar, candles, barrels, plants.\n' +
+          'floor: 0 is the ground floor. 1 (upstairs) or -1 (a basement) ONLY when the texts speak of another floor or such a building always has one; otherwise every room is on 0.\n' +
           'A bathroom or a storeroom never leads to other rooms. The room with the front door is an entrance, or the main public room.' },
       ] as any,
       { model: String(await setting('il-glmModel')), temperature: 0.5, max_tokens: 420 } as any,
@@ -1038,7 +1039,7 @@ async function roomPlan(raw: any) {
       const nm = (c[0] || '').replace(/[.]$/, '').slice(0, 40), low = nm.toLowerCase();
       if (!nm || rooms.some((p) => p[0].toLowerCase() === low) || have.some((h: string) => h.toLowerCase() === low)) continue;
       const kind = (c[1] || '').toLowerCase().split(/[ =]/)[0];
-      rooms.push([nm, kindKeys.includes(kind) ? kind : '', /^l/i.test(c[2] || '') ? 'L' : /^s/i.test(c[2] || '') ? 'S' : 'M', (c[3] || '').replace(/[.]$/, '').slice(0, 80), (c[4] || '').slice(0, 120), /^(-|none|outside|street)?$/i.test(c[5] || '') ? '' : (c[5] || '').slice(0, 40)]);
+      rooms.push([nm, kindKeys.includes(kind) ? kind : '', /^l/i.test(c[2] || '') ? 'L' : /^s/i.test(c[2] || '') ? 'S' : 'M', (c[3] || '').replace(/[.]$/, '').slice(0, 80), (c[4] || '').slice(0, 120), /^(-|none|outside|street)?$/i.test(c[5] || '') ? '' : (c[5] || '').slice(0, 40), /^\+?[12]\b/.test(c[6] || '') ? 1 : /^[-–−]\s?\d/.test(c[6] || '') ? -1 : 0]);
       if (rooms.length >= 10) break;
     }
     if (!rooms.length) { await showMapAnswer(id, { err: 'its answer could not be read' }); await status('🧱 The AI\'s rooms could not be read.'); return; }

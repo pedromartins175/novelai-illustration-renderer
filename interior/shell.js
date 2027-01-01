@@ -12,7 +12,19 @@ function paintWindow(t, hour) { // the glass shows the hour
   if (hour === 'night') for (const [a, b] of [[13, 8], [22, 12], [41, 7], [48, 13]]) R(g, '#e8ecff', a, b); else { R(g, '#ffffff', 12, 7, 7, 1); R(g, '#ffffff', 38, 7, 7, 1); }
 }
 // the light in the part you see (x0, y0, in blocks' pixels), to be laid over the picture by multiplying
-function paintLight(cv, B, x0, y0, hour) {
+// dark: { seen: Set of room numbers, me: [x, y] } – a dungeon: black until you have been there, dim afterwards, and the light you carry
+function paintDark(cv, B, x0, y0, dark) {
+  const g = cv.getContext('2d'), P = B.plan, box = (x, y, w, h) => g.fillRect(x * T - x0, y * T - y0, w * T, h * T);
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgb(9,9,14)'; g.fillRect(0, 0, cv.width, cv.height); g.fillStyle = 'rgb(82,84,112)';
+  for (const i of dark.seen) { const r = P.rooms[i]; if (r) box(r.x - 0.5, r.y - 2.5, r.w + 1, r.h + 3); }
+  for (const [x, y, w, h, v] of P.doors) { const by = P.rooms.some((r, i) => dark.seen.has(i) && (v ? (r.y + r.h === y || r.y === y + h) && x >= r.x && x < r.x + r.w : (r.x + r.w === x || r.x === x + w) && y >= r.y && y < r.y + r.h)); if (by) v ? box(x - 0.5, y, w + 1, h) : box(x, y - 2.5, w, h + 3); }
+  g.globalCompositeOperation = 'lighter';
+  const glow = (x, y, r, c, s) => { if (x + r < x0 || y + r < y0 || x - r > x0 + cv.width || y - r > y0 + cv.height) return; const q = g.createRadialGradient(x - x0, y - y0, 2, x - x0, y - y0, r); q.addColorStop(0, `rgba(${c},${s})`); q.addColorStop(0.5, `rgba(${c},${s * 0.5})`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(x - x0 - r, y - y0 - r, r * 2, r * 2); };
+  for (const t of B.things) { const L = t.K.light; if (L && t.on) { const i = B.roomAt(t.x + t.cv.width / 2, t.K.wall ? t.y + t.cv.height + T : t.base - 8); if (dark.seen.has(i)) glow(t.x + L.x, t.y + L.y + 22, L.r, L.c, 0.75); } }
+  glow(dark.me[0], dark.me[1] - 18, 128, [255, 214, 160], 0.95);
+}
+function paintLight(cv, B, x0, y0, hour, dark) {
+  if (dark) { paintDark(cv, B, x0, y0, dark); return; }
   const g = cv.getContext('2d'), a = AIR[hour] || AIR.day;
   g.globalCompositeOperation = 'source-over'; g.fillStyle = `rgb(${a})`; g.fillRect(0, 0, cv.width, cv.height); g.globalCompositeOperation = 'lighter';
   const f = { day: 0, dawn: 0.3, dusk: 0.45, night: 0.85 }[hour] || 0;

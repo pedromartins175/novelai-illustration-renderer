@@ -8,6 +8,8 @@ const STYLES = {
   in_japan: { floor: ['tatami'], face: ['timber'], top: ['wood'], wet: ['flags', '#9aa0a0'], post: '#5b3a24' },
   in_school: { floor: ['planks', '#cda873'], face: ['paint', '#ece6d2', '#8fb09a'], top: ['slab', '#8b8f86'], wet: ['tiles'], post: '#b98a52' },
   in_scifi: { floor: ['metal'], face: ['panel'], top: ['slab', '#39414f'], wet: ['metal', '#7b8698'], post: '#8fa0b8' },
+  in_cave: { floor: ['earth'], face: ['rock'], top: ['rock', 'cave'], wet: ['earth', '#4c5658'], post: '#6d6a64' },
+  crypt: { floor: ['cobble'], face: ['brick'], top: ['slab', '#4c4b52'], wet: ['cobble'], post: '#6d6a64' }, // (a cave somebody built: crypts, sewers, ruins)
 };
 // size of a room by kind (blocks), how public it is (the way in leads through public rooms), its furniture:
 // 'name' at the back wall · '<' left · '>' right · '.' in the middle · '_' at the front · '*' any free edge · '=' composed (see GROUPS)
@@ -29,7 +31,9 @@ const SWAP = { // the same piece in another world
   in_scifi: { shelf: 'server', fireplace: 'console', lamp: 'server', dresser: 'lockers', bottles: 'vending' },
   in_modern: {}, in_school: {},
 };
-const WORDS = [ // furniture named in a description
+SWAP.in_cave = SWAP.crypt = { ...SWAP.in_stone, lantern: 'torch', plant: 'rubble', tree: 'stalagmite', flowers: 'mushrooms' };
+const WORDS = [
+  ['mushrooms', /mushroom|fungus|fungi/], ['crystals', /crystal|gem vein/], ['rubble', /rubble|collapsed|debris/], ['bones', /\bbones?\b|skeleton|skull/], ['stalagmite', /stalagmite|stalactite/], ['bars', /\bbars of\b|iron bars|prison cell/], // furniture named in a description
   ['piano', /piano|organ\b/], ['fireplace', /fireplace|hearth/], ['bathtub', /bath ?tub|\btub\b/], ['pool', /hot spring|onsen|pool|hot bath|large bath/], ['shower', /shower/], ['tv', /\btv\b|television/],
   ['arcade', /arcade|game machine/], ['vending', /vending/], ['weapons', /weapon|sword|spear|armou?r/], ['dummy', /dumm(y|ies)/], ['weights', /weights|dumbbell|gym/], ['mats', /\bmats?\b|sparring/], ['altar', /altar/], ['throne', /throne/],
   ['shelf', /book/], ['cauldron', /cauldron|cooking pot|stew/], ['screen', /folding screen|byobu/], ['chest', /chest\b|treasure/], ['barrel', /barrel|keg/], ['sacks', /sack|grain|rice bag/], ['medbed', /hospital|sick ?bed|infirm|patient/],
@@ -39,9 +43,10 @@ const WORDS = [ // furniture named in a description
 const phraseIn = (n) => { const own = /['’]s\b|^(the|my|your|his|her|our)\b/i.test(n), t = own ? n.replace(/^The\b/, 'the') : 'the ' + (/^[A-Z][a-z]+( [a-z]+)*$/.test(n) ? n[0].toLowerCase() + n.slice(1) : n); return 'in ' + t; };
 const kindOfRoom = (r) => { const t = (r.n + ' ' + (r.d || '')).toLowerCase(); if (/dojo|training (hall|room)|gym\b|sparring/.test(r.n.toLowerCase())) return 'dojo'; if (/infirmary|clinic|sick ?bay|med ?bay|nurse|hospital|ward\b/.test(t)) return 'clinic'; return ROOM[r.k] ? r.k : 'room'; };
 
-function makePlan(rooms, style, seed) {
-  const st = STYLES[style] || STYLES.in_wood, rnd = seeded([...String(seed || 'plan')].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619), 2166136261));
-  const R0 = rooms.slice(0, 14).map((r) => { const kind = kindOfRoom(r), b = ROOM[kind], q = { s: 0.8, m: 1, l: 1.3, xl: 1.45 }[r.s] || 1; return { ...r, kind, w: Math.max(5, Math.round(b[0] * q)), h: Math.max(4, Math.round(b[1] * (q > 1 ? 1.2 : q))), pub: b[2] }; });
+function rowLayout(rooms, style, seed, o) { // o: { upper: a floor without a way out }
+  const rnd = seeded([...String(seed || 'plan')].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619), 2166136261));
+  if (o.upper && rooms.length > 1 && rooms.length < 6) rooms = [{ id: 'h:landing', n: o.below ? 'Cellar passage' : 'Landing', k: 'hall', s: 'm', auto: 1, kw: Math.max(7, rooms.length * 3), kh: 4 }].concat(rooms);
+  const R0 = rooms.slice(0, 16).map((r) => { const kind = kindOfRoom(r), b = ROOM[kind], q = { s: 0.8, m: 1, l: 1.3, xl: 1.45 }[r.s] || 1; return { ...r, kind, w: r.kw || Math.max(5, Math.round(b[0] * q)), h: r.kh || Math.max(4, Math.round(b[1] * (q > 1 ? 1.2 : q))), pub: b[2] }; });
   if (!R0.length) R0.push({ id: '', n: 'Room', kind: 'room', k: 'room', w: 8, h: 6, pub: 2 });
   // ---- rows: the public rooms at the front, the private ones behind; a hallway between them when there are many
   const byPub = R0.slice().sort((a, b) => b.pub - a.pub), sum = (l) => l.reduce((a, r) => a + r.w + 1, 0), total = sum(R0);
@@ -66,7 +71,7 @@ function makePlan(rooms, style, seed) {
   }
   const rows = [];
   if (best.b.length) rows.push(best.b);
-  if (many && best.b.length) rows.push([{ id: '', n: 'Hallway', k: 'hall', kind: 'hall', auto: 1, x: 1, w: W, h: 3, pub: 10 }]);
+  if (many && best.b.length) rows.push([{ id: 'h:hall', n: 'Hallway', k: 'hall', kind: 'hall', auto: 1, x: 1, w: W, h: 3, pub: 10 }]);
   rows.push(best.f);
   let y = 3; for (const row of rows) { const h = Math.max(...row.map((r) => r.h)); for (const r of row) { r.y = y; r.h = h; } y += h + 3; }
   const all = rows.flat(), width = Math.max(...all.map((r) => r.x + r.w)) + 1, height = y - 1;
@@ -89,22 +94,28 @@ function makePlan(rooms, style, seed) {
   }
   for (const a of all) for (const b of all) if (a !== b && a.to && a.to.toLowerCase() === b.n.toLowerCase() && !links.some((l) => l.includes(a) && l.includes(b))) add(a, b);
   const ew = root.w > 6 ? 2 : 1; let ex = root.x + Math.floor((root.w - ew) / 2);
-  const exit = [ex, root.y + root.h, ew];
-  // ---- furniture
-  const things = [], note = [];
-  for (const r of all) {
-    const own = { bath: [st.wet, ['tiles']], kitchen: [style === 'in_japan' ? ['planks', '#a8764a'] : style === 'in_stone' ? null : style === 'in_scifi' ? null : ['tiles', '#cfc3ae', '#e6dcc8'], null], garden: [['grass'], ['hedge']],
+  return { rooms: all.map((r) => ({ id: r.id, x: r.x, y: r.y, w: r.w, h: r.h, ...(r.auto ? { hall: r.n } : {}) })), doors: links.map(([a, b, d]) => ({ a: a.id, b: b.id, v: d[3] === 3 ? 1 : 0, p: d[3] === 3 ? d[0] : d[1], w: d[3] === 3 ? d[2] : 2 })), exit: o.upper ? null : { r: root.id, x: ex, w: ew }, things: [] };
+}
+// floor and walls of a room by its kind and the world it is in
+function dress(r, style) {
+  if (style === 'in_cave' || style === 'crypt') { if (r.kind === 'garden') r.floor = ['grass', '#4d6b46']; return r; }
+  const st = STYLES[style] || STYLES.in_wood, own = { bath: [st.wet, ['tiles']], kitchen: [style === 'in_japan' ? ['planks', '#a8764a'] : style === 'in_stone' ? null : style === 'in_scifi' ? null : ['tiles', '#cfc3ae', '#e6dcc8'], null], garden: [['grass'], ['hedge']],
       store: [style === 'in_wood' || style === 'in_japan' ? ['planks', '#8f6a48'] : null, null], forge: [['cobble'], null], cell: [['cobble'], ['brick']], dojo: [['planks', '#c08a52'], null], bar: [style === 'in_japan' ? ['planks', '#a8764a'] : null, null], counter: [style === 'in_modern' ? ['tiles', '#d9dcdf', '#e8eaec', 16] : style === 'in_japan' ? ['planks', '#b57f4b'] : null, null],
       clinic: [['tiles', '#d3e2e0', '#e4eeec'], null], entry: [style === 'in_japan' ? ['flags', '#8e918c'] : null, null], hall: [style === 'in_japan' ? ['planks', '#a8764a'] : null, null] }[r.kind];
-    if (own) { if (own[0]) r.floor = own[0]; if (own[1] && !(style === 'in_scifi' && r.kind === 'bath')) r.face = own[1]; }
+  if (own) { if (own[0]) r.floor = own[0]; if (own[1] && !(style === 'in_scifi' && r.kind === 'bath')) r.face = own[1]; }
+  return r;
+}
+// Puts furniture into one room of an assembled floor F. o.only: just these pieces ({ k, more }); o.list / o.fill / o.deco: other lists than the room's usual ones
+function furnish(F, r, style, rnd, o = {}) {
+    const things = F.things, doors = F.doors;
     const g = new Map(), key = (x, yy) => yy * 200 + x, inside = (x, yy) => x >= r.x && yy >= r.y && x < r.x + r.w && yy < r.y + r.h, must = [], tall = new Set(), wallUsed = new Set(), noWall = new Set();
     const keep = (x, yy) => { if (inside(x, yy)) { g.set(key(x, yy), 'k'); must.push([x, yy]); } };
-    for (const d of doors) for (let i = 0; i < d[2]; i++) {
-      if (d[3] === 3) { if (d[1] + 3 === r.y) { keep(d[0] + i, r.y); keep(d[0] + i, r.y + 1); if (inside(d[0] + i, r.y)) { noWall.add(d[0] + i); } } if (d[1] === r.y + r.h) { keep(d[0] + i, r.y + r.h - 1); keep(d[0] + i, r.y + r.h - 2); } }
-      else for (let j = 0; j < d[3]; j++) for (const x of [d[0] - 2, d[0] - 1, d[0] + 1, d[0] + 2]) if (Math.abs(x - (x < d[0] ? r.x + r.w : r.x - 1)) < 3) keep(x, d[1] + j);
+    for (const d of doors) for (let i = 0; i < (d[4] ? d[2] : 1); i++) {
+      if (d[4]) { if (d[1] + d[3] === r.y) { keep(d[0] + i, r.y); keep(d[0] + i, r.y + 1); if (inside(d[0] + i, r.y)) { noWall.add(d[0] + i); } } if (d[1] === r.y + r.h) { keep(d[0] + i, r.y + r.h - 1); keep(d[0] + i, r.y + r.h - 2); } }
+      else for (let j = 0; j < d[3]; j++) { if (d[0] === r.x + r.w) { keep(d[0] - 1, d[1] + j); keep(d[0] - 2, d[1] + j); } if (d[0] + d[2] === r.x) { keep(r.x, d[1] + j); keep(r.x + 1, d[1] + j); } }
     }
-    if (r === root) for (let i = 0; i < ew; i++) { keep(ex + i, r.y + r.h - 1); keep(ex + i, r.y + r.h - 2); }
-    const use = [], solidAt = (x, yy) => g.get(key(x, yy)) === 's';
+    if (F.exit && F.exit[1] === r.y + r.h && inside(F.exit[0], r.y + r.h - 1)) for (let i = 0; i < F.exit[2]; i++) { keep(F.exit[0] + i, r.y + r.h - 1); keep(F.exit[0] + i, r.y + r.h - 2); }
+    const use = [], note = [], solidAt = (x, yy) => g.get(key(x, yy)) === 's';
     const sound = () => { // every free spot of the room can be walked to, and everything can be reached
       let n = 0, s0 = null; for (let j = 0; j < r.h; j++) for (let i = 0; i < r.w; i++) if (!solidAt(r.x + i, r.y + j)) { n++; s0 = s0 || [r.x + i, r.y + j]; } if (must[0]) s0 = must[0]; if (!s0) return false;
       const seen = new Set([key(...s0)]), q = [s0]; while (q.length) { const [x, yy] = q.pop(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (inside(x + a, yy + b) && !solidAt(x + a, yy + b) && !seen.has(key(x + a, yy + b))) { seen.add(key(x + a, yy + b)); q.push([x + a, yy + b]); } }
@@ -113,12 +124,15 @@ function makePlan(rooms, style, seed) {
     };
     const fits = (list) => { // all pieces at once, or none
       const was = new Map(g), n = use.length; let ok = true;
-      for (const [k, x, yy] of list) { const K = KINDS[k]; for (let j = 0; j < K.d && ok; j++) for (let i = 0; i < K.w && ok; i++) { const c = key(x + i, yy + j); if (!inside(x + i, yy + j) || (!K.flat && g.has(c)) || (K.flat && solidAt(x + i, yy + j))) ok = false; else if (!K.flat) g.set(c, 's'); } if (!ok) break; if (!K.flat && K.act) use.push({ x, y: yy, w: K.w, d: K.d }); if (!K.flat && K.h - K.d * T > 18 && yy > r.y && inside(x, yy - 1)) { const up = Math.ceil((K.h - K.d * T) / T); if (K.h > 66 && k !== 'lamp' && k !== 'plant' && k !== 'candles') ok = false; else for (let i = 0; i < K.w; i++) if (up > 1 && solidAt(x + i, yy - 1)) ok = false; } }
+      for (const [k, x, yy] of list) { const K = KINDS[k]; for (let j = 0; j < K.d && ok; j++) for (let i = 0; i < K.w && ok; i++) { const c = key(x + i, yy + j); if (!inside(x + i, yy + j) || (!K.flat && g.has(c)) || (K.flat && solidAt(x + i, yy + j))) ok = false; else if (!K.flat) g.set(c, 's'); } if (!ok) break; if (!K.flat && K.act) use.push({ x, y: yy, w: K.w, d: K.d }); if (!o.free && !K.flat && K.h - K.d * T > 18 && yy > r.y && inside(x, yy - 1)) { const up = Math.ceil((K.h - K.d * T) / T); if (K.h > 66 && k !== 'lamp' && k !== 'plant' && k !== 'candles') ok = false; else for (let i = 0; i < K.w; i++) if (up > 1 && solidAt(x + i, yy - 1)) ok = false; } }
       if (ok && !sound()) ok = false;
       if (!ok) { g.clear(); for (const [a, b] of was) g.set(a, b); use.length = n; return false; }
       for (const [k, x, yy, more] of list) { things.push([k, x, yy, more]); note.push([r, k]); const K = KINDS[k]; if (yy === r.y && K.h - K.d * T > 12) for (let i = 0; i < K.w; i++) tall.add(x + i); }
       return true;
     };
+    for (const t of things) if (inside(t[1], t[2]) && !KINDS[t[0]].wall) { const K = KINDS[t[0]]; if (!K.flat) { for (let j = 0; j < K.d; j++) for (let i = 0; i < K.w; i++) g.set(key(t[1] + i, t[2] + j), 's'); if (K.act) use.push({ x: t[1], y: t[2], w: K.w, d: K.d }); } if (t[2] === r.y && K.h - K.d * T > 12) for (let i = 0; i < K.w; i++) tall.add(t[1] + i); } else if (t[2] === r.y - 1 && t[1] >= r.x && t[1] < r.x + r.w) for (let i = 0; i < KINDS[t[0]].w; i++) wallUsed.add(t[1] + i);
+    if (o.api) return { fits, // (for moving furniture by hand)
+      wall: (k, x, more) => { const w = KINDS[k].w; for (let i = 0; i < w; i++) if (x + i < r.x || x + i >= r.x + r.w || tall.has(x + i) || wallUsed.has(x + i) || noWall.has(x + i)) return false; for (let i = 0; i < w; i++) wallUsed.add(x + i); things.push([k, x, r.y - 1, more]); return true; } };
     const swap = (k) => (SWAP[style] && SWAP[style][k]) || k;
     const spots = (w, d, where) => { const out = []; const x1 = r.x + r.w - w, y1 = r.y + r.h - d; for (let yy = r.y; yy <= y1; yy++) for (let x = r.x; x <= x1; x++) {
       const N = yy === r.y, S = yy === y1, L = x === r.x, Q = x === x1, cx = x + w / 2 - r.x - r.w / 2, cy = yy + d / 2 - r.y - r.h / 2; let sc = rnd() * 1.5;
@@ -145,29 +159,31 @@ function makePlan(rooms, style, seed) {
       pews: () => { const c = r.axis || r.x + Math.floor(r.w / 2) - 1; for (let yy = r.y + 3; yy < r.y + r.h - 1; yy += 2) { fits([['pew', c - 3, yy]]); fits([['pew', c + 3, yy]]); } return true; },
     };
     const place = (e) => { const w = /^[<>._*=]/.test(e) ? e[0] : 'n', k = w === 'n' ? e : e.slice(1); if (w === '=') { const s = swap(k); return GROUPS[s] ? GROUPS[s]() : GROUPS[k] ? GROUPS[k]() : put(s, 'n'); } const s = swap(k); return put(s, w) || (w === 'n' ? put(s, KINDS[s] && KINDS[s].h > 62 ? 'n' : '*') : false); };
+    if (o.only) { let n = 0; for (const e of o.only) { const k = typeof e === 'string' ? e : e.k, K = KINDS[k]; if (!K) continue; const t0 = things.length; let ok = false;
+      if (K.wall) { for (let x = r.x; x <= r.x + r.w - K.w && !ok; x++) { ok = true; for (let i = 0; i < K.w; i++) if (tall.has(x + i) || wallUsed.has(x + i) || noWall.has(x + i)) ok = false; if (ok) things.push([k, x, r.y - 1]); } }
+      else ok = (K.h > 62 || K.h - K.d * T > 30 ? put(k, 'n') : K.flat || /pond|anvil|pool|table|kotatsu|altar/.test(k) ? put(k, '.') || put(k, '*') : put(k, 'n') || put(k, '*')) || put(k, '');
+      if (ok) { n++; if (e.more) things[t0][3] = { ...(things[t0][3] || {}), ...e.more }; } } return n; }
     // what was asked for comes first; then what such a room has
-    const text = (r.n + ' ' + (r.d || '')).toLowerCase(), asked = [...new Set([...(r.f || []), ...WORDS.filter(([, re]) => re.test(text)).map((x) => x[0])])].filter((k, i, l) => KINDS[k] && !KINDS[k].wall && !(k === 'bed' && l.includes('medbed'))).slice(0, 7), base = ROOM[r.kind][3];
+    const text = (r.n + ' ' + (r.d || '')).toLowerCase(), asked = [...new Set([...(r.f || []), ...WORDS.filter(([, re]) => re.test(text)).map((x) => x[0])])].filter((k, i, l) => KINDS[k] && !KINDS[k].wall && !(k === 'bed' && l.includes('medbed'))).slice(0, 7), base = (o.list || ROOM[r.kind][3]);
     const has = (k) => things.some((t) => inside(t[1], t[2]) && t[0] === k), area = r.w * r.h, full = () => things.filter((t) => inside(t[1], t[2]) && !KINDS[t[0]].flat).reduce((a, t) => a + KINDS[t[0]].w * KINDS[t[0]].d, 0) / area;
     const first = base.filter((e) => e[0] === '='), big = ['bed', 'shower', 'stairs', 'shoes', 'furnace', 'medbed', 'console', 'tree'];
     for (const e of first) if (!(asked.length && /table|desk/.test(e))) place(e);
     for (const k of asked) if (!has(k)) { if (KINDS[k].h - KINDS[k].d * T > 30) put(k, 'n'); else if (KINDS[k].flat || /pond|anvil|pool/.test(k)) put(k, '.') || put(k, '*'); else put(k, 'n') || put(k, '*'); }
     for (const e of base) { const k = e.replace(/^[<>._*=]/, ''); if (asked.includes(k) && has(k)) continue; if (e[0] === '=' && !(asked.length && /table|desk/.test(e))) continue; if (full() > 0.34 && !big.includes(k)) continue; place(e); }
     // a big room gets more of what belongs there, so it does not stand empty
-    const more = { bar: ['=table', '=table', '*barrel'], counter: ['*plant', 'goods', '*crate'], kitchen: ['=table', '*barrel', 'boxes'], living: ['=table', 'shelf', '*plant', '=desk'], room: ['=table', '*plant', 'shelf'], store: ['boxes', '*crate', '*barrel', '*sacks'], garden: ['tree', '*flowers', '*lantern'], entry: ['pew', '*plant', 'dresser'], throne: ['.pillar', '.pillar', '*candles'],
+    const more = o.list ? o.fill || [] : { bar: ['=table', '=table', '*barrel'], counter: ['*plant', 'goods', '*crate'], kitchen: ['=table', '*barrel', 'boxes'], living: ['=table', 'shelf', '*plant', '=desk'], room: ['=table', '*plant', 'shelf'], store: ['boxes', '*crate', '*barrel', '*sacks'], garden: ['tree', '*flowers', '*lantern'], entry: ['pew', '*plant', 'dresser'], throne: ['.pillar', '.pillar', '*candles'],
       study: ['=table', 'shelf', '*plant'], bed: ['dresser', '=table', '*plant'], clinic: ['medbed', '*plant', '=desk'], forge: ['*crate', '*barrel', 'workbench'], tech: ['.console', 'server'], bath: ['bathtub', '*plant'], dojo: ['*dummy', 'weapons'] }[r.kind] || [];
     for (let k = 0; k < 9 && more.length && area > 30 && full() < 0.2; k++) place(more[k % more.length]);
     // ---- on the back wall: windows where the wall is an outer one, pictures and the like elsewhere
-    const outer = r.y === 3, faceOk = (x, w) => { for (let i = 0; i < w; i++) if (x + i < r.x || x + i >= r.x + r.w || tall.has(x + i) || wallUsed.has(x + i) || noWall.has(x + i)) return false; return true; };
+    const outer = F.top0 === r.y && !o.dark, faceOk = (x, w) => { for (let i = 0; i < w; i++) if (x + i < r.x || x + i >= r.x + r.w || tall.has(x + i) || wallUsed.has(x + i) || noWall.has(x + i)) return false; return true; };
     const hang = (k, x) => { const w = KINDS[k].w; if (!faceOk(x, w)) return false; for (let i = -1; i <= w; i++) wallUsed.add(x + i); things.push([k, x, r.y - 1]); return true; };
     if (r.kind === 'class') for (const o of [0, 1, -1, 2, -2, 3, -3, 4, -4]) if (hang('board', r.x + Math.floor(r.w / 2) - 2 + o)) break;
-    if (r.kind !== 'garden' && r.kind !== 'cell') {
-      const deco = { entry: ['hooks', 'picture', 'clock'], kitchen: ['cabinet', 'clock'], forge: ['tools', 'tools'], throne: ['banner', 'banner', 'banner'], dojo: ['scroll', 'scroll'], store: ['tools'], bath: [] }[r.kind] || (style === 'in_japan' ? ['scroll', 'picture'] : style === 'in_stone' ? ['banner', 'picture'] : style === 'in_scifi' ? [] : ['picture', 'clock', 'picture']);
+    if (r.kind !== 'garden' && (r.kind !== 'cell' || o.list)) {
+      const deco = o.list ? o.deco || [] : { entry: ['hooks', 'picture', 'clock'], kitchen: ['cabinet', 'clock'], forge: ['tools', 'tools'], throne: ['banner', 'banner', 'banner'], dojo: ['scroll', 'scroll'], store: ['tools'], bath: [] }[r.kind] || (style === 'in_japan' ? ['scroll', 'picture'] : style === 'in_stone' ? ['banner', 'picture'] : style === 'in_scifi' ? [] : ['picture', 'clock', 'picture']);
       if (outer && style !== 'in_scifi') { const n = Math.max(1, Math.round(r.w / 6)); for (let k = 0; k < n; k++) { const c = r.x + Math.round(((k + 0.5) * r.w) / n) - 1; for (const o of [0, 1, -1, 2, -2]) if (hang('window', c + o)) break; } }
       for (const k of deco) { const a = []; for (let x = r.x; x < r.x + r.w; x++) a.push([rnd(), x]); for (const [, x] of a.sort((p, q) => p[0] - q[0])) if (hang(k, x)) break; }
-      if (style === 'in_stone' && r.kind !== 'bath') for (let x = r.x; x < r.x + r.w; x++) if (hang('torch', x)) x += 5;
+      if ((style === 'in_stone' && r.kind !== 'bath') || style === 'crypt' || style === 'in_cave') for (let x = r.x + 1; x < r.x + r.w; x++) if (hang('torch', x)) x += 5;
     }
-  }
-  return { w: width, h: height, floor: st.floor, face: st.face, top: st.top, post: st.post, style, rooms: all.map((r) => ({ id: r.id, n: r.n, k: r.kind, auto: r.auto, in: r.auto ? 'in the hallway' : phraseIn(r.n), x: r.x, y: r.y, w: r.w, h: r.h, floor: r.floor, face: r.face, d: r.d || '' })), doors, exit, things, folk: [], start: [exit[0] + ew / 2, exit[1] - 0.25, 'up'] };
 }
 // A building nobody described: its usual rooms, from its name and kind
 const HOUSES = [
@@ -179,6 +195,9 @@ const HOUSES = [
   [/school|academy/i, [['Entrance hall', 'entry', 'm', 'lockers'], ['Classroom A', 'class', 'm', ''], ['Classroom B', 'class', 'm', ''], ['Library', 'study', 'm', ''], ['Staff room', 'study', 's', ''], ['Infirmary', 'bed', 's', 'sickbed'], ['Washroom', 'bath', 's', '']]],
   [/clinic|hospital|healer|infirm/i, [['Waiting room', 'entry', 'm', 'bench'], ['Ward', 'bed', 'l', 'hospital beds'], ['Doctor\'s office', 'study', 's', ''], ['Supplies', 'store', 's', '']]],
   [/temple|shrine|church|chapel|cathedral/i, [['Main hall', 'throne', 'l', 'altar, candles'], ['Priest\'s room', 'study', 's', ''], ['Garden', 'garden', 'm', '']]],
+  [/\bcave|cavern|grotto|\bden\b|\blair\b|\bnest\b/i, [['Cave mouth', 'entry', 's', ''], ['Dripping gallery', 'room', 'm', 'pond'], ['Mushroom hollow', 'room', 'm', 'mushrooms'], ['Bone pit', 'store', 's', 'bones'], ['Sleeping hollow', 'bed', 's', ''], ['Deep lair', 'room', 'l', 'crystals']]],
+  [/\bmines?\b|quarry/i, [['Mine entrance', 'entry', 's', ''], ['Old shaft', 'room', 'm', 'crates'], ['Tool store', 'store', 's', 'barrels'], ['Collapsed tunnel', 'room', 's', 'rubble'], ['Crystal vein', 'room', 'l', 'crystals']]],
+  [/dungeon|crypt|catacomb|tomb|ruin|sewer|prison|labyrinth/i, [['Entrance stairs', 'entry', 's', ''], ['Guard room', 'room', 'm', 'weapons'], ['Cells', 'cell', 'm', ''], ['Storeroom', 'store', 's', 'barrels'], ['Ossuary', 'room', 's', 'bones'], ['Inner sanctum', 'throne', 'l', 'altar']]],
   [/castle|palace|keep|manor|mansion/i, [['Great hall', 'throne', 'l', 'throne'], ['Entrance hall', 'entry', 'm', ''], ['Kitchen', 'kitchen', 'm', ''], ['Library', 'study', 'm', ''], ['Bedchamber', 'bed', 'l', ''], ['Armoury', 'store', 's', 'weapons'], ['Bath', 'bath', 's', '']]],
   [/onsen|bath ?house|hot spring/i, [['Entrance', 'entry', 'm', 'lockers'], ['Women\'s bath', 'bath', 'l', 'hot spring'], ['Men\'s bath', 'bath', 'l', 'hot spring'], ['Rest room', 'living', 'm', 'vending machine']]],
   [/office|station|guard|police|headquarters|bank/i, [['Front desk', 'entry', 'm', 'bench'], ['Office', 'study', 'm', ''], ['Chief\'s office', 'study', 's', ''], ['Storage', 'store', 's', 'lockers']]],

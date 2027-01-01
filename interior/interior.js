@@ -1,12 +1,12 @@
 // 🧱 The interiors: a building is ONE plan. Only the floors are given (rooms and doorways) – the walls follow from them, two blocks
 // high where they face you and one block seen from above, as in an RPG Maker map. Needs art.js.
-// plan = { w, h, floor, face, top: [which, colour…], rooms: [{ n, in, x, y, w, h, floor?, face? }], doors: [[x, y, w, h]], exit: [x, y, w], things: [[kind, x, y, {…}]], people, start, dark }
+// plan = { w, h, floor, face, top: [which, colour…], rooms: [{ n, in, x, y, w, h, floor?, face? }], doors: [[x, y, w, h]], exit: [x, y, w] or null on other floors, things: [[kind, x, y, {…}]], people, start, dark }
 function buildInterior(plan) {
   const { w, h } = plan, cell = new Int16Array(w * h).fill(-1); // -1 nothing, 0… room, 1000 doorway, 1001 the way out
   const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? -1 : cell[y * w + x]);
   plan.rooms.forEach((r, i) => { for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) cell[y * w + x] = i; });
   for (const [x, y, dw, dh] of plan.doors) for (let j = 0; j < dh; j++) for (let i = 0; i < dw; i++) cell[(y + j) * w + x + i] = 1000;
-  const [ex, ey, ew] = plan.exit; for (let i = 0; i < ew; i++) cell[ey * w + ex + i] = 1001;
+  const [ex, ey, ew] = plan.exit || [0, 0, 0]; for (let i = 0; i < ew; i++) cell[ey * w + ex + i] = 1001;
   const open = (x, y) => at(x, y) >= 0;
   const kindAt = (x, y) => { // what a block is: floor · face0 / face1 (upper and lower half of a wall you look at) · top · ''
     if (open(x, y)) return 'floor';
@@ -36,7 +36,8 @@ function buildInterior(plan) {
       if (!open(x - 1, y)) { g.fillStyle = 'rgba(10,5,20,.26)'; g.fillRect(X, Y, 12, T); g.fillStyle = 'rgba(10,5,20,.12)'; g.fillRect(X + 12, Y, 4, T); }
       if (kindAt(x, y - 1) === 'face1') { g.fillStyle = 'rgba(10,5,20,.3)'; g.fillRect(X, Y, T, 4); g.fillStyle = 'rgba(10,5,20,.13)'; g.fillRect(X, Y + 4, T, 5); } }
   }
-  for (const [x, y, dw, dh] of plan.doors) {
+  for (const [x, y0, dw, dh] of plan.doors) {
+    const y = y0 + dh - 3; // (a longer way is a corridor: the wall over your head is at its lower end)
     const wd = plan.post || (rock ? '#6d6a64' : '#8a5a34');
     if (dh >= 3) { // through a wall you look at: two blocks of wall over your head, posts at the sides
       for (let i = 0; i < dw; i++) TOPS[plan.top[0]](o, x + i, y, ...plan.top.slice(1));
