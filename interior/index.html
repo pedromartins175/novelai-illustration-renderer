@@ -33,11 +33,11 @@ button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:1
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&display=swap">
 </head><body>
-<canvas id="stage" tabindex="0" aria-label="The building, seen from above. Walk with the arrow keys or W A S D, press E next to furniture."></canvas>
+<canvas id="stage" tabindex="0" aria-label="The building, seen from above. Walk with the arrow keys or W A S D, hold Shift to go faster, press E next to furniture."></canvas>
 <div id="bar">
   <div id="place"><button data-v="house">House</button><button data-v="dungeon">Dungeon</button></div>
   <div id="hour"><button data-v="day">Day</button><button data-v="evening">Evening</button><button data-v="night">Night</button></div>
-  <div id="zoom"><button data-v="-1" aria-label="Zoom out">−</button><button data-v="1" aria-label="Zoom in">+</button></div>
+  <div id="zoom"><button id="run" aria-pressed="false" title="Walk faster – or hold Shift">Run</button><button data-v="-1" aria-label="Zoom out">−</button><button data-v="1" aria-label="Zoom in">+</button></div>
 </div>
 <div id="room" aria-live="polite"></div>
 <button id="hint" hidden></button>
@@ -81,7 +81,7 @@ const $ = (s) => document.querySelector(s), stage = $('#stage'), g = stage.getCo
 const AIR = { day: [255, 252, 244], evening: [226, 184, 160], night: [104, 112, 168] };
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const me = { x: 0, y: 0, dir: 'down', step: 0, far: 0 }, held = new Set(), sets = new Map();
-let B, name = 'house', hour = 'day', Z = 2, route = [], goal = null, near = null, seen = new Set(), told = -1, last = 0, box = null, W = 0, H = 0, D = 1, tRoom = 0, lines = [];
+let B, name = 'house', hour = 'day', Z = 2, route = [], goal = null, near = null, seen = new Set(), told = -1, last = 0, box = null, W = 0, H = 0, D = 1, tRoom = 0, lines = [], run = false, shift = false;
 const sprites = (L) => { if (!sets.has(L)) { const m = {}; for (const d of ['down', 'up', 'left', 'right']) m[d] = [0, 1, 2].map((s) => drawPerson(L, d, s)); sets.set(L, m); } return sets.get(L); };
 function open(n) { name = n; B = buildInterior(PLANS[n]()); const [x, y, d] = B.plan.start; Object.assign(me, { x: x * T, y: y * T, dir: d, step: 0 }); route = []; goal = null; seen = new Set(); told = -1; B.here = -1; shut(); press(); }
 function press() { for (const [id, v] of [['place', name], ['hour', hour]]) for (const b of document.querySelectorAll('#' + id + ' button')) b.setAttribute('aria-pressed', b.dataset.v === v); $('#hour').hidden = !!B.plan.dark; }
@@ -96,7 +96,7 @@ function reach() {
   return best;
 }
 function walk(dt) {
-  let dx = 0, dy = 0; const v = 118 * dt;
+  let dx = 0, dy = 0; const fast = run !== shift, v = (fast ? 215 : 118) * dt;
   if (held.has('l')) dx--; if (held.has('r')) dx++; if (held.has('u')) dy--; if (held.has('d')) dy++;
   if (dx || dy) { route = []; goal = null; const q = dx && dy ? 0.7071 : 1; dx *= v * q; dy *= v * q; }
   else if (route.length) { const p = route[0], d = Math.hypot(p.x - me.x, p.y - me.y); if (d <= v) { me.x = p.x; me.y = p.y; route.shift(); if (!route.length && goal) { const o = goal; goal = null; const cx = o.zone ? o.zone.x + o.zone.w / 2 : o.x, cy = o.zone ? o.zone.y + o.zone.h / 2 : o.y, ax = cx - me.x, ay = cy - me.y; me.dir = Math.abs(ax) > Math.abs(ay) ? (ax < 0 ? 'left' : 'right') : ay < 0 ? 'up' : 'down'; const u = reach(); if (u && (u === o || u.act === o.act)) { near = u; use(); } } return; } dx = ((p.x - me.x) / d) * v; dy = ((p.y - me.y) / d) * v; }
@@ -108,7 +108,7 @@ function walk(dt) {
     if (dx && !B.blocked(x + dx, y)) me.x += dx; else if (dx && !dy) for (const o of [4, -4, 8, -8, 12, -12]) if (!B.blocked(x + dx, y + o) && !B.blocked(x, y + Math.sign(o) * v)) { me.y += Math.sign(o) * v; break; } // round the post of a doorway
     if (dy && !B.blocked(me.x, y + dy)) me.y += dy; else if (dy && !dx) for (const o of [4, -4, 8, -8, 12, -12]) if (!B.blocked(x + o, y + dy) && !B.blocked(x + Math.sign(o) * v, y)) { me.x += Math.sign(o) * v; break; }
   }
-  me.far += Math.hypot(me.x - x, me.y - y); me.step = me.x === x && me.y === y ? 0 : [1, 0, 2, 0][Math.floor(me.far / 11) % 4];
+  me.far += Math.hypot(me.x - x, me.y - y); me.step = me.x === x && me.y === y ? 0 : [1, 0, 2, 0][Math.floor(me.far / (fast ? 15 : 11)) % 4];
 }
 function enter() {
   const r = B.roomAt(me.x, me.y); if (r < 0) return; seen.add(r);
@@ -151,8 +151,8 @@ function tell(text) {
   $('#lines').replaceChildren(...lines.map((l) => { const p = document.createElement('p'); p.textContent = l; return p; })); shut();
 }
 const KEY = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd' };
-addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'Escape' && box) return shut(); if (e.target.id === 'say') return; if (e.code === 'KeyE') { e.preventDefault(); if (!e.repeat) { if (box) tell(box.act); else use(); } return; } if (KEY[e.code] && !box) { e.preventDefault(); held.add(KEY[e.code]); } });
-addEventListener('keyup', (e) => held.delete(KEY[e.code])); addEventListener('blur', () => held.clear());
+addEventListener('keydown', (e) => { if (e.key === 'Shift' && e.target.id !== 'say') shift = true; if (e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'Escape' && box) return shut(); if (e.target.id === 'say') return; if (e.code === 'KeyE') { e.preventDefault(); if (!e.repeat) { if (box) tell(box.act); else use(); } return; } if (KEY[e.code] && !box) { e.preventDefault(); held.add(KEY[e.code]); } });
+addEventListener('keyup', (e) => { if (e.key === 'Shift') shift = false; held.delete(KEY[e.code]); }); addEventListener('blur', () => { shift = false; held.clear(); });
 stage.addEventListener('pointerdown', (e) => {
   if (box) return shut(); const [cx, cy] = cam(), x = e.clientX / Z + cx, y = e.clientY / Z + cy;
   const hit = (o) => (o.cv ? x >= o.x && x < o.x + o.cv.width && y >= o.y && y < o.y + o.cv.height : Math.abs(x - o.x) < 14 && y > o.y - 46 && y < o.y + 2);
@@ -163,6 +163,7 @@ stage.addEventListener('pointerdown', (e) => {
 $('#hint').onclick = use; $('#do').onclick = () => tell(box.act); $('#no').onclick = shut; $('#box form').onsubmit = (e) => { e.preventDefault(); tell($('#say').value); };
 $('#place').onclick = (e) => { if (e.target.dataset.v) open(e.target.dataset.v); };
 $('#hour').onclick = (e) => { if (e.target.dataset.v) { hour = e.target.dataset.v; press(); stage.focus(); } };
+$('#run').onclick = () => { run = !run; $('#run').setAttribute('aria-pressed', run); stage.focus(); };
 $('#zoom').onclick = (e) => { const v = Number(e.target.dataset.v); if (v) { Z = Math.max(1, Math.min(4, Z + v)); size(); stage.focus(); } };
 addEventListener('resize', size);
 Z = innerWidth < 600 ? 1.5 : innerWidth > 1700 ? 3 : 2; size(); open('house');
