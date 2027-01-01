@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Living Map
 // @namespace    https://novelai.net/
-// @version      1.10.1
+// @version      1.10.2
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/nai-living-map.user.js
@@ -5927,6 +5927,10 @@ return { T, KINDS, STYLES, syncPlan, normalise, assemble, usualRooms, roomOf, in
     let peopleNow = [];
     const presentNames = () => { const cd = S.readCastData() || (S.lb && S.lb.castData) || null; return (cd ? (cd.c || []).map((c) => String((c && c.n) || '').trim()).filter(Boolean).join('|') + '~' + (cd.hero || '') : '') + '~' + rpgGet().party.map((m) => m.n).join('|'); };
     let presentSig = presentNames();
+    const isHero = (name) => { // the protagonist, also when only the first name is used
+      const cd = S.readCastData() || (S.lb && S.lb.castData) || null, h = String((cd && cd.hero) || '').trim().toLowerCase(), n = String(name || '').trim().toLowerCase();
+      return !!h && !!n && (h === n || (h.split(/\s+/)[0] === n) || (n.split(/\s+/)[0] === h));
+    };
     const presentPeople = (residents) => {
       const cd = S.readCastData() || (S.lb && S.lb.castData) || null;
       const hero = String((cd && cd.hero) || '').trim().toLowerCase();
@@ -5934,7 +5938,7 @@ return { T, KINDS, STYLES, syncPlan, normalise, assemble, usualRooms, roomOf, in
       const add = (name, look, member) => {
         const n = String(name || '').trim();
         const key = n.toLowerCase();
-        if (!n || key === hero || out.some((q) => q.n.toLowerCase() === key) || (!member && residents.some((q) => String(q.n).trim().toLowerCase() === key))) return;
+        if (!n || key === hero || isHero(n) || out.some((q) => q.n.toLowerCase() === key) || (!member && residents.some((q) => String(q.n).trim().toLowerCase() === key))) return;
         const k = out.length, row = Math.floor(k / 2);
         const ox = (k % 2 ? 1 : -1) * (4.5 + row * 3.5), oy = 1.5 - row * 3.5;
         out.push({ id: 'here:' + key, n, g: mapHintFor(n).g || (member && member.g) || mapLookFromText(look).g, job: '', lore: 1, temp: 1, met: 1, party: member ? 1 : 0, ox, oy, c: MAP_COLORS[(k + 2) % MAP_COLORS.length],
@@ -5999,7 +6003,7 @@ return { T, KINDS, STYLES, syncPlan, normalise, assemble, usualRooms, roomOf, in
     const drawPeople = () => {
       nearNpc = null;
       closeCard();
-      const residents = mapPeople().filter((q) => (!q.lore || !partyHas(q.n)) && (!B || (q.fl || 0) === bFl)); // (🛡 someone in your party is at your side, not at home)
+      const residents = mapPeople().filter((q) => (!q.lore || !partyHas(q.n)) && !isHero(q.n) && (!B || (q.fl || 0) === bFl)); // (nor are you, should you have been put here before the story named you) // (🛡 someone in your party is at your side, not at home)
       peopleNow = residents.concat(presentPeople(residents));
       if (B) for (const q of peopleNow) { const c = bPx(q.x, q.y); if (q.temp || B.blocked(c[0], c[1])) { const p = q.temp ? bPx(pos.x, pos.y) : c; const f = q.temp && !B.blocked(c[0], c[1]) && bClear(p[0], p[1], c[0], c[1]) ? c : bFree(p[0] + (q.temp ? (q.ox < 0 ? -22 : 22) : 0), p[1]); [q.x, q.y] = bPc(f[0], f[1]); } }
       presentSig = presentNames();
@@ -7013,6 +7017,6 @@ return { T, KINDS, STYLES, syncPlan, normalise, assemble, usualRooms, roomOf, in
     updateMapButton();
     if (win) { try { win.focus(); } catch (e) { /* ignore */ } }
   }
-  S.parts.map = '1.10.1';
+  S.parts.map = '1.10.2';
   }
 })();

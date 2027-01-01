@@ -167,6 +167,11 @@ Combinado com ele em duas rodadas de perguntas; a arte foi aprovada numa amostra
   Os cômodos continuam sendo `rec.tiles`. Posições seguem em %, agora do prédio. O pedido à IA chama-se `fightrooms` porque o Story Illustrator repassa tudo que começa com "fight".
 - **Testar:** `node tools/tests/plans.js` (milhares de plantas e mudanças ao acaso, sem navegador; `SEED`, `N`), `node tools/tests/interior.js` e `interior2.js` (editor, andares, dungeon, negócio) (precisa de `python3 -m http.server 8765` numa pasta com `blank.html`; `SHOTS=pasta` guarda fotos).
 
+## Exterior do Living Map 2D (combinado em 01/01/2027, na fase de amostra)
+Ele disse sim a tudo: a vila vira uma planta como os interiores, maior que a tela, câmera segue, casas no tamanho das pessoas. Os lugares ficam mais ou menos onde estão; casas de enchimento sem nome e fechadas entre eles; E na porta entra direto e a história só ouve a primeira ação; ✏️ Edit arrasta casas, ruas, árvores e enfeites, com desfazer; começa pela vila japonesa, depois os outros 12 estilos; mapa da região e visão 3D ficam como estão.
+- **Amostra** (`village/`, ainda **fora** do mapa de verdade): `village.js` (chão em letras, telhados, casas, árvores, enfeites, colisão e caminho), `sample.js` (a vila do exemplo), `index.html` (a página; precisa de `interior/{art,plan,model,interior,shell}.js` na mesma pasta). Só seguir depois que ele aprovar.
+- A arte é própria: nada que lembre um símbolo ou prédio de série conhecida; os nomes vêm do mapa dele.
+
 ## Lantern Street 2D (`godot2d/`, desde 25/12/2026)
 Teste pedido por ele: a mesma ideia vista de cima. **O 3D não é alterado por causa dele.** Vale a pena continuar se andar e pular for gostoso por si só e a conversa com a IA funcionar nessa câmera.
 - **Decidido:** pixel art original, toda desenhada por script (sem Meshy, sem pacotes, nada da Nintendo nem de personagem existente); blocos de 16 px, gente de cerca de 24×32, vista de 270 px de altura ampliada por número inteiro; rua na horizontal, lojas de frente; câmera que segue; telhados como segundo andar, com pulo entre vãos; queda sem dano e fora da história.
