@@ -3,10 +3,10 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1797090000000
-version: 1.10.0
+updatedAt: 1798766336490
+version: 1.11.0
 author: Claude
-description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook.
+description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook. It can scan the whole story for characters, places and world facts that have no entry yet.
 memoryLimit: 8
 ---*/
 
@@ -102,6 +102,84 @@ async function getCategoryId(type: EntryType): Promise<string> {
 async function setStatus(text: string): Promise<void> {
     status = text;
     await renderPanel();
+}
+
+// ---------------------------------------------------------------------------
+// Every entry is written by GLM 4.6, whatever model the story uses: a story model goes on writing where a few facts
+// were asked for. (The beginning of the story still uses the story's own model.)
+// ---------------------------------------------------------------------------
+const ENTRY_MODEL = "glm-4-6";
+const pause = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+async function allowed(what: "getAllowedOutput" | "getAllowedInput"): Promise<number | null> {
+    try { const v = await (api.v1 as any).script[what](); return typeof v === "number" && isFinite(v) ? v : null; } catch { return null; }
+}
+async function ask(system: string, user: string, maxTokens: number, temperature = 0.5): Promise<{ text: string; cut: boolean }> {
+    const left = await allowed("getAllowedOutput");
+    if (left !== null && left < Math.min(maxTokens, 100)) {
+        throw new Error("out of AI tokens for now. NovelAI gives them back about 4 minutes after they were used - then press the button again");
+    }
+    let streamed = "";
+    const res: any = await api.v1.generate(
+        [
+            { role: "system" as const, content: system },
+            { role: "user" as const, content: user.replace(/\s*\/nothink\s*$/, "") + "\n/nothink" },
+        ],
+        { model: ENTRY_MODEL, temperature, max_tokens: maxTokens } as any,
+        (data: any, final: boolean) => {
+            if (!final && data && data[0] && typeof data[0].text === "string") streamed += data[0].text;
+        },
+        "background"
+    );
+    const choice = (res && res.choices && res.choices[0]) || {};
+    const text = (String(choice.text || "") || streamed).replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    return { text, cut: String(choice.finish_reason || "") === "length" };
+}
+
+// ✂️ The size is not only asked for, it is kept: labels nobody asked for ("Tags:", "Setting:", "Context:") end the text,
+// and what is too long is cut after a whole fact or sentence. Only what the AI writes goes through this, never your own text.
+const STRAY_LABEL = /^\s*[-*•]*\s*\**[A-Z][A-Za-z /]{1,24}\**\s*:/;
+function cutAt(text: string, limit: number, facts: boolean): string {
+    if (text.length <= limit) return text;
+    const head = text.slice(0, limit + 1);
+    let stop = -1;
+    for (const m of head.matchAll(/[.!?]["”’]?(?=\s)/g)) stop = m.index! + m[0].length;
+    const comma = Math.max(head.lastIndexOf(", "), head.lastIndexOf("; "));
+    if (stop >= limit * 0.4 || (stop > 0 && !facts)) return head.slice(0, stop).trim();
+    if (!facts) { // one long sentence: let it finish if it ends soon
+        const end = /[.!?]["”’]?(?=\s|$)/.exec(text);
+        if (end && end.index < limit * 1.5) return text.slice(0, end.index + end[0].length).trim();
+    }
+    return head.slice(0, comma > 0 ? comma : Math.max(1, head.lastIndexOf(" "))).replace(/[,;:\s]+$/, "");
+}
+async function tidyField(name: FieldName, raw: string, type: EntryType, main: boolean): Promise<string> {
+    let text = String(raw || "").replace(/\*\*/g, "").replace(/\r/g, "").trim();
+    if (name === "name") return oneLine(text.split("\n")[0]);
+    if (name === "keys") return text.split("\n")[0].split(",").map((k) => k.trim().replace(/\.$/, "")).filter(Boolean).slice(0, 8).join(", ");
+    const facts = await plainFacts();
+    text = text.replace(new RegExp("^\\s*(?:" + AI_LABEL[name] + "|Description)\\s*:\\s*", "i"), "");
+    const lines = text.split("\n").map((l) => l.trim());
+    if (/^(World|Character|Location)\s*:/i.test(lines[0] || "")) lines.shift(); // the entry's first line, written again
+    const kept: string[] = [];
+    for (const l of lines) { if (!l) continue; if (kept.length && STRAY_LABEL.test(l)) break; kept.push(l.replace(/^[-*•]\s+/, "")); }
+    text = kept.join(facts && kept.every((l) => l.length < 80) ? ", " : " ").replace(/([,;])\s*,/g, "$1").trim();
+    const inline = /[.!]\s+(?:Tags|Setting|Context|Notes?|Keywords|Summary|History|Background|Genre)\s*:/.exec(text);
+    if (inline) text = text.slice(0, inline.index + 1);
+    if (name === "outfitnote") return cutAt(oneLine(text), 170, true);
+    const size = main ? 2 : (await shortEntries()) ? 1 : 1.8;
+    const base = name === "appearance" ? 280 : type === "world" ? 320 : 230;
+    return cutAt(text, Math.round(base * size), facts);
+}
+// The same for a whole entry. Labels the old entry already had (your own "Voice:" line) may stay: give its text as `old`.
+async function tidyEntry(text: string, main: boolean, old = ""): Promise<string> {
+    const type = typeOfEntry(text, "");
+    if (!type) return text;
+    const first = text.trim().split("\n")[0].trim();
+    const labels = old.split("\n").map((l) => (STRAY_LABEL.exec(l) || [""])[0].trim().toLowerCase()).filter(Boolean);
+    const own = text.split("\n").slice(1).filter((l) => { const m = STRAY_LABEL.exec(l); return !!m && labels.includes(m[0].trim().toLowerCase()) && !/^\s*(Personality|Physical appearance|Outfit note)\s*:/i.test(l) && !TAG_LINE.test(l); });
+    const { f, extra } = splitEntry(type, text);
+    const v = { personality: "", appearance: "", outfitnote: "", desc: "" };
+    for (const k of Object.keys(v) as (keyof typeof v)[]) if (f[k]) v[k] = await tidyField(k, f[k]!, type, main);
+    return [buildText(type, first.replace(/^[^:]*:\s*/, ""), v), ...own, ...extra.filter((l) => TAG_LINE.test(l))].join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -206,23 +284,12 @@ async function aiWrite(targets: FieldName[], onlyEmpty: boolean): Promise<void> 
 
     let answer = "";
     try {
-        const params = await api.v1.generationParameters.get();
-        params.max_tokens = 450;
-        await api.v1.generate(
-            [
-                { role: "system" as const, content: system },
-                { role: "user" as const, content: user },
-            ],
-            params,
-            (data: any, final: boolean) => {
-                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
-            },
-            "background"
-        );
+        answer = (await ask(system, user, 450, 0.7)).text;
 
         const result = parseAnswer(answer, todo);
         const filled = Object.keys(result) as FieldName[];
-        for (const f of filled) await api.v1.storage.set(K[f], f === "outfitnote" ? oneLine(result[f]!) : result[f]!);
+        const isStar = currentType === "character" && (await api.v1.storage.get(K.main)) === true;
+        for (const f of filled) await api.v1.storage.set(K[f], await tidyField(f, result[f]!, currentType, isStar));
 
         aiBusy = false;
         if (filled.length) {
@@ -451,7 +518,7 @@ async function setUpdStatus(text: string): Promise<void> {
 }
 
 async function checkStory(automatic: boolean): Promise<void> {
-    if (updBusy || aiBusy) return;
+    if (updBusy || aiBusy || scanBusy) return;
     updBusy = true;
     try {
         const full = await storyNow();
@@ -506,22 +573,7 @@ async function checkStory(automatic: boolean): Promise<void> {
             .filter(Boolean)
             .join("\n\n");
 
-        let answer = "";
-        const params = await api.v1.generationParameters.get();
-        params.max_tokens = 1000;
-        const response: any = await api.v1.generate(
-            [
-                { role: "system" as const, content: system },
-                { role: "user" as const, content: user },
-            ],
-            params,
-            (data: any, final: boolean) => {
-                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
-            },
-            "background"
-        );
-        if (!answer && response && response.choices && response.choices[0]) answer = String(response.choices[0].text || "");
-        answer = answer.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+        const answer = (await ask(system, user, 1000, 0.4)).text;
         if (!/^\s*###\s*(UPDATE|NEW|NONE)/im.test(answer)) {
             api.v1.log("Lorebook Builder: could not read the update answer:", answer);
             await setUpdStatus("The AI's answer couldn't be read – nothing was changed. Try again.");
@@ -552,7 +604,7 @@ async function checkStory(automatic: boolean): Promise<void> {
                 const type: EntryType = t.startsWith("loc") ? "location" : t.startsWith("world") ? "world" : "character";
                 if (entries.some((e) => String(e.displayName).toLowerCase() === head[2].toLowerCase())) continue;
                 const keys = (head[3] || head[2]).split(",").map((k) => k.trim()).filter(Boolean);
-                await api.v1.storage.set(textKey, text);
+                await api.v1.storage.set(textKey, await tidyEntry(typeOfEntry(text, "") ? text : TYPES[type].label + ": " + head[2] + "\n" + text, false));
                 found.push({ kind: "new", type, name: head[2], keys, why, textKey, state: "open" });
             }
         }
@@ -696,7 +748,7 @@ function updateSection(): UIPart {
             type: "button",
             text: updBusy ? "🔄 Reading the story…" : "🔄 Check the story for Lorebook updates",
             callback: () => checkStory(false),
-            disabled: updBusy || aiBusy,
+            disabled: updBusy || aiBusy || scanBusy,
             disabledWhileCallbackRunning: true,
             style: { fontWeight: "bold" },
         } as UIPart,
@@ -737,6 +789,473 @@ async function onGenerationEnded(): Promise<void> {
     } catch (err) {
         api.v1.error("Lorebook Builder automatic check error:", err);
     }
+}
+
+// ---------------------------------------------------------------------------
+// 🔍 Scan the story
+// Reads the whole story in parts and lists the characters, places and world facts that have no entry yet. You tick the
+// ones you want; the AI writes each entry from the passages that mention it, and you review it before it is saved.
+// The list, the place where the reading stopped and the written drafts are kept with the story.
+// ---------------------------------------------------------------------------
+type ScanItem = { n: number; type: EntryType; name: string; alias: string[]; who: string; count: number; state: "open" | "draft" | "made" | "gone"; text?: string; look?: "none" | "ai" | "" };
+type ScanState = { id: string; tail: string; next: number; items: ScanItem[] };
+const SCAN = "lb-scan"; // per story
+const SCAN_UNDO = "lb-scan-undo"; // per story: the entries the last save made
+const SCAN_OWNER = "lb-scan-owner"; // which story's scan the ticks and draft boxes (account storage) belong to
+const SCAN_PART = 10000; // characters of story per AI call
+const SCAN_TOKENS = 500;
+const pickKey = (n: number) => "lb-scan-pick-" + n;
+const starKey = (n: number) => "lb-scan-main-" + n;
+const draftKey = (n: number) => "lb-scan-text-" + n;
+let scan: ScanState = { id: "", tail: "", next: 0, items: [] };
+let scanBusy = false;
+let scanWaiting = false;
+let scanStop = false;
+let scanStatus = "";
+
+async function loadScan(): Promise<void> {
+    try {
+        const v: any = await api.v1.storyStorage.get(SCAN);
+        if (v && v.id && Array.isArray(v.items)) scan = v;
+    } catch { /* none yet */ }
+    if (!scan.id) scan.id = api.v1.uuid();
+    if ((await api.v1.storage.get(SCAN_OWNER)) !== scan.id) { // the boxes still show another story
+        for (const it of scan.items) {
+            await api.v1.storage.set(pickKey(it.n), false);
+            await api.v1.storage.set(starKey(it.n), false);
+            await api.v1.storage.set(draftKey(it.n), it.text || "");
+        }
+        await api.v1.storage.set(SCAN_OWNER, scan.id);
+    }
+}
+async function saveScan(): Promise<void> {
+    try { await api.v1.storyStorage.set(SCAN, scan); } catch (err) { api.v1.error("Lorebook Builder: could not keep the scan:", err); }
+}
+// Only the line changes; the panel is not drawn again, so nothing you are typing is disturbed.
+async function scanSay(text: string): Promise<void> {
+    scanStatus = text;
+    try { await api.v1.ui.updateParts([{ id: "lb-scan-status", text } as any]); } catch { /* panel closed */ }
+}
+
+const nameWords = (t: string) =>
+    String(t || "").toLowerCase().replace(/['’]s\b/g, "").split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w && !/^(the|a|an|of|mr|mrs|ms|miss|sir|lady|lord|dr|captain|professor|master|old|young)$/.test(w));
+const sameWords = (a: string[], b: string[]) => a.length > 0 && a.length === b.length && a.every((w) => b.includes(w));
+// "Rinko" and "Rinko Akiyama" are one person; "Tokyo" and "Tokyo Tower" are two places.
+function sameThing(type: EntryType, a: string, b: string): boolean {
+    const x = nameWords(a), y = nameWords(b);
+    if (!x.length || !y.length) return false;
+    if (sameWords(x, y)) return true;
+    if (type !== "character") return false;
+    const [s, l] = x.length < y.length ? [x, y] : [y, x];
+    return s.length < l.length && s.every((w) => l.includes(w)) && s.some((w) => w.length >= 3);
+}
+const reEsc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function placesOf(story: string, names: string[]): number[] {
+    const use = names.filter((n) => n.length >= 2).sort((a, b) => b.length - a.length).map(reEsc);
+    if (!use.length) return [];
+    const re = new RegExp("(?<![\\p{L}\\p{N}])(?:" + use.join("|") + ")(?![\\p{L}\\p{N}])", "giu");
+    const at: number[] = [];
+    for (let m = re.exec(story); m; m = re.exec(story)) at.push(m.index);
+    return at;
+}
+function inLore(type: EntryType, names: string[], entries: any[]): boolean {
+    return entries.some((e) => {
+        const title = String(e.displayName || "");
+        const t = typeOfEntry(String(e.text || ""), "");
+        const known = [title, ...(t === "character" && Array.isArray(e.keys) ? e.keys.map(String) : [])];
+        return names.some((n) => known.some((k, i) => (i === 0 ? sameThing(t && t !== type ? "world" : type, n, k) : type === "character" && sameWords(nameWords(n), nameWords(k)))));
+    });
+}
+const scanNames = (it: ScanItem) => [it.name, ...it.alias];
+
+// One line of the AI's list → a new item, or more names for one that is already there.
+function takeLine(line: string, story: string, entries: any[]): ScanItem | null {
+    const c = line.replace(/^[\s\-*•]+/, "").replace(/\*\*/g, "").split("|").map((x) => x.trim());
+    if (c.length < 2 || !/^(character|location|place|world)/i.test(c[0])) return null;
+    const type: EntryType = /^char/i.test(c[0]) ? "character" : /^world/i.test(c[0]) ? "world" : "location";
+    const name = c[1].replace(/^["“]|["”]$/g, "").slice(0, 60).trim();
+    if (!name || !nameWords(name).length || /^(you|i|me|none|unknown|unnamed.*)$/i.test(name)) return null;
+    if (type === "character" && !/\p{Lu}|[^\x00-\x7F]/u.test(name)) return null; // "a guard" is not a name
+    // only names the story really uses; a key must be a name too, or it would switch the entry on all the time
+    const alias = (c[2] || "").split(",").map((x) => x.replace(/["“”]/g, "").trim())
+        .filter((x) => x.length >= 3 && x.length <= 40 && /^\p{Lu}|[^\x00-\x7F]/u.test(x) && !/^(You|He|She|They|The|None|Mom|Dad|Sir|Boss|Miss)$/i.test(x) && x.toLowerCase() !== name.toLowerCase() && placesOf(story, [x]).length > 0 &&
+            (/\s/.test(x) || !new RegExp("(?<![\\p{L}])" + reEsc(x.toLowerCase()) + "(?![\\p{L}])", "u").test(story))); // "Lantern" is no key when the story also has lanterns
+    if (!placesOf(story, [name]).length) {
+        const first = nameWords(name).find((w) => w.length >= 3 && placesOf(story, [w]).length > 0);
+        if (type !== "character" || !first) return null;
+    }
+    const old = scan.items.find((it) => it.type === type && [name, ...alias].some((n) => scanNames(it).some((k) => sameThing(type, n, k))));
+    if (old) {
+        const names = [...scanNames(old), name, ...alias];
+        if (old.state === "open" && type === "character" && nameWords(name).length > nameWords(old.name).length) old.name = name; // the full name, once it is told
+        old.alias = names.filter((x, i) => x.toLowerCase() !== old.name.toLowerCase() && names.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i).slice(0, 5);
+        return null;
+    }
+    if (inLore(type, [name, ...alias], entries)) return null;
+    const item: ScanItem = { n: scan.next++, type, name, alias: alias.slice(0, 5), who: (c[3] || "").slice(0, 140), count: 0, state: "open", look: "" };
+    scan.items.push(item);
+    return item;
+}
+
+// NovelAI gives tokens back 4 minutes after they were used AND only once you have used the script (any button of it)
+// or generated in the story yourself. So the scan waits, and shows a button for that.
+async function scanRoom(out: number, inChars: number, doing: string): Promise<void> {
+    const since = Date.now();
+    const enough = async () => {
+        const o = await allowed("getAllowedOutput"), i = await allowed("getAllowedInput");
+        return (o === null || o >= out) && (i === null || i >= inChars / 3.5);
+    };
+    if (await enough()) return;
+    scanWaiting = true;
+    await renderPanel();
+    try {
+        for (;;) {
+            if (scanStop) return;
+            if (await enough()) return;
+            const gone = Date.now() - since, left = Math.ceil((240000 - gone) / 60000);
+            if (gone > 1200000) throw new Error("the AI tokens did not come back. Everything found so far is kept - press the button again later");
+            await scanSay("⏳ " + doing + ": waiting for the AI tokens NovelAI gives each script. " +
+                (left > 0 ? "In about " + left + " min, press ▶ Continue (NovelAI wants a click from you before it gives them back)." : "Press ▶ Continue now - NovelAI wants a click from you before it gives them back."));
+            await pause(5000);
+        }
+    } finally {
+        scanWaiting = false;
+        await renderPanel();
+    }
+}
+
+async function scanStory(again: boolean): Promise<void> {
+    if (scanBusy || updBusy || aiBusy) return;
+    scanBusy = true;
+    scanStop = false;
+    scanStatus = "🔍 Reading the story…";
+    await renderPanel();
+    let added = 0;
+    try {
+        const full = await storyNow();
+        if (again) {
+            scan.tail = "";
+            scan.items = scan.items.filter((it) => it.state === "draft" || it.state === "open"); // dismissed ones may come back
+        }
+        let pos = 0;
+        if (scan.tail) {
+            const t = scan.tail.length >= 20 ? full.lastIndexOf(scan.tail) : -1;
+            if (t >= 0) pos = t + scan.tail.length; // not found = the story was changed there: read it again, nothing is listed twice
+        }
+        if (full.length - pos < 40) { scanStatus = full.length < 40 ? "The story has no text to read yet." : "🔍 Nothing new in the story since the last scan."; return; }
+        const start = pos;
+        let tries = 0;
+        while (full.length - pos >= 40 && !scanStop) {
+            let size = SCAN_PART;
+            const room = await allowed("getAllowedInput");
+            if (room !== null && room > 2500) size = Math.min(size, Math.max(3000, Math.floor((room - 1500) * 3)));
+            let end = Math.min(full.length, pos + size);
+            if (end < full.length) { const dot = full.lastIndexOf(". ", end); if (dot > pos + size / 2) end = dot + 1; }
+            const pct = Math.round((100 * (pos - start)) / (full.length - start));
+            const doing = "🔍 Reading the story, " + pct + "% done, " + added + " found";
+            await scanRoom(SCAN_TOKENS, end - pos + 2500, doing);
+            if (scanStop) break;
+            await scanSay(doing + "…");
+            const entries: any[] = await api.v1.lorebook.entries();
+            const known = [...entries.map((e) => String(e.displayName || "")), ...scan.items.map((it) => it.name)].filter(Boolean);
+            const piece = full.slice(pos, end);
+            const got = await ask(
+                "You read a story and list what deserves an entry in its Lorebook (short reference notes). You only use what the text says. Answer only with the list.",
+                (known.length ? "Already known (do NOT list these again, except to add another name for one of them): " + known.slice(-150).join(", ") + "\n\n" : "") +
+                'Part of the story:\n"""\n' + piece + '\n"""\n\n' +
+                "List every character, place and world fact in this part that a writer should remember later, one per line:\n" +
+                "character | <full name as the story gives it> | <other names the story uses for them, comma-separated, or -> | <who they are, max 12 words>\n" +
+                "location | <name> | <other names, or -> | <what it is, max 12 words>\n" +
+                "world | <name> | <other names, or -> | <what it is, max 12 words>\n\n" +
+                "- character: people and creatures with a NAME who act or matter. Nobody who is only \"a guard\" or \"the waitress\". \"You\" is the protagonist: list them only if the text gives their name.\n" +
+                "- location: places with a name of their own where something happens, not \"the kitchen\" or a country mentioned in passing.\n" +
+                "- world: named groups, powers, rules, creatures or important objects of this world. Not real everyday things or brands.\n" +
+                "- One line per person: a first name, a full name and a nickname of the same person belong on ONE line.\n" +
+                "If there is nothing to list, answer: NONE",
+                SCAN_TOKENS, 0.2
+            );
+            const lines = got.text.split("\n").filter((l) => l.includes("|"));
+            if (got.cut) lines.pop(); // the last line stopped halfway
+            let fresh = 0;
+            for (const l of lines) {
+                const it = takeLine(l, full, entries);
+                if (!it) continue;
+                fresh++;
+                await api.v1.storage.set(pickKey(it.n), false);
+                await api.v1.storage.set(starKey(it.n), false);
+            }
+            added += fresh;
+            if (got.cut && fresh && tries < 3) { tries++; await saveScan(); continue; } // more than fits in one answer: the same part again, without what is known now
+            tries = 0;
+            pos = end;
+            scan.tail = full.slice(Math.max(0, pos - 200), pos);
+            await saveScan();
+        }
+        for (const it of scan.items) it.count = placesOf(full, scanNames(it)).length;
+        await saveScan();
+        const open = (await openItems()).length;
+        scanStatus = (scanStop ? "⏹ Stopped - press the button to go on from here. " : "✅ The story is read. ") +
+            (open ? open + " without an entry below. Tick the ones you want and press ✍️." : "Everything it found already has an entry.");
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder scan error:", err);
+        await saveScan();
+        scanStatus = "The scan stopped: " + (err?.message || err) + ".";
+    } finally {
+        scanBusy = false;
+        await renderPanel();
+    }
+}
+
+async function openItems(): Promise<ScanItem[]> {
+    const order: EntryType[] = ["character", "location", "world"];
+    const entries = entryList.map((e) => ({ displayName: e.name, text: "" }));
+    return scan.items
+        .filter((it) => it.state === "open" && !entries.some((e) => sameWords(nameWords(e.displayName), nameWords(it.name))))
+        .sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || b.count - a.count);
+}
+
+// The passages that mention it: the first ones (where someone is usually described), the last ones, and some in between.
+function passagesOf(story: string, it: ScanItem): string {
+    const at = placesOf(story, scanNames(it));
+    const spans: [number, number][] = [];
+    for (const p of at) {
+        const a = Math.max(0, p - 260), b = Math.min(story.length, p + 340);
+        const last = spans[spans.length - 1];
+        if (last && a <= last[1]) last[1] = Math.min(b, last[0] + 1400) > last[1] ? Math.min(b, last[0] + 1400) : last[1];
+        else spans.push([a, b]);
+    }
+    const order = spans.map((_, i) => i);
+    const mid = order.slice(5, -3);
+    const want = [...order.slice(0, 5), ...order.slice(-3), ...mid.filter((_, i) => i % Math.max(1, Math.ceil(mid.length / 6)) === 0), ...mid];
+    const take = new Set<number>();
+    let size = 0;
+    for (const i of want) {
+        if (take.has(i)) continue;
+        const len = spans[i][1] - spans[i][0];
+        if (size + len > 6000) break;
+        take.add(i);
+        size += len;
+    }
+    return [...take].sort((a, b) => a - b).map((i) => "…" + story.slice(spans[i][0], spans[i][1]).trim() + "…").join("\n");
+}
+const UNTOLD = /\b(not (described|mentioned|stated|specified|given|told|known|said|clear)|never (described|mentioned|stated)|undescribed|unspecified|unknown|no description)\b/i;
+function told(t: string): string { // without "hair not described"
+    return String(t || "").split(/(?<=[,;.])\s+/).filter((x) => !UNTOLD.test(x)).join(" ").replace(/[,;]\s*$/, "").trim();
+}
+
+async function writeScanEntry(it: ScanItem, story: string): Promise<boolean> {
+    const main = it.type === "character" && (await api.v1.storage.get(starKey(it.n))) === true;
+    const det = await detailFor(main);
+    const fields: FieldName[] = it.type === "character" ? ["personality", "appearance", "outfitnote"] : ["desc"];
+    const got = await ask(
+        "You write entries for a NovelAI Lorebook from a story. " + (await styleLine()) +
+            " You only write what the passages say or clearly show - you never invent or guess. Fewer facts are fine. " +
+            "Answer only with the requested fields, each on its own line starting with its label and a colon.",
+        `Entry type: ${TYPES[it.type].label.toLowerCase()}\nName: ${it.name}` + (it.alias.length ? ` (also: ${it.alias.join(", ")})` : "") + (it.who ? `\nIn short: ${it.who}` : "") +
+            `\n\nPassages of the story that mention it:\n"""\n${passagesOf(story, it)}\n"""\n\n` +
+            `Write these fields about ${it.name} only, LASTING facts and no events:\n` +
+            (it.type === "character"
+                ? "Personality: " + det.personality + "\nPhysical appearance: " + det.appearance + " - only what the passages say; if they say nothing about how this character looks, write exactly: not described\n" +
+                  "Outfit note: ONE short line (max 18 words) on the clothes the passages show this character in; if they say nothing about clothes, write exactly: not described"
+                : "Description: " + (it.type === "world" ? det.world : det.location)),
+        main ? 480 : 320, 0.3
+    );
+    const f = parseAnswer(got.text, fields);
+    const v = { personality: "", appearance: "", outfitnote: "", desc: "" };
+    for (const name of fields) v[name as "desc"] = told(await tidyField(name, f[name] || "", it.type, main));
+    if (!v.personality && !v.appearance && !v.desc) return false;
+    it.text = buildText(it.type, it.name, v);
+    it.look = it.type === "character" && !v.appearance ? "none" : "";
+    it.state = "draft";
+    await api.v1.storage.set(draftKey(it.n), it.text);
+    return true;
+}
+async function writeScanEntries(): Promise<void> {
+    if (scanBusy || updBusy || aiBusy) return;
+    const todo: ScanItem[] = [];
+    for (const it of await openItems()) if ((await api.v1.storage.get(pickKey(it.n))) === true) todo.push(it);
+    if (!todo.length) { api.v1.ui.toast("Tick the ones you want first.", { type: "info" }); return; }
+    scanBusy = true;
+    scanStop = false;
+    await renderPanel();
+    const made: string[] = [], failed: string[] = [];
+    try {
+        const story = await storyNow();
+        for (const it of todo) {
+            const doing = "✍️ Writing " + it.name + " (" + (made.length + failed.length + 1) + " of " + todo.length + ")";
+            await scanRoom(480, 9000, doing);
+            if (scanStop) break;
+            await scanSay(doing + "…");
+            if (await writeScanEntry(it, story)) { made.push(it.name); await api.v1.storage.set(pickKey(it.n), false); } else failed.push(it.name);
+            await saveScan();
+        }
+        scanStatus = (made.length ? "✍️ Written: " + made.join(", ") + ". Nothing is in the Lorebook yet - read them below and save the ones you like." : "Nothing was written.") +
+            (failed.length ? " The AI's answer could not be read for " + failed.join(", ") + " - try again." : "");
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder scan error:", err);
+        scanStatus = "Writing stopped: " + (err?.message || err) + "." + (made.length ? " Written so far: " + made.join(", ") + "." : "");
+    } finally {
+        scanBusy = false;
+        await renderPanel();
+    }
+}
+
+// The story never says what this character looks like: only when you ask for it, the AI makes a look up.
+async function suggestLook(it: ScanItem): Promise<void> {
+    if (scanBusy || updBusy || aiBusy) return;
+    scanBusy = true;
+    scanStatus = "✨ Thinking of a look for " + it.name + "…";
+    await renderPanel();
+    try {
+        const text = (await getText(draftKey(it.n))) || it.text || "";
+        const main = (await api.v1.storage.get(starKey(it.n))) === true;
+        const det = await detailFor(main);
+        const got = await ask(
+            "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the requested fields, each on its own line starting with its label and a colon.",
+            "The entry so far:\n" + text + "\n\nOther entries of this story (fit the same world, do not copy a look):\n" + (await loreContext()) +
+                "\n\nThe story never says what " + it.name + " looks like. Invent a fitting look:\nPhysical appearance: " + det.appearance + "\nOutfit note: " + OUTFIT_NOTE_GUIDE,
+            260, 0.8
+        );
+        const f = parseAnswer(got.text, ["appearance", "outfitnote"]);
+        const look = await tidyField("appearance", f.appearance || "", "character", main);
+        if (!look) { scanStatus = "The AI's answer could not be read. Try again."; return; }
+        const note = await tidyField("outfitnote", f.outfitnote || "", "character", main);
+        const lines = text.split("\n").filter((l) => !/^\s*Physical appearance\s*:/i.test(l));
+        const hadNote = lines.findIndex((l) => NOTE_LINE.test(l));
+        lines.splice(hadNote >= 0 ? hadNote : lines.length, 0, "Physical appearance: " + look);
+        if (hadNote < 0 && note) lines.push("Outfit note: " + note);
+        it.text = lines.join("\n");
+        it.look = "ai";
+        await api.v1.storage.set(draftKey(it.n), it.text);
+        await saveScan();
+        scanStatus = "✨ " + it.name + " has a look now - the AI made it up, so change what does not fit.";
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder look error:", err);
+        scanStatus = "Could not suggest a look: " + (err?.message || err) + ".";
+    } finally {
+        scanBusy = false;
+        await renderPanel();
+    }
+}
+
+async function saveDrafts(items: ScanItem[]): Promise<void> {
+    const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to add entries to this story's Lorebook.");
+    if (!granted) { api.v1.ui.toast("Permission denied - no entry was created.", { type: "error" }); return; }
+    const undo: { id: string; n: number; name: string }[] = [], skipped: string[] = [];
+    const entries: any[] = await api.v1.lorebook.entries();
+    for (const it of items) {
+        if (it.state !== "draft") continue;
+        const text = await getText(draftKey(it.n));
+        if (!text) continue;
+        if (entries.some((e) => sameWords(nameWords(String(e.displayName || "")), nameWords(it.name)))) { skipped.push(it.name); continue; }
+        try {
+            // the first name on its own switches the entry on too, unless someone else has it
+            const keys = scanNames(it);
+            const first = it.type === "character" ? it.name.split(/\s+/)[0] : "";
+            const others = [...entries.map((e) => String(e.displayName || "")), ...scan.items.filter((x) => x !== it).map((x) => x.name)];
+            if (first.length >= 3 && nameWords(first).length && !keys.some((k) => k.toLowerCase() === first.toLowerCase()) && !others.some((o) => nameWords(o).includes(first.toLowerCase()))) keys.push(first);
+            const id = api.v1.uuid();
+            const res: any = await api.v1.lorebook.createEntry({ id, displayName: it.name, text, keys, category: await getCategoryId(it.type), enabled: true, forceActivation: false });
+            if (it.type === "character" && (await api.v1.storage.get(starKey(it.n))) === true) await setMain(it.name, true);
+            undo.push({ id: typeof res === "string" ? res : id, n: it.n, name: it.name });
+            it.text = text;
+            it.state = "made";
+        } catch (err) { api.v1.error("Lorebook Builder: could not create " + it.name, err); skipped.push(it.name); }
+    }
+    if (undo.length) { try { await api.v1.storyStorage.set(SCAN_UNDO, undo); } catch { /* no undo then */ } }
+    await saveScan();
+    await refreshEntryList();
+    scanStatus = (undo.length ? "📚 Added to the Lorebook: " + undo.map((u) => u.name).join(", ") + "." : "Nothing was added.") +
+        (skipped.length ? " Not added (already there, or NovelAI refused it): " + skipped.join(", ") + "." : "");
+    await renderPanel();
+}
+async function undoScan(): Promise<void> {
+    let undo: any[] = [];
+    try { undo = (await api.v1.storyStorage.get(SCAN_UNDO)) || []; } catch { undo = []; }
+    if (!Array.isArray(undo) || !undo.length) { scanStatus = "There is nothing to undo."; await renderPanel(); return; }
+    const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to take the entries out again.");
+    if (!granted) return;
+    const names: string[] = [];
+    for (const u of undo) {
+        try {
+            await api.v1.lorebook.removeEntry(u.id);
+            names.push(u.name);
+            const it = scan.items.find((x) => x.n === u.n);
+            if (it) { it.state = "draft"; await api.v1.storage.set(draftKey(it.n), it.text || ""); }
+        } catch (err) { api.v1.error("Lorebook Builder: could not remove " + u.name, err); }
+    }
+    await api.v1.storyStorage.set(SCAN_UNDO, []);
+    await saveScan();
+    await refreshEntryList();
+    scanStatus = names.length ? "↩ Taken out again: " + names.join(", ") + ". The texts are back below." : "Nothing could be undone - see the script log.";
+    await renderPanel();
+}
+async function dropItem(it: ScanItem): Promise<void> {
+    it.state = "gone";
+    await saveScan();
+    await renderPanel();
+}
+async function tickAll(on: boolean): Promise<void> {
+    for (const it of await openItems()) await api.v1.storage.set(pickKey(it.n), on);
+    await renderPanel();
+}
+
+async function scanSection(): Promise<UIPart> {
+    const small = (text: string, extra: any = {}): UIPart => ({ type: "text", text, noTemplate: true, style: { fontSize: "12px", ...extra } } as UIPart);
+    const button = (text: string, callback: () => any, off = false, style: any = {}): UIPart =>
+        ({ type: "button", text, callback, disabled: off, style } as UIPart);
+    const off = scanBusy || updBusy || aiBusy;
+    const content: UIPart[] = [
+        small("Reads the story and lists the characters, places and world facts that have no entry yet. You choose which ones become entries.", { opacity: "0.8", marginBottom: "6px" }),
+        button(scanBusy ? "🔍 Working…" : scan.tail ? "🔍 Scan what is new" : "🔍 Scan the story", () => { scanStory(false); }, off, { fontWeight: "bold" }),
+    ];
+    if (scanBusy) content.push({ type: "row", spacing: "start", content: [
+        ...(scanWaiting ? [button("▶ Continue", () => { scanSay("▶ Thanks - going on as soon as the tokens are back…"); }, false, { fontWeight: "bold", marginRight: "8px" })] : []),
+        button("⏹ Stop", () => { scanStop = true; scanSay("⏹ Stopping after this step…"); }),
+    ] } as UIPart);
+    content.push({ type: "text", id: "lb-scan-status", text: scanStatus, noTemplate: true, style: { marginTop: "6px", fontStyle: "italic" } } as UIPart);
+
+    const drafts = scan.items.filter((it) => it.state === "draft");
+    for (const it of drafts) {
+        content.push({ type: "box", style: { padding: "8px", marginTop: "8px" }, content: [
+            { type: "text", text: "➕ New " + TYPES[it.type].label.toLowerCase() + ": " + it.name, noTemplate: true, style: { fontWeight: "bold" } } as UIPart,
+            ...(it.look === "none" ? [small("⚠️ The story never says what " + it.name + " looks like. Add a \"Physical appearance:\" line yourself, or let the AI suggest one - the pictures use it."),
+                button("✨ Suggest a look", () => { suggestLook(it); }, off)] : []),
+            ...(it.look === "ai" ? [small("✨ The look is the AI's suggestion, not from the story.")] : []),
+            field("Text (you can edit it)", draftKey(it.n), "", true),
+            { type: "row", spacing: "start", content: [
+                button("💾 Save to Lorebook", () => saveDrafts([it]), scanBusy),
+                button("Discard", () => dropItem(it), scanBusy, { marginLeft: "8px" }),
+            ] } as UIPart,
+        ] } as UIPart);
+    }
+    if (drafts.length > 1) content.push(button("💾 Save all " + drafts.length, () => saveDrafts(drafts), scanBusy, { marginTop: "8px", fontWeight: "bold" }));
+
+    const open = await openItems();
+    const MAX = 60;
+    let group = "";
+    for (const it of open.slice(0, MAX)) {
+        if (it.type !== group) { group = it.type; content.push(small(TYPES[it.type].category, { opacity: "0.7", marginTop: "10px", fontWeight: "bold" })); }
+        content.push({ type: "checkboxInput", label: it.name + (it.count ? " (" + it.count + "×)" : "") + (it.who && it.who !== "-" ? " - " + it.who : ""), storageKey: pickKey(it.n) } as UIPart);
+        if (it.type === "character") content.push({ type: "checkboxInput", label: "⭐ main character (fuller entry)", storageKey: starKey(it.n), style: { marginLeft: "24px", fontSize: "12px", opacity: "0.8" } } as UIPart);
+    }
+    if (open.length > MAX) content.push(small("… and " + (open.length - MAX) + " more, mentioned less often. They show up once the ones above are written."));
+    if (open.length) content.push(
+        { type: "row", spacing: "start", content: [button("☑ Tick all", () => tickAll(true), off), button("☐ Untick all", () => tickAll(false), off, { marginLeft: "8px" })], style: { marginTop: "6px" } } as UIPart,
+        button("✍️ Write the entries I ticked", () => { writeScanEntries(); }, off, { marginTop: "6px", fontWeight: "bold" })
+    );
+    content.push({ type: "row", spacing: "start", style: { marginTop: "10px" }, content: [
+        button("↩ Undo the last save", undoScan, scanBusy, { fontSize: "12px" }),
+        ...(scan.tail ? [button("🔁 Scan again from the beginning", () => { scanStory(true); }, off, { fontSize: "12px", marginLeft: "8px" })] : []),
+    ] } as UIPart);
+    return {
+        type: "collapsibleSection",
+        title: "🔍 Scan the story" + (drafts.length ? "  (" + drafts.length + " to review)" : open.length ? "  (" + open.length + " found)" : ""),
+        initialCollapsed: !scanBusy && !scanStatus && !drafts.length,
+        content,
+        style: { marginBottom: "12px" },
+    } as UIPart;
 }
 
 // ---------------------------------------------------------------------------
@@ -972,21 +1491,7 @@ async function writeOutfitNotes(): Promise<void> {
         ]
             .filter(Boolean)
             .join("\n\n");
-        let answer = "";
-        const params = await api.v1.generationParameters.get();
-        params.max_tokens = 60 + 45 * batch.length;
-        await api.v1.generate(
-            [
-                { role: "system" as const, content: "You help an illustrator dress the characters of a story. Short, concrete, no commentary. /nothink" },
-                { role: "user" as const, content: user },
-            ],
-            params,
-            (data: any, final: boolean) => {
-                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
-            },
-            "background"
-        );
-        answer = answer.replace(/<think>[\s\S]*?<\/think>/g, "");
+        const answer = (await ask("You help an illustrator dress the characters of a story. Short, concrete, no commentary.", user, 60 + 45 * batch.length)).text;
         const done: string[] = [];
         for (const line of answer.split("\n")) {
             const m = /^\s*\**(\d+)\**\s*[:.)]\s*(.+)$/.exec(line);
@@ -1076,32 +1581,19 @@ async function shortenOne(entry: any): Promise<string> { // the new text, or "" 
         kind === "character"
             ? `Keep the labels "Personality:" and "Physical appearance:" (each on its own line), ${det.each} each.`
             : "After the first line write " + (kind === "world" ? det.world : det.location) + ".";
-    let answer = "";
-    const params = await api.v1.generationParameters.get();
-    params.max_tokens = 260;
-    await api.v1.generate(
-        [
-            { role: "system" as const, content: "You tidy entries of a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the full new text of the entry. /nothink" },
-            {
-                role: "user" as const,
-                content:
-                    `Rewrite this Lorebook entry in the short form.\n"""\n${old.slice(0, 2400)}\n"""\n\n` +
+    const answer = (await ask(
+        "You tidy entries of a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the full new text of the entry.",
+        `Rewrite this Lorebook entry in the short form.\n"""\n${old.slice(0, 2400)}\n"""\n\n` +
                     "Keep every LASTING fact a writer must not get wrong: who or what it is, role, relations to other characters, " +
                     "looks and distinguishing marks, abilities, where it is. Drop mood-setting, repetition, decorative wording and events of the story.\n" +
                     `Its first line stays exactly "${first}". ${shape} ` +
                     'Copy any line starting with "Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged. Invent nothing.',
-            },
-        ],
-        params,
-        (data: any, final: boolean) => {
-            if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
-        },
-        "background"
-    );
+        320, 0.3
+    )).text;
     const text = answer.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*"""\s*|\s*"""\s*$/g, "").replace(/\*\*/g, "").trim();
     if (!text || text.length < 12) return "";
     const fixed = !text.startsWith(first) ? first + "\n" + text.replace(/^\s*(Character|Location|World)\s*:.*\n?/i, "") : text;
-    const next = keepTagLines(old, fixed);
+    const next = await tidyEntry(keepTagLines(old, fixed), kind === "character" && (await isMain(String(entry.displayName || ""))));
     const body = entryBody(next);
     if (body.length < 12 || body.length >= entryBody(old).length) return ""; // not shorter: leave the entry alone
     if (kind === "character" && /^\s*Physical appearance\s*:/im.test(old) && !/^\s*Physical appearance\s*:\s*\S/im.test(next)) return ""; // the look must survive
@@ -1482,6 +1974,7 @@ async function renderPanel(): Promise<void> {
 
     const content: UIPart[] = [
         beginningSection(),
+        await scanSection(),
         updateSection(),
         outfitNotesSection(),
         shortenSection(),
@@ -1631,27 +2124,14 @@ async function writeFromBrief(type: EntryType, name: string, brief: string): Pro
             "Keys: 3 to 6 comma-separated words or short phrases that would appear in a story when this comes up (the name, nicknames, what people call it)",
             want,
         ].filter(Boolean).join("\n\n");
-        let answer = "";
-        const params = await api.v1.generationParameters.get();
-        params.max_tokens = 320;
-        await api.v1.generate(
-            [
-                {
-                    role: "system" as const,
-                    content:
-                        "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " " +
-                        "Answer only with the requested fields, each on its own line starting with its label and a colon. /nothink",
-                },
-                { role: "user" as const, content: user },
-            ],
-            params,
-            (data: any, final: boolean) => {
-                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
-            },
-            "background"
-        );
+        const star = type === "character" && (await isMain(name));
+        const answer = (await ask(
+            "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the requested fields, each on its own line starting with its label and a colon.",
+            user, star ? 480 : 340, 0.7
+        )).text;
         const fields: FieldName[] = type === "character" ? ["keys", "personality", "appearance", "outfitnote"] : ["keys", "desc"];
         const got = parseAnswer(answer, fields);
+        for (const f of fields) if (got[f]) got[f] = await tidyField(f, got[f]!, type, star);
         const body = type === "character" ? got.personality || got.appearance : got.desc;
         if (!body) return plain();
         const keys = (got.keys || "").split(",").map((k) => k.trim().replace(/\.$/, "")).filter(Boolean).slice(0, 6);
@@ -1681,37 +2161,20 @@ async function mergeBrief(name: string, old: string, brief: string): Promise<str
             : "After the first line write " + (kind === "world" ? det.world : det.location) + ".";
     try {
         const lore = await loreContext();
-        let answer = "";
-        const params = await api.v1.generationParameters.get();
-        params.max_tokens = 380;
-        await api.v1.generate(
-            [
-                {
-                    role: "system" as const,
-                    content:
-                        "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the full new text of the entry. /nothink",
-                },
-                {
-                    role: "user" as const,
-                    content:
-                        `The author's idea for "${name}" (develop it - keep every fact of it and add fitting detail):\n"""\n${brief}\n"""\n\n` +
+        const answer = (await ask(
+            "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " Answer only with the full new text of the entry.",
+            `The author's idea for "${name}" (develop it - keep every fact of it and add fitting detail):\n"""\n${brief}\n"""\n\n` +
                         `The entry as it is now (keep its facts that still fit the idea; where they disagree, the idea wins):\n"""\n${old}\n"""\n\n` +
                         (lore ? `Other Lorebook entries of this story (stay consistent with them):\n${lore}\n\n` : "") +
                         `Write the entry's FULL new text. Its first line stays exactly "${first}". ${shape} ` + ((await plainFacts()) ? "Do not just repeat the idea - work it into the facts. " : "Do not just repeat the idea - write it out as a proper description. ") +
                         'Copy any line starting with "Image tags:", "Appearance:", "Outfit:" or "Outfit note:" unchanged.',
-                },
-            ],
-            params,
-            (data: any, final: boolean) => {
-                if (!final && data && data[0] && typeof data[0].text === "string") answer += data[0].text;
-            },
-            "background"
-        );
+            380, 0.6
+        )).text;
         const text = answer.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^\s*"""\s*|\s*"""\s*$/g, "").trim();
         if (!text || text.length < 12) return appended;
         // the first line ("Location: name") must survive
         const fixed = first && /^\s*(Character|Location|World)\s*:/i.test(first) && !text.startsWith(first) ? first + "\n" + text.replace(/^\s*(Character|Location|World)\s*:.*\n?/i, "") : text;
-        return keepTagLines(old, fixed);
+        return await tidyEntry(keepTagLines(old, fixed), kind === "character" && (await isMain(name)), old);
     } catch (err) {
         api.v1.error("Lorebook Builder: the AI could not rewrite the entry, adding the idea as a line:", err);
         return appended;
@@ -1802,6 +2265,7 @@ function listenForRequests(): void {
         editName = await getText(K.name);
     }
     await refreshEntryList();
+    await loadScan();
     await renderPanel();
     listenForRequests();
     try {
