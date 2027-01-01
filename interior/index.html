@@ -90,7 +90,7 @@ function cam() { const vw = W / Z, vh = H / Z, mw = B.plan.w * T, mh = B.plan.h 
 // what you can use: the nearest thing, rather the one you look at
 function reach() {
   let best = null, bd = 27; const f = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[me.dir];
-  const look = (o, x, y, w, h) => { const px = Math.max(x, Math.min(x + w, me.x)), py = Math.max(y, Math.min(y + h, me.y - 3)), dx = px - me.x, dy = py - me.y + 3, d = Math.hypot(dx, dy); const s = d - (d && (dx * f[0] + dy * f[1]) / d > 0.6 ? 9 : 0); if (d < 27 && s < bd) { bd = s; best = o; } };
+  const look = (o, x, y, w, h) => { const px = Math.max(x, Math.min(x + w, me.x)), py = Math.max(y, Math.min(y + h, me.y - 3)), dx = px - me.x, dy = py - me.y + 3, d = Math.hypot(dx, dy); const ahead = d && (dx * f[0] + dy * f[1]) / d > 0.8, s = d - (ahead ? 40 : 0); if (d < (ahead ? 40 : 27) && s < bd) { bd = s; best = o; } };
   for (const t of B.things) if (t.act) look(t, t.zone.x, t.zone.y, t.zone.w, t.zone.h);
   for (const p of B.plan.folk) look(p, p.x - 8, p.y - 8, 16, 8);
   return best;
@@ -99,7 +99,7 @@ function walk(dt) {
   let dx = 0, dy = 0; const v = 118 * dt;
   if (held.has('l')) dx--; if (held.has('r')) dx++; if (held.has('u')) dy--; if (held.has('d')) dy++;
   if (dx || dy) { route = []; goal = null; const q = dx && dy ? 0.7071 : 1; dx *= v * q; dy *= v * q; }
-  else if (route.length) { const p = route[0], d = Math.hypot(p.x - me.x, p.y - me.y); if (d <= v) { me.x = p.x; me.y = p.y; route.shift(); if (!route.length && goal) { const o = goal; goal = null; const cx = o.zone ? o.zone.x + o.zone.w / 2 : o.x, cy = o.zone ? o.zone.y + o.zone.h / 2 : o.y, ax = cx - me.x, ay = cy - me.y; me.dir = Math.abs(ax) > Math.abs(ay) ? (ax < 0 ? 'left' : 'right') : ay < 0 ? 'up' : 'down'; if (reach() === o) { near = o; use(); } } return; } dx = ((p.x - me.x) / d) * v; dy = ((p.y - me.y) / d) * v; }
+  else if (route.length) { const p = route[0], d = Math.hypot(p.x - me.x, p.y - me.y); if (d <= v) { me.x = p.x; me.y = p.y; route.shift(); if (!route.length && goal) { const o = goal; goal = null; const cx = o.zone ? o.zone.x + o.zone.w / 2 : o.x, cy = o.zone ? o.zone.y + o.zone.h / 2 : o.y, ax = cx - me.x, ay = cy - me.y; me.dir = Math.abs(ax) > Math.abs(ay) ? (ax < 0 ? 'left' : 'right') : ay < 0 ? 'up' : 'down'; const u = reach(); if (u && (u === o || u.act === o.act)) { near = u; use(); } } return; } dx = ((p.x - me.x) / d) * v; dy = ((p.y - me.y) / d) * v; }
   if (!dx && !dy) { me.step = 0; me.far = 0; return; }
   me.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
   const x = me.x, y = me.y;
