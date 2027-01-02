@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 617c73b5-2538-4956-b268-30477e4798fb
 name: Story Illustrator
 createdAt: 1796642143686
-updatedAt: 1798339279031
-version: 3.73.0
+updatedAt: 1798860419809
+version: 3.74.0
 author: Story Illustrator
 description: Illustrates your story with NovelAI images. Detects the location and characters, builds a prompt you can review, reads Lorebook Builder entries, and works with the NovelAI Illustration Renderer Violentmonkey script. Part of a suite with Living World and Story Tools.
 memoryLimit: 8
@@ -966,8 +966,12 @@ async function storyTag(): Promise<string> {
   } catch (_) { return ''; }
 }
 let loreAskedAt = 0;
+let loreNames: string[] = []; // for the character card: read again now and then, so that a new entry turns up (loreChars stays as it is: the panel's picker counts on its order)
+let loreNamesAt = 0;
+let lorePicked: any = undefined; // 📖 the lorebook character last asked for from a character card: { id, n, l, o, s } or { id, err }
 async function castLine(): Promise<string> {
   if (!loreChars.length && Date.now() - loreAskedAt > 15000) { loreAskedAt = Date.now(); try { loreChars = await listLoreCharacters(); } catch (_) { /* no lorebook */ } }
+  if (Date.now() - loreNamesAt > 15000) { loreNamesAt = Date.now(); try { loreNames = (await listLoreCharacters()).map((c) => c.name); } catch (_) { /* keep */ } }
   const n = await slotCount();
   const list: any[] = [];
   for (let i = 0; i < n; i++) {
@@ -982,7 +986,8 @@ async function castLine(): Promise<string> {
     c: list,
     w: (await getWardrobe()).map((w) => ({ n: w.name, o: w.outfit, who: w.owner, def: w.def })),
     saved: (await getCharacterPresets()).map((p) => p.name),
-    lc: loreChars.slice(0, 80).map((c) => c.name), // 📖 the lorebook's characters, for the 📂 Saved appearances card
+    lc: (loreNames.length ? loreNames : loreChars.map((c) => c.name)).slice(0, 80), // 📖 the lorebook's characters, for the 📂 Saved appearances card and the character card
+    lp: lorePicked, // 📖 the one chosen in a character card
     sx: await lookExtrasForCast(), // ➕ tags waiting for characters without a saved appearance: [name, tags]
     sl: await savedLooksForCast(), // 📂 their saved appearances, for the 📂 Saved appearances card (as many as fit: this line must stay short)
     hero: await protagonist(), // 🎯 "You are" in the visual novel's Your turn box
@@ -1111,6 +1116,25 @@ async function savePresetByName(r: any) {
   await refreshCast();
 }
 
+// 📖 A character card asks for somebody from the lorebook: their look and usual outfit go back to the card, which fills
+// its fields. Nothing in the scene changes before 💾 Save there. A saved appearance wins over the entry, as everywhere.
+async function lookFromLorebook(r: any) {
+  const id = String(r.id || ''), name = String(r.n || '').trim();
+  let out: any;
+  try {
+    const c = (await listLoreCharacters()).find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!c) out = { id, err: '"' + name + '" is not in the lorebook any more.' };
+    else {
+      const saved = (await getCharacterPresets()).find((p) => sameName(p.name, c.name) && p.look);
+      const look = saved ? saved.look : await withLookExtras(c.name, await cachedAppearance(c));
+      out = { id, n: c.name, l: look, o: (await defaultOutfitFor(c.name)) || usualOutfit(c), s: saved ? 1 : 0 };
+      await status('📖 ' + c.name + ' was read from the lorebook – press 💾 Save in the character card to use it.');
+    }
+  } catch (e: any) { out = { id, err: 'The lorebook could not be read: ' + (e && e.message ? e.message : String(e)) }; }
+  lorePicked = out;
+  await refreshCast();
+}
+
 async function applyCastEdit() {
   try {
     const raw = String((await setting('il-castIn')) || '').trim();
@@ -1172,6 +1196,7 @@ async function applyCastEdit() {
       return;
     }
     // 👗 Save an outfit to the wardrobe
+    if (req.lorepick && typeof req.lorepick === 'object') { await lookFromLorebook(req.lorepick); return; }
     if (req.preset && typeof req.preset === 'object') { await savePresetByName(req.preset); return; }
     if (req.batch && typeof req.batch === 'object') { await batchTags(req.batch); return; }
     if (req.wsave) {
@@ -2462,7 +2487,7 @@ async function clearAutoCast() {
 const REQUEST_PREFIX = '[[illustration-request:';
 const VIEWER_LINE = '[[illustration-viewer]]';
 let illustrationWindow: any = null;
-const SCRIPT_VERSION = '3.73.0';
+const SCRIPT_VERSION = '3.74.0';
 let currentLine = '';   // request / viewer line shown under the review controls
 // ❗ The last error of the picture steps, for the renderer: it shows a red "!" on the picture.
 // Cleared as soon as a new picture is requested.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NovelAI Illustration Renderer
 // @namespace    https://novelai.net/
-// @version      6.5.0
+// @version      6.6.0
 // @homepageURL  https://github.com/pedromartins175/novelai-illustration-renderer
 // @updateURL    https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
 // @downloadURL  https://raw.githubusercontent.com/pedromartins175/novelai-illustration-renderer/main/novelai-illustration-renderer.user.js
@@ -1201,6 +1201,7 @@
       background:rgba(255,255,255,.1);color:#fff;cursor:pointer}
     .nai-il-cedit .nai-il-cedit-check{display:flex;align-items:center;gap:6px;font:12px sans-serif;opacity:.9;margin:2px 0 0;cursor:pointer}
     .nai-il-cedit .nai-il-cedit-check input{width:auto;margin:0}
+    .nai-il-cedit .nai-il-lore-pick{margin:2px 0}
     .nai-il-cedit .nai-il-wardrobe{display:flex;flex-direction:column;gap:5px;margin-top:4px}
     .nai-il-cedit select{width:100%;box-sizing:border-box;font:13px sans-serif;background:rgba(0,0,0,.45);color:#fff;
       border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:6px 8px}
@@ -3253,6 +3254,47 @@
     row.className = 'nai-il-cedit-row';
     const msg = d.createElement('span');
     msg.className = 'nai-il-cedit-msg';
+
+    // 📖 somebody from the lorebook: the script reads the entry and the fields are filled; nothing changes before 💾 Save
+    const lsel = d.createElement('select');
+    lsel.className = 'nai-il-lore-pick';
+    const lnote = d.createElement('span');
+    lnote.className = 'nai-il-cedit-msg';
+    lnote.style.flex = 'none';
+    const fillLore = () => {
+      const data = readCastData() || S.lb.castData || {}, names = data.lc || [], here = (data.c || []).filter((x) => x.i !== c.i).map((x) => String(x.n || '').trim().toLowerCase());
+      lsel.textContent = '';
+      const opt = (v, t, off) => { const o = d.createElement('option'); o.value = v; o.textContent = t; o.disabled = !!off; lsel.appendChild(o); };
+      opt('', names.length ? '📖 Choose from the lorebook… (' + names.length + ')' : '📖 No characters in the lorebook yet');
+      for (const n of names) { const taken = here.includes(String(n).trim().toLowerCase()); opt(n, n + (taken ? ' (already in the scene)' : ''), taken); }
+      lsel.disabled = !names.length;
+    };
+    fillLore();
+    lsel.addEventListener('change', () => {
+      const n = lsel.value;
+      if (!n) return;
+      if (!scriptAtLeast(3, 74)) { lnote.textContent = 'This needs Story Illustrator 3.74 or newer – import the newest script.'; lsel.value = ''; return; }
+      const id = 'p' + Date.now().toString(36), was = { n: fName.value, l: fLook.value, o: fOutfit.value }, started = Date.now();
+      if (!sendCastRequest({ lorepick: { id, n } })) { lnote.textContent = CAST_MISSING; lsel.value = ''; return; }
+      lsel.disabled = true;
+      lnote.textContent = '📖 Reading ' + n + '…';
+      const done = (t) => { clearInterval(poll); fillLore(); lnote.textContent = t; };
+      const poll = setInterval(() => {
+        if (!S.lb || S.lb.editor !== card) { clearInterval(poll); return; }
+        const got = (readCastData() || {}).lp;
+        if (got && got.id === id) {
+          if (got.err) { done(got.err); return; }
+          if (fName.value === was.n) fName.value = got.n; // (what you typed in the meantime stays)
+          if (fLook.value === was.l && got.l) fLook.value = got.l;
+          const same = was.n.trim().toLowerCase() === String(got.n).toLowerCase(); // the same person goes on wearing what they wear
+          const dressed = fOutfit.value === was.o && got.o && (!same || !was.o.trim());
+          if (dressed) fOutfit.value = got.o;
+          updRemember(); fillPick();
+          done('📖 ' + got.n + (got.s ? ' (your saved appearance)' : '') + (dressed ? ' with the usual outfit' : was.o.trim() ? ', the outfit stays as it was' : '') + '. Press 💾 Save to use it.');
+        } else if (Date.now() - started > 60000) done('No answer came – check the status line in the NovelAI panel.');
+      }, 500);
+    });
+    h.after(lsel, lnote);
 
     // 💾 remember the appearance (Look + UC) – saved apart from the outfit
     const remember = d.createElement('label');
@@ -5836,5 +5878,5 @@
   scan();
   startGenWatcher();
   setTimeout(() => { if (saveOn()) saveSync(false); }, 4000);
-  S.parts.base = '6.5.0';
+  S.parts.base = '6.6.0';
 })();
