@@ -177,6 +177,13 @@ Ele disse sim a tudo e aprovou a amostra: a vila é uma planta como os interiore
 - **Testar:** `python3 tools/tests/towns.py` (centenas de cidades, todos os estilos), `node tools/tests/town.js` e `styles.js` (como `interior.js`; `STYLES=city,farm`; o segundo leva uns 5 min).
 - A arte é própria: nada que lembre um símbolo ou prédio de série conhecida; os nomes vêm do mapa dele.
 
+## Setting Maker (Lorebook Builder 1.12.0, desde 01/01/2027)
+Pedido por ele, inspirado na grill-me: a IA entrevista sobre uma ideia e monta o setting. Fica no Lorebook Builder (o `.naiscript` é a própria fonte), janela aberta pelo botão no topo do painel.
+- **Decidido:** tudo em inglês, conversa incluída. Três rodadas (mundo, pessoas, vida) de 3 perguntas com sugestão marcada; "Yes to all", "That's enough", "More questions". Depois um esboço barato, que se muda por botão ou em palavras; só então as entradas, uma por chamada. Nada vai para o Lorebook, o Author's Note ou a história sem um clique.
+  Nunca sobrescreve: nome que já existe fica de fora; personagem do Lorebook pode ser o protagonista e a entrada dele não muda. No Author's Note só o bloco `[ Setting: … ]` é trocado. O começo segue o `[ Style: … ]` dele, se houver.
+- **Guardado:** `lb-set` e `lb-set-undo` na história, `lb-set-lib` (settings para outras histórias) no script. Mapa: só um texto para copiar.
+- **Testar:** `node tools/tests/setting.js` (sem navegador; `HTML=/tmp/x` guarda a janela). A qualidade das perguntas do GLM real nunca foi vista aqui.
+
 ## Lantern Street 2D (`godot2d/`, desde 25/12/2026)
 Teste pedido por ele: a mesma ideia vista de cima. **O 3D não é alterado por causa dele.** Vale a pena continuar se andar e pular for gostoso por si só e a conversa com a IA funcionar nessa câmera.
 - **Decidido:** pixel art original, toda desenhada por script (sem Meshy, sem pacotes, nada da Nintendo nem de personagem existente); blocos de 16 px, gente de cerca de 24×32, vista de 270 px de altura ampliada por número inteiro; rua na horizontal, lojas de frente; câmera que segue; telhados como segundo andar, com pulo entre vãos; queda sem dano e fora da história.

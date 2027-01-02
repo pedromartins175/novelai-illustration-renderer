@@ -3,10 +3,10 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1798766336490
-version: 1.11.0
+updatedAt: 1798857807000
+version: 1.12.0
 author: Claude
-description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook. It can scan the whole story for characters, places and world facts that have no entry yet.
+description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook. It can scan the whole story for characters, places and world facts that have no entry yet. The Setting Maker interviews you about an idea and makes a whole setting from it - entries, Author's Note and beginning.
 memoryLimit: 8
 ---*/
 
@@ -1285,7 +1285,7 @@ async function setBeginStatus(text: string): Promise<void> {
     await renderPanel();
 }
 
-async function writeBeginning(): Promise<void> {
+async function writeBeginning(extra = ""): Promise<void> { // extra: a setting that is not in the Lorebook yet
     if (beginBusy || aiBusy || updBusy) return;
     beginBusy = true;
     await setBeginStatus("✨ Writing the beginning…");
@@ -1301,15 +1301,17 @@ async function writeBeginning(): Promise<void> {
             .slice(0, 14)
             .map((e) => String(e.text).split("\n").filter((l) => !TAG_LINE.test(l)).join("\n").trim().slice(0, 500))
             .join("\n----\n");
-        if (!idea && !lore) {
+        let style = ""; // the author's own [ Style: … ] says how the story is told, so the beginning follows it
+        try { style = (/\[ ?Style:\s*([^\]]*)\]/i.exec(String((await (api.v1 as any).an.get()) || "")) || ["", ""])[1].trim(); } catch { /* no note */ }
+        if (!idea && !lore && !extra) {
             await setBeginStatus("Write an idea first, or add some Lorebook entries – the AI needs something to start from.");
             return;
         }
         const len = LENGTHS[beginLength] || LENGTHS.medium;
         const system =
-            "You write the opening of an interactive story. Vivid, concrete prose that shows the place and the people through " +
-            "action and the senses. No title, no summary, no commentary, no lists – only the story text.";
+            "You write the opening of an interactive story. " + (style ? "Follow the author's style exactly: " + style + " " : "Vivid, concrete prose that shows the place and the people through action and the senses. ") + "No title, no summary, no commentary, no lists – only the story text.";
         const user = [
+            extra ? "The setting:\n" + extra : "",
             lore ? "The story's Lorebook (stay consistent with it; you do not have to use everything):\n" + lore : "",
             idea ? "The author's idea for the beginning: " + idea : "The author gave no idea – choose a strong opening situation from the Lorebook.",
             `Write the beginning of the story: ${len.ask}, in ${POVS[beginPov].rule}.\n` +
@@ -1407,7 +1409,7 @@ function beginningSection(): UIPart {
         {
             type: "button",
             text: beginBusy ? "✨ Writing…" : "✨ Write the beginning with AI",
-            callback: writeBeginning,
+            callback: () => writeBeginning(),
             disabled: beginBusy || aiBusy || updBusy,
             disabledWhileCallbackRunning: true,
             style: { marginTop: "8px", fontWeight: "bold" },
@@ -1973,6 +1975,7 @@ async function renderPanel(): Promise<void> {
               ];
 
     const content: UIPart[] = [
+        { type: "button", text: setup.step === "idea" ? "🌍 Setting Maker - a whole setting from one idea" : "🌍 Setting Maker - go on with " + (setup.title || clip(setup.idea, 40)), callback: () => openSetting(), style: { width: "100%", fontWeight: "bold", marginBottom: "12px" } } as UIPart,
         beginningSection(),
         await scanSection(),
         updateSection(),
@@ -2246,6 +2249,566 @@ function listenForRequests(): void {
 }
 
 // ---------------------------------------------------------------------------
+// 🌍 Setting Maker
+// You give an idea; the AI interviews you about it in rounds of three questions, each with a suggested answer. From your
+// answers it makes a plan (people, places, three ways to begin) that you can change, and only then it writes: the entries,
+// the [ Setting: … ] block of the Author's Note and the beginning. Nothing leaves this window until you press a button for it.
+// What you decide is kept with the story; settings you save for other stories are kept with the script.
+// ---------------------------------------------------------------------------
+type Ask = { q: string; opts: string[]; pick: number; who?: boolean }; // pick: index of the option, -1 = your own words
+type Round = { qs: Ask[] };
+type SetItem = { n: number; type: EntryType; name: string; line: string; main?: boolean; keys?: string; text?: string; made?: boolean };
+type SettingDraft = {
+    id: string; step: "idea" | "talk" | "plan"; idea: string; ideas: string[]; rounds: Round[]; at: number;
+    title: string; world: string; note: string; hero: string; items: SetItem[]; next: number; begins: string[]; begin: number;
+};
+const SM = { state: "lb-set", undo: "lb-set-undo", lib: "lb-set-lib" };
+const SET_TOPICS = [
+    "THE WORLD: tone, when and where, the one rule or twist that makes this setting its own, and what does NOT exist in it",
+    "THE PEOPLE: who the protagonist is and what they want, who surrounds them, and where people rub against each other",
+    "THE LIFE: what an ordinary day looks like, what somebody is hiding, and what can go wrong",
+];
+const SET_RULES =
+    "You help an author work out the setting of an interactive story. Always write in plain English, whatever language the author uses. " +
+    "Be concrete and specific to this idea: nothing that would fit any other story. No purple prose, no commentary, no markdown.";
+const SET_NAMES =
+    "Every person has a proper name of their own that fits the place and time (never a job as a name, never the worn-out names Elara, Lyra, Kael, Elias, Lily, Marcus, Sarah, Chen, Thorne, Blackwood).";
+const MAX_PEOPLE = 9, MAX_PLACES = 8;
+const freshSetting = (): SettingDraft => ({
+    id: Date.now().toString(36), step: "idea", idea: "", ideas: [], rounds: [], at: 0, title: "", world: "", note: "", hero: "", items: [], next: 1, begins: [], begin: 0,
+});
+let setup: SettingDraft = freshSetting();
+let setWindow: any = null;
+let setBusy = false, setStop = false, setWaiting = false, setNote = "";
+
+const sk = (what: string) => "lb-set-" + setup.id + "-" + what; // what you type; the id keeps two stories apart
+const clip = (t: any, n: number) => { const s = squash(String(t || "")); return s.length <= n ? s : s.slice(0, s.lastIndexOf(" ", n) > n / 2 ? s.lastIndexOf(" ", n) : n).replace(/[,;:\s]+$/, "") + "…"; };
+const bare = (t: string) => squash(t).replace(/\*\*/g, "").replace(/^["“']|["”']$/g, "").trim();
+
+async function loadSetting(): Promise<void> {
+    try {
+        const v: any = await api.v1.storyStorage.get(SM.state);
+        if (v && typeof v === "object" && v.id && Array.isArray(v.items) && Array.isArray(v.rounds)) setup = { ...freshSetting(), ...v };
+    } catch { /* a new one then */ }
+}
+async function keepSetting(): Promise<void> {
+    try { await api.v1.storyStorage.set(SM.state, setup); } catch (err) { api.v1.error("Lorebook Builder: the setting could not be kept with the story:", err); }
+}
+async function setSay(text: string): Promise<void> { setNote = text; await drawSetting(); }
+
+// One thing at a time; everything else in the panel waits, because all of it shares the same AI tokens.
+async function setJob(doing: string, job: () => Promise<string>): Promise<void> {
+    if (setBusy) return;
+    if (aiBusy || updBusy || scanBusy || beginBusy) { await setSay("The Lorebook Builder is still working on something else. Try again when it is done."); return; }
+    setBusy = true; aiBusy = true; setStop = false;
+    await setSay("✨ " + doing + "…");
+    try { setNote = await job(); } catch (err: any) {
+        api.v1.error("Lorebook Builder setting error:", err);
+        setNote = "⚠️ It stopped: " + (err?.message || err) + ". Nothing you decided is lost.";
+    } finally {
+        setBusy = false; aiBusy = false; setWaiting = false;
+        await keepSetting();
+        await drawSetting();
+        await renderPanel();
+    }
+}
+// Like scanRoom: NovelAI gives tokens back 4 minutes after use, and only after a click in the script.
+async function setRoom(out: number, doing: string): Promise<boolean> {
+    const since = Date.now(), enough = async () => { const o = await allowed("getAllowedOutput"); return o === null || o >= out; };
+    while (!(await enough())) {
+        if (setStop) return false;
+        const gone = Date.now() - since, left = Math.ceil((240000 - gone) / 60000);
+        if (gone > 1200000) throw new Error("the AI tokens did not come back");
+        setWaiting = true;
+        await setSay("⏳ " + doing + ": waiting for the AI tokens NovelAI gives each script. " + (left > 0 ? "In about " + left + " min, press ▶ Continue." : "Press ▶ Continue now.") + " NovelAI wants a click from you before it gives them back.");
+        for (let k = 0; k < 10 && !setStop; k++) await pause(500);
+    }
+    if (setWaiting) { setWaiting = false; await setSay("✨ " + doing + "…"); }
+    return !setStop;
+}
+async function setAsk(task: string, max: number, doing: string, temperature = 0.8): Promise<string> {
+    if (!(await setRoom(max, doing))) throw new Error("you pressed Stop");
+    return (await ask(SET_RULES, task, max, temperature)).text.replace(/\*\*/g, "");
+}
+
+// ---- what the AI gets to know
+async function lorePeople(): Promise<string[]> {
+    try { return (await api.v1.lorebook.entries()).filter((e: any) => e.enabled !== false && /^\s*Character\s*:/i.test(String(e.text || ""))).map((e: any) => squash(String(e.displayName || ""))).filter(Boolean); } catch { return []; }
+}
+async function setLore(hero: string): Promise<string> { // what the story already has; the protagonist comes first and whole
+    try {
+        const es: any[] = (await api.v1.lorebook.entries()).filter((e: any) => e.enabled !== false && String(e.text || "").trim());
+        const is = (e: any) => !!hero && squash(String(e.displayName || "")).toLowerCase() === hero.toLowerCase();
+        return es.sort((a, b) => (is(b) ? 1 : 0) - (is(a) ? 1 : 0)).slice(0, 12).map((e) => String(e.text).trim().slice(0, is(e) ? 700 : 220)).join("\n--\n");
+    } catch { return ""; }
+}
+const answerOf = async (r: number, i: number): Promise<string> => {
+    const a = setup.rounds[r].qs[i];
+    return a.pick >= 0 ? a.opts[a.pick] || "" : (await getText(sk("own-" + r + "-" + i))) || a.opts[0] || "";
+};
+async function talkSoFar(upTo = setup.rounds.length): Promise<string> {
+    const out: string[] = [];
+    for (let r = 0; r < Math.min(upTo, setup.rounds.length); r++) for (let i = 0; i < setup.rounds[r].qs.length; i++) out.push("- " + setup.rounds[r].qs[i].q + " → " + (await answerOf(r, i)));
+    return out.join("\n");
+}
+async function setBase(): Promise<string> {
+    const lore = await setLore(setup.hero), talk = await talkSoFar();
+    return ["The author's idea: " + setup.idea, setup.hero ? "The protagonist is " + setup.hero + ", who already exists (see the Lorebook). Who they are does not change; only their part in this setting is new." : "",
+        talk ? "What the author has decided:\n" + talk : "", lore ? "The story's Lorebook so far (fit in with it, do not repeat it):\n" + lore : ""].filter(Boolean).join("\n\n");
+}
+
+// ---- step 1: the idea
+async function giveIdeas(): Promise<void> {
+    await setJob("Thinking of ideas", async () => {
+        const had = setup.ideas.join(" / "), text = await setAsk(
+            "Give four premises for a setting. Each is ONE line of 12 to 25 words: a place, who the protagonist is there, and the twist. The four are far apart in genre, time and mood: " +
+            "one quiet and everyday, one strange, one tense, one funny." + (had ? "\nNot these again: " + had : "") + "\nAnswer with exactly four lines, each starting with \"Idea: \".", 260, "Thinking of ideas", 1);
+        const ideas = [...text.matchAll(/^\W*(?:Idea(?:\s*\d)?\s*:|\d[.)])\s*(.+)$/gim)].map((m) => bare(m[1].replace(/^Idea\s*:\s*/i, ""))).filter((t) => t.length > 10).slice(0, 4);
+        if (!ideas.length) return "The AI's answer could not be read. Press it again.";
+        setup.ideas = ideas;
+        return "Pick one, or write your own above.";
+    });
+}
+async function startTalk(idea?: string): Promise<void> {
+    if (setBusy) return;
+    if (idea) await api.v1.storage.set(sk("idea"), idea);
+    const text = await getText(sk("idea"));
+    if (!text) { await setSay("Write an idea first, even three words, or press 🎲 Give me ideas."); return; }
+    setup.idea = text; setup.rounds = []; setup.at = 0; setup.hero = "";
+    await nextRound();
+}
+
+// ---- step 2: the talk
+function readQuestions(text: string): Ask[] {
+    const out: Ask[] = [];
+    let cur: Ask | null = null;
+    for (const raw of text.split("\n")) {
+        const q = /^\W*(?:Q(?:uestion)?\s*\d*)\s*[:.)]\s*(.+)$/i.exec(raw), a = /^\W*\(?([ABC])\)?\s*[:.)]\s*(.+)$/.exec(raw);
+        if (q) { cur = { q: bare(q[1]), opts: [], pick: 0 }; out.push(cur); }
+        else if (a && cur && cur.opts.length < 3) { const o = bare(a[2]).replace(/\s*\((?:recommended|suggested)\)\s*$/i, ""); if (o && !cur.opts.includes(o)) cur.opts.push(o); }
+    }
+    return out.filter((x) => x.q && x.opts.length >= 2).slice(0, 3);
+}
+async function nextRound(): Promise<void> {
+    await setJob(setup.rounds.length ? "Thinking about your answers" : "Reading your idea", async () => {
+        const n = setup.rounds.length, text = await setAsk(
+            (await setBase()) + "\n\nInterview the author. This round is about " + (SET_TOPICS[n] || "WHATEVER IS STILL MOST OPEN: the gap that would matter most once the story starts") + ".\n" +
+            "Ask exactly three questions. Each is one decision that would change the story, asks for one thing only, is at most 16 words, builds on the idea and on what is decided, and never asks again what is already settled.\n" +
+            "For each give three answers of at most 18 words: A is the one you would recommend, the one that makes the best story; B and C are good too and go in really different directions.\n" +
+            "Answer in exactly this form, three times:\nQ: …\nA: …\nB: …\nC: …", 440, "Thinking of questions");
+        const qs = readQuestions(text);
+        if (!qs.length) return "The AI's questions could not be read. Press the button again.";
+        if (!n) { // somebody from the Lorebook can be the protagonist: that one the script asks itself
+            const people = await lorePeople(), stars = await mainNames();
+            people.sort((a, b) => (stars.includes(b.toLowerCase()) ? 1 : 0) - (stars.includes(a.toLowerCase()) ? 1 : 0));
+            if (people.length) qs.unshift({ q: "Who is the protagonist?", opts: [...people.slice(0, 4), "Someone new, made for this setting"], pick: stars.includes(people[0].toLowerCase()) ? 0 : Math.min(4, people.length), who: true });
+        }
+        setup.rounds.push({ qs });
+        setup.at = setup.rounds.length - 1;
+        setup.step = "talk";
+        return "";
+    });
+}
+async function settleRound(all: boolean): Promise<void> { // your answers count from here on
+    const r = setup.rounds[setup.at];
+    for (let i = 0; r && i < r.qs.length; i++) {
+        const a = r.qs[i];
+        if (all && !(a.pick < 0 && (await getText(sk("own-" + setup.at + "-" + i))))) a.pick = a.who ? a.pick : 0;
+        else if (a.pick < 0 && !(await getText(sk("own-" + setup.at + "-" + i)))) a.pick = 0;
+        if (a.who) { const people = await lorePeople(), said = (await answerOf(setup.at, i)).toLowerCase(); setup.hero = people.find((p) => p.toLowerCase() === said) || ""; }
+    }
+    await keepSetting();
+}
+async function answerRound(all: boolean, build: boolean): Promise<void> {
+    if (setBusy) return;
+    await settleRound(all);
+    if (build) await makePlan(); else await nextRound();
+}
+async function backRound(): Promise<void> {
+    if (setBusy || setup.rounds.length < 2) return;
+    setup.rounds.pop(); setup.at = setup.rounds.length - 1; setNote = "";
+    await keepSetting(); await drawSetting();
+}
+
+// ---- step 3: the plan
+const PLAN_FORM =
+    "World: what this world is and its rules, in one line of at most 45 words\n" +
+    "Setting: GENRE in PLACE, TIME. The protagonist is WHO. Everyday life is about 3 OR 4 THINGS. Tone: 2 OR 3 WORDS. There is no WHAT SHOULD NOT APPEAR.\n" +
+    "Protagonist: Full name | sex, age, who they are and what they want\n" +
+    "Character: Full name | sex, age, who they are to the protagonist, and the one thing that makes them interesting\n" +
+    "Location: Name | what it is and why scenes happen there\n" +
+    "Beginning: a first scene in one or two sentences, in the present tense, about the protagonist";
+const readLine = (raw: string): { kind: string; a: string; b: string } | null => {
+    const m = /^\W*(?:\d+[.)]\s*)?(Title|World|Setting|Protagonist|Character|Location|Beginning)\s*\d*\s*:\s*(.+)$/i.exec(raw);
+    if (!m) return null;
+    const kind = m[1].toLowerCase(), v = bare(m[2]), cut = v.indexOf("|");
+    if (kind === "title" || kind === "world" || kind === "setting" || kind === "beginning") return { kind, a: v, b: "" };
+    const dash = cut >= 0 ? cut : v.search(/\s[–—-]\s/);
+    return dash > 0 ? { kind, a: bare(v.slice(0, dash)), b: bare(v.slice(dash + 1).replace(/^\s*[|–—-]\s*/, "")) } : { kind, a: v, b: "" };
+};
+const noteText = (t: string) => { const s = squash(t).replace(/^\[?\s*Setting\s*:\s*/i, "").replace(/[\[\]{}]/g, "").trim(); return s ? "[ Setting: " + s + " ]" : ""; };
+async function takenNames(): Promise<string[][]> {
+    let es: any[] = [];
+    try { es = await api.v1.lorebook.entries(); } catch { /* none then */ }
+    return [...es.map((e) => nameWords(String(e.displayName || ""))), ...setup.items.map((x) => nameWords(x.name))];
+}
+function addItem(kind: string, name: string, line: string, taken: string[][]): SetItem | null {
+    const type: EntryType = kind === "location" ? "location" : "character", words = nameWords(name);
+    if (!name || name.length > 60 || !words.length || taken.some((t) => sameWords(t, words))) return null;
+    if (setup.items.filter((x) => x.type === type).length >= (type === "location" ? MAX_PLACES : MAX_PEOPLE)) return null;
+    const it: SetItem = { n: setup.next++, type, name, line, ...(kind === "protagonist" ? { main: true } : {}) };
+    setup.items.push(it); taken.push(words);
+    return it;
+}
+async function makePlan(): Promise<void> {
+    await setJob("Building the setting", async () => {
+        const hero = setup.hero, text = await setAsk(
+            (await setBase()) + "\n\nNow make the plan of the setting. Keep to everything the author decided.\n" + SET_NAMES + " The people differ clearly in age, looks and temper.\n" +
+            "Answer with these lines only: one Title (2 to 4 words), one World, one Setting, " + (hero ? "no Protagonist line (that is " + hero + "), " : "one Protagonist, ") +
+            "3 to 5 Character, 2 to 4 Location and 3 Beginning lines. The three beginnings are far apart: an ordinary day, something gone wrong, somebody turning up.\n" +
+            "Form:\nTitle: …\n" + PLAN_FORM, 950, "Building the setting");
+        const old = setup;
+        setup = { ...old, title: "", world: "", note: "", items: [], begins: [], begin: 0 };
+        const taken = await takenNames();
+        for (const raw of text.split("\n")) {
+            const l = readLine(raw);
+            if (!l) continue;
+            if (l.kind === "title") setup.title = clip(l.a, 50); else if (l.kind === "world") setup.world = l.a; else if (l.kind === "setting") setup.note = noteText(l.a);
+            else if (l.kind === "beginning") { if (setup.begins.length < 3) setup.begins.push(l.a); }
+            else if (l.kind !== "protagonist" || !hero) addItem(l.kind, l.a, l.b, taken);
+        }
+        if (!setup.items.length || !(setup.world || setup.note)) { setup = old; return "The AI's plan could not be read. Press the button again."; }
+        setup.title = setup.title || clip(setup.idea, 40);
+        if (setup.world) setup.items.unshift({ n: setup.next++, type: "world", name: setup.title, line: setup.world });
+        if (!setup.note) setup.note = noteText(setup.world);
+        setup.step = "plan";
+        await api.v1.storage.set(sk("note"), setup.note);
+        await api.v1.storage.set(sk("begin"), "");
+        return "Here is the plan. Change what you like; nothing is written yet.";
+    });
+}
+function planLines(): string {
+    return setup.items.map((x) => "#" + x.n + " " + (x.type === "world" ? "World: " : x.main ? "Protagonist: " + x.name + " | " : TYPES[x.type].label + ": " + x.name + " | ") + x.line).join("\n") +
+        "\n" + setup.begins.map((b, i) => "#B" + (i + 1) + " Beginning: " + b).join("\n");
+}
+// Any wish in your own words. The AI answers only with the lines it changes, so the rest stays word for word.
+async function changePlan(wish: string, doing: string, only?: SetItem | "begins" | "new"): Promise<void> {
+    await setJob(doing, async () => {
+        setup.note = noteText(await getText(sk("note"))) || setup.note;
+        const text = await setAsk(
+            (await setBase()) + "\n\nThe plan as it is now:\nSetting: " + setup.note.replace(/^\[ Setting: | \]$/g, "") + "\n" + planLines() +
+            "\n\nThe author wants: " + wish + "\n\nAnswer ONLY with the lines this changes, and leave out every line that stays as it is:\n" +
+            "- a changed line: its number, then the whole new line, as in \"#3 Character: Full name | …\"\n- a line to drop: \"#3 DROP\"\n- a new line: \"NEW Character: Full name | …\" or \"NEW Location: Name | …\"\n" +
+            "- the setting line, only if the wish changes what it says: \"Setting: …\"\n" + SET_NAMES + "\nThe lines have this form:\n" + PLAN_FORM, 460, doing);
+        let n = 0;
+        const taken = await takenNames();
+        for (const raw of text.split("\n")) {
+            const line = raw.trim().replace(/^[-*•]\s+/, ""), b = /^#?B(\d)\s*[:.]?\s*(.+)$/i.exec(line), m = /^#\s?(\d+)\s*[:.]?\s*(.+)$/.exec(line), nw = /^NEW\b\s*:?\s*(.+)$/i.exec(line);
+            if (b) { const i = +b[1] - 1, l = readLine(b[2]); if (setup.begins[i] !== undefined && (!only || only === "begins")) { if (/^DROP\b/i.test(b[2])) continue; setup.begins[i] = l && l.a ? l.a : bare(b[2]); n++; } continue; }
+            if (m) {
+                const it = setup.items.find((x) => x.n === +m[1]);
+                if (!it || (only && only !== it)) continue;
+                if (/^DROP\b/i.test(m[2])) { if (!it.made) { setup.items = setup.items.filter((x) => x !== it); n++; } continue; }
+                const l = readLine(m[2]);
+                if (!l) continue;
+                if (it.type === "world") { if (l.a) { it.line = l.a; it.text = ""; it.made = false; n++; } continue; }
+                if (!l.b || (nameWords(l.a).join() !== nameWords(it.name).join() && taken.some((t) => sameWords(t, nameWords(l.a))))) continue;
+                it.name = l.a; it.line = l.b; it.text = ""; it.keys = ""; it.made = false; n++;
+                continue;
+            }
+            const l = readLine(nw ? nw[1] : line);
+            if (!l) continue;
+            if (l.kind === "setting" && !only) { setup.note = noteText(l.a); await api.v1.storage.set(sk("note"), setup.note); n++; }
+            else if (nw && (!only || only === "new") && l.kind !== "world" && l.kind !== "title" && l.kind !== "beginning" && l.kind !== "protagonist" && addItem(l.kind, l.a, l.b, taken)) n++;
+        }
+        if (!n) return "The AI changed nothing. Say it in other words, or press it again.";
+        if (!only) await api.v1.storage.set(sk("wish"), "");
+        return "🔁 Changed: " + n + (n === 1 ? " line." : " lines.") + (setup.items.some((x) => x.text) && setup.items.some((x) => !x.text) ? " The changed entries have to be written again." : "");
+    });
+}
+const moreOf = (type: EntryType) => changePlan(type === "character" ? "two more people (NEW Character lines) who bring something the others do not. Change nobody else." : "two more places (NEW Location lines) where other kinds of scenes can happen. Change nothing else.",
+    type === "character" ? "Thinking of more people" : "Thinking of more places", "new");
+async function dropSetItem(it: SetItem): Promise<void> {
+    setup.items = setup.items.filter((x) => x !== it);
+    await keepSetting(); await drawSetting();
+}
+
+// ---- step 4: writing
+const textKey = (it: SetItem) => sk("text-" + it.n), keysKey = (it: SetItem) => sk("keys-" + it.n);
+async function writeItem(it: SetItem): Promise<boolean> {
+    const main = !!it.main, det = await detailFor(main), fields: FieldName[] = it.type === "character" ? ["keys", "personality", "appearance", "outfitnote"] : ["keys", "desc"];
+    const looks: string[] = [];
+    for (const x of setup.items) if (x !== it && x.type === "character" && x.text) { const m = /^Physical appearance:\s*(.+)$/im.exec((await getText(textKey(x))) || x.text); if (m) looks.push(x.name + ": " + clip(m[1], 140)); }
+    for (const e of it.type === "character" ? await api.v1.lorebook.entries() : []) { const m = /^Physical appearance:\s*(.+)$/im.exec(String((e as any).text || "")); if (m && looks.length < 12) looks.push((e as any).displayName + ": " + clip(m[1], 140)); }
+    const answer = (await ask(
+        "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " Always in English. Answer only with the requested fields, each on its own line starting with its label and a colon.",
+        "The setting: " + setup.note + "\nThe author's idea: " + setup.idea + "\nWhat the author decided:\n" + (await talkSoFar()) + (setup.hero ? "\nThe protagonist is " + setup.hero + "." : "") + "\n\nEverybody and everything in it:\n" +
+            setup.items.map((x) => TYPES[x.type].label + ": " + x.name + (x.main ? " (the protagonist)" : "") + " | " + x.line).join("\n") +
+            (looks.length ? "\n\nHow the others look (this one must be easy to tell apart from them):\n" + looks.join("\n") : "") +
+            "\n\nWrite the entry of the " + TYPES[it.type].label.toLowerCase() + " \"" + it.name + "\": " + it.line + "\nKeep every fact of that line and add what fits. Lasting facts only, no events, and nothing that belongs in somebody else's entry.\n" +
+            "Keys: 3 to 5 comma-separated words or short phrases that stand in the story when this comes up (the name, what people call it); no everyday words\n" +
+            (it.type === "character" ? "Personality: " + det.personality + "\nPhysical appearance: " + det.appearance + " - begin with the sex and the age; hair, eyes and build are always there\nOutfit note: " + OUTFIT_NOTE_GUIDE
+                : "Description: " + (it.type === "world" ? det.world : det.location)),
+        main ? 520 : 360, 0.7)).text;
+    const got = parseAnswer(answer, fields), v = { personality: "", appearance: "", outfitnote: "", desc: "" };
+    for (const f of fields) if (f !== "keys" && got[f]) v[f as "desc"] = await tidyField(f, got[f]!, it.type, main);
+    if (it.type === "character" ? !v.personality || !v.appearance : !v.desc) return false;
+    it.text = buildText(it.type, it.name, v);
+    const first = it.type === "character" ? it.name.split(/\s+/)[0] : "", keys = [it.name, ...(first.length > 2 && !setup.items.some((x) => x !== it && nameWords(x.name).includes(first.toLowerCase())) ? [first] : []),
+        ...(got.keys ? (await tidyField("keys", got.keys, it.type, main)).split(",") : [])].map((k) => k.trim()).filter((k, i, all) => k && all.findIndex((q) => q.toLowerCase() === k.toLowerCase()) === i).slice(0, 7);
+    it.keys = keys.join(", ");
+    it.made = false;
+    await api.v1.storage.set(textKey(it), it.text);
+    await api.v1.storage.set(keysKey(it), it.keys);
+    return true;
+}
+async function writeSetting(just?: SetItem): Promise<void> {
+    await setJob(just ? "Writing " + just.name : "Writing the entries", async () => {
+        setup.note = noteText(await getText(sk("note"))) || setup.note;
+        const todo = just ? [just] : setup.items.filter((x) => !x.text), bad: string[] = [];
+        let k = 0;
+        for (const it of todo) {
+            const doing = "✍️ " + it.name + " (" + ++k + " of " + todo.length + ")";
+            if (!(await setRoom(it.main ? 520 : 360, doing))) break;
+            await setSay(doing + "…");
+            if (!(await writeItem(it)) && !(!setStop && (await setRoom(it.main ? 520 : 360, doing)) && (await writeItem(it)))) bad.push(it.name); // once more before giving up
+            await keepSetting();
+            if (setStop) break;
+        }
+        const left = setup.items.filter((x) => !x.text).length;
+        return (left ? (setStop ? "⏹ Stopped. " : "") + left + " still to write." : "✍️ Written. Read them, change what you like, then save them to the Lorebook.") + (bad.length ? " The AI's answer could not be read for " + bad.join(", ") + "." : "");
+    });
+}
+
+// ---- step 5: into the story
+async function setUndoList(): Promise<{ made: { id: string; name: string; n: number }[]; was: string | null; put: string }> {
+    try { const u: any = await api.v1.storyStorage.get(SM.undo); if (u && Array.isArray(u.made)) return u; } catch { /* none */ }
+    return { made: [], was: null, put: "" };
+}
+async function saveSettingEntries(): Promise<void> {
+    if (setBusy) return;
+    const todo = setup.items.filter((x) => x.text && !x.made);
+    if (!todo.length) { await setSay("There is nothing new to save."); return; }
+    if (!(await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to add the setting to this story's Lorebook."))) { await setSay("Permission denied - nothing was added."); return; }
+    setBusy = true;
+    const undo = await setUndoList(), skipped: string[] = [];
+    let n = 0;
+    try {
+        const entries: any[] = await api.v1.lorebook.entries();
+        for (const it of todo) {
+            const text = (await getText(textKey(it))) || it.text!;
+            if (entries.some((e) => sameWords(nameWords(String(e.displayName || "")), nameWords(it.name)))) { skipped.push(it.name); continue; }
+            try {
+                const id = api.v1.uuid(), keys = ((await getText(keysKey(it))) || it.keys || it.name).split(",").map((t) => t.trim()).filter(Boolean);
+                const res: any = await api.v1.lorebook.createEntry({ id, displayName: it.name, text, keys, category: await getCategoryId(it.type), enabled: true, forceActivation: it.type === "world" });
+                if (it.main) await setMain(it.name, true);
+                undo.made.push({ id: typeof res === "string" ? res : id, name: it.name, n: it.n });
+                it.text = text; it.made = true; n++;
+            } catch (err) { api.v1.error("Lorebook Builder: could not create " + it.name, err); skipped.push(it.name); }
+        }
+        await api.v1.storyStorage.set(SM.undo, undo);
+        await refreshEntryList();
+        setNote = (n ? "📚 " + n + (n === 1 ? " entry is" : " entries are") + " in the Lorebook now." : "Nothing was added.") + (skipped.length ? " Left out, because the Lorebook already has that name (or NovelAI refused it): " + skipped.join(", ") + "." : "");
+    } catch (err: any) { api.v1.error("Lorebook Builder setting error:", err); setNote = "⚠️ Could not save: " + (err?.message || err); }
+    finally { setBusy = false; await keepSetting(); await drawSetting(); await renderPanel(); }
+}
+const SETTING_BLOCK = /\[ ?Setting:[^\]]*\]/i;
+async function putNote(): Promise<void> {
+    if (setBusy) return;
+    const text = noteText(await getText(sk("note")));
+    if (!text) { await setSay("The Author's Note text is empty."); return; }
+    if (!(await api.v1.permissions.request("storyEdit" as any, "Lorebook Builder writes the setting into the Author's Note."))) { await setSay("Permission denied - the Author's Note was not changed."); return; }
+    try {
+        const an = (api.v1 as any).an, old = String((await an.get()) || ""), had = SETTING_BLOCK.exec(old), undo = await setUndoList();
+        await an.set(had ? old.replace(SETTING_BLOCK, () => text) : text + (old.trim() ? "\n" + old : ""));
+        if (undo.was === null || !had || had[0] !== undo.put) undo.was = had ? had[0] : "";
+        undo.put = text;
+        setup.note = text;
+        await api.v1.storyStorage.set(SM.undo, undo);
+        await keepSetting();
+        await setSay("📝 The setting is in the Author's Note" + (had ? ", in place of the [ Setting ] that was there." : ".") + " The rest of the note stayed as it was.");
+    } catch (err: any) { api.v1.error("Lorebook Builder: the Author's Note could not be changed:", err); await setSay("⚠️ Could not change the Author's Note: " + (err?.message || err)); }
+}
+async function undoSetting(): Promise<void> {
+    if (setBusy) return;
+    const undo = await setUndoList();
+    if (!undo.made.length && undo.was === null) { await setSay("There is nothing to take back."); return; }
+    if (undo.made.length && !(await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to take the entries out again."))) return;
+    const left: typeof undo.made = [];
+    let n = 0;
+    const there = new Set((await api.v1.lorebook.entries()).map((e: any) => e.id));
+    for (const u of undo.made) {
+        try { if (there.has(u.id)) { await api.v1.lorebook.removeEntry(u.id); n++; } const it = setup.items.find((x) => x.n === u.n && x.name === u.name); if (it) it.made = false; }
+        catch (err) { api.v1.error("Lorebook Builder: could not remove " + u.name, err); left.push(u); }
+    }
+    let note = false;
+    if (undo.was !== null) try {
+        const an = (api.v1 as any).an, now = String((await an.get()) || "");
+        if (now.includes(undo.put) && (await api.v1.permissions.request("storyEdit" as any, "Lorebook Builder takes the setting out of the Author's Note."))) { await an.set((undo.was ? now.replace(undo.put, () => undo.was!) : now.replace(undo.put, "")).replace(/^\n+/, "")); note = true; }
+    } catch (err) { api.v1.error("Lorebook Builder: the Author's Note could not be changed:", err); }
+    await api.v1.storyStorage.set(SM.undo, { made: left, was: null, put: "" });
+    await refreshEntryList(); await keepSetting(); await renderPanel();
+    await setSay("↩ Taken out: " + n + (n === 1 ? " entry" : " entries") + (note ? " and the setting in the Author's Note" : "") + (left.length ? ". Could not remove: " + left.map((u) => u.name).join(", ") : "") + ". The texts are still here. A beginning you already added to the story stays there.");
+}
+
+// ---- the beginning
+async function pickBegin(i: number): Promise<void> { setup.begin = i; await keepSetting(); await drawSetting(); }
+async function writeSettingBeginning(): Promise<void> {
+    if (setBusy || beginBusy || aiBusy || updBusy || scanBusy) return;
+    const idea = (await getText(sk("begin"))) || setup.begins[setup.begin] || "";
+    setup.note = noteText(await getText(sk("note"))) || setup.note;
+    setBusy = true; setStop = false;
+    try {
+        if (!(await setRoom((LENGTHS[beginLength] || LENGTHS.medium).tokens, "Writing the beginning"))) { setNote = "⏹ Stopped."; return; }
+        await api.v1.storage.set(B.idea, idea);
+        await setSay("✨ Writing the beginning…");
+        const fresh: string[] = [];
+        for (const x of setup.items) if (!x.made) fresh.push((await getText(textKey(x))) || x.text || TYPES[x.type].label + ": " + x.name + "\n" + x.line);
+        await writeBeginning([setup.note, setup.hero ? "The protagonist is " + setup.hero + "." : "", ...fresh.map((t) => t.slice(0, 500))].filter(Boolean).join("\n----\n"));
+        setNote = beginStatus;
+    } catch (err: any) { setNote = "⚠️ It stopped: " + (err?.message || err); }
+    finally { setBusy = false; setWaiting = false; await drawSetting(); }
+}
+
+// ---- settings for other stories
+type SavedSetting = { id: string; at: number; title: string; idea: string; note: string; hero: string; items: { type: EntryType; name: string; line: string; main?: boolean; keys?: string; text: string }[]; begins: string[] };
+async function library(): Promise<SavedSetting[]> { const v = await api.v1.storage.get(SM.lib); return Array.isArray(v) ? v : []; }
+async function keepForLater(): Promise<void> {
+    if (setBusy) return;
+    const items: SavedSetting["items"] = [];
+    for (const x of setup.items) { const text = (await getText(textKey(x))) || x.text || ""; if (text) items.push({ type: x.type, name: x.name, line: x.line, ...(x.main ? { main: true } : {}), keys: (await getText(keysKey(x))) || x.keys || x.name, text }); }
+    if (!items.length) { await setSay("Write the entries first - then the setting can be used in any story."); return; }
+    if (setup.hero) { // the protagonist came from this story's Lorebook: a copy goes along
+        const e: any = (await api.v1.lorebook.entries()).find((q: any) => squash(String(q.displayName || "")).toLowerCase() === setup.hero.toLowerCase());
+        if (e && e.text) items.splice(1, 0, { type: "character", name: setup.hero, line: "the protagonist", main: true, keys: (e.keys || [setup.hero]).join(", "), text: String(e.text) });
+    }
+    const lib = (await library()).filter((x) => x.id !== setup.id);
+    lib.unshift({ id: setup.id, at: Date.now(), title: setup.title, idea: setup.idea, note: noteText(await getText(sk("note"))) || setup.note, hero: setup.hero, items, begins: setup.begins });
+    await api.v1.storage.set(SM.lib, lib.slice(0, 40));
+    await setSay("💾 \"" + setup.title + "\" is saved. In another story, open the Setting Maker and press Use here.");
+}
+async function useSaved(id: string): Promise<void> {
+    if (setBusy) return;
+    const s = (await library()).find((x) => x.id === id);
+    if (!s) return;
+    await forgetTyped();
+    setup = { ...freshSetting(), step: "plan", idea: s.idea, title: s.title, note: s.note, begins: s.begins || [] };
+    const world = s.items.find((x) => x.type === "world");
+    setup.world = world ? world.line : "";
+    for (const x of s.items) { const it: SetItem = { ...x, n: setup.next++ }; setup.items.push(it); await api.v1.storage.set(textKey(it), x.text); await api.v1.storage.set(keysKey(it), x.keys || x.name); }
+    await api.v1.storage.set(sk("note"), s.note);
+    await api.v1.storyStorage.set(SM.undo, { made: [], was: null, put: "" });
+    await keepSetting();
+    await setSay("\"" + s.title + "\" is ready for this story, without using any AI tokens. Save it to the Lorebook below.");
+}
+async function dropSaved(id: string): Promise<void> { await api.v1.storage.set(SM.lib, (await library()).filter((x) => x.id !== id)); await setSay("The saved setting was deleted. Stories that use it keep their entries."); }
+
+// ---- the map
+const mapText = () => {
+    const places = setup.items.filter((x) => x.type === "location").map((x) => x.name + " (" + clip(x.line.replace(/[()]/g, ""), 90) + ")");
+    return places.length ? clip((setup.note.replace(/^\[ Setting: | \]$/g, "").split(/\.\s/)[0] || setup.title), 110).replace(/[.…]$/, "") + ", with " + places.join(", ") : "";
+};
+async function copyForMap(): Promise<void> {
+    const text = mapText();
+    try {
+        if (!(await api.v1.permissions.request("clipboardWrite" as any, "Lorebook Builder copies the description of the places."))) throw new Error("permission denied");
+        await (api.v1 as any).clipboard.writeText(text);
+        await setSay("🗺 Copied. In the Living Map, paste it into \"Describe the whole place\" and press ✨ Build town.");
+    } catch { await setSay("🗺 It could not be copied by itself. Select this and copy it: " + text); }
+}
+
+// ---- the window
+async function forgetTyped(): Promise<void> {
+    const keys = ["idea", "note", "begin", "wish", ...setup.items.flatMap((x) => ["text-" + x.n, "keys-" + x.n]), ...setup.rounds.flatMap((r, i) => r.qs.map((_, j) => "own-" + i + "-" + j))];
+    for (const k of keys) try { await (api.v1.storage as any).remove(sk(k)); } catch { /* leave it */ }
+}
+let sureNew = false;
+async function startOver(): Promise<void> {
+    if (setBusy) return;
+    if (!sureNew && setup.step !== "idea") { sureNew = true; await setSay("This clears the conversation and the plan in this window. What is already in the Lorebook stays. Press 🗑 again to do it."); return; }
+    sureNew = false;
+    await forgetTyped();
+    setup = freshSetting();
+    await api.v1.storyStorage.set(SM.undo, { made: [], was: null, put: "" });
+    await keepSetting(); await setSay("");
+}
+async function settingParts(): Promise<UIPart[]> {
+    const P: any[] = [], txt = (text: string, style: any = {}) => ({ type: "text", text, noTemplate: true, style }), small = (text: string, style: any = {}) => txt(text, { fontSize: "12px", opacity: "0.75", ...style });
+    const btn = (text: string, callback: () => any, style: any = {}, off = false) => ({ type: "button", text, callback, disabled: off || setBusy, disabledWhileCallbackRunning: true, style });
+    const row = (...content: any[]) => ({ type: "row", spacing: "start", content, style: { flexWrap: "wrap", gap: "6px", marginTop: "6px" } });
+    const head = (text: string) => txt(text, { fontWeight: "bold", fontSize: "16px", marginTop: "16px", marginBottom: "4px" });
+    if (setNote) P.push({ type: "box", style: { padding: "8px", marginBottom: "8px" }, content: [txt(setNote, { fontStyle: "italic" }), ...(setBusy ? [row(...(setWaiting ? [{ type: "button", text: "▶ Continue", callback: () => {} }] : []), { type: "button", text: "⏹ Stop", callback: async () => { setStop = true; await setSay("⏹ Stopping after this step…"); } })] : [])] });
+
+    if (setup.step === "idea") {
+        P.push(small("Write an idea, in any language. I ask you a few questions about it, each with an answer you can simply accept, and then write the Lorebook entries, the Author's Note and the beginning."),
+            field("Your idea", sk("idea"), "e.g. a diner whose customers are ghosts", true),
+            row(btn("💬 Start", () => startTalk(), { fontWeight: "bold" }), btn("🎲 Give me ideas", giveIdeas)));
+        for (const i of setup.ideas) P.push(btn(i, () => startTalk(i), { width: "100%", justifyContent: "flex-start", textAlign: "left", whiteSpace: "normal", height: "auto", marginTop: "6px" }));
+        const lib = await library();
+        if (lib.length) { P.push(head("💾 Saved settings")); for (const s of lib) P.push({ type: "box", style: { padding: "8px", marginTop: "6px" }, content: [txt(s.title, { fontWeight: "bold" }), small(clip(s.note.replace(/^\[ Setting: | \]$/g, ""), 160) + " · " + s.items.length + " entries"), row(btn("Use here", () => useSaved(s.id)), btn("Delete", () => dropSaved(s.id), { fontSize: "12px" }))] }); }
+        return P;
+    }
+    if (setup.step === "talk") {
+        const at = setup.at, r = setup.rounds[at], last = at >= SET_TOPICS.length - 1;
+        P.push(small("Your idea: " + setup.idea));
+        const before = await talkSoFar(at);
+        if (before) P.push({ type: "collapsibleSection", title: "What you decided so far", initialCollapsed: true, content: [small(before)] });
+        P.push(head("Round " + (at + 1) + (at < 3 ? " of 3 · " + ["The world", "The people", "The life"][at] : " · What is still open")));
+        for (let i = 0; i < r.qs.length; i++) {
+            const a = r.qs[i], pick = (k: number) => async () => { a.pick = k; await keepSetting(); await drawSetting(); };
+            const opt = (k: number, text: string) => ({ type: "button", text: (a.pick === k ? "● " : "○ ") + text, callback: pick(k), disabled: setBusy, style: { width: "100%", justifyContent: "flex-start", textAlign: "left", whiteSpace: "normal", height: "auto", marginTop: "4px", fontWeight: a.pick === k ? "bold" : "normal" } });
+            P.push({ type: "box", style: { padding: "10px", marginTop: "8px" }, content: [txt((i + 1) + ". " + a.q, { fontWeight: "bold", marginBottom: "4px" }), ...a.opts.map((o, k) => opt(k, o + (k === 0 && !a.who ? "  (suggested)" : ""))), opt(-1, "✏️ My own answer"),
+                ...(a.pick < 0 ? [field("", sk("own-" + at + "-" + i), "Your answer, in any language", true)] : [])] });
+        }
+        P.push(row(btn("✅ Yes to all", () => answerRound(true, last), { fontWeight: "bold" }), btn(last ? "✍️ Build it with my answers" : "▶ Next round with my answers", () => answerRound(false, last)),
+            last ? btn("🔎 More questions", () => answerRound(false, false)) : btn("✍️ That's enough, build it", () => answerRound(false, true))));
+        P.push(small(last ? "\"Yes to all\" takes the suggested answers and builds the setting." : "\"Yes to all\" takes the suggested answers and goes on. What you wrote yourself always counts."));
+        P.push(row(...(at > 0 ? [btn("↩ Previous round", backRound, { fontSize: "12px" })] : []), btn("🗑 Start over", startOver, { fontSize: "12px" })));
+        return P;
+    }
+    // the plan, and what was written from it
+    const todo = setup.items.filter((x) => !x.text).length, ready = setup.items.filter((x) => x.text && !x.made).length;
+    P.push(txt("🌍 " + setup.title, { fontWeight: "bold", fontSize: "18px" }));
+    const card = (it: SetItem) => {
+        const mine = it.made ? "📚 " : it.text ? "✍️ " : "";
+        return { type: "box", style: { padding: "8px", marginTop: "6px" }, content: [txt(mine + (it.main ? "⭐ " : "") + it.name, { fontWeight: "bold" }), ...(it.line ? [small(it.line)] : []),
+            ...(it.text ? [{ type: "collapsibleSection", title: it.made ? "In the Lorebook" : "Read and edit the entry", initialCollapsed: true, content: it.made ? [small((it.text || ""))] : [field("Text", textKey(it), "", true), field("Activation keys", keysKey(it), "")] }] : []),
+            ...(it.made ? [] : [row(btn(it.text ? "✍️ Write it again" : "✍️ Write this one", () => writeSetting(it), { fontSize: "12px" }), btn("🔁 Something else", () => changePlan("something completely different in place of line #" + it.n + ". Change only that line.", "Thinking of another " + (it.type === "character" ? "person" : it.type === "world" ? "world" : "place"), it), { fontSize: "12px" }), btn("✖ Drop", () => dropSetItem(it), { fontSize: "12px" }))])] };
+    };
+    const of = (t: EntryType) => setup.items.filter((x) => x.type === t);
+    if (of("world").length) P.push(head("The world"), ...of("world").map(card));
+    P.push(head("People"));
+    if (setup.hero) P.push({ type: "box", style: { padding: "8px", marginTop: "6px" }, content: [txt("⭐ " + setup.hero, { fontWeight: "bold" }), small("The protagonist. Already in the Lorebook; that entry is not changed.")] });
+    P.push(...of("character").map(card), row(btn("＋ Two more people", () => moreOf("character"), { fontSize: "12px" }, of("character").length >= MAX_PEOPLE)));
+    P.push(head("Places"), ...of("location").map(card), row(btn("＋ Two more places", () => moreOf("location"), { fontSize: "12px" }, of("location").length >= MAX_PLACES), ...(of("location").length ? [btn("🗺 Copy for the map", copyForMap, { fontSize: "12px" })] : [])));
+    P.push(head("Change something"), field("", sk("wish"), "In your own words, e.g. the manager should be younger and owe somebody money", true),
+        row(btn("🔁 Change it", async () => { const w = await getText(sk("wish")); if (w) await changePlan(w, "Changing the plan"); else await setSay("Say what should change first."); })));
+    P.push(head("1 · Lorebook"), row(...(todo ? [btn("✍️ Write " + (todo === setup.items.length ? "all entries" : "the " + todo + " missing"), () => writeSetting(), { fontWeight: "bold" })] : []), ...(ready ? [btn("💾 Save " + ready + " to the Lorebook", saveSettingEntries, { fontWeight: "bold" })] : [])),
+        small(todo ? "Each entry is written on its own. With many, NovelAI's token limit brings a pause or two of about 4 minutes." : ready ? "Nothing is in the Lorebook until you save it." : "Everything is in the Lorebook."));
+    P.push(head("2 · Author's Note"), field("", sk("note"), "[ Setting: … ]", true), row(btn("📝 Put it in the Author's Note", putNote)), small("Only a [ Setting: … ] block is replaced. Your [ Style: … ] and everything else stay."));
+    P.push(head("3 · The beginning"));
+    setup.begins.forEach((b, i) => P.push({ type: "button", text: (setup.begin === i ? "● " : "○ ") + b, callback: () => pickBegin(i), disabled: setBusy, style: { width: "100%", justifyContent: "flex-start", textAlign: "left", whiteSpace: "normal", height: "auto", marginTop: "4px", fontWeight: setup.begin === i ? "bold" : "normal" } }));
+    const choose = (text: string, on: boolean, f: () => Promise<any>) => btn((on ? "● " : "○ ") + text, async () => { await f(); await drawSetting(); await renderPanel(); }, { fontSize: "12px", fontWeight: on ? "bold" : "normal" });
+    P.push(field("Or your own beginning", sk("begin"), "If you write something here, it is used instead", true), row(...(setup.begins.length ? [btn("🔁 Three others", () => changePlan("three completely different beginnings in place of #B1, #B2 and #B3. Change nothing else.", "Thinking of other beginnings", "begins"), { fontSize: "12px" })] : [])),
+        row(...(Object.keys(POVS) as Pov[]).map((p) => choose(POVS[p].label, p === beginPov, async () => { beginPov = p; await api.v1.storage.set(B.pov, p); }))), row(...Object.keys(LENGTHS).map((l) => choose(LENGTHS[l].label, l === beginLength, async () => { beginLength = l; await api.v1.storage.set(B.length, l); }))),
+        row(btn("✍️ Write the beginning", writeSettingBeginning, { fontWeight: "bold" })), field("The beginning (you can edit it)", B.text, "Nothing written yet", true), row(btn("＋ Add it to the story", async () => { await addBeginningToStory(); await setSay(beginStatus); })), small("It goes at the end of whatever the story already has."));
+    P.push(head("Afterwards"), row(btn("💾 Keep this setting for other stories", keepForLater), btn("↩ Undo what I saved", undoSetting), btn("🗑 Start over", startOver, { fontSize: "12px" })));
+    return P;
+}
+async function settingOpen(): Promise<boolean> {
+    if (!setWindow) return false;
+    try { return !(typeof setWindow.isClosed === "function" ? await setWindow.isClosed() : setWindow.isClosed); } catch { return false; }
+}
+async function drawSetting(): Promise<void> {
+    if (!(await settingOpen())) return;
+    try { await setWindow.update({ content: await settingParts() }); } catch (err) { api.v1.error("Lorebook Builder: the Setting Maker could not be drawn:", err); }
+}
+async function openSetting(): Promise<void> {
+    if (await settingOpen()) { await drawSetting(); return; }
+    setWindow = await api.v1.ui.window.open({ title: "🌍 Setting Maker", content: await settingParts(), defaultWidth: 560, defaultHeight: 820 } as any);
+}
+
+// ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
 (async () => {
@@ -2266,6 +2829,7 @@ function listenForRequests(): void {
     }
     await refreshEntryList();
     await loadScan();
+    await loadSetting();
     await renderPanel();
     listenForRequests();
     try {
