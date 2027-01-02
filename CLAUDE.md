@@ -167,9 +167,12 @@ Combinado com ele em duas rodadas de perguntas; a arte foi aprovada numa amostra
   Os cômodos continuam sendo `rec.tiles`. Posições seguem em %, agora do prédio. O pedido à IA chama-se `fightrooms` porque o Story Illustrator repassa tudo que começa com "fight".
 - **Testar:** `node tools/tests/plans.js` (milhares de plantas e mudanças ao acaso, sem navegador; `SEED`, `N`), `node tools/tests/interior.js` e `interior2.js` (editor, andares, dungeon, negócio) (precisa de `python3 -m http.server 8765` numa pasta com `blank.html`; `SHOTS=pasta` guarda fotos).
 
-## Exterior do Living Map 2D (combinado em 01/01/2027, na fase de amostra)
-Ele disse sim a tudo: a vila vira uma planta como os interiores, maior que a tela, câmera segue, casas no tamanho das pessoas. Os lugares ficam mais ou menos onde estão; casas de enchimento sem nome e fechadas entre eles; E na porta entra direto e a história só ouve a primeira ação; ✏️ Edit arrasta casas, ruas, árvores e enfeites, com desfazer; começa pela vila japonesa, depois os outros 12 estilos; mapa da região e visão 3D ficam como estão.
-- **Amostra** (`village/`, ainda **fora** do mapa de verdade): `village.js` (chão em letras, telhados, casas, árvores, enfeites, colisão e caminho), `sample.js` (a vila do exemplo), `index.html` (a página; precisa de `interior/{art,plan,model,interior,shell}.js` na mesma pasta). Só seguir depois que ele aprovar.
+## Exterior do Living Map 2D (desde 01/01/2027)
+Ele disse sim a tudo e aprovou a amostra: a vila é uma planta como os interiores, maior que a tela, câmera segue, casas no tamanho das pessoas. Os lugares ficam mais ou menos onde estavam; casas de enchimento sem nome e fechadas entre eles; E na porta entra direto e a história só ouve a primeira ação; ✏️ Edit arrasta casas, árvores e enfeites e pinta ruas, com desfazer; mapa da região e visão 3D ficam como estão.
+- **Entregas:** amostra (aprovada), vila japonesa no mapa de verdade (Living Map 1.11.0). Faltam os outros 12 estilos de cidade: cada um precisa do seu desenho de casas, chão e enfeites e de uma linha em `TOWNS`; sem isso usa o desenho antigo. Ideias ainda fora: arrastar cercas e muro.
+- **Guardado:** `rec.town` (ver o topo de `town.js`): chão em letras, `at` = lote de cada lugar, `fill` = casas comuns, `props`, `fences`. Feito uma vez (`makeTown`), depois só acertado (`syncTown`): lugar novo ganha lote e caminho, os outros não se mexem. `rec.beforeTown` = posição antiga. `tiles` seguem iguais (só mudam ao arrastar a casa), porque o 3D e a janela do jogo desenham por eles; com um deles ligado, a cidade volta ao desenho antigo (`isTown`).
+- **Arquivos:** `village/village.js` (chão, telhados, casas, árvores, enfeites em `DRAW`, colisão), `town.js` (de lugares a vila, regras do editor, luz), `sample.js` e `index.html` (a amostra). Entram no mapa por `build-interior.py`; o lado do mapa começa em "A town as one plan".
+- **Testar:** `python3 tools/tests/towns.py` (centenas de vilas), `node tools/tests/town.js` (como `interior.js`).
 - A arte é própria: nada que lembre um símbolo ou prédio de série conhecida; os nomes vêm do mapa dele.
 
 ## Lantern Street 2D (`godot2d/`, desde 25/12/2026)
