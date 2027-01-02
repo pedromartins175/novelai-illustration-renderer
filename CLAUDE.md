@@ -181,6 +181,7 @@ Ele disse sim a tudo e aprovou a amostra: a vila é uma planta como os interiore
 Pedido por ele, inspirado na grill-me: a IA entrevista sobre uma ideia e monta o setting. Fica no Lorebook Builder (o `.naiscript` é a própria fonte), janela aberta pelo botão no topo do painel.
 - **Decidido:** tudo em inglês, conversa incluída. Três rodadas (mundo, pessoas, vida) de 3 perguntas com sugestão marcada; "Yes to all", "That's enough", "More questions". Depois um esboço barato, que se muda por botão ou em palavras; só então as entradas, uma por chamada. Nada vai para o Lorebook, o Author's Note ou a história sem um clique.
   Nunca sobrescreve: nome que já existe fica de fora; personagem do Lorebook pode ser o protagonista e a entrada dele não muda. No Author's Note só o bloco `[ Setting: … ]` é trocado. O começo segue o `[ Style: … ]` dele, se houver.
+- **Cada entrada (1.13.0):** ＋ Add (mantém tudo e desenvolve a ideia dele ali), 🔁 Change (só o que ele pedir; vazio = outra coisa), ↩ versão anterior, 💾 só essa. Mudada depois de salva, atualiza a mesma entrada do Lorebook.
 - **Guardado:** `lb-set` e `lb-set-undo` na história, `lb-set-lib` (settings para outras histórias) no script. Mapa: só um texto para copiar.
 - **Testar:** `node tools/tests/setting.js` (sem navegador; `HTML=/tmp/x` guarda a janela). A qualidade das perguntas do GLM real nunca foi vista aqui.
 

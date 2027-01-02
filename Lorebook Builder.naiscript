@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1798857807000
-version: 1.12.0
+updatedAt: 1798858846809
+version: 1.13.0
 author: Claude
 description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook. It can scan the whole story for characters, places and world facts that have no entry yet. The Setting Maker interviews you about an idea and makes a whole setting from it - entries, Author's Note and beginning.
 memoryLimit: 8
@@ -2257,7 +2257,7 @@ function listenForRequests(): void {
 // ---------------------------------------------------------------------------
 type Ask = { q: string; opts: string[]; pick: number; who?: boolean }; // pick: index of the option, -1 = your own words
 type Round = { qs: Ask[] };
-type SetItem = { n: number; type: EntryType; name: string; line: string; main?: boolean; keys?: string; text?: string; made?: boolean };
+type SetItem = { n: number; type: EntryType; name: string; line: string; main?: boolean; keys?: string; text?: string; made?: boolean; was?: { name: string; line: string; keys: string; text: string } };
 type SettingDraft = {
     id: string; step: "idea" | "talk" | "plan"; idea: string; ideas: string[]; rounds: Round[]; at: number;
     title: string; world: string; note: string; hero: string; items: SetItem[]; next: number; begins: string[]; begin: number;
@@ -2562,6 +2562,62 @@ async function writeItem(it: SetItem): Promise<boolean> {
     await api.v1.storage.set(keysKey(it), it.keys);
     return true;
 }
+// ＋ Add and 🔁 Change, on one entry alone. Add keeps all of it and works your idea in; Change does what you ask and leaves
+// the rest (with nothing asked: somebody or something else altogether). The version before stays one click away.
+let cardOpen: { n: number; how: "add" | "change" } | null = null;
+const ideaKey = (it: SetItem, how: string) => sk(how + "-" + it.n);
+async function openCard(it: SetItem, how: "add" | "change"): Promise<void> { cardOpen = cardOpen && cardOpen.n === it.n && cardOpen.how === how ? null : { n: it.n, how }; await drawSetting(); }
+const snapOf = async (it: SetItem) => ({ name: it.name, line: it.line, keys: (await getText(keysKey(it))) || it.keys || "", text: (await getText(textKey(it))) || it.text || "" });
+async function reworkItem(it: SetItem, how: "add" | "change"): Promise<void> {
+    if (setBusy) return;
+    const idea = await getText(ideaKey(it, how)), before = await snapOf(it), kind = TYPES[it.type].label.toLowerCase();
+    if (how === "add" && !idea) { await setSay("Write your idea for " + it.name + " first. The AI works it out."); return; }
+    const doing = (how === "add" ? "Adding your idea to " : "Changing ") + it.name;
+    if (!before.text || !idea) { // not written yet: only its line in the plan. Nothing asked: somebody else
+        await changePlan(!idea ? "something completely different in place of line #" + it.n + ". Change only that line."
+            : how === "add" ? "line #" + it.n + " stays as it is, with the same name and every fact it has, and gets this idea worked in: " + idea + ". Change only that line; it may be longer."
+            : "in line #" + it.n + ": " + idea + ". Everything in that line the wish does not touch stays. Change only that line.", doing, it);
+        if (it.line === before.line && it.name === before.name) return;
+        it.was = before; cardOpen = null;
+        await api.v1.storage.set(ideaKey(it, how), "");
+        if (before.text) await writeSetting(it); else { await keepSetting(); await drawSetting(); }
+        return;
+    }
+    await setJob(doing, async () => {
+        const who = it.type === "character", labels = who ? "Personality:, Physical appearance: and Outfit note:" : "Description:";
+        if (!(await setRoom(560, doing))) return "⏹ Stopped.";
+        const answer = (await ask(
+            "You edit one entry of a NovelAI Lorebook. " + (await styleLine()) + " Always in English, whatever language the author writes in. Answer only with the requested fields, each on its own line starting with its label and a colon.",
+            "The setting: " + setup.note + "\n\nEverybody and everything in it:\n" + setup.items.filter((x) => x !== it).map((x) => TYPES[x.type].label + ": " + x.name + " | " + x.line).join("\n") + (setup.hero ? "\nThe protagonist is " + setup.hero + "." : "") +
+                "\n\nThe entry (" + kind + "):\n\"\"\"\n" + before.text + "\n\"\"\"\n\n" +
+                (how === "add" ? "The author likes this entry. Keep every fact in it, word for word where you can, and ADD this idea: " + idea + "\nDo not just repeat the idea: work it out with two or three concrete facts that follow from it and fit the setting."
+                    : "The author wants this changed: " + idea + "\nCarry it through everywhere it matters. Everything the wish does not touch stays as it is.") +
+                "\n\nWrite the whole entry again, all of it:\n" + (how === "change" && it.type !== "world" ? "Name: " + it.name + " (another name only if the author asks for one)\n" : "") +
+                "In short: one line of at most 25 words" + (who ? ", beginning with sex and age" : "") + "\nThen the fields " + labels + (who ? " The physical appearance and the outfit note stay as they are unless the idea is about them." : ""), 560, 0.6)).text.replace(/\*\*/g, "");
+        const short = /^\W*In short\s*:\s*(.+)$/im.exec(answer), fields: FieldName[] = who ? ["personality", "appearance", "outfitnote"] : ["desc"];
+        const got = parseAnswer(answer.split("\n").filter((l) => !/^\W*(In short|Name|Keys)\s*:/i.test(l)).join("\n"), fields), old = splitEntry(it.type, before.text), v: any = { personality: "", appearance: "", outfitnote: "", desc: "" };
+        if (!got[who ? "personality" : "desc"] && !(who && got.appearance)) return "The AI's answer could not be read. " + it.name + " is as it was; press it again.";
+        for (const f of fields) v[f] = got[f] ? await tidyField(f, got[f]!, it.type, true) : old.f[f] || ""; // (room for more than a first draft has)
+        const named = how === "change" && it.type !== "world" ? /^\W*Name\s*:\s*(.+)$/im.exec(answer) : null, name = named ? bare(named[1].replace(/\s*\(.*$/, "")) : "";
+        if (name && name.length <= 60 && nameWords(name).length && !sameWords(nameWords(name), nameWords(it.name)) && !(await takenNames()).some((t) => sameWords(t, nameWords(name)))) {
+            const first = name.split(/\s+/)[0];
+            it.name = name; it.keys = [name, ...(who && first !== name ? [first] : [])].join(", ");
+        } else it.keys = before.keys;
+        it.was = before;
+        it.line = short ? bare(short[1]) : it.line;
+        it.text = [buildText(it.type, it.name, v), ...old.extra].filter(Boolean).join("\n");
+        it.made = false; cardOpen = null;
+        await api.v1.storage.set(textKey(it), it.text); await api.v1.storage.set(keysKey(it), it.keys!); await api.v1.storage.set(ideaKey(it, how), "");
+        return (how === "add" ? "＋ Your idea is part of " : "🔁 Changed: ") + it.name + ". Read it below; ↩ brings the old version back.";
+    });
+}
+async function backItem(it: SetItem): Promise<void> {
+    if (setBusy || !it.was) return;
+    const now = await snapOf(it), b = it.was;
+    it.name = b.name; it.line = b.line; it.keys = b.keys; it.text = b.text; it.made = false; it.was = now;
+    await api.v1.storage.set(textKey(it), b.text); await api.v1.storage.set(keysKey(it), b.keys);
+    await keepSetting(); await setSay("↩ " + it.name + " is as it was before. Press it again for the newer version.");
+}
 async function writeSetting(just?: SetItem): Promise<void> {
     await setJob(just ? "Writing " + just.name : "Writing the entries", async () => {
         setup.note = noteText(await getText(sk("note"))) || setup.note;
@@ -2585,20 +2641,27 @@ async function setUndoList(): Promise<{ made: { id: string; name: string; n: num
     try { const u: any = await api.v1.storyStorage.get(SM.undo); if (u && Array.isArray(u.made)) return u; } catch { /* none */ }
     return { made: [], was: null, put: "" };
 }
-async function saveSettingEntries(): Promise<void> {
+async function saveSettingEntries(just?: SetItem): Promise<void> {
     if (setBusy) return;
-    const todo = setup.items.filter((x) => x.text && !x.made);
+    const todo = setup.items.filter((x) => x.text && !x.made && (!just || x === just));
     if (!todo.length) { await setSay("There is nothing new to save."); return; }
     if (!(await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to add the setting to this story's Lorebook."))) { await setSay("Permission denied - nothing was added."); return; }
     setBusy = true;
     const undo = await setUndoList(), skipped: string[] = [];
-    let n = 0;
+    let n = 0, fresh = 0;
     try {
         const entries: any[] = await api.v1.lorebook.entries();
         for (const it of todo) {
             const text = (await getText(textKey(it))) || it.text!;
-            if (entries.some((e) => sameWords(nameWords(String(e.displayName || "")), nameWords(it.name)))) { skipped.push(it.name); continue; }
+            const mine = undo.made.find((u) => u.n === it.n && entries.some((e) => e.id === u.id)); // saved before and changed since: the same entry, not a second one
+            if (entries.some((e) => (!mine || e.id !== mine.id) && sameWords(nameWords(String(e.displayName || "")), nameWords(it.name)))) { skipped.push(it.name); continue; }
             try {
+                if (mine) {
+                    await api.v1.lorebook.updateEntry(mine.id, { displayName: it.name, text, keys: ((await getText(keysKey(it))) || it.keys || it.name).split(",").map((t) => t.trim()).filter(Boolean) });
+                    if (it.main) await setMain(it.name, true);
+                    mine.name = it.name; it.text = text; it.made = true; fresh++;
+                    continue;
+                }
                 const id = api.v1.uuid(), keys = ((await getText(keysKey(it))) || it.keys || it.name).split(",").map((t) => t.trim()).filter(Boolean);
                 const res: any = await api.v1.lorebook.createEntry({ id, displayName: it.name, text, keys, category: await getCategoryId(it.type), enabled: true, forceActivation: it.type === "world" });
                 if (it.main) await setMain(it.name, true);
@@ -2608,7 +2671,7 @@ async function saveSettingEntries(): Promise<void> {
         }
         await api.v1.storyStorage.set(SM.undo, undo);
         await refreshEntryList();
-        setNote = (n ? "📚 " + n + (n === 1 ? " entry is" : " entries are") + " in the Lorebook now." : "Nothing was added.") + (skipped.length ? " Left out, because the Lorebook already has that name (or NovelAI refused it): " + skipped.join(", ") + "." : "");
+        setNote = (n ? "📚 " + n + (n === 1 ? " entry is" : " entries are") + " in the Lorebook now." : fresh ? "" : "Nothing was added.") + (fresh ? " 📚 " + fresh + (fresh === 1 ? " entry" : " entries") + " in the Lorebook brought up to date." : "") + (skipped.length ? " Left out, because the Lorebook already has that name (or NovelAI refused it): " + skipped.join(", ") + "." : "");
     } catch (err: any) { api.v1.error("Lorebook Builder setting error:", err); setNote = "⚠️ Could not save: " + (err?.message || err); }
     finally { setBusy = false; await keepSetting(); await drawSetting(); await renderPanel(); }
 }
@@ -2638,7 +2701,7 @@ async function undoSetting(): Promise<void> {
     let n = 0;
     const there = new Set((await api.v1.lorebook.entries()).map((e: any) => e.id));
     for (const u of undo.made) {
-        try { if (there.has(u.id)) { await api.v1.lorebook.removeEntry(u.id); n++; } const it = setup.items.find((x) => x.n === u.n && x.name === u.name); if (it) it.made = false; }
+        try { if (there.has(u.id)) { await api.v1.lorebook.removeEntry(u.id); n++; } const it = setup.items.find((x) => x.n === u.n); if (it) it.made = false; }
         catch (err) { api.v1.error("Lorebook Builder: could not remove " + u.name, err); left.push(u); }
     }
     let note = false;
@@ -2719,7 +2782,7 @@ async function copyForMap(): Promise<void> {
 
 // ---- the window
 async function forgetTyped(): Promise<void> {
-    const keys = ["idea", "note", "begin", "wish", ...setup.items.flatMap((x) => ["text-" + x.n, "keys-" + x.n]), ...setup.rounds.flatMap((r, i) => r.qs.map((_, j) => "own-" + i + "-" + j))];
+    const keys = ["idea", "note", "begin", "wish", ...setup.items.flatMap((x) => ["text-" + x.n, "keys-" + x.n, "add-" + x.n, "change-" + x.n]), ...setup.rounds.flatMap((r, i) => r.qs.map((_, j) => "own-" + i + "-" + j))];
     for (const k of keys) try { await (api.v1.storage as any).remove(sk(k)); } catch { /* leave it */ }
 }
 let sureNew = false;
@@ -2769,11 +2832,16 @@ async function settingParts(): Promise<UIPart[]> {
     // the plan, and what was written from it
     const todo = setup.items.filter((x) => !x.text).length, ready = setup.items.filter((x) => x.text && !x.made).length;
     P.push(txt("🌍 " + setup.title, { fontWeight: "bold", fontSize: "18px" }));
+    const isOpen = (it: SetItem, how: string) => !!cardOpen && cardOpen.n === it.n && cardOpen.how === how;
     const card = (it: SetItem) => {
         const mine = it.made ? "📚 " : it.text ? "✍️ " : "";
         return { type: "box", style: { padding: "8px", marginTop: "6px" }, content: [txt(mine + (it.main ? "⭐ " : "") + it.name, { fontWeight: "bold" }), ...(it.line ? [small(it.line)] : []),
-            ...(it.text ? [{ type: "collapsibleSection", title: it.made ? "In the Lorebook" : "Read and edit the entry", initialCollapsed: true, content: it.made ? [small((it.text || ""))] : [field("Text", textKey(it), "", true), field("Activation keys", keysKey(it), "")] }] : []),
-            ...(it.made ? [] : [row(btn(it.text ? "✍️ Write it again" : "✍️ Write this one", () => writeSetting(it), { fontSize: "12px" }), btn("🔁 Something else", () => changePlan("something completely different in place of line #" + it.n + ". Change only that line.", "Thinking of another " + (it.type === "character" ? "person" : it.type === "world" ? "world" : "place"), it), { fontSize: "12px" }), btn("✖ Drop", () => dropSetItem(it), { fontSize: "12px" }))])] };
+            ...(it.text ? [{ type: "collapsibleSection", title: it.made ? "In the Lorebook" : "Read and edit the entry", initialCollapsed: !(it.was && it.text), content: it.made ? [small((it.text || ""))] : [field("Text", textKey(it), "", true), field("Activation keys", keysKey(it), "")] }] : []),
+            row(btn("＋ Add", () => openCard(it, "add"), { fontSize: "12px", fontWeight: isOpen(it, "add") ? "bold" : "normal" }), btn("🔁 Change", () => openCard(it, "change"), { fontSize: "12px", fontWeight: isOpen(it, "change") ? "bold" : "normal" }),
+                ...(it.was ? [btn("↩", () => backItem(it), { fontSize: "12px" })] : []), ...(it.text ? [] : [btn("✍️ Write", () => writeSetting(it), { fontSize: "12px" })]),
+                ...(it.text && !it.made ? [btn("💾 Save", () => saveSettingEntries(it), { fontSize: "12px" })] : []), ...(it.made ? [] : [btn("✖ Drop", () => dropSetItem(it), { fontSize: "12px" })])),
+            ...(isOpen(it, "add") ? [field("What to add to " + it.name, ideaKey(it, "add"), "Just the idea, e.g. owes the cook money. The rest of the entry stays, the AI works your idea out", true), row(btn("✨ Add it", () => reworkItem(it, "add"), { fontWeight: "bold" }))] : []),
+            ...(isOpen(it, "change") ? [field("What to change about " + it.name, ideaKey(it, "change"), "e.g. older, and not so friendly. Leave it empty for something completely different", true), row(btn("✨ Change it", () => reworkItem(it, "change"), { fontWeight: "bold" }))] : [])] };
     };
     const of = (t: EntryType) => setup.items.filter((x) => x.type === t);
     if (of("world").length) P.push(head("The world"), ...of("world").map(card));
@@ -2781,9 +2849,9 @@ async function settingParts(): Promise<UIPart[]> {
     if (setup.hero) P.push({ type: "box", style: { padding: "8px", marginTop: "6px" }, content: [txt("⭐ " + setup.hero, { fontWeight: "bold" }), small("The protagonist. Already in the Lorebook; that entry is not changed.")] });
     P.push(...of("character").map(card), row(btn("＋ Two more people", () => moreOf("character"), { fontSize: "12px" }, of("character").length >= MAX_PEOPLE)));
     P.push(head("Places"), ...of("location").map(card), row(btn("＋ Two more places", () => moreOf("location"), { fontSize: "12px" }, of("location").length >= MAX_PLACES), ...(of("location").length ? [btn("🗺 Copy for the map", copyForMap, { fontSize: "12px" })] : [])));
-    P.push(head("Change something"), field("", sk("wish"), "In your own words, e.g. the manager should be younger and owe somebody money", true),
-        row(btn("🔁 Change it", async () => { const w = await getText(sk("wish")); if (w) await changePlan(w, "Changing the plan"); else await setSay("Say what should change first."); })));
-    P.push(head("1 · Lorebook"), row(...(todo ? [btn("✍️ Write " + (todo === setup.items.length ? "all entries" : "the " + todo + " missing"), () => writeSetting(), { fontWeight: "bold" })] : []), ...(ready ? [btn("💾 Save " + ready + " to the Lorebook", saveSettingEntries, { fontWeight: "bold" })] : [])),
+    P.push(head("Change several things at once"), field("", sk("wish"), "In your own words, e.g. the manager should be younger and owe somebody money", true),
+        row(btn("🔁 Change the plan", async () => { const w = await getText(sk("wish")); if (w) await changePlan(w, "Changing the plan"); else await setSay("Say what should change first."); })));
+    P.push(head("1 · Lorebook"), row(...(todo ? [btn("✍️ Write " + (todo === setup.items.length ? "all entries" : "the " + todo + " missing"), () => writeSetting(), { fontWeight: "bold" })] : []), ...(ready ? [btn("💾 Save " + ready + " to the Lorebook", () => saveSettingEntries(), { fontWeight: "bold" })] : [])),
         small(todo ? "Each entry is written on its own. With many, NovelAI's token limit brings a pause or two of about 4 minutes." : ready ? "Nothing is in the Lorebook until you save it." : "Everything is in the Lorebook."));
     P.push(head("2 · Author's Note"), field("", sk("note"), "[ Setting: … ]", true), row(btn("📝 Put it in the Author's Note", putNote)), small("Only a [ Setting: … ] block is replaced. Your [ Style: … ] and everything else stay."));
     P.push(head("3 · The beginning"));
