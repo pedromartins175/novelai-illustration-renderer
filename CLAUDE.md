@@ -189,6 +189,7 @@ Pedido por ele, inspirado na grill-me: a IA entrevista sobre uma ideia e monta o
 Ele pediu "rotas de relacionamento" com um desenho de blocos e depois corrigiu: **nada de etapas que desbloqueiam**, só uma memória, o Lorebook orgânico com o que aconteceu.
 - Ligada por história, no painel. Lê sozinha a cada ~1.500 letras novas (as últimas 700 esperam, podem ser refeitas) e guarda, por pessoa, a entrada "<Nome> – memories" (categoria Memories, chaves da pessoa): o que houve, como estão, o que ficou em aberto. A entrada da própria pessoa não muda. Mais de 6 lembranças: as antigas viram um resumo.
 - O texto da entrada É a memória (`memRead`/`memText`): o que ele muda à mão vale. É UMA linha que começa com "World:" para o Story Illustrator não a tomar por personagem. Texto desfeito leva as lembranças junto (`memPlace`, últimas 12 leituras).
+- **Rotas desenhadas (1.15.0):** pedido dele, como no esboço: a pessoa no topo, uma coluna por assunto, o que houve em ordem, o que está aberto no fim (tracejado). Só mostra, não desbloqueia. Cada lembrança é "Rota – o que houve" na entrada (`evOf`/`evText`, no máximo 5 rotas); o que foi resumido na entrada fica inteiro em `mem.log`, só para o desenho. Janela feita de caixas da interface do NovelAI (`routeParts`), sem imagem.
 - No Builder, `loreEntries()` = Lorebook sem memórias nem "Bonds"; usar essa, não `api.v1.lorebook.entries()`.
 - **Testar:** `node tools/tests/memory.js` (~1 min, sem navegador).
 

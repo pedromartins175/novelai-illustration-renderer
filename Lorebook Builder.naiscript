@@ -3,8 +3,8 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1798863076000
-version: 1.14.0
+updatedAt: 1798869636626
+version: 1.15.0
 author: Claude
 description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook. It can scan the whole story for characters, places and world facts that have no entry yet. The Setting Maker interviews you about an idea and makes a whole setting from it - entries, Author's Note and beginning. Story memory remembers what happens between you and each character while you write.
 memoryLimit: 8
@@ -2887,12 +2887,13 @@ async function openSetting(): Promise<void> {
 // When the story is taken back (undo, retry, text deleted), what was remembered from that part goes again.
 // ---------------------------------------------------------------------------
 type Memory = { before: string; events: string[]; now: string; open: string };
-type MemRead = { tail: string; at: number; was: Record<string, string>; put: Record<string, string> }; // where a reading ended; the entries before and after it ("" = there was none)
-type MemState = { on: boolean; hero: string; reads: MemRead[] };
+type MemRead = { tail: string; at: number; was: Record<string, string>; put: Record<string, string>; log?: Record<string, string[]> }; // where a reading ended; the entries before and after it ("" = there was none)
+type MemState = { on: boolean; hero: string; reads: MemRead[]; log: Record<string, string[]> }; // log: what was drawn together in the entry, still word for word for the picture of the routes
+type Ev = { r: string; t: string }; // an event in the entry: "Route – what happened"
 const MEM = "lb-mem", MEM_CAT = "Memories", MEM_NAME = / – memories$/i;
 const MEM_PART = 7000, MEM_LEAST = 1500, MEM_LATE = 700; // story per AI call; read by itself once this much is new; the newest text waits, it may still be retried
 const MEM_KEEP = 6; // events word for word; older ones are drawn together
-let mem: MemState = { on: false, hero: "", reads: [] };
+let mem: MemState = { on: false, hero: "", reads: [], log: {} };
 let memFails = 0; // answers in a row that could not be read
 let memBusy = false, memStop = false, memWaiting = false, memStatus = "";
 
@@ -2904,6 +2905,18 @@ const memClean = (t: string, words: number) => {
     const s = squash(t).replace(/\*\*|[\[\]{}|#]/g, "").replace(/\(\d+\)/g, "").replace(/\b(Before that|Between them now|Still open)\s*:/gi, "$1,").trim(), w = s.split(" ");
     return (w.length > words ? w.slice(0, words).join(" ").replace(/[,;:\s]+$/, "") + "…" : s).replace(/[.\s]+$/, "");
 };
+const evOf = (e: string): Ev => { const q = /^([^–|;:.]{2,32}) – (.+)$/.exec(e); return q && q[1].trim().split(/\s+/).length <= 4 ? { r: q[1].trim(), t: q[2].trim() } : { r: "", t: e }; };
+const evClean = (t: string, words: number) => memClean(t, words).replace(/\s+[–—]\s+/g, ", ");
+const routeClean = (t: string) => { const c = memClean(t, 4).replace(/[–—;:.,"“”…]/g, " ").replace(/\s+/g, " ").trim().slice(0, 30).trim(); return c.length < 2 || memNone(c) || c.toLowerCase() === "together" ? "" : c[0].toUpperCase() + c.slice(1); };
+const evText = (r: string, t: string) => (r ? r + " – " : "") + t;
+// "The debt | She lent him …" as the AI writes it; a route that is there already keeps its spelling, and there are never more than five.
+function evFrom(raw: string, words: number, routes: string[]): string {
+    const q = /^\s*([^|]{2,40}?)\s*\|\s*(.+)$/.exec(raw) || /^\s*([^–—|]{2,30}?)\s+[–—]\s+(.+)$/.exec(raw), t = evClean(q ? q[2] : raw.replace(/\|/g, " "), words);
+    let r = q ? routeClean(q[1]) : "";
+    const same = routes.find((x) => x.toLowerCase() === r.toLowerCase());
+    if (same) r = same; else if (r && routes.length >= 5) r = ""; else if (r) routes.push(r);
+    return evText(r, t);
+}
 const memNone = (t: string) => !t || /^\W*(?:none|nothing|no change|unchanged|n\/?a)\b\W*$/i.test(t);
 function memText(name: string, hero: string, m: Memory): string {
     return "World: what " + name + " and " + (hero || "the protagonist") + " have been through (it happened and shapes how they are with each other; never tell it again as new), oldest first:" +
@@ -2920,7 +2933,7 @@ function memRead(text: string): Memory {
     return m;
 }
 async function loadMemory(): Promise<void> {
-    try { const v: any = await api.v1.storyStorage.get(MEM); if (v && Array.isArray(v.reads)) mem = { on: !!v.on, hero: String(v.hero || ""), reads: v.reads }; } catch { /* not yet */ }
+    try { const v: any = await api.v1.storyStorage.get(MEM); if (v && Array.isArray(v.reads)) mem = { on: !!v.on, hero: String(v.hero || ""), reads: v.reads, log: v.log && typeof v.log === "object" ? v.log : {} }; } catch { /* not yet */ }
 }
 async function keepMemory(): Promise<void> { try { await api.v1.storyStorage.set(MEM, mem); } catch (err) { api.v1.error("Lorebook Builder: the memory's place could not be kept:", err); } }
 async function memSay(text: string): Promise<void> { memStatus = text; try { await api.v1.ui.updateParts([{ id: "lb-mem-status", text } as any]); } catch { /* panel closed */ } }
@@ -2951,6 +2964,7 @@ const memAsk = () => api.v1.permissions.request("lorebookEdit", "Lorebook Builde
 // ---- reading
 // (the same words can stand in a story twice: the place nearest to where the reading ended counts)
 const tailAt = (full: string, r: MemRead): number => {
+    if (r.tail.length < 30) return full.startsWith(r.tail.trim()) ? r.tail.trim().length : -1; // switched on in a story that had hardly begun
     for (const n of [200, 70]) {
         const t = r.tail.slice(-n); let best = -1;
         if (t.length < Math.min(n, 30)) continue;
@@ -2969,7 +2983,7 @@ async function memPlace(full: string): Promise<number> {
     }
     for (let j = mem.reads.length - 1; j > k; j--) {
         const r = mem.reads[j], es = await memEntries();
-        for (const name of Object.keys(r.put)) if (memOf(es, name) === r.put[name]) await memPut(name, r.was[name] || "");
+        for (const name of Object.keys(r.put)) if (memOf(es, name) === r.put[name]) { await memPut(name, r.was[name] || ""); if (r.log) mem.log[name] = r.log[name] || []; }
     }
     if (k < mem.reads.length - 1) { mem.reads = mem.reads.slice(0, k + 1); await keepMemory(); }
     return tailAt(full, mem.reads[k]);
@@ -2977,20 +2991,20 @@ async function memPlace(full: string): Promise<number> {
 const memAlike = (a: string, b: string) => { const x = new Set(nameWords(a).filter((w) => w.length > 3)), y = nameWords(b).filter((w) => w.length > 3); return y.length > 1 && y.filter((w) => x.has(w)).length / Math.max(x.size, y.length) > 0.7; };
 
 async function memPiece(piece: string, tail: string, at: number): Promise<string[]> { // one AI call; the names whose memory changed
-    const lower = piece.toLowerCase(), people = (await memPeople()).filter((e) => mentioned(e, lower)).slice(0, 6), es = await memEntries(), was: Record<string, string> = {}, put: Record<string, string> = {};
+    const lower = piece.toLowerCase(), people = (await memPeople()).filter((e) => mentioned(e, lower)).slice(0, 6), es = await memEntries(), was: Record<string, string> = {}, put: Record<string, string> = {}, log: Record<string, string[]> = {};
     if (people.length) {
         const you = mem.hero ? mem.hero + " (the protagonist; \"you\", \"I\" or by name in the text)" : "the protagonist (\"you\" or \"I\" in the text)";
         const answer = (await ask(
             "You keep the memory of a story: what its people would still remember of each other weeks later. You write only what the text shows. Plain English, past tense, flat and concrete, no style, no markdown.",
             "The one it is all about: " + you + ".\n\nThe people, and what is remembered so far:\n" + people.map((e) => {
                 const m = memRead(memOf(es, String(e.displayName)));
-                return "### " + e.displayName + "\nWho: " + clip(String(e.text).replace(/^\s*Character\s*:.*\n?/i, "").split("\n")[0], 200) + "\nRemembered: " + ([m.before, ...m.events].filter(Boolean).join("; ") || "nothing yet") + "\nNow: " + (m.now || "-") + "\nOpen: " + (m.open || "-");
+                return "### " + e.displayName + "\nWho: " + clip(String(e.text).replace(/^\s*Character\s*:.*\n?/i, "").split("\n")[0], 200) + "\nRemembered: " + ([m.before, ...m.events].filter(Boolean).join("; ") || "nothing yet") + "\nThreads: " + (memRoutes(String(e.displayName), m).join(", ") || "none yet") + "\nNow: " + (m.now || "-") + "\nOpen: " + (m.open || "-");
             }).join("\n\n") + "\n\nThe new part of the story:\n\"\"\"\n" + piece + "\n\"\"\"\n\n" +
                 "What of this stays between " + (mem.hero || "the protagonist") + " and each of these people? It counts when they met, confided, promised, helped, hurt, lied, came closer, fell out, owe something, decided or found something out. " +
                 "Small talk, moods, clothes, weather and what was only thought do not count. Most parts leave one thing with one person, or nothing.\n" +
                 "Never repeat what is already remembered. Name the one concrete detail (a place, a thing, a few words said) that lets it come back in a later scene.\n\n" +
-                "For each person something stays with, and only for them:\n### <name exactly as above>\nHappened: <one event, at most 20 words>\nHappened: <a second one, only if it is just as important>\n" +
-                "Now: <how the two stand with each other after this, at most 16 words>\nOpen: <every promise, plan, debt or secret still open between them, the old ones too if they are not settled, at most 3, separated by ; or none>\n(or the single line: ### NONE)",
+                "For each person something stays with, and only for them:\n### <name exactly as above>\nHappened: <thread> | <one event, at most 20 words>\nHappened: <thread> | <a second one, only if it is just as important>\n" +
+                "Now: <how the two stand with each other after this, at most 16 words>\nOpen: <thread> | <every promise, plan, debt or secret still open between them, the old ones too if they are not settled, at most 3, separated by ; or none>\n(or the single line: ### NONE)\nA thread is the matter that runs through what happens between the two, named in 1 to 3 words after what it is about, such as Trust, The debt, Her brother. Use one of the threads that are there whenever it fits; a new one only for a matter of its own.",
             440, 0.3)).text;
         if (!/^\s*###/m.test(answer) && ++memFails < 3) throw new Error("the AI's answer could not be read"); // (the third time this part is let go)
         memFails = 0;
@@ -2998,31 +3012,35 @@ async function memPiece(piece: string, tail: string, at: number): Promise<string
             const lines = block.split("\n"), head = nameWords(lines.shift() || ""), e = people.find((p) => sameWords(nameWords(String(p.displayName)), head)) || people.find((p) => sameThing("character", String(p.displayName), head.join(" ")));
             if (!e || !head.length) continue;
             const all = (l: string) => lines.map((x) => new RegExp("^\\W*" + l + "\\W*:\\s*(.+)$", "i").exec(x)).filter(Boolean).map((x) => x![1]), name = String(e.displayName), old = memOf(es, name), m = memRead(old);
-            const fresh = all("Happened").map((t) => memClean(t, 26)).filter((t) => !memNone(t) && t.length > 8 && ![m.before, ...m.events].some((x) => x && memAlike(x, t))).slice(0, 2);
+            if (!old) delete mem.log[name]; // its entry was deleted: it begins anew
+            const routes = memRoutes(name, m), before = [...(mem.log[name] || [])];
+            const fresh = all("Happened").filter((t) => !memNone(t.replace(/^.*\|/, ""))).slice(0, 2).map((t) => evFrom(t, 26, routes)).filter((x) => { const t = evOf(x).t; return !memNone(t) && t.length > 8 && ![m.before, ...m.events.map((q) => evOf(q).t), ...before.map((q) => evOf(q).t)].some((q) => q && memAlike(q, t)); });
             if (!fresh.length) continue;
             m.events.push(...fresh);
             const now = all("Now")[0], open = all("Open")[0];
             if (now && !memNone(now) && now.trim() !== "-") m.now = memClean(now, 22);
-            if (open !== undefined) m.open = memNone(open) || open.trim() === "-" ? "" : open.split(";").map((t) => memClean(t, 16)).filter((t) => !memNone(t)).slice(0, 3).join("; ");
+            if (open !== undefined) m.open = open.split(";").map((t) => t.trim()).filter((t) => t && !/^\W*$/.test(t) && !memNone(t.replace(/^.*\|/, ""))).slice(0, 3).map((t) => evFrom(t, 16, [...routes])).join("; ");
             if (m.events.length > MEM_KEEP) await memDraw(name, m);
-            was[name] = old; put[name] = memText(name, mem.hero, m);
+            log[name] = before; was[name] = old; put[name] = memText(name, mem.hero, m);
         }
         for (const name of Object.keys(put)) await memPut(name, put[name]);
     }
-    mem.reads = [...mem.reads, { tail, at, was, put }].slice(-12);
+    mem.reads = [...mem.reads, { tail, at, was, put, log }].slice(-12);
     await keepMemory();
     return Object.keys(put);
 }
+const memRoutes = (name: string, m: Memory): string[] => { const out: string[] = []; for (const e of [...(mem.log[name] || []), ...m.events]) { const r = evOf(e).r; if (r && !out.some((x) => x.toLowerCase() === r.toLowerCase())) out.push(r); } return out; };
+const memLog = (name: string, gone: string[]) => { mem.log[name] = [...(mem.log[name] || []), ...gone].slice(-60); };
 // What lies far back is drawn together into a sentence or two, as people remember it. Not possible now: it waits for the next time.
 async function memDraw(name: string, m: Memory): Promise<void> {
     const n = m.events.length - MEM_KEEP + 3, left = await allowed("getAllowedOutput");
     if (left === null || left >= 160) try {
         const t = memClean((await ask("You shorten the memory of a story. Plain English, past tense, no markdown. Answer with the text only.",
-            "What " + name + " and " + (mem.hero || "the protagonist") + " have been through, oldest first:\n" + [m.before, ...m.events.slice(0, n)].filter(Boolean).map((x) => "- " + x).join("\n") +
+            "What " + name + " and " + (mem.hero || "the protagonist") + " have been through, oldest first:\n" + [m.before, ...m.events.slice(0, n).map((x) => evOf(x).t)].filter(Boolean).map((x) => "- " + x).join("\n") +
                 "\n\nDraw it together in at most 45 words. Keep the turning points and the concrete details that could come back; drop what no longer matters.", 130, 0.3)).text.replace(/^\s*[-*•]\s*/gm, ""), 55);
-        if (t.length > 20) { m.before = t; m.events.splice(0, n); return; }
+        if (t.length > 20) { m.before = t; memLog(name, m.events.splice(0, n)); return; }
     } catch (err) { api.v1.error("Lorebook Builder: old memories could not be drawn together:", err); }
-    if (m.events.length > 14) m.events.splice(0, m.events.length - 14);
+    if (m.events.length > 14) memLog(name, m.events.splice(0, m.events.length - 14));
 }
 async function memRoom(doing: string): Promise<boolean> { // as in the scan: tokens come back 4 minutes after use, and after a click
     const since = Date.now(), enough = async () => { const o = await allowed("getAllowedOutput"); return o === null || o >= 440; };
@@ -3072,7 +3090,7 @@ async function memGo(auto: boolean): Promise<void> {
     } catch (err: any) {
         api.v1.error("Lorebook Builder memory error:", err);
         memStatus = "⚠️ The memory stopped: " + (err?.message || err) + ". It tries again from the same place.";
-    } finally { memBusy = false; memWaiting = false; if (changed) aiBusy = false; if (changed || !auto) await renderPanel(); }
+    } finally { memBusy = false; memWaiting = false; if (changed) aiBusy = false; if (changed || !auto) { await renderPanel(); await drawRoutes(); } }
 }
 
 // ---- what you can do with it
@@ -3093,11 +3111,11 @@ async function memEdit(name: string, f: (m: Memory) => void): Promise<void> {
     const m = memRead(memOf(await memEntries(), name));
     f(m);
     await memPut(name, m.before || m.events.length || m.now || m.open ? memText(name, mem.hero, m) : "");
-    await renderPanel();
+    await renderPanel(); await drawRoutes();
 }
 const memAddKey = (name: string) => "lb-mem-add-" + nameWords(name).join("-");
 async function memAdd(name: string): Promise<void> {
-    const t = memClean(await getText(memAddKey(name)), 40);
+    const t = evClean(await getText(memAddKey(name)), 40);
     if (!t) { api.v1.ui.toast("Write what should be remembered first.", { type: "info" }); return; }
     await api.v1.storage.set(memAddKey(name), "");
     await memEdit(name, (m) => { m.events.push(t); });
@@ -3108,11 +3126,11 @@ async function memBack(): Promise<void> {
     if (!r) { memStatus = "There is nothing to take back."; await renderPanel(); return; }
     if (!(await memAsk())) return;
     const es = await memEntries(), done: string[] = [], kept: string[] = [];
-    for (const name of Object.keys(r.put)) if (memOf(es, name) === r.put[name]) { await memPut(name, r.was[name] || ""); done.push(name); } else kept.push(name);
+    for (const name of Object.keys(r.put)) if (memOf(es, name) === r.put[name]) { await memPut(name, r.was[name] || ""); if (r.log) mem.log[name] = r.log[name] || []; done.push(name); } else kept.push(name);
     r.was = {}; r.put = {}; // (the place stays: the same text is not read again)
     await keepMemory();
     memStatus = (done.length ? "↩ Forgotten again: the last thing about " + done.join(", ") + "." : "") + (kept.length ? " Left alone, because it was changed since: " + kept.join(", ") + "." : "");
-    await renderPanel();
+    await renderPanel(); await drawRoutes();
 }
 async function memorySection(): Promise<UIPart> {
     const small = (text: string, extra: any = {}) => ({ type: "text", text, noTemplate: true, style: { fontSize: "12px", opacity: "0.8", ...extra } } as UIPart), busy = memBusy || aiBusy || updBusy || scanBusy;
@@ -3124,9 +3142,11 @@ async function memorySection(): Promise<UIPart> {
         if (memBusy) content.push(row(...(memWaiting ? [btn("▶ Continue", () => {}, {}, false)] : []), btn("⏹ Stop", async () => { memStop = true; await memSay("⏹ Stopping after this step…"); }, {}, false)));
     }
     content.push({ type: "text", id: "lb-mem-status", text: memStatus, noTemplate: true, style: { marginTop: "6px", fontStyle: "italic" } } as UIPart);
+    if (es.length) content.push(btn("🗺 See the routes", () => openRoutes(), { width: "100%", fontWeight: "bold", marginTop: "8px" }, false));
     for (const e of es) {
         const name = memOwner(e), m = memRead(String(e.text || ""));
         content.push({ type: "collapsibleSection", title: "💭 " + name + " · " + (m.now || m.events.length + " remembered"), initialCollapsed: true, content: [
+            btn("🗺 Routes", () => openRoutes(name), { fontSize: "12px" }, false),
             ...(m.now ? [small("Between you now: " + m.now)] : []), ...(m.open ? [small("Still open: " + m.open)] : []), ...(m.before ? [small("Long ago: " + m.before)] : []),
             ...m.events.map((t, i) => ({ type: "row", spacing: "start", style: { gap: "8px", marginTop: "4px" }, content: [btn("✖", () => memEdit(name, (x) => { x.events = x.events.filter((q) => q !== t); }), { fontSize: "11px" }), small((i + 1) + ". " + t, { opacity: "1" })] } as UIPart)),
             field("Something else to remember", memAddKey(name), "e.g. she still has the umbrella I lent her"), btn("＋ Add", () => memAdd(name), { fontSize: "12px", marginTop: "4px" }),
@@ -3139,6 +3159,108 @@ async function memorySection(): Promise<UIPart> {
         content.push(btn("⏸ Switch off", memTurnOff, { fontSize: "12px", marginTop: "8px" }, false));
     }
     return { type: "collapsibleSection", title: "🧠 Story memory" + (mem.on ? "  (on)" : ""), initialCollapsed: !memBusy && !memStatus, content, style: { marginBottom: "12px" } } as UIPart;
+}
+
+// ---- 🗺 the routes, drawn
+// Every subject between you and a person is a route: the person on top, a column per route, what happened in it from the top
+// down, what is still open at its end. Nothing here unlocks anything – it is the memory, seen as a picture.
+const ROUTE_LOOK = [["#d9607f", "#3a1f33"], ["#e0a83c", "#38301f"], ["#4fa8d8", "#1c2f42"], ["#6fbf73", "#1f3529"], ["#a987e0", "#2c2547"], ["#8d93ad", "#262a40"]]; // line, ground
+const LOOSE = "Together"; // where a memory without a route stands
+type Stop = { t: string; r: string; i: number; old: boolean };
+let routeWindow: any = null, routeName = "", routeNote = "", routeBusy = false;
+let routePick: { old: boolean; i: number; r: string } | null = null; // i -1: a new one for route r
+async function routeStops(name: string): Promise<{ m: Memory; stops: Stop[]; routes: string[] }> {
+    const m = memRead(memOf(await memEntries(), name)), stops: Stop[] = [...(mem.log[name] || []).map((e, i) => ({ ...evOf(e), i, old: true })), ...m.events.map((e, i) => ({ ...evOf(e), i, old: false }))];
+    const routes: string[] = [];
+    for (const s of stops) { s.r = s.r || LOOSE; const k = routes.find((q) => q.toLowerCase() === s.r.toLowerCase()); if (k) s.r = k; else routes.push(s.r); }
+    return { m, stops, routes };
+}
+// Older memories have no route yet: the AI gives each one its own. Only the names of the routes change, never what happened.
+async function sortRoutes(): Promise<void> {
+    if (routeBusy || memBusy || aiBusy || updBusy || scanBusy || beginBusy || setBusy) { routeNote = "The Lorebook Builder is still working on something else. Try again when it is done."; await drawRoutes(); return; }
+    if (!(await memAsk())) return;
+    const name = routeName, text = memOf(await memEntries(), name), { stops } = await routeStops(name), left = await allowed("getAllowedOutput");
+    if (left !== null && left < 320) { routeNote = "The AI tokens NovelAI gives each script are used up just now. Press it again in about 4 minutes."; await drawRoutes(); return; }
+    routeBusy = true; aiBusy = true; routeNote = "✨ Sorting…"; await drawRoutes();
+    try {
+        const answer = (await ask("You sort the memories between two people of a story into threads. Plain English, no comment.",
+            "What " + name + " and " + (mem.hero || "the protagonist") + " have been through, oldest first:\n" + stops.map((s, i) => (i + 1) + ". " + s.t).join("\n") +
+                "\n\nEach belongs to one thread that runs through their story. Use 2 to 4 threads (only 1 if it is all one matter), each named in 1 to 3 words after what it is about, such as Trust, The debt, Her brother.\nAnswer with one line for each memory: its number, a colon, the name of its thread.", 300, 0.3)).text, got: Record<number, string> = {};
+        for (const l of answer.split("\n")) { const q = /^\W*(\d+)\s*[:.)|–-]\s*(.+)$/.exec(l); if (q && stops[+q[1] - 1]) got[+q[1] - 1] = routeClean(q[2]); }
+        if (!Object.keys(got).length) routeNote = "The AI's answer could not be read. Nothing was changed; press it again.";
+        else {
+            const m = memRead(text), log = [...(mem.log[name] || [])];
+            stops.forEach((s, i) => { if (got[i]) (s.old ? log : m.events)[s.i] = evText(got[i], s.t); });
+            if (memOf(await memEntries(), name) !== text) routeNote = "The memory changed in the meantime. Press it again.";
+            else { mem.log[name] = log; await memPut(name, memText(name, mem.hero, m)); await keepMemory(); routeNote = "✨ Sorted. Tap a memory to put it on another route."; }
+        }
+    } catch (err: any) { api.v1.error("Lorebook Builder routes error:", err); routeNote = "⚠️ It stopped: " + (err?.message || err) + ". Nothing was changed."; }
+    finally { routeBusy = false; aiBusy = false; routePick = null; await renderPanel(); await drawRoutes(); }
+}
+const R_TEXT = "lb-route-text", R_NAME = "lb-route-name";
+async function pickStop(p: { old: boolean; i: number; r: string } | null, text: string): Promise<void> {
+    routePick = p; routeNote = "";
+    await api.v1.storage.set(R_TEXT, text); await api.v1.storage.set(R_NAME, p && p.r !== LOOSE ? p.r : "");
+    await drawRoutes();
+}
+async function saveStop(forget: boolean): Promise<void> {
+    const p = routePick, name = routeName;
+    if (!p || routeBusy) return;
+    if (memBusy) { routeNote = "The memory is reading the story just now. Try again in a moment."; await drawRoutes(); return; }
+    const t = evClean(await getText(R_TEXT), 40), route = routeClean(await getText(R_NAME));
+    if (!forget && !t) { routeNote = "Write what happened first."; await drawRoutes(); return; }
+    const put = (l: string[]) => { if (p.i < 0) l.push(evText(route, t)); else if (forget) l.splice(p.i, 1); else l[p.i] = evText(route, t); };
+    routePick = null;
+    if (p.old) { const l = [...(mem.log[name] || [])]; put(l); mem.log[name] = l; await keepMemory(); await drawRoutes(); }
+    else await memEdit(name, (m) => put(m.events));
+}
+async function routeParts(): Promise<UIPart[]> {
+    const es = await memEntries(), names = es.map(memOwner).filter(Boolean), P: any[] = [];
+    const txt = (text: string, style: any = {}) => ({ type: "text", text, noTemplate: true, style }), bar = (style: any) => ({ type: "column", content: [], style: { padding: "0", gap: "0", flex: "none", ...style } });
+    const btn = (text: string, callback: () => any, style: any = {}) => ({ type: "button", text, callback, disabled: routeBusy, style });
+    if (!names.length) return [txt("Nothing is remembered yet. Switch on 🧠 Story memory in the panel and write on; the routes grow by themselves.", { opacity: "0.8" })] as UIPart[];
+    if (!names.includes(routeName)) { const last = [...mem.reads].reverse().map((r) => Object.keys(r.put).find((n) => names.includes(n))).find(Boolean); routeName = last || names[0]; routePick = null; }
+    if (names.length > 1) P.push({ type: "row", spacing: "start", style: { flexWrap: "wrap", gap: "6px", marginBottom: "10px" }, content: names.map((n) => btn(n, async () => { routeName = n; routePick = null; routeNote = ""; await drawRoutes(); }, { fontWeight: n === routeName ? "bold" : "normal", opacity: n === routeName ? "1" : "0.65" })) });
+    const { m, stops, routes } = await routeStops(routeName), W = 176, GAP = 16, full = routes.length * W + (routes.length - 1) * GAP, line = "#8d93ad";
+    const open = m.open.split(";").map((t) => evOf(t.trim())).filter((o) => o.t), home = (o: Ev) => routes.find((r) => r.toLowerCase() === o.r.toLowerCase());
+    const col = (content: any[], style: any = {}) => ({ type: "column", content, style: { gap: "0", padding: "0", alignItems: "center", ...style } });
+    const column = (r: string, k: number) => {
+        const [edge, ground] = ROUTE_LOOK[r === LOOSE ? 5 : k % 5], mine = stops.filter((s) => s.r === r), step = () => bar({ width: "2px", height: "14px", background: edge });
+        const block = (text: string, style: any, callback: () => any) => btn(text, callback, { width: "100%", boxSizing: "border-box", whiteSpace: "normal", height: "auto", textAlign: "left", justifyContent: "flex-start", fontSize: "12px", lineHeight: "1.35", fontWeight: "normal", padding: "8px", borderRadius: "8px", border: "2px solid " + edge, background: ground, color: "#f2f2f7", ...style });
+        return col([bar({ width: "2px", height: "14px", background: line }),
+            { type: "column", content: [txt(r, { fontWeight: "bold", fontSize: "13px", color: "#14162a", textAlign: "center" })], style: { background: edge, padding: "4px 12px", borderRadius: "14px", gap: "0" } },
+            ...mine.flatMap((s, n) => [step(), block((n + 1) + ". " + s.t, { opacity: s.old ? "0.7" : "1", ...(routePick && routePick.old === s.old && routePick.i === s.i ? { outline: "2px solid #f5f3c2" } : {}) }, () => pickStop({ old: s.old, i: s.i, r: s.r }, s.t))]),
+            ...open.filter((o) => home(o) === r).flatMap((o) => [step(), { type: "column", content: [txt("⏳ " + o.t, { fontSize: "12px", lineHeight: "1.35" })], style: { width: "100%", boxSizing: "border-box", padding: "8px", borderRadius: "8px", border: "2px dashed " + edge, gap: "0" } }]),
+            step(), btn("＋", () => pickStop({ old: false, i: -1, r }, ""), { fontSize: "12px", padding: "2px 12px", borderRadius: "12px", opacity: "0.8" })], { width: W + "px", flex: "none" });
+    };
+    P.push({ type: "column", style: { overflowX: "auto", gap: "0", padding: "0 0 8px 0" }, content: [col([
+        { type: "column", content: [txt("💞 " + routeName, { fontWeight: "bold", fontSize: "17px", textAlign: "center" }), ...(m.now ? [txt(m.now, { fontSize: "12px", textAlign: "center", opacity: "0.85" })] : [])], style: { border: "2px solid #f5f3c2", borderRadius: "10px", padding: "10px 14px", maxWidth: "300px", gap: "4px", alignItems: "center", flex: "none" } },
+        ...(routes.length ? [bar({ width: "2px", height: "16px", background: line }), ...(routes.length > 1 ? [bar({ width: full - W + 2 + "px", height: "2px", background: line })] : []),
+            { type: "row", content: routes.map(column), style: { gap: GAP + "px", padding: "0", alignItems: "flex-start", flexWrap: "nowrap", justifyContent: "center" } }] : []),
+    ], { width: Math.max(full, 300) + "px", margin: "0 auto", flex: "none" })] });
+    const loose = open.filter((o) => !home(o));
+    if (loose.length) P.push(txt("⏳ Still open: " + loose.map((o) => (o.r ? o.r + ": " : "") + o.t).join(" · "), { fontSize: "12px", marginTop: "8px" }));
+    if (m.before) P.push(txt((stops.some((s) => s.old) ? "What the story still knows of the faded ones: " : "Before that: ") + m.before, { fontSize: "12px", opacity: "0.75", marginTop: "8px" }));
+    if (routePick) P.push({ type: "box", style: { padding: "10px", marginTop: "10px" }, content: [txt(routePick.i < 0 ? "A new memory" : "This memory", { fontWeight: "bold" }), field("What happened", R_TEXT, "e.g. she still has the umbrella I lent her", true), field("Route", R_NAME, "1 to 3 words, e.g. " + (routes.filter((r) => r !== LOOSE).slice(0, 3).join(", ") || "Trust, The debt")),
+        { type: "row", spacing: "start", style: { flexWrap: "wrap", gap: "6px", marginTop: "8px" }, content: [btn("💾 Save", () => saveStop(false), { fontWeight: "bold" }), ...(routePick.i >= 0 ? [btn("✖ Forget it", () => saveStop(true))] : []), btn("Cancel", () => pickStop(null, ""))] }] });
+    if (routeNote) P.push(txt(routeNote, { fontStyle: "italic", marginTop: "8px" }));
+    P.push({ type: "row", spacing: "start", style: { flexWrap: "wrap", gap: "6px", marginTop: "10px" }, content: [...(stops.length > 1 ? [btn(stops.some((s) => s.r === LOOSE) ? "✨ Sort into routes" : "✨ Sort again", sortRoutes)] : []), btn("＋ New route", () => pickStop({ old: false, i: -1, r: LOOSE }, ""))] });
+    P.push(txt("Solid: it happened. Dashed: still open. Faded: long ago. Tap a block to change it.", { fontSize: "11px", opacity: "0.65", marginTop: "8px" }));
+    return P as UIPart[];
+}
+async function routesOpen(): Promise<boolean> {
+    if (!routeWindow) return false;
+    try { return !(typeof routeWindow.isClosed === "function" ? await routeWindow.isClosed() : routeWindow.isClosed); } catch { return false; }
+}
+async function drawRoutes(): Promise<void> {
+    if (!(await routesOpen())) return;
+    try { await routeWindow.update({ content: await routeParts() }); } catch (err) { api.v1.error("Lorebook Builder: the routes could not be drawn:", err); }
+}
+async function openRoutes(name = ""): Promise<void> {
+    if (name && name !== routeName) { routeName = name; routePick = null; }
+    routeNote = "";
+    if (await routesOpen()) { await drawRoutes(); return; }
+    routeWindow = await api.v1.ui.window.open({ title: "🗺 Routes", content: await routeParts(), defaultWidth: 700, defaultHeight: 760 } as any);
 }
 
 // ---------------------------------------------------------------------------
