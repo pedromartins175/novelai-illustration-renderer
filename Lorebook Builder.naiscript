@@ -3,10 +3,10 @@ compatibilityVersion: naiscript-1.0
 id: 7c1d2e4a-5b3f-4e8a-9d61-2f0b8c7a4e15
 name: Lorebook Builder
 createdAt: 1765073460000
-updatedAt: 1798858846809
-version: 1.13.0
+updatedAt: 1798863076000
+version: 1.14.0
 author: Claude
-description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook. It can scan the whole story for characters, places and world facts that have no entry yet. The Setting Maker interviews you about an idea and makes a whole setting from it - entries, Author's Note and beginning.
+description: Adds a "Lorebook Builder" panel. Pick an entry type (World, Character or Location), fill in the fields - or let the AI write them - and create the Lorebook entry in one click. It can also keep the Lorebook up to date with the story - it suggests changes to entries as the story moves on, for you to review - and write the beginning of the story from your idea and the Lorebook. It can scan the whole story for characters, places and world facts that have no entry yet. The Setting Maker interviews you about an idea and makes a whole setting from it - entries, Author's Note and beginning. Story memory remembers what happens between you and each character while you write.
 memoryLimit: 8
 ---*/
 
@@ -189,7 +189,7 @@ async function tidyEntry(text: string, main: boolean, old = ""): Promise<string>
 // A few existing Lorebook entries, so new entries fit the world you already have
 async function loreContext(): Promise<string> {
     try {
-        const entries: any[] = await api.v1.lorebook.entries();
+        const entries: any[] = await loreEntries();
         const texts = entries
             .filter((e) => e.enabled !== false && typeof e.text === "string" && e.text.trim())
             .slice(0, 8)
@@ -529,7 +529,7 @@ async function checkStory(automatic: boolean): Promise<void> {
         }
         await setUpdStatus("🔄 Reading the new part of the story…");
 
-        const entries: any[] = (await api.v1.lorebook.entries()).filter((e: any) => typeof e.text === "string" && e.text.trim());
+        const entries: any[] = (await loreEntries()).filter((e: any) => typeof e.text === "string" && e.text.trim());
         const lower = fresh.text.toLowerCase();
         const touched = entries.filter((e) => e.enabled !== false && mentioned(e, lower)).slice(0, UPD_MAX_ENTRIES);
         const otherNames = entries.filter((e) => !touched.includes(e)).map((e) => e.displayName).filter(Boolean).slice(0, 80);
@@ -781,6 +781,7 @@ function updateSection(): UIPart {
 }
 
 async function onGenerationEnded(): Promise<void> {
+    if (mem.on) { await pause(1500); await memGo(true); }
     try {
         if ((await api.v1.storage.get(U.auto)) !== true) return;
         genCount++;
@@ -957,7 +958,7 @@ async function scanStory(again: boolean): Promise<void> {
             await scanRoom(SCAN_TOKENS, end - pos + 2500, doing);
             if (scanStop) break;
             await scanSay(doing + "…");
-            const entries: any[] = await api.v1.lorebook.entries();
+            const entries: any[] = await loreEntries();
             const known = [...entries.map((e) => String(e.displayName || "")), ...scan.items.map((it) => it.name)].filter(Boolean);
             const piece = full.slice(pos, end);
             const got = await ask(
@@ -1143,7 +1144,7 @@ async function saveDrafts(items: ScanItem[]): Promise<void> {
     const granted = await api.v1.permissions.request("lorebookEdit", "Lorebook Builder needs permission to add entries to this story's Lorebook.");
     if (!granted) { api.v1.ui.toast("Permission denied - no entry was created.", { type: "error" }); return; }
     const undo: { id: string; n: number; name: string }[] = [], skipped: string[] = [];
-    const entries: any[] = await api.v1.lorebook.entries();
+    const entries: any[] = await loreEntries();
     for (const it of items) {
         if (it.state !== "draft") continue;
         const text = await getText(draftKey(it.n));
@@ -1291,7 +1292,7 @@ async function writeBeginning(extra = ""): Promise<void> { // extra: a setting t
     await setBeginStatus("✨ Writing the beginning…");
     try {
         const idea = await getText(B.idea);
-        const entries: any[] = (await api.v1.lorebook.entries()).filter(
+        const entries: any[] = (await loreEntries()).filter(
             (e: any) => e.enabled !== false && typeof e.text === "string" && e.text.trim()
         );
         // World first, then characters and places; Story Illustrator's tag lines are left out
@@ -1446,7 +1447,7 @@ let notesBusy = false;
 let notesStatus = "";
 
 async function charactersWithoutNote(): Promise<any[]> {
-    const entries: any[] = await api.v1.lorebook.entries();
+    const entries: any[] = await loreEntries();
     let charCat = "";
     try {
         const cats: any[] = await api.v1.lorebook.categories();
@@ -1479,7 +1480,7 @@ async function writeOutfitNotes(): Promise<void> {
         const batch = missing.slice(0, NOTES_PER_RUN);
         notesStatus = "👗 The AI is writing notes for " + batch.map((e) => e.displayName).join(", ") + "…";
         await renderPanel();
-        const world = (await api.v1.lorebook.entries())
+        const world = (await loreEntries())
             .filter((e: any) => /^\s*World\s*:/i.test(String(e.text || "")))
             .slice(0, 2)
             .map((e: any) => String(e.text).trim().slice(0, 500))
@@ -1566,7 +1567,7 @@ async function entriesToShorten(): Promise<any[]> {
     let done: string[] = [];
     try { done = (await api.v1.storyStorage.get(SHORT_DONE)) || []; } catch { done = []; }
     const out: any[] = [];
-    for (const e of await api.v1.lorebook.entries()) {
+    for (const e of await loreEntries()) {
         const text = String(e.text || "");
         if (!typeOfEntry(text, "") || done.includes(e.id)) continue;
         const limit = /^\s*Character\s*:/i.test(text) && (await isMain(String(e.displayName || ""))) ? 520 : 260;
@@ -1976,6 +1977,7 @@ async function renderPanel(): Promise<void> {
 
     const content: UIPart[] = [
         { type: "button", text: setup.step === "idea" ? "🌍 Setting Maker - a whole setting from one idea" : "🌍 Setting Maker - go on with " + (setup.title || clip(setup.idea, 40)), callback: () => openSetting(), style: { width: "100%", fontWeight: "bold", marginBottom: "12px" } } as UIPart,
+        await memorySection(),
         beginningSection(),
         await scanSection(),
         updateSection(),
@@ -2196,7 +2198,7 @@ async function createFromRequest(id: string, raw: any): Promise<void> {
     };
     if (!name) { await done(false, "The request had no name."); return; }
     try {
-        const entries: any[] = await api.v1.lorebook.entries();
+        const entries: any[] = await loreEntries();
         const existing = entries.find((e) => String(e.displayName || "").trim().toLowerCase() === name.toLowerCase());
         if (existing && !(raw && raw.update)) {
             await done(true, `"${name}" is already in the Lorebook - nothing was added.`);
@@ -2299,7 +2301,7 @@ async function setSay(text: string): Promise<void> { setNote = text; await drawS
 // One thing at a time; everything else in the panel waits, because all of it shares the same AI tokens.
 async function setJob(doing: string, job: () => Promise<string>): Promise<void> {
     if (setBusy) return;
-    if (aiBusy || updBusy || scanBusy || beginBusy) { await setSay("The Lorebook Builder is still working on something else. Try again when it is done."); return; }
+    if (aiBusy || updBusy || scanBusy || beginBusy || memBusy) { await setSay("The Lorebook Builder is still working on something else. Try again when it is done."); return; }
     setBusy = true; aiBusy = true; setStop = false;
     await setSay("✨ " + doing + "…");
     try { setNote = await job(); } catch (err: any) {
@@ -2333,11 +2335,11 @@ async function setAsk(task: string, max: number, doing: string, temperature = 0.
 
 // ---- what the AI gets to know
 async function lorePeople(): Promise<string[]> {
-    try { return (await api.v1.lorebook.entries()).filter((e: any) => e.enabled !== false && /^\s*Character\s*:/i.test(String(e.text || ""))).map((e: any) => squash(String(e.displayName || ""))).filter(Boolean); } catch { return []; }
+    try { return (await loreEntries()).filter((e: any) => e.enabled !== false && /^\s*Character\s*:/i.test(String(e.text || ""))).map((e: any) => squash(String(e.displayName || ""))).filter(Boolean); } catch { return []; }
 }
 async function setLore(hero: string): Promise<string> { // what the story already has; the protagonist comes first and whole
     try {
-        const es: any[] = (await api.v1.lorebook.entries()).filter((e: any) => e.enabled !== false && String(e.text || "").trim());
+        const es: any[] = (await loreEntries()).filter((e: any) => e.enabled !== false && String(e.text || "").trim());
         const is = (e: any) => !!hero && squash(String(e.displayName || "")).toLowerCase() === hero.toLowerCase();
         return es.sort((a, b) => (is(b) ? 1 : 0) - (is(a) ? 1 : 0)).slice(0, 12).map((e) => String(e.text).trim().slice(0, is(e) ? 700 : 220)).join("\n--\n");
     } catch { return ""; }
@@ -2449,7 +2451,7 @@ const readLine = (raw: string): { kind: string; a: string; b: string } | null =>
 const noteText = (t: string) => { const s = squash(t).replace(/^\[?\s*Setting\s*:\s*/i, "").replace(/[\[\]{}]/g, "").trim(); return s ? "[ Setting: " + s + " ]" : ""; };
 async function takenNames(): Promise<string[][]> {
     let es: any[] = [];
-    try { es = await api.v1.lorebook.entries(); } catch { /* none then */ }
+    try { es = await loreEntries(); } catch { /* none then */ }
     return [...es.map((e) => nameWords(String(e.displayName || ""))), ...setup.items.map((x) => nameWords(x.name))];
 }
 function addItem(kind: string, name: string, line: string, taken: string[][]): SetItem | null {
@@ -2539,7 +2541,7 @@ async function writeItem(it: SetItem): Promise<boolean> {
     const main = !!it.main, det = await detailFor(main), fields: FieldName[] = it.type === "character" ? ["keys", "personality", "appearance", "outfitnote"] : ["keys", "desc"];
     const looks: string[] = [];
     for (const x of setup.items) if (x !== it && x.type === "character" && x.text) { const m = /^Physical appearance:\s*(.+)$/im.exec((await getText(textKey(x))) || x.text); if (m) looks.push(x.name + ": " + clip(m[1], 140)); }
-    for (const e of it.type === "character" ? await api.v1.lorebook.entries() : []) { const m = /^Physical appearance:\s*(.+)$/im.exec(String((e as any).text || "")); if (m && looks.length < 12) looks.push((e as any).displayName + ": " + clip(m[1], 140)); }
+    for (const e of it.type === "character" ? await loreEntries() : []) { const m = /^Physical appearance:\s*(.+)$/im.exec(String((e as any).text || "")); if (m && looks.length < 12) looks.push((e as any).displayName + ": " + clip(m[1], 140)); }
     const answer = (await ask(
         "You write entries for a NovelAI Lorebook. " + (await styleLine()) + " Always in English. Answer only with the requested fields, each on its own line starting with its label and a colon.",
         "The setting: " + setup.note + "\nThe author's idea: " + setup.idea + "\nWhat the author decided:\n" + (await talkSoFar()) + (setup.hero ? "\nThe protagonist is " + setup.hero + "." : "") + "\n\nEverybody and everything in it:\n" +
@@ -2650,7 +2652,7 @@ async function saveSettingEntries(just?: SetItem): Promise<void> {
     const undo = await setUndoList(), skipped: string[] = [];
     let n = 0, fresh = 0;
     try {
-        const entries: any[] = await api.v1.lorebook.entries();
+        const entries: any[] = await loreEntries();
         for (const it of todo) {
             const text = (await getText(textKey(it))) || it.text!;
             const mine = undo.made.find((u) => u.n === it.n && entries.some((e) => e.id === u.id)); // saved before and changed since: the same entry, not a second one
@@ -2742,7 +2744,7 @@ async function keepForLater(): Promise<void> {
     for (const x of setup.items) { const text = (await getText(textKey(x))) || x.text || ""; if (text) items.push({ type: x.type, name: x.name, line: x.line, ...(x.main ? { main: true } : {}), keys: (await getText(keysKey(x))) || x.keys || x.name, text }); }
     if (!items.length) { await setSay("Write the entries first - then the setting can be used in any story."); return; }
     if (setup.hero) { // the protagonist came from this story's Lorebook: a copy goes along
-        const e: any = (await api.v1.lorebook.entries()).find((q: any) => squash(String(q.displayName || "")).toLowerCase() === setup.hero.toLowerCase());
+        const e: any = (await loreEntries()).find((q: any) => squash(String(q.displayName || "")).toLowerCase() === setup.hero.toLowerCase());
         if (e && e.text) items.splice(1, 0, { type: "character", name: setup.hero, line: "the protagonist", main: true, keys: (e.keys || [setup.hero]).join(", "), text: String(e.text) });
     }
     const lib = (await library()).filter((x) => x.id !== setup.id);
@@ -2877,6 +2879,269 @@ async function openSetting(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 🧠 Story memory
+// While the story goes on, the Lorebook remembers what happened between the protagonist and the people in it: one entry per
+// person, "<Name> – memories", with the person's own keys, so it comes back whenever they turn up. The person's own entry is
+// never touched. The entry's text is the memory itself: what you change or delete there by hand is how it is from then on.
+// It is ONE line that begins with "World:", so the Story Illustrator does not take it for a person and it stays out of the pictures.
+// When the story is taken back (undo, retry, text deleted), what was remembered from that part goes again.
+// ---------------------------------------------------------------------------
+type Memory = { before: string; events: string[]; now: string; open: string };
+type MemRead = { tail: string; at: number; was: Record<string, string>; put: Record<string, string> }; // where a reading ended; the entries before and after it ("" = there was none)
+type MemState = { on: boolean; hero: string; reads: MemRead[] };
+const MEM = "lb-mem", MEM_CAT = "Memories", MEM_NAME = / – memories$/i;
+const MEM_PART = 7000, MEM_LEAST = 1500, MEM_LATE = 700; // story per AI call; read by itself once this much is new; the newest text waits, it may still be retried
+const MEM_KEEP = 6; // events word for word; older ones are drawn together
+let mem: MemState = { on: false, hero: "", reads: [] };
+let memFails = 0; // answers in a row that could not be read
+let memBusy = false, memStop = false, memWaiting = false, memStatus = "";
+
+const isKept = (e: any) => MEM_NAME.test(String((e && e.displayName) || "")) || (/ – (?:secret|bond|known for)$/i.test(String((e && e.displayName) || "")) && /^\s*(?:World\s*:|Bond secret)/i.test(String((e && e.text) || "")));
+// The Lorebook without what scripts keep there by themselves (memories, and Living World's bonds): neither people nor places.
+async function loreEntries(): Promise<any[]> { return (await api.v1.lorebook.entries()).filter((e: any) => !isKept(e)); }
+
+const memClean = (t: string, words: number) => {
+    const s = squash(t).replace(/\*\*|[\[\]{}|#]/g, "").replace(/\(\d+\)/g, "").replace(/\b(Before that|Between them now|Still open)\s*:/gi, "$1,").trim(), w = s.split(" ");
+    return (w.length > words ? w.slice(0, words).join(" ").replace(/[,;:\s]+$/, "") + "…" : s).replace(/[.\s]+$/, "");
+};
+const memNone = (t: string) => !t || /^\W*(?:none|nothing|no change|unchanged|n\/?a)\b\W*$/i.test(t);
+function memText(name: string, hero: string, m: Memory): string {
+    return "World: what " + name + " and " + (hero || "the protagonist") + " have been through (it happened and shapes how they are with each other; never tell it again as new), oldest first:" +
+        (m.before ? " Before that: " + m.before + "." : "") + m.events.map((e, i) => " (" + (i + 1) + ") " + e + ".").join("") + (m.now ? " Between them now: " + m.now + "." : "") + (m.open ? " Still open: " + m.open + "." : "");
+}
+function memRead(text: string): Memory {
+    const m: Memory = { before: "", events: [], now: "", open: "" }, end = (t: string) => t.trim().replace(/[.\s]+$/, "");
+    let s = squash(text).replace(/^World\s*:\s*what .*? have been through[^:]*:\s*/i, "");
+    const o = /\bStill open\s*:\s*(.*)$/i.exec(s); if (o) { m.open = end(o[1]); s = s.slice(0, o.index); }
+    const n = /\bBetween them now\s*:\s*(.*)$/i.exec(s); if (n) { m.now = end(n[1]); s = s.slice(0, n.index); }
+    const parts = s.split(/\s*\(\d+\)\s+/);
+    m.before = end((parts.shift() || "").replace(/^\s*Before that\s*:\s*/i, ""));
+    m.events = parts.map(end).filter(Boolean);
+    return m;
+}
+async function loadMemory(): Promise<void> {
+    try { const v: any = await api.v1.storyStorage.get(MEM); if (v && Array.isArray(v.reads)) mem = { on: !!v.on, hero: String(v.hero || ""), reads: v.reads }; } catch { /* not yet */ }
+}
+async function keepMemory(): Promise<void> { try { await api.v1.storyStorage.set(MEM, mem); } catch (err) { api.v1.error("Lorebook Builder: the memory's place could not be kept:", err); } }
+async function memSay(text: string): Promise<void> { memStatus = text; try { await api.v1.ui.updateParts([{ id: "lb-mem-status", text } as any]); } catch { /* panel closed */ } }
+
+// ---- the entries
+async function memEntries(): Promise<any[]> { return (await api.v1.lorebook.entries()).filter((e: any) => MEM_NAME.test(String(e.displayName || ""))); }
+const memOwner = (e: any) => String(e.displayName || "").replace(MEM_NAME, "").trim();
+async function memPeople(): Promise<any[]> {
+    const hero = nameWords(mem.hero);
+    return (await loreEntries()).filter((e) => e.enabled !== false && /^\s*Character\s*:/i.test(String(e.text || "")) && !(hero.length && sameWords(nameWords(String(e.displayName || "")), hero)));
+}
+async function memCategory(): Promise<string> {
+    const cats: any[] = await api.v1.lorebook.categories(), found = cats.find((c) => String(c.name || "").trim().toLowerCase() === MEM_CAT.toLowerCase());
+    if (found) return found.id;
+    const id = api.v1.uuid(), made: any = await api.v1.lorebook.createCategory({ id, name: MEM_CAT, enabled: true } as any);
+    return typeof made === "string" ? made : (made && made.id) || id;
+}
+async function memPut(name: string, text: string): Promise<void> { // "" takes the entry out
+    const e = (await memEntries()).find((x) => memOwner(x).toLowerCase() === name.toLowerCase());
+    if (!text) { if (e) await api.v1.lorebook.removeEntry(e.id); return; }
+    if (e) { if (String(e.text || "") !== text) await api.v1.lorebook.updateEntry(e.id, { text }); return; }
+    const p = (await memPeople()).find((x) => String(x.displayName || "").trim().toLowerCase() === name.toLowerCase());
+    await api.v1.lorebook.createEntry({ id: api.v1.uuid(), displayName: name + " – memories", text, keys: p && Array.isArray(p.keys) && p.keys.length ? [...p.keys] : [name], category: await memCategory(), enabled: true, forceActivation: false });
+}
+const memOf = (es: any[], name: string): string => { const e = es.find((x) => memOwner(x).toLowerCase() === name.toLowerCase()); return e ? String(e.text || "") : ""; };
+const memAsk = () => api.v1.permissions.request("lorebookEdit", "Lorebook Builder keeps what happens between you and the people of the story in the Lorebook (category \"" + MEM_CAT + "\").");
+
+// ---- reading
+// (the same words can stand in a story twice: the place nearest to where the reading ended counts)
+const tailAt = (full: string, r: MemRead): number => {
+    for (const n of [200, 70]) {
+        const t = r.tail.slice(-n); let best = -1;
+        if (t.length < Math.min(n, 30)) continue;
+        for (let k = full.indexOf(t); k >= 0; k = full.indexOf(t, k + 1)) if (best < 0 || Math.abs(k + t.length - r.at) < Math.abs(best - r.at)) best = k + t.length;
+        if (best >= 0) return best;
+    }
+    return -1;
+};
+// Where to go on. Text that was read and is gone again takes its memories with it – unless you changed them by hand since.
+async function memPlace(full: string): Promise<number> {
+    let k = mem.reads.length - 1;
+    while (k >= 0 && tailAt(full, mem.reads[k]) < 0) k--;
+    if (k < 0) { // none of it is there: another text altogether. Nothing is taken back; it goes on from the end.
+        if (mem.reads.length) { mem.reads = [{ tail: full.slice(-200), at: full.length, was: {}, put: {} }]; await keepMemory(); return full.length; }
+        return 0;
+    }
+    for (let j = mem.reads.length - 1; j > k; j--) {
+        const r = mem.reads[j], es = await memEntries();
+        for (const name of Object.keys(r.put)) if (memOf(es, name) === r.put[name]) await memPut(name, r.was[name] || "");
+    }
+    if (k < mem.reads.length - 1) { mem.reads = mem.reads.slice(0, k + 1); await keepMemory(); }
+    return tailAt(full, mem.reads[k]);
+}
+const memAlike = (a: string, b: string) => { const x = new Set(nameWords(a).filter((w) => w.length > 3)), y = nameWords(b).filter((w) => w.length > 3); return y.length > 1 && y.filter((w) => x.has(w)).length / Math.max(x.size, y.length) > 0.7; };
+
+async function memPiece(piece: string, tail: string, at: number): Promise<string[]> { // one AI call; the names whose memory changed
+    const lower = piece.toLowerCase(), people = (await memPeople()).filter((e) => mentioned(e, lower)).slice(0, 6), es = await memEntries(), was: Record<string, string> = {}, put: Record<string, string> = {};
+    if (people.length) {
+        const you = mem.hero ? mem.hero + " (the protagonist; \"you\", \"I\" or by name in the text)" : "the protagonist (\"you\" or \"I\" in the text)";
+        const answer = (await ask(
+            "You keep the memory of a story: what its people would still remember of each other weeks later. You write only what the text shows. Plain English, past tense, flat and concrete, no style, no markdown.",
+            "The one it is all about: " + you + ".\n\nThe people, and what is remembered so far:\n" + people.map((e) => {
+                const m = memRead(memOf(es, String(e.displayName)));
+                return "### " + e.displayName + "\nWho: " + clip(String(e.text).replace(/^\s*Character\s*:.*\n?/i, "").split("\n")[0], 200) + "\nRemembered: " + ([m.before, ...m.events].filter(Boolean).join("; ") || "nothing yet") + "\nNow: " + (m.now || "-") + "\nOpen: " + (m.open || "-");
+            }).join("\n\n") + "\n\nThe new part of the story:\n\"\"\"\n" + piece + "\n\"\"\"\n\n" +
+                "What of this stays between " + (mem.hero || "the protagonist") + " and each of these people? It counts when they met, confided, promised, helped, hurt, lied, came closer, fell out, owe something, decided or found something out. " +
+                "Small talk, moods, clothes, weather and what was only thought do not count. Most parts leave one thing with one person, or nothing.\n" +
+                "Never repeat what is already remembered. Name the one concrete detail (a place, a thing, a few words said) that lets it come back in a later scene.\n\n" +
+                "For each person something stays with, and only for them:\n### <name exactly as above>\nHappened: <one event, at most 20 words>\nHappened: <a second one, only if it is just as important>\n" +
+                "Now: <how the two stand with each other after this, at most 16 words>\nOpen: <every promise, plan, debt or secret still open between them, the old ones too if they are not settled, at most 3, separated by ; or none>\n(or the single line: ### NONE)",
+            440, 0.3)).text;
+        if (!/^\s*###/m.test(answer) && ++memFails < 3) throw new Error("the AI's answer could not be read"); // (the third time this part is let go)
+        memFails = 0;
+        for (const block of answer.split(/^\s*###\s*/m).slice(1)) {
+            const lines = block.split("\n"), head = nameWords(lines.shift() || ""), e = people.find((p) => sameWords(nameWords(String(p.displayName)), head)) || people.find((p) => sameThing("character", String(p.displayName), head.join(" ")));
+            if (!e || !head.length) continue;
+            const all = (l: string) => lines.map((x) => new RegExp("^\\W*" + l + "\\W*:\\s*(.+)$", "i").exec(x)).filter(Boolean).map((x) => x![1]), name = String(e.displayName), old = memOf(es, name), m = memRead(old);
+            const fresh = all("Happened").map((t) => memClean(t, 26)).filter((t) => !memNone(t) && t.length > 8 && ![m.before, ...m.events].some((x) => x && memAlike(x, t))).slice(0, 2);
+            if (!fresh.length) continue;
+            m.events.push(...fresh);
+            const now = all("Now")[0], open = all("Open")[0];
+            if (now && !memNone(now) && now.trim() !== "-") m.now = memClean(now, 22);
+            if (open !== undefined) m.open = memNone(open) || open.trim() === "-" ? "" : open.split(";").map((t) => memClean(t, 16)).filter((t) => !memNone(t)).slice(0, 3).join("; ");
+            if (m.events.length > MEM_KEEP) await memDraw(name, m);
+            was[name] = old; put[name] = memText(name, mem.hero, m);
+        }
+        for (const name of Object.keys(put)) await memPut(name, put[name]);
+    }
+    mem.reads = [...mem.reads, { tail, at, was, put }].slice(-12);
+    await keepMemory();
+    return Object.keys(put);
+}
+// What lies far back is drawn together into a sentence or two, as people remember it. Not possible now: it waits for the next time.
+async function memDraw(name: string, m: Memory): Promise<void> {
+    const n = m.events.length - MEM_KEEP + 3, left = await allowed("getAllowedOutput");
+    if (left === null || left >= 160) try {
+        const t = memClean((await ask("You shorten the memory of a story. Plain English, past tense, no markdown. Answer with the text only.",
+            "What " + name + " and " + (mem.hero || "the protagonist") + " have been through, oldest first:\n" + [m.before, ...m.events.slice(0, n)].filter(Boolean).map((x) => "- " + x).join("\n") +
+                "\n\nDraw it together in at most 45 words. Keep the turning points and the concrete details that could come back; drop what no longer matters.", 130, 0.3)).text.replace(/^\s*[-*•]\s*/gm, ""), 55);
+        if (t.length > 20) { m.before = t; m.events.splice(0, n); return; }
+    } catch (err) { api.v1.error("Lorebook Builder: old memories could not be drawn together:", err); }
+    if (m.events.length > 14) m.events.splice(0, m.events.length - 14);
+}
+async function memRoom(doing: string): Promise<boolean> { // as in the scan: tokens come back 4 minutes after use, and after a click
+    const since = Date.now(), enough = async () => { const o = await allowed("getAllowedOutput"); return o === null || o >= 440; };
+    while (!(await enough())) {
+        if (memStop) return false;
+        const gone = Date.now() - since, left = Math.ceil((240000 - gone) / 60000);
+        if (gone > 1200000) throw new Error("the AI tokens did not come back. What was read so far is remembered");
+        if (!memWaiting) { memWaiting = true; await renderPanel(); }
+        await memSay("⏳ " + doing + ": waiting for the AI tokens NovelAI gives each script. " + (left > 0 ? "In about " + left + " min, press ▶ Continue." : "Press ▶ Continue now."));
+        for (let k = 0; k < 10 && !memStop; k++) await pause(500);
+    }
+    if (memWaiting) { memWaiting = false; await renderPanel(); }
+    return !memStop;
+}
+// auto: by itself after a generation; otherwise you asked for it, and everything up to the last word is read.
+async function memGo(auto: boolean): Promise<void> {
+    if (memBusy || aiBusy || updBusy || scanBusy || beginBusy || setBusy || !mem.on) return;
+    if (!auto && !(await memAsk())) return;
+    memBusy = true; memStop = false;
+    let changed = false;
+    try {
+        const full = await storyNow(), names = new Set<string>();
+        let at = await memPlace(full), end = full.length;
+        if (auto) {
+            end = full.length - MEM_LATE;
+            if (end - at < MEM_LEAST) return;
+            const o = await allowed("getAllowedOutput");
+            if (o !== null && o < 440) return; // the next generation asks again
+            try { if ((await (api.v1.permissions as any).has("lorebookEdit")) === false) { await memSay("⚠️ The permission to edit the Lorebook is missing. Press 🧠 Remember what just happened to give it."); return; } } catch { /* cannot be asked: try it */ }
+            const stops = [...full.slice(at, end).matchAll(/[.!?]["”’]?(?=\s)/g)], last = stops[stops.length - 1];
+            if (last && last.index! > MEM_LEAST / 2) end = at + last.index! + last[0].length;
+        } else if (end - at < 120) { memStatus = "Nothing new since the last time."; return; }
+        aiBusy = true; changed = true;
+        if (!auto) await renderPanel();
+        const parts = Math.ceil((end - at) / MEM_PART);
+        for (let k = 1; at < end; k++) {
+            let to = Math.min(end, at + MEM_PART);
+            if (to < end) { const dot = full.lastIndexOf(". ", to); if (dot > at + MEM_PART / 2) to = dot + 1; }
+            const doing = "🧠 Reading the story" + (parts > 1 ? " (part " + k + " of " + parts + ")" : "");
+            if (!auto && !(await memRoom(doing))) break;
+            await memSay(doing + "…");
+            for (const n of await memPiece(full.slice(at, to).trim(), full.slice(Math.max(0, to - 200), to), to)) names.add(n);
+            at = to;
+            if (memStop) break;
+        }
+        memStatus = names.size ? "🧠 Remembered: " + [...names].join(", ") + "." : memStop ? "⏹ Stopped. It goes on from here next time." : "🧠 Read. Nothing in it that would stay.";
+    } catch (err: any) {
+        api.v1.error("Lorebook Builder memory error:", err);
+        memStatus = "⚠️ The memory stopped: " + (err?.message || err) + ". It tries again from the same place.";
+    } finally { memBusy = false; memWaiting = false; if (changed) aiBusy = false; if (changed || !auto) await renderPanel(); }
+}
+
+// ---- what you can do with it
+async function memTurnOn(all: boolean): Promise<void> {
+    if (!(await memAsk())) { memStatus = "Permission denied - nothing is remembered."; await renderPanel(); return; }
+    if (!mem.hero) { const stars = await mainNames(), cs = (await memPeople()).map((e) => String(e.displayName || "")).filter((n) => stars.includes(n.trim().toLowerCase())); if (cs.length === 1) mem.hero = cs[0]; }
+    mem.on = true;
+    const full = await storyNow();
+    if (all) mem.reads = []; else mem.reads = [{ tail: full.slice(-200), at: full.length, was: {}, put: {} }];
+    await keepMemory();
+    memStatus = "🧠 On. From here on, what matters is remembered while you write.";
+    await renderPanel();
+    if (all) await memGo(false);
+}
+async function memTurnOff(): Promise<void> { mem.on = false; memStop = true; await keepMemory(); memStatus = "Off. The memories stay in the Lorebook; switch it on again whenever you like."; await renderPanel(); }
+async function memEdit(name: string, f: (m: Memory) => void): Promise<void> {
+    if (memBusy || !(await memAsk())) return;
+    const m = memRead(memOf(await memEntries(), name));
+    f(m);
+    await memPut(name, m.before || m.events.length || m.now || m.open ? memText(name, mem.hero, m) : "");
+    await renderPanel();
+}
+const memAddKey = (name: string) => "lb-mem-add-" + nameWords(name).join("-");
+async function memAdd(name: string): Promise<void> {
+    const t = memClean(await getText(memAddKey(name)), 40);
+    if (!t) { api.v1.ui.toast("Write what should be remembered first.", { type: "info" }); return; }
+    await api.v1.storage.set(memAddKey(name), "");
+    await memEdit(name, (m) => { m.events.push(t); });
+}
+async function memBack(): Promise<void> {
+    const r = [...mem.reads].reverse().find((x) => Object.keys(x.put).length);
+    if (memBusy) return;
+    if (!r) { memStatus = "There is nothing to take back."; await renderPanel(); return; }
+    if (!(await memAsk())) return;
+    const es = await memEntries(), done: string[] = [], kept: string[] = [];
+    for (const name of Object.keys(r.put)) if (memOf(es, name) === r.put[name]) { await memPut(name, r.was[name] || ""); done.push(name); } else kept.push(name);
+    r.was = {}; r.put = {}; // (the place stays: the same text is not read again)
+    await keepMemory();
+    memStatus = (done.length ? "↩ Forgotten again: the last thing about " + done.join(", ") + "." : "") + (kept.length ? " Left alone, because it was changed since: " + kept.join(", ") + "." : "");
+    await renderPanel();
+}
+async function memorySection(): Promise<UIPart> {
+    const small = (text: string, extra: any = {}) => ({ type: "text", text, noTemplate: true, style: { fontSize: "12px", opacity: "0.8", ...extra } } as UIPart), busy = memBusy || aiBusy || updBusy || scanBusy;
+    const btn = (text: string, callback: () => any, style: any = {}, off = busy) => ({ type: "button", text, callback, disabled: off, disabledWhileCallbackRunning: true, style } as UIPart), row = (...content: UIPart[]) => ({ type: "row", spacing: "start", content, style: { flexWrap: "wrap", gap: "6px", marginTop: "6px" } } as UIPart);
+    const content: UIPart[] = [small("The Lorebook remembers what happens between you and the people of the story, and the story builds on it. Each person gets an entry \"… – memories\" next to their own, which stays as it is.")], es = await memEntries();
+    if (!mem.on) content.push(row(btn("🧠 Remember from here on", () => memTurnOn(false), { fontWeight: "bold" }), btn("📖 Read the story so far first", () => memTurnOn(true))), small("For this story only. Reading a long story takes a few pauses."));
+    else {
+        content.push(row(btn("🧠 Remember what just happened", () => memGo(false), { fontWeight: "bold" }), btn("↩ Take back the last one", memBack)));
+        if (memBusy) content.push(row(...(memWaiting ? [btn("▶ Continue", () => {}, {}, false)] : []), btn("⏹ Stop", async () => { memStop = true; await memSay("⏹ Stopping after this step…"); }, {}, false)));
+    }
+    content.push({ type: "text", id: "lb-mem-status", text: memStatus, noTemplate: true, style: { marginTop: "6px", fontStyle: "italic" } } as UIPart);
+    for (const e of es) {
+        const name = memOwner(e), m = memRead(String(e.text || ""));
+        content.push({ type: "collapsibleSection", title: "💭 " + name + " · " + (m.now || m.events.length + " remembered"), initialCollapsed: true, content: [
+            ...(m.now ? [small("Between you now: " + m.now)] : []), ...(m.open ? [small("Still open: " + m.open)] : []), ...(m.before ? [small("Long ago: " + m.before)] : []),
+            ...m.events.map((t, i) => ({ type: "row", spacing: "start", style: { gap: "8px", marginTop: "4px" }, content: [btn("✖", () => memEdit(name, (x) => { x.events = x.events.filter((q) => q !== t); }), { fontSize: "11px" }), small((i + 1) + ". " + t, { opacity: "1" })] } as UIPart)),
+            field("Something else to remember", memAddKey(name), "e.g. she still has the umbrella I lent her"), btn("＋ Add", () => memAdd(name), { fontSize: "12px", marginTop: "4px" }),
+        ] } as UIPart);
+    }
+    if (mem.on) {
+        const everybody = (await loreEntries()).filter((e) => e.enabled !== false && /^\s*Character\s*:/i.test(String(e.text || ""))).map((e) => String(e.displayName || "")).filter(Boolean).slice(0, 12);
+        const who = (text: string, name: string) => btn((mem.hero === name ? "● " : "○ ") + text, async () => { mem.hero = name; await keepMemory(); await renderPanel(); }, { fontSize: "12px", fontWeight: mem.hero === name ? "bold" : "normal" });
+        if (everybody.length) content.push(small("Who you are in the story:", { marginTop: "10px" }), row(...everybody.map((n) => who(n, n)), who("somebody else", "")));
+        content.push(btn("⏸ Switch off", memTurnOff, { fontSize: "12px", marginTop: "8px" }, false));
+    }
+    return { type: "collapsibleSection", title: "🧠 Story memory" + (mem.on ? "  (on)" : ""), initialCollapsed: !memBusy && !memStatus, content, style: { marginBottom: "12px" } } as UIPart;
+}
+
+// ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
 (async () => {
@@ -2898,6 +3163,7 @@ async function openSetting(): Promise<void> {
     await refreshEntryList();
     await loadScan();
     await loadSetting();
+    await loadMemory();
     await renderPanel();
     listenForRequests();
     try {

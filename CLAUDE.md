@@ -140,7 +140,7 @@ Um chat coordena; cada agente trabalha na sua cópia (git worktree) e **só o co
 
 **Conferir quando ele jogar (texto 1.15):** se a linha amarela ficou direta com o GLM real (aqui só dá para testar o pedido); se o Author's Note basta ou se convém o script pô-lo sozinho.
 
-**Pequenas sobras:** o Lorebook Builder pode propor mudanças nas entradas da categoria "Bonds" (devia pular); fechar o jogo no meio de um encontro deixa "Right now" na entrada até abrir de novo; K abre na primeira pessoa, não na página dela; aviso do táxi diz "near Blue Hour Bar" mesmo se ficou na última casa.
+**Pequenas sobras:** fechar o jogo no meio de um encontro deixa "Right now" na entrada até abrir de novo; K abre na primeira pessoa, não na página dela; aviso do táxi diz "near Blue Hour Bar" mesmo se ficou na última casa.
 
 **Confirmar com o usuário:** fachadas de loja com o Meshy – combinado antes do estilo anime.
 
@@ -184,6 +184,13 @@ Pedido por ele, inspirado na grill-me: a IA entrevista sobre uma ideia e monta o
 - **Cada entrada (1.13.0):** ＋ Add (mantém tudo e desenvolve a ideia dele ali), 🔁 Change (só o que ele pedir; vazio = outra coisa), ↩ versão anterior, 💾 só essa. Mudada depois de salva, atualiza a mesma entrada do Lorebook.
 - **Guardado:** `lb-set` e `lb-set-undo` na história, `lb-set-lib` (settings para outras histórias) no script. Mapa: só um texto para copiar.
 - **Testar:** `node tools/tests/setting.js` (sem navegador; `HTML=/tmp/x` guarda a janela). A qualidade das perguntas do GLM real nunca foi vista aqui.
+
+## Memória da história (Lorebook Builder 1.14.0, desde 02/01/2027)
+Ele pediu "rotas de relacionamento" com um desenho de blocos e depois corrigiu: **nada de etapas que desbloqueiam**, só uma memória, o Lorebook orgânico com o que aconteceu.
+- Ligada por história, no painel. Lê sozinha a cada ~1.500 letras novas (as últimas 700 esperam, podem ser refeitas) e guarda, por pessoa, a entrada "<Nome> – memories" (categoria Memories, chaves da pessoa): o que houve, como estão, o que ficou em aberto. A entrada da própria pessoa não muda. Mais de 6 lembranças: as antigas viram um resumo.
+- O texto da entrada É a memória (`memRead`/`memText`): o que ele muda à mão vale. É UMA linha que começa com "World:" para o Story Illustrator não a tomar por personagem. Texto desfeito leva as lembranças junto (`memPlace`, últimas 12 leituras).
+- No Builder, `loreEntries()` = Lorebook sem memórias nem "Bonds"; usar essa, não `api.v1.lorebook.entries()`.
+- **Testar:** `node tools/tests/memory.js` (~1 min, sem navegador).
 
 ## Lantern Street 2D (`godot2d/`, desde 25/12/2026)
 Teste pedido por ele: a mesma ideia vista de cima. **O 3D não é alterado por causa dele.** Vale a pena continuar se andar e pular for gostoso por si só e a conversa com a IA funcionar nessa câmera.
